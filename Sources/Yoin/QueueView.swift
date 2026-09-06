@@ -119,8 +119,8 @@ private struct QueueRow: View {
         return RoundedRectangle(cornerRadius: 6, style: .continuous).fill(gradient)
             .frame(width: 34, height: 34)
             .overlay {
-                if let data = track.artworkData, let img = NSImage(data: data) {
-                    Image(nsImage: img).resizable().scaledToFill()
+                if let data = track.artworkData, let img = PlatformImage(data: data) {
+                    Image(platformImage: img).resizable().scaledToFill()
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 } else if let url = track.artworkURL {
                     CachedRemoteImage(url: url) { Color.clear }

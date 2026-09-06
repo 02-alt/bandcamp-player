@@ -103,7 +103,7 @@ struct Album: Identifiable, Codable {
     /// A plain single-file import — the kind that can be merged into an album.
     var isSingleLocalFile: Bool { source == .local && url != nil }
 
-    var artwork: NSImage? {
+    var artwork: PlatformImage? {
         guard let d = artworkData else { return nil }
         return ArtworkCache.image(for: id, data: d)
     }

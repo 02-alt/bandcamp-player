@@ -11,7 +11,7 @@ struct AlbumArt: View {
             .fill(album.cover)
             .overlay {
                 if let art = album.artwork {
-                    Image(nsImage: art)
+                    Image(platformImage: art)
                         .resizable().scaledToFill()
                         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
                 } else if let remote = album.artworkURL {

@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 
 /// A compact, art-forward player styled after TIDAL's floating mini player: full-bleed
 /// album artwork with the title, artist, progress and transport controls over a dark
@@ -14,8 +13,8 @@ struct MiniPlayerView: View {
     private var album: Album { state.nowPlayingAlbum ?? state.current }
     private var title: String { player.current?.title ?? album.title }
     private var artist: String { player.current?.artist ?? album.artist }
-    private var coverImage: NSImage? {
-        if let d = player.current?.artworkData { return NSImage(data: d) }
+    private var coverImage: PlatformImage? {
+        if let d = player.current?.artworkData { return PlatformImage(data: d) }
         return album.artwork
     }
     private var coverURL: URL? { player.current?.artworkURL ?? album.artworkURL }
@@ -35,7 +34,7 @@ struct MiniPlayerView: View {
     @ViewBuilder private var background: some View {
         Group {
             if let img = coverImage {
-                Image(nsImage: img).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
+                Image(platformImage: img).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
             } else if let url = coverURL {
                 CachedRemoteImage(url: url) { album.cover }
             } else {

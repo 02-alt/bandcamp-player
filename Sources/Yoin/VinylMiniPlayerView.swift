@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 
 /// A horizontal "turntable" mini player: a long dark info/control bar with the spinning
 /// vinyl protruding off its right end. Tap the disc to collapse the bar (disc-only mode);
@@ -31,8 +30,8 @@ struct VinylMiniPlayerView: View {
     private var album: Album { state.nowPlayingAlbum ?? state.current }
     private var title: String { player.current?.title ?? album.title }
     private var artist: String { player.current?.artist ?? album.artist }
-    private var coverImage: NSImage? {
-        if let d = player.current?.artworkData { return NSImage(data: d) }
+    private var coverImage: PlatformImage? {
+        if let d = player.current?.artworkData { return PlatformImage(data: d) }
         return album.artwork
     }
     private var coverURL: URL? { player.current?.artworkURL ?? album.artworkURL }
@@ -253,7 +252,7 @@ struct VinylMiniPlayerView: View {
 
     @ViewBuilder private var coverLabel: some View {
         if let img = coverImage {
-            Image(nsImage: img).resizable().scaledToFill()
+            Image(platformImage: img).resizable().scaledToFill()
         } else if let url = coverURL {
             CachedRemoteImage(url: url) { Circle().fill(album.cover) }
         } else {

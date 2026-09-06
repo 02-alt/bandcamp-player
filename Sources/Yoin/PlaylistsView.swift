@@ -125,7 +125,7 @@ private struct PlaylistRailRow: View {
 /// Wraps a picked image for the cover crop sheet so `.sheet(item:)` always has content.
 private struct CoverCropRequest: Identifiable {
     let id = UUID()
-    let image: NSImage
+    let image: PlatformImage
 }
 
 private struct PlaylistDetail: View {
@@ -169,7 +169,7 @@ private struct PlaylistDetail: View {
         panel.allowedContentTypes = [.image]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        if panel.runModal() == .OK, let url = panel.url, let img = NSImage(contentsOf: url) {
+        if panel.runModal() == .OK, let url = panel.url, let img = PlatformImage.load(contentsOf: url) {
             coverCrop = CoverCropRequest(image: img)
         }
     }
@@ -326,8 +326,8 @@ struct PlaylistMosaic: View {
             .fill(p.glassFill)
             .frame(width: side, height: side)
             .overlay {
-                if let custom, let img = NSImage(data: custom) {
-                    Image(nsImage: img).resizable().scaledToFill().frame(width: side, height: side)
+                if let custom, let img = PlatformImage(data: custom) {
+                    Image(platformImage: img).resizable().scaledToFill().frame(width: side, height: side)
                 } else if covers.isEmpty {
                     Image(systemName: "music.note").font(.system(size: side * 0.34)).foregroundStyle(p.muted2)
                 } else if covers.count < 4 {
@@ -348,8 +348,8 @@ struct PlaylistMosaic: View {
                                       startPoint: .topLeading, endPoint: .bottomTrailing)
         Rectangle().fill(gradient)
             .overlay {
-                if let data = t.artworkData, let img = NSImage(data: data) {
-                    Image(nsImage: img).resizable().scaledToFill()
+                if let data = t.artworkData, let img = PlatformImage(data: data) {
+                    Image(platformImage: img).resizable().scaledToFill()
                 } else if let url = t.artworkURL {
                     CachedRemoteImage(url: url) { Color.clear }
                 }

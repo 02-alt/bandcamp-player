@@ -227,8 +227,8 @@ private struct HeroFlipTile: View {
         return RoundedRectangle(cornerRadius: 10, style: .continuous).fill(gradient)
             .frame(width: 56, height: 56)
             .overlay {
-                if let data = stats.heroArtworkData, let img = NSImage(data: data) {
-                    Image(nsImage: img).resizable().scaledToFill()
+                if let data = stats.heroArtworkData, let img = PlatformImage(data: data) {
+                    Image(platformImage: img).resizable().scaledToFill()
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 } else if let url = stats.heroArtworkURL {
                     CachedRemoteImage(url: url) { Color.clear }

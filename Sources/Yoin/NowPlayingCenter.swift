@@ -1,4 +1,4 @@
-import AppKit
+import SwiftUI
 import MediaPlayer
 
 /// Bridges the player to macOS's system Now Playing panel and the media keys
@@ -12,7 +12,7 @@ final class NowPlayingCenter {
     private weak var player: PlayerEngine?
     private weak var state: AppState?
     /// Remote artwork is fetched once per URL and reused (the panel asks repeatedly).
-    private var artworkCache: [URL: NSImage] = [:]
+    private var artworkCache: [URL: PlatformImage] = [:]
     private var pendingArtworkURL: URL?
 
     private init() {}
@@ -89,7 +89,7 @@ final class NowPlayingCenter {
     /// Build the artwork off the main actor. MediaPlayer invokes the request handler on
     /// its own background queue, so the closure must NOT be `@MainActor`-isolated — building
     /// it here (nonisolated) keeps it free of an actor-isolation assertion that would SIGTRAP.
-    nonisolated private static func makeArtwork(_ image: NSImage) -> MPMediaItemArtwork {
+    nonisolated private static func makeArtwork(_ image: PlatformImage) -> MPMediaItemArtwork {
         MPMediaItemArtwork(boundsSize: image.size) { _ in image }
     }
 
@@ -99,10 +99,10 @@ final class NowPlayingCenter {
     }
 
     /// Local artwork is instant; remote covers are fetched lazily then pushed on the next update.
-    private func artwork(for track: Track) -> NSImage? {
-        if let data = track.artworkData, let img = NSImage(data: data) { return img }
+    private func artwork(for track: Track) -> PlatformImage? {
+        if let data = track.artworkData, let img = PlatformImage(data: data) { return img }
         if let id = track.albumID, let a = state?.albums.first(where: { $0.id == id }),
-           let data = a.artworkData, let img = NSImage(data: data) { return img }
+           let data = a.artworkData, let img = PlatformImage(data: data) { return img }
         guard let url = track.artworkURL else { return nil }
         if let cached = artworkCache[url] { return cached }
         fetchArtwork(url)
@@ -113,9 +113,9 @@ final class NowPlayingCenter {
         guard pendingArtworkURL != url else { return }
         pendingArtworkURL = url
         Task { [weak self] in
-            let img: NSImage? = await Task.detached {
+            let img: PlatformImage? = await Task.detached {
                 guard let data = try? Data(contentsOf: url) else { return nil }
-                return NSImage(data: data)
+                return PlatformImage(data: data)
             }.value
             await MainActor.run {
                 guard let self else { return }

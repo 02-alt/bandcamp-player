@@ -32,8 +32,8 @@ struct NowPlayingView: View {
     private var album: Album { state.nowPlayingAlbum ?? state.current }
     private var title: String { player.current?.title ?? album.title }
     private var artist: String { player.current?.artist ?? album.artist }
-    private var coverImage: NSImage? {
-        if let d = player.current?.artworkData { return NSImage(data: d) }
+    private var coverImage: PlatformImage? {
+        if let d = player.current?.artworkData { return PlatformImage(data: d) }
         return album.artwork
     }
     private var coverURL: URL? { player.current?.artworkURL ?? album.artworkURL }
@@ -347,7 +347,7 @@ struct NowPlayingView: View {
 
     @ViewBuilder private var cover: some View {
         if let img = coverImage {
-            Image(nsImage: img).resizable()
+            Image(platformImage: img).resizable()
         } else if let url = coverURL {
             CachedRemoteImage(url: url) { Rectangle().fill(album.cover) }
         } else {

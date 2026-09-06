@@ -13,8 +13,8 @@ struct PlayerBar: View {
     private var title: String { player.current?.title ?? state.current.title }
     private var artist: String { player.current?.artist ?? state.current.artist }
     private var coverGradient: LinearGradient { state.current.cover }
-    private var coverImage: NSImage? {
-        if let d = player.current?.artworkData { return NSImage(data: d) }
+    private var coverImage: PlatformImage? {
+        if let d = player.current?.artworkData { return PlatformImage(data: d) }
         return state.current.artwork
     }
     private var coverURL: URL? { player.current?.artworkURL ?? state.current.artworkURL }
@@ -122,7 +122,7 @@ struct PlayerBar: View {
 /// Spinning record with the album label in the middle. Spins only while playing.
 private struct Vinyl: View {
     let cover: LinearGradient
-    let artwork: NSImage?
+    let artwork: PlatformImage?
     let artworkURL: URL?
     let spinning: Bool
     @State private var angle: Double = 0
@@ -141,7 +141,7 @@ private struct Vinyl: View {
             Circle().fill(cover).frame(width: 26, height: 26)
                 .overlay {
                     if let art = artwork {
-                        Image(nsImage: art).resizable().scaledToFill()
+                        Image(platformImage: art).resizable().scaledToFill()
                             .frame(width: 26, height: 26).clipShape(Circle())
                     } else if let url = artworkURL {
                         AsyncImage(url: url) { img in

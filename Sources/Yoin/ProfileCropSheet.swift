@@ -4,7 +4,7 @@ import AppKit
 /// Circular avatar cropper: drag to reposition, pinch/scroll or the slider to zoom.
 /// Output is WYSIWYG — the same transformed view is rendered to a square PNG.
 struct ProfileCropSheet: View {
-    let image: NSImage
+    let image: PlatformImage
     /// Square preview (playlist cover) instead of the default circular avatar mask.
     var square: Bool = false
     var title: String = "Position your photo"
@@ -31,7 +31,7 @@ struct ProfileCropSheet: View {
 
     /// The image with the current zoom/pan applied — shared by preview and render.
     private var transformed: some View {
-        Image(nsImage: image)
+        Image(platformImage: image)
             .resizable()
             .scaledToFill()
             .frame(width: viewport, height: viewport)

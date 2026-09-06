@@ -23,7 +23,7 @@ struct SettingsView: View {
     @State private var creditsSource = MetadataPrefs.creditsSource
 
     // Profile
-    @State private var cropImage: NSImage?
+    @State private var cropImage: PlatformImage?
     @State private var showCrop = false
     @State private var shareCopied = false
 
@@ -322,7 +322,7 @@ struct SettingsView: View {
         ZStack {
             Circle().fill(p.glassFill)
             if let img = state.profile.avatarImage {
-                Image(nsImage: img).resizable().scaledToFill()
+                Image(platformImage: img).resizable().scaledToFill()
                     .clipShape(Circle())
             } else {
                 Image(systemName: "person.fill")
@@ -339,7 +339,7 @@ struct SettingsView: View {
         panel.allowedContentTypes = [.image]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        if panel.runModal() == .OK, let url = panel.url, let img = NSImage(contentsOf: url) {
+        if panel.runModal() == .OK, let url = panel.url, let img = PlatformImage.load(contentsOf: url) {
             cropImage = img
             showCrop = true
         }
@@ -348,8 +348,7 @@ struct SettingsView: View {
     private func shareTopTen() {
         let recap = RecapBuilder.build(year: year, albums: state.albums)
         guard let url = RecapShare.url(for: recap, name: state.profile.name) else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+        PlatformPasteboard.copy(url.absoluteString)
         withAnimation(.easeOut(duration: 0.15)) { shareCopied = true }
         Task {
             try? await Task.sleep(nanoseconds: 1_800_000_000)

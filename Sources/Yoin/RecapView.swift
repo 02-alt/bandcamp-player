@@ -45,7 +45,7 @@ struct RecapView: View {
     private func liveHeader(_ recap: Recap) -> some View {
         VStack(spacing: Space.s3) {
             if let img = state.profile.avatarImage {
-                Image(nsImage: img).resizable().scaledToFill()
+                Image(platformImage: img).resizable().scaledToFill()
                     .frame(width: 56, height: 56).clipShape(Circle())
                     .overlay(Circle().strokeBorder(p.edge, lineWidth: 1))
             }
@@ -214,8 +214,7 @@ struct RecapView: View {
 
     private func copyLink(_ recap: Recap) {
         guard let url = RecapShare.url(for: recap, name: state.profile.name) else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+        PlatformPasteboard.copy(url.absoluteString)
         withAnimation(.easeOut(duration: 0.15)) { copied = true }
         Task {
             try? await Task.sleep(nanoseconds: 1_800_000_000)
@@ -335,7 +334,7 @@ struct RecapPoster: View {
     private var header: some View {
         VStack(spacing: Space.s3) {
             if let img = profile.avatarImage {
-                Image(nsImage: img).resizable().scaledToFill()
+                Image(platformImage: img).resizable().scaledToFill()
                     .frame(width: 64, height: 64).clipShape(Circle())
                     .overlay(Circle().strokeBorder(palette.edge, lineWidth: 1))
             }
@@ -403,8 +402,8 @@ private struct RecapCover: View {
         RoundedRectangle(cornerRadius: corner, style: .continuous)
             .fill(palette.glassFill)
             .overlay {
-                if let data = item.artworkData, let img = NSImage(data: data) {
-                    Image(nsImage: img).resizable().scaledToFill()
+                if let data = item.artworkData, let img = PlatformImage(data: data) {
+                    Image(platformImage: img).resizable().scaledToFill()
                         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
                 } else if let url = item.artworkURL {
                     CachedRemoteImage(url: url) { Color.clear }

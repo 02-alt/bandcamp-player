@@ -1,5 +1,5 @@
 import Foundation
-import AppKit
+import SwiftUI
 
 /// The user's display identity for recaps/shares: a name and a (cropped) avatar.
 struct Profile: Codable, Equatable {
@@ -7,7 +7,7 @@ struct Profile: Codable, Equatable {
     /// Square PNG data for the avatar, already cropped. Nil = no photo set.
     var avatar: Data? = nil
 
-    var avatarImage: NSImage? { avatar.flatMap { NSImage(data: $0) } }
+    var avatarImage: PlatformImage? { avatar.flatMap { PlatformImage(data: $0) } }
     var hasName: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty }
 }
 

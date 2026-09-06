@@ -122,7 +122,7 @@ extension AppState {
     /// Download the cover so it persists offline and shows in the crate/grid.
     private func cacheCover(_ url: URL, for albumID: UUID) async {
         guard let (data, _) = try? await URLSession.shared.data(from: url),
-              NSImage(data: data) != nil else { return }
+              PlatformImage(data: data) != nil else { return }
         if let i = albums.firstIndex(where: { $0.id == albumID }) {
             albums[i].artworkData = data
             persist()
