@@ -99,6 +99,12 @@ struct YoinApp: App {
                         state?.recordPlay(track, elapsed: elapsed, duration: duration)
                     }
                     if WhatsNew.shouldAutoShow() { state.showWhatsNew = true }
+                    // Test affordance: `SIMCTL_CHILD_YOIN_SCREEN=settings simctl launch …`
+                    // jumps straight to a screen so simulator screenshots can verify it.
+                    if let s = ProcessInfo.processInfo.environment["YOIN_SCREEN"],
+                       let screen = AppState.Screen(debugName: s) {
+                        state.screen = screen
+                    }
                 }
         }
     }
@@ -108,7 +114,21 @@ struct YoinApp: App {
 /// App-wide UI state.
 @MainActor
 final class AppState: ObservableObject {
-    enum Screen: Hashable { case crate, grid, artists, playlists, recap, settings }
+    enum Screen: Hashable {
+        case crate, grid, artists, playlists, recap, settings
+        /// Map a lowercase name (used by the YOIN_SCREEN test hook) to a screen.
+        init?(debugName: String) {
+            switch debugName.lowercased() {
+            case "crate": self = .crate
+            case "grid": self = .grid
+            case "artists": self = .artists
+            case "playlists": self = .playlists
+            case "recap": self = .recap
+            case "settings": self = .settings
+            default: return nil
+            }
+        }
+    }
     enum Filter: Hashable { case all, favourites, downloaded, bandcamp, imported }
 
     @Published var screen: Screen = .crate
