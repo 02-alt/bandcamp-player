@@ -1,9 +1,12 @@
 import SwiftUI
+#if canImport(AppKit)
 import AppKit
+#endif
 import AVFoundation
 import UniformTypeIdentifiers
 import WebKit
 
+#if os(macOS)
 /// Forces the SPM executable to behave like a normal foreground app (window + Dock icon).
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -66,6 +69,7 @@ struct YoinApp: App {
         }
     }
 }
+#endif
 
 /// App-wide UI state.
 @MainActor
@@ -102,7 +106,9 @@ final class AppState: ObservableObject {
         MiniPlayerStyle(rawValue: UserDefaults.standard.string(forKey: "yoin.miniStyle") ?? "") ?? .cover {
         didSet {
             UserDefaults.standard.set(miniPlayerStyle.rawValue, forKey: "yoin.miniStyle")
+            #if os(macOS)
             MiniPlayerController.shared.restyle()
+            #endif
         }
     }
 
@@ -163,8 +169,15 @@ final class AppState: ObservableObject {
 
     /// Where downloaded music lives.
     nonisolated static let libraryFolder: URL = {
+        #if os(macOS)
         let base = FileManager.default.urls(for: .musicDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser
+        #else
+        // iOS: the app-sandboxed Documents dir. Made Files.app/iCloud-visible via
+        // LSSupportsOpeningDocumentsInPlace + UIFileSharingEnabled in the iOS Info.plist.
+        let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        #endif
         return base.appendingPathComponent("Vinyl", isDirectory: true)
     }()
 
@@ -715,12 +728,18 @@ final class AppState: ObservableObject {
     }
 
     private static func unzip(_ zip: URL, to dest: URL) throws {
+        #if os(macOS)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
         p.arguments = ["-x", "-k", zip.path, dest.path]
         try p.run()
         p.waitUntilExit()
         if p.terminationStatus != 0 { throw BandcampError.decode }
+        #else
+        // TODO(iOS, Phase 3): Process/ditto is unavailable on iOS — integrate a zip
+        // library (e.g. ZIPFoundation) here. Until then, album downloads are disabled.
+        throw BandcampError.decode
+        #endif
     }
 
     // MARK: - Drag & drop import
@@ -757,7 +776,9 @@ final class AppState: ObservableObject {
         }
     }
 
+    #if os(macOS)
     /// Show an open panel and import whatever the user picks (files or album folders).
+    /// iOS uses `.fileImporter` + `importAny(_:)` / `importTree(_:)` instead (Phase 3).
     @MainActor
     func pickAndImport() {
         let panel = NSOpenPanel()
@@ -774,6 +795,7 @@ final class AppState: ObservableObject {
     // MARK: Apple Music
 
     /// The Apple Music / iTunes "Music" media folder, if present (modern first, legacy last).
+    /// macOS-only — iOS apps cannot read another app's media library from disk.
     nonisolated static var appleMusicMusicFolder: URL? {
         let home = FileManager.default.homeDirectoryForCurrentUser
         let candidates = [
@@ -800,6 +822,7 @@ final class AppState: ObservableObject {
         guard panel.runModal() == .OK else { return }
         for url in panel.urls { importTree(url) }
     }
+    #endif
 
     /// Import a directory tree: a folder with audio files becomes one album,
     /// otherwise recurse into subfolders (Artist/Album/tracks, whole libraries).

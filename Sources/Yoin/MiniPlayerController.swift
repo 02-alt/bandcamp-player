@@ -1,13 +1,17 @@
-import AppKit
 import SwiftUI
+#if canImport(AppKit)
+import AppKit
+#endif
 
-/// Which floating mini-player look to use.
+/// Which floating mini-player look to use. (Shared: the enum drives a setting used on
+/// every platform; the AppKit panel controller below is macOS-only.)
 enum MiniPlayerStyle: String, CaseIterable, Identifiable {
     case cover, turntable
     var id: String { rawValue }
     var label: String { self == .cover ? "Cover" : "Turntable" }
 }
 
+#if os(macOS)
 /// Owns the floating mini-player panel (TIDAL-style). A borderless, transparent,
 /// always-on-top NSPanel hosting `MiniPlayerView`, draggable anywhere on screen.
 @MainActor
@@ -159,3 +163,5 @@ final class MiniPlayerController {
 private final class KeyablePanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
+
+#endif

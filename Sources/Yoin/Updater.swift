@@ -1,6 +1,7 @@
 import SwiftUI
 import Sparkle
 
+#if os(macOS)
 /// Wraps Sparkle's updater so SwiftUI can drive "Check for Updates" and keep the
 /// menu item enabled only when a check is actually possible.
 ///
@@ -25,3 +26,4 @@ final class UpdaterModel: ObservableObject {
     /// User-initiated check — shows Sparkle's UI (progress, release notes, "up to date").
     func checkForUpdates() { controller.checkForUpdates(nil) }
 }
+#endif
