@@ -78,12 +78,19 @@ struct SettingsView: View {
                         Spacer()
                     }
                     Divider().overlay(p.edgeSoft)
-                    row("Your \(String(year)) recap") {
-                        HStack(spacing: Space.s3) {
-                            pillButton("Open recap", subtle: true) {
-                                withAnimation(.easeInOut(duration: 0.15)) { state.screen = .recap }
-                            }
-                            pillButton(shareCopied ? "Link copied" : "Share top 10") { shareTopTen() }
+                    let recapButtons = HStack(spacing: Space.s3) {
+                        pillButton("Open recap", subtle: true) {
+                            withAnimation(.easeInOut(duration: 0.15)) { state.screen = .recap }
+                        }
+                        pillButton(shareCopied ? "Link copied" : "Share top 10") { shareTopTen() }
+                    }
+                    // Side-by-side where it fits (Mac/iPad); stacks on a narrow phone.
+                    ViewThatFits(in: .horizontal) {
+                        row("Your \(String(year)) recap") { recapButtons }
+                        VStack(alignment: .leading, spacing: Space.s3) {
+                            Text("Your \(String(year)) recap").font(.system(size: 14, weight: .medium))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            recapButtons
                         }
                     }
                     note("Copies a private link — your listening data rides inside the URL, so nothing is uploaded. Each album links to Bandcamp so friends can support the artists.")
@@ -352,10 +359,13 @@ struct SettingsView: View {
             Text("Settings").font(.system(size: 26, weight: .bold)).kerning(-0.4)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
+            #if os(macOS)
+            // iOS reaches Settings via the tab bar, so no close button is needed.
             IconButton(system: "xmark") {
                 withAnimation(.easeInOut(duration: 0.15)) { state.screen = .crate }
             }
             .accessibilityLabel("Close settings")
+            #endif
         }
     }
 
@@ -570,6 +580,7 @@ struct SettingsView: View {
     private func pillButton(_ label: String, subtle: Bool = false, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(label).font(.system(size: 12, weight: .bold))
+                .lineLimit(1).fixedSize()
                 .foregroundStyle(subtle ? p.muted : p.accentInk)
                 .padding(.vertical, 9).padding(.horizontal, Space.s4)
                 .background(Capsule().fill(subtle ? p.glassFill : p.accent))
