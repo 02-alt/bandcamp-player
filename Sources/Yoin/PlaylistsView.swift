@@ -13,6 +13,7 @@ struct PlaylistsView: View {
     }
 
     var body: some View {
+        #if os(macOS)
         HStack(spacing: 0) {
             rail
                 .frame(width: 260)
@@ -29,6 +30,16 @@ struct PlaylistsView: View {
         .onAppear {
             if state.selectedPlaylistID == nil { state.selectedPlaylistID = state.playlists.first?.id }
         }
+        #else
+        // iOS: single column — the rail is the list; tapping a row pushes its detail.
+        rail
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .navigationDestination(item: $state.selectedPlaylistID) { id in
+                if let pl = state.playlists.first(where: { $0.id == id }) {
+                    PlaylistDetail(playlist: pl)
+                }
+            }
+        #endif
     }
 
     // MARK: Left rail
@@ -51,7 +62,12 @@ struct PlaylistsView: View {
             .padding(.horizontal, Space.s2)
 
             if state.playlists.isEmpty {
-                Text("No playlists yet.\nRight-click any album →\n“Add to playlist”.")
+                #if os(macOS)
+                let gesture = "Right-click"
+                #else
+                let gesture = "Long-press"
+                #endif
+                Text("No playlists yet.\n\(gesture) any album →\n“Add to playlist”.")
                     .font(.system(size: 12)).foregroundStyle(p.muted2)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, Space.s2).padding(.top, Space.s3)
