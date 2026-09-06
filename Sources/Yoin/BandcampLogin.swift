@@ -29,31 +29,35 @@ struct BandcampLoginSheet: View {
                 status = s
             }
         }
+        #if os(macOS)
         .frame(width: 900, height: 640)
+        #endif
         .background(p.page)
     }
 }
 
-/// WKWebView wrapper that watches for the login session cookie.
-struct BandcampWebView: NSViewRepresentable {
+/// WKWebView wrapper that watches for the login session cookie. Backed by
+/// `NSViewRepresentable` on macOS and `UIViewRepresentable` on iOS — the web-view
+/// construction and cookie-watching Coordinator are shared.
+struct BandcampWebView {
     let onIdentity: (String) -> Void
     let onProgress: (String) -> Void
 
+    @MainActor
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeNSView(context: Context) -> WKWebView {
+    /// Build the login web view. In-memory store: we only need to read the `identity`
+    /// cookie once, so nothing is written to WebKit's on-disk cookie store and no
+    /// unencrypted second copy of the session survives on disk after the sheet closes.
+    @MainActor
+    fileprivate func buildWebView(_ coordinator: Coordinator) -> WKWebView {
         let config = WKWebViewConfiguration()
-        // In-memory store: we only need to read the `identity` cookie once. Nothing
-        // is written to WebKit's on-disk cookie store, so no unencrypted second copy
-        // of the session survives on disk after the sheet closes.
         config.websiteDataStore = .nonPersistent()
         let web = WKWebView(frame: .zero, configuration: config)
-        web.navigationDelegate = context.coordinator
+        web.navigationDelegate = coordinator
         web.load(URLRequest(url: URL(string: "https://bandcamp.com/login")!))
         return web
     }
-
-    func updateNSView(_ nsView: WKWebView, context: Context) {}
 
     final class Coordinator: NSObject, WKNavigationDelegate {
         let parent: BandcampWebView
@@ -85,3 +89,15 @@ struct BandcampWebView: NSViewRepresentable {
         }
     }
 }
+
+#if os(macOS)
+extension BandcampWebView: NSViewRepresentable {
+    func makeNSView(context: Context) -> WKWebView { buildWebView(context.coordinator) }
+    func updateNSView(_ nsView: WKWebView, context: Context) {}
+}
+#else
+extension BandcampWebView: UIViewRepresentable {
+    func makeUIView(context: Context) -> WKWebView { buildWebView(context.coordinator) }
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
+}
+#endif
