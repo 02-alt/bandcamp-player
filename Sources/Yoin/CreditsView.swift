@@ -219,7 +219,7 @@ struct EditDetailsSheet: View {
             .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
         }
         .padding(Space.s5)
-        .frame(width: 440, height: 520)
+        .macFrame(width: 440, height: 520)
         .background(p.page)
         .onAppear(perform: prime)
         .fileImporter(isPresented: $pickingImage, allowedContentTypes: [.image]) { result in
@@ -306,7 +306,7 @@ struct CreditsSheet: View {
             }.scrollIndicators(.hidden)
         }
         .padding(Space.s5)
-        .frame(width: 480, height: 560)
+        .macFrame(width: 480, height: 560)
         .background(p.page)
     }
 }
@@ -338,7 +338,7 @@ struct TrackCreditsSheet: View {
             content
         }
         .padding(Space.s5)
-        .frame(width: 440, height: 480)
+        .macFrame(width: 440, height: 480)
         .background(p.page)
         .task { await load() }
     }
@@ -468,7 +468,7 @@ struct AlbumMatchSheet: View {
             }
         }
         .padding(Space.s5)
-        .frame(width: 460, height: 520)
+        .macFrame(width: 460, height: 520)
         .background(p.page)
         .task { if results.isEmpty { search() } }
     }

@@ -20,6 +20,19 @@ extension PlatformImage {
     }
 }
 
+extension View {
+    /// Apply a fixed frame on macOS only (window / sheet sizing). No-op on iOS,
+    /// where sheets and covers size themselves to the content and the screen.
+    @ViewBuilder
+    func macFrame(width: CGFloat? = nil, height: CGFloat? = nil) -> some View {
+        #if os(macOS)
+        frame(width: width, height: height)
+        #else
+        self
+        #endif
+    }
+}
+
 extension Image {
     /// Build a SwiftUI `Image` from the platform image type without `#if` at every call site.
     init(platformImage: PlatformImage) {

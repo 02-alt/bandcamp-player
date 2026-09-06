@@ -112,7 +112,7 @@ struct WhatsNewView: View {
             .accessibilityLabel("Continue")
         }
         .padding(Space.s6)
-        .frame(width: 430)
+        .macFrame(width: 430)
         .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(p.page))
         .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
     }

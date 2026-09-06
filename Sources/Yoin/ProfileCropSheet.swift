@@ -84,7 +84,7 @@ struct ProfileCropSheet: View {
             }
         }
         .padding(Space.s7)
-        .frame(width: 380)
+        .macFrame(width: 380)
         .background(p.page)
     }
 
