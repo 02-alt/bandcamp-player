@@ -87,7 +87,7 @@ struct YoinApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            RootView_iOS()
                 .environmentObject(state)
                 .environmentObject(player)
                 .preferredColorScheme(state.scheme)
