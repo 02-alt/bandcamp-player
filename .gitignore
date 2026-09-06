@@ -2,3 +2,6 @@
 *.dmg
 .DS_Store
 xcuserdata/
+
+# iOS xcodebuild derived data
+.ios-build/
