@@ -38,7 +38,7 @@ struct Playlist: Identifiable, Codable, Equatable {
 enum PlaylistStore {
     private static var fileURL: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.homeDirectoryForCurrentUser
+            ?? FileManager.default.temporaryDirectory
         let dir = base.appendingPathComponent("Vinyl", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("playlists.json")

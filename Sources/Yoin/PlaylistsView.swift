@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 import UniformTypeIdentifiers
 
 /// The Playlists screen: a rail of playlists on the left, the selected playlist's
@@ -136,6 +135,7 @@ private struct PlaylistDetail: View {
     @FocusState private var nameFocused: Bool
     @State private var draftName = ""
     @State private var coverCrop: CoverCropRequest?
+    @State private var pickingCover = false
 
     private var isRenaming: Bool { state.renamingPlaylistID == playlist.id }
 
@@ -162,17 +162,17 @@ private struct PlaylistDetail: View {
             })
             .environment(\.palette, p)
         }
-    }
-
-    private func pickCover() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.image]
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
-        if panel.runModal() == .OK, let url = panel.url, let img = PlatformImage.load(contentsOf: url) {
-            coverCrop = CoverCropRequest(image: img)
+        .fileImporter(isPresented: $pickingCover, allowedContentTypes: [.image]) { result in
+            guard case let .success(url) = result else { return }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            if let img = PlatformImage.load(contentsOf: url) {
+                coverCrop = CoverCropRequest(image: img)
+            }
         }
     }
+
+    private func pickCover() { pickingCover = true }
 
     private var header: some View {
         HStack(alignment: .bottom, spacing: Space.s5) {

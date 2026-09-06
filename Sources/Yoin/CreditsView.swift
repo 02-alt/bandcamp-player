@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 import UniformTypeIdentifiers
 
 /// Per-album "Music credits" — label / year / genre and the Tidal-style personnel list.
@@ -161,6 +160,7 @@ struct EditDetailsSheet: View {
     @State private var genre = ""
     @State private var coverURL = ""
     @State private var pickedImageData: Data?
+    @State private var pickingImage = false
     @State private var loaded = false
 
     private var album: Album? { state.albums.first { $0.id == albumID } }
@@ -222,6 +222,12 @@ struct EditDetailsSheet: View {
         .frame(width: 440, height: 520)
         .background(p.page)
         .onAppear(perform: prime)
+        .fileImporter(isPresented: $pickingImage, allowedContentTypes: [.image]) { result in
+            guard case let .success(url) = result else { return }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            if let data = try? Data(contentsOf: url) { pickedImageData = data }
+        }
     }
 
     private func field(_ label: String, text: Binding<String>) -> some View {
@@ -268,15 +274,7 @@ struct EditDetailsSheet: View {
         dismiss()
     }
 
-    private func pickImage() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.image]
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
-        if panel.runModal() == .OK, let url = panel.url, let data = try? Data(contentsOf: url) {
-            pickedImageData = data
-        }
-    }
+    private func pickImage() { pickingImage = true }
 }
 
 private extension String {

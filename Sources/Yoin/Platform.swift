@@ -31,6 +31,20 @@ extension Image {
     }
 }
 
+extension ImageRenderer {
+    /// PNG bytes of the rendered content, bridging `NSImage` (tiff→NSBitmapImageRep)
+    /// and `UIImage.pngData()` so callers don't branch per platform.
+    @MainActor func pngData() -> Data? {
+        #if canImport(AppKit)
+        guard let img = nsImage, let tiff = img.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff) else { return nil }
+        return rep.representation(using: .png, properties: [:])
+        #elseif canImport(UIKit)
+        return uiImage?.pngData()
+        #endif
+    }
+}
+
 /// Cross-platform clipboard, bridging `NSPasteboard` / `UIPasteboard`.
 enum PlatformPasteboard {
     static func copy(_ string: String) {

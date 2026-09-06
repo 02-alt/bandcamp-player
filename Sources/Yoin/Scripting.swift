@@ -1,6 +1,6 @@
+#if os(macOS)
 import AppKit
 
-#if os(macOS)
 /// AppleScript / Apple Events support so other apps (e.g. the NotchGlass media
 /// player tab) can read Yoin's now-playing state and drive transport, using the
 /// same vocabulary as Music and Spotify:

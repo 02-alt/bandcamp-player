@@ -1,7 +1,7 @@
+#if os(macOS)
 import SwiftUI
 import Sparkle
 
-#if os(macOS)
 /// Wraps Sparkle's updater so SwiftUI can drive "Check for Updates" and keep the
 /// menu item enabled only when a check is actually possible.
 ///

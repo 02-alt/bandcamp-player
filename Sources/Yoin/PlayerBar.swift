@@ -1,5 +1,7 @@
 import SwiftUI
+#if canImport(AppKit)
 import AppKit
+#endif
 
 struct PlayerBar: View {
     @EnvironmentObject var state: AppState
@@ -81,6 +83,7 @@ struct PlayerBar: View {
                         .foregroundStyle(state.queueOpen ? p.text : p.muted)
                 }.buttonStyle(.soft).help("Up Next")
 
+                #if os(macOS)
                 Button { MiniPlayerController.shared.toggle() } label: {
                     Image(systemName: "pip").font(.system(size: 13))
                         .foregroundStyle(p.muted)
@@ -90,6 +93,7 @@ struct PlayerBar: View {
                     Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 13))
                         .foregroundStyle(p.muted)
                 }.buttonStyle(.soft)
+                #endif
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
         }

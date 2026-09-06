@@ -1,10 +1,15 @@
 import SwiftUI
+import UniformTypeIdentifiers
+#if canImport(AppKit)
 import AppKit
+#endif
 
 struct SettingsView: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
+    #if os(macOS)
     @EnvironmentObject var updater: UpdaterModel
+    #endif
     @Environment(\.palette) private var p
 
     /// e.g. "1.0" from the bundle's CFBundleShortVersionString.
@@ -25,6 +30,8 @@ struct SettingsView: View {
     // Profile
     @State private var cropImage: PlatformImage?
     @State private var showCrop = false
+    @State private var pickingPhoto = false
+    @State private var importingMusic = false
     @State private var shareCopied = false
 
     private var year: Int { Calendar.current.component(.year, from: Date()) }
@@ -187,6 +194,7 @@ struct SettingsView: View {
                 }
 
                 // Import
+                #if os(macOS)
                 card("Import music", icon: "square.and.arrow.down") {
                     row("From your Mac") {
                         pillButton("Choose files or folder", subtle: true) { state.pickAndImport() }
@@ -197,6 +205,14 @@ struct SettingsView: View {
                     }
                     note("Pulls albums you own in the Apple Music app. Pick the whole library, an artist, or a single album. Track numbers in filenames are cleaned off titles automatically.")
                 }
+                #else
+                card("Import music", icon: "square.and.arrow.down") {
+                    row("From Files") {
+                        pillButton("Choose files or folders", subtle: true) { importingMusic = true }
+                    }
+                    note("Import audio files, or an album folder, from the Files app or iCloud Drive. Track numbers in filenames are cleaned off titles automatically.")
+                }
+                #endif
 
                 // Metadata / credits
                 card("Metadata", icon: "text.badge.checkmark") {
@@ -238,12 +254,17 @@ struct SettingsView: View {
 
                 // Downloads
                 card("Downloads", icon: "arrow.down.circle") {
+                    #if os(macOS)
                     row("Folder") {
                         pillButton("Reveal in Finder") {
                             try? FileManager.default.createDirectory(at: AppState.libraryFolder, withIntermediateDirectories: true)
                             NSWorkspace.shared.open(AppState.libraryFolder)
                         }
                     }
+                    #else
+                    // iOS: downloads are Files-app-visible; no reveal button needed.
+                    row("Folder") { EmptyView() }
+                    #endif
                     Text(AppState.libraryFolder.path)
                         .font(.system(size: 11, design: .monospaced)).foregroundStyle(p.muted2)
                     Divider().overlay(p.edgeSoft)
@@ -259,11 +280,16 @@ struct SettingsView: View {
                 card("About", icon: "info.circle") {
                     row("Yoin") {
                         HStack(spacing: Space.s3) {
+                            #if os(macOS)
                             Text("v\(appVersion) · macOS").font(.system(size: 12)).foregroundStyle(p.muted)
                             pillButton("Check for updates", subtle: true) {
                                 updater.checkForUpdates()
                             }
                             .disabled(!updater.canCheckForUpdates)
+                            #else
+                            // iOS: the App Store handles updates.
+                            Text("v\(appVersion) · iOS").font(.system(size: 12)).foregroundStyle(p.muted)
+                            #endif
                         }
                     }
                     Divider().overlay(p.edgeSoft)
@@ -300,6 +326,29 @@ struct SettingsView: View {
                 })
             }
         }
+        .fileImporter(isPresented: $pickingPhoto, allowedContentTypes: [.image]) { result in
+            guard case let .success(url) = result else { return }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            if let img = PlatformImage.load(contentsOf: url) {
+                cropImage = img
+                showCrop = true
+            }
+        }
+        #if !os(macOS)
+        .fileImporter(isPresented: $importingMusic,
+                      allowedContentTypes: [.audio, .folder],
+                      allowsMultipleSelection: true) { result in
+            guard case let .success(urls) = result else { return }
+            for url in urls {
+                // TODO(Phase 3): keep the security scope open across the async copy
+                // in importAny (the detached copy can outlive this defer).
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                state.importAny(url)
+            }
+        }
+        #endif
     }
 
     // MARK: Header
@@ -334,16 +383,7 @@ struct SettingsView: View {
         .accessibilityHidden(true)
     }
 
-    private func pickPhoto() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.image]
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
-        if panel.runModal() == .OK, let url = panel.url, let img = PlatformImage.load(contentsOf: url) {
-            cropImage = img
-            showCrop = true
-        }
-    }
+    private func pickPhoto() { pickingPhoto = true }
 
     private func shareTopTen() {
         let recap = RecapBuilder.build(year: year, albums: state.albums)

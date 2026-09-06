@@ -71,6 +71,40 @@ struct YoinApp: App {
 }
 #endif
 
+#if os(iOS)
+@main
+struct YoinApp: App {
+    @StateObject private var state = AppState()
+    @StateObject private var player = PlayerEngine()
+
+    init() {
+        // Route audio through the playback category so it keeps playing in the
+        // background and drives the lock screen / Control Center transport.
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .default)
+        try? session.setActive(true)
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environmentObject(state)
+                .environmentObject(player)
+                .preferredColorScheme(state.scheme)
+                .onAppear {
+                    // System Now Playing panel + remote controls (lock screen / Control Center).
+                    NowPlayingCenter.shared.configure(player: player, state: state)
+                    // Log every finished track to listening history for the recap.
+                    player.trackFinished = { [weak state] track, elapsed, duration in
+                        state?.recordPlay(track, elapsed: elapsed, duration: duration)
+                    }
+                    if WhatsNew.shouldAutoShow() { state.showWhatsNew = true }
+                }
+        }
+    }
+}
+#endif
+
 /// App-wide UI state.
 @MainActor
 final class AppState: ObservableObject {

@@ -1,5 +1,7 @@
 import SwiftUI
+#if canImport(AppKit)
 import AppKit
+#endif
 
 // MARK: - Model
 
@@ -84,6 +86,7 @@ private func selectionMenuItems(_ ids: Set<UUID>, state: AppState) -> [AppMenuIt
 
 // MARK: - Right-click capture
 
+#if os(macOS)
 /// A transparent overlay that reports right-clicks (in SwiftUI global coordinates)
 /// while letting every other event fall through to the views behind it.
 private struct RightClickCatcher: NSViewRepresentable {
@@ -122,6 +125,7 @@ private struct RightClickCatcher: NSViewRepresentable {
         }
     }
 }
+#endif
 
 // MARK: - Attach a menu to any view
 
@@ -146,11 +150,15 @@ private struct AppContextMenu: ViewModifier {
                         .onChange(of: geo.frame(in: .global)) { _, f in frame = f }
                 }
             )
+            #if os(macOS)
+            // macOS: right-click opens the app-styled menu. iOS wires long-press /
+            // .contextMenu during the Phase 1 UI build.
             .overlay(
                 RightClickCatcher(onRightClick: { point in
                     state.showMenu(items(), at: point)
                 }, globalFrame: frame)
             )
+            #endif
     }
 }
 

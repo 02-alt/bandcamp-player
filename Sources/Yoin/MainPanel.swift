@@ -102,11 +102,16 @@ private struct PlusMenuButton: View {
     }
 
     private func open() {
-        var items: [AppMenuItem] = [
+        var items: [AppMenuItem] = []
+        #if os(macOS)
+        // iOS imports via Settings → "Import music" (.fileImporter); Apple Music
+        // folder access isn't available to iOS apps.
+        items += [
             AppMenuItem(title: "Import files or folder…", systemImage: "folder") { state.pickAndImport() },
             AppMenuItem(title: "Import from Apple Music…", systemImage: "music.note") { state.importFromAppleMusic() },
             .divider(),
         ]
+        #endif
         if state.isConnected {
             items.append(AppMenuItem(title: state.sync == .syncing ? "Syncing Bandcamp…" : "Sync Bandcamp",
                                      systemImage: "arrow.triangle.2.circlepath") {

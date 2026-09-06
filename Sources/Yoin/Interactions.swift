@@ -56,9 +56,14 @@ extension ButtonStyle where Self == SoftButtonStyle {
 }
 
 /// Shows the pointing-hand cursor over interactive elements (macOS 15+).
+/// No-op on iOS (touch has no hover cursor).
 struct LinkCursor: ViewModifier {
     func body(content: Content) -> some View {
+        #if os(macOS)
         if #available(macOS 15.0, *) { content.pointerStyle(.link) } else { content }
+        #else
+        content
+        #endif
     }
 }
 

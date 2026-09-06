@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 
 /// Circular avatar cropper: drag to reposition, pinch/scroll or the slider to zoom.
 /// Output is WYSIWYG — the same transformed view is rendered to a square PNG.
@@ -97,10 +96,7 @@ struct ProfileCropSheet: View {
             .environment(\.palette, p)
         let renderer = ImageRenderer(content: content)
         renderer.scale = output / viewport
-        guard let img = renderer.nsImage,
-              let tiff = img.tiffRepresentation,
-              let rep = NSBitmapImageRep(data: tiff),
-              let png = rep.representation(using: .png, properties: [:]) else { return }
+        guard let png = renderer.pngData() else { return }
         onCrop(png)
     }
 }

@@ -127,20 +127,18 @@ final class MiniPlayerController {
 
     /// Resize the panel (collapse to disc / expand to full), keeping the disc anchored
     /// at the right edge and vertical centre so it doesn't jump. Animated with the same
-    /// duration + easing curve the SwiftUI content uses, so the two move as one.
-    static let collapseDuration: Double = 0.42
-    static let collapseCurve = (c0: CGPoint(x: 0.65, y: 0), c1: CGPoint(x: 0.35, y: 1))
-
+    /// duration + easing curve the SwiftUI content uses (VinylMiniPlayerView), so they move as one.
     func resizeMini(to size: CGSize) {
         guard let panel else { return }
         let f = panel.frame
         let origin = NSPoint(x: f.maxX - size.width, y: f.midY - size.height / 2)
         let target = NSRect(origin: origin, size: size)
+        let curve = VinylMiniPlayerView.collapseCurve
         NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = Self.collapseDuration
+            ctx.duration = VinylMiniPlayerView.collapseDuration
             ctx.timingFunction = CAMediaTimingFunction(
-                controlPoints: Float(Self.collapseCurve.c0.x), Float(Self.collapseCurve.c0.y),
-                Float(Self.collapseCurve.c1.x), Float(Self.collapseCurve.c1.y))
+                controlPoints: Float(curve.c0.x), Float(curve.c0.y),
+                Float(curve.c1.x), Float(curve.c1.y))
             ctx.allowsImplicitAnimation = true
             panel.animator().setFrame(target, display: true)
         }

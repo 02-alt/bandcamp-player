@@ -1,5 +1,7 @@
 import SwiftUI
+#if canImport(AppKit)
 import AppKit
+#endif
 
 /// The year-end "recap" screen: a phyllotaxis spiral of the covers you played most,
 /// with headline stats — exportable to a PNG poster you can share.
@@ -232,11 +234,9 @@ struct RecapView: View {
 
         let renderer = ImageRenderer(content: poster)
         renderer.scale = 2
-        guard let image = renderer.nsImage,
-              let tiff = image.tiffRepresentation,
-              let rep = NSBitmapImageRep(data: tiff),
-              let png = rep.representation(using: .png, properties: [:]) else { return }
+        guard let png = renderer.pngData() else { return }
 
+        #if os(macOS)
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "Yoin \(String(recap.year)).png"
         panel.allowedContentTypes = [.png]
@@ -244,6 +244,12 @@ struct RecapView: View {
         if panel.runModal() == .OK, let url = panel.url {
             try? png.write(to: url)
         }
+        #else
+        // iOS: write to a temp file. TODO(Phase 3): present it via ShareLink / .fileExporter.
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Yoin \(String(recap.year)).png")
+        try? png.write(to: url)
+        #endif
     }
 }
 

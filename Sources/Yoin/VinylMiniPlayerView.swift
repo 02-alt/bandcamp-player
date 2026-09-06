@@ -21,6 +21,11 @@ struct VinylMiniPlayerView: View {
     private static let collapsedSize = CGSize(width: discD + 2 * margin, height: discD + 2 * margin)
     private let degPerSecond = 22.0
 
+    // Collapse/expand timing. Shared so the macOS panel's window-resize animation
+    // (MiniPlayerController.resizeMini) matches this view's internal animation exactly.
+    static let collapseDuration: Double = 0.42
+    static let collapseCurve = (c0: CGPoint(x: 0.65, y: 0), c1: CGPoint(x: 0.35, y: 1))
+
     @State private var baseAngle = 0.0
     @State private var spinStart: Date? = nil
     @State private var collapsed = false
@@ -75,7 +80,7 @@ struct VinylMiniPlayerView: View {
     private func toggleCollapsed() {
         // Match the window-resize timing (see MiniPlayerController.collapseCurve) so the
         // bar fade and the panel resize move together as one smooth motion.
-        withAnimation(.timingCurve(0.65, 0, 0.35, 1, duration: MiniPlayerController.collapseDuration)) {
+        withAnimation(.timingCurve(0.65, 0, 0.35, 1, duration: Self.collapseDuration)) {
             collapsed.toggle()
         }
         onResize(collapsed ? Self.collapsedSize : Self.panelSize)
