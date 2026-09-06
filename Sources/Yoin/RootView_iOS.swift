@@ -58,6 +58,8 @@ struct RootView_iOS: View {
             WhatsNewView { state.showWhatsNew = false }.environment(\.palette, p)
         }
         .overlay(alignment: .top) { noticeBanner(p) }
+        // The app-styled long-press menu (album actions, add-to-playlist submenu).
+        .overlay { ContextMenuLayer().environment(\.palette, p) }
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: state.notice)
     }
 

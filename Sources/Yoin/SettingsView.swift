@@ -340,13 +340,7 @@ struct SettingsView: View {
                       allowedContentTypes: [.audio, .folder],
                       allowsMultipleSelection: true) { result in
             guard case let .success(urls) = result else { return }
-            for url in urls {
-                // TODO(Phase 3): keep the security scope open across the async copy
-                // in importAny (the detached copy can outlive this defer).
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                state.importAny(url)
-            }
+            for url in urls { state.importSecurityScoped(url) }
         }
         #endif
     }

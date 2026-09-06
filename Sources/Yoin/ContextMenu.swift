@@ -151,13 +151,20 @@ private struct AppContextMenu: ViewModifier {
                 }
             )
             #if os(macOS)
-            // macOS: right-click opens the app-styled menu. iOS wires long-press /
-            // .contextMenu during the Phase 1 UI build.
+            // macOS: right-click opens the app-styled menu.
             .overlay(
                 RightClickCatcher(onRightClick: { point in
                     state.showMenu(items(), at: point)
                 }, globalFrame: frame)
             )
+            #else
+            // iOS: long-press opens the same app-styled menu (rendered by ContextMenuLayer
+            // in RootView_iOS), anchored near the pressed view.
+            .onLongPressGesture(minimumDuration: 0.4) {
+                let menu = items()
+                guard !menu.isEmpty else { return }
+                state.showMenu(menu, at: CGPoint(x: frame.midX, y: frame.minY + 24))
+            }
             #endif
     }
 }

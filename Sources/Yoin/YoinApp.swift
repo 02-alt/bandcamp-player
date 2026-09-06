@@ -810,6 +810,31 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// iOS: import a security-scoped URL from the document picker. The picked file
+    /// lives outside our sandbox and is only readable while the security scope is
+    /// held, so copy it into a sandbox staging area *under scope* first, then import
+    /// from there (the later library copy runs against our own container).
+    func importSecurityScoped(_ url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        Task { @MainActor in
+            let staged = await Self.stageIntoInbox(url)
+            if scoped { url.stopAccessingSecurityScopedResource() }
+            if let staged { importAny(staged) }
+        }
+    }
+
+    /// Copy a picked file/folder into a sandbox inbox; returns the staged URL.
+    private static func stageIntoInbox(_ url: URL) async -> URL? {
+        await Task.detached(priority: .utility) {
+            let fm = FileManager.default
+            let inbox = fm.temporaryDirectory.appendingPathComponent("Inbox", isDirectory: true)
+            try? fm.createDirectory(at: inbox, withIntermediateDirectories: true)
+            let dest = inbox.appendingPathComponent(url.lastPathComponent)
+            try? fm.removeItem(at: dest)
+            do { try fm.copyItem(at: url, to: dest); return dest } catch { return nil }
+        }.value
+    }
+
     #if os(macOS)
     /// Show an open panel and import whatever the user picks (files or album folders).
     /// iOS uses `.fileImporter` + `importAny(_:)` / `importTree(_:)` instead (Phase 3).
