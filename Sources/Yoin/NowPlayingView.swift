@@ -358,10 +358,10 @@ struct NowPlayingView: View {
     // MARK: Actions
 
     private func collapse() {
-        withAnimation(.spring(response: 0.4, dampingFraction: 0.88)) {
-            player.expanded = false
-            dragOffset = 0
-        }
+        // Reset the drag offset with a spring, but let the .zoom transition own the
+        // shrink-back-to-pill animation (don't wrap `expanded` in withAnimation).
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.88)) { dragOffset = 0 }
+        player.expanded = false
     }
 
     private func openAlbum() {

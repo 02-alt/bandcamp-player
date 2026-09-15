@@ -66,6 +66,36 @@ func albumMenuItems(for album: Album, state: AppState, player: PlayerEngine) -> 
     return items
 }
 
+/// Actions for the now-playing bar: transport plus jumping to the current album.
+@MainActor
+func nowPlayingMenuItems(state: AppState, player: PlayerEngine) -> [AppMenuItem] {
+    guard let track = player.current else { return [] }
+    let album = track.albumID.flatMap { id in state.albums.first { $0.id == id } }
+
+    var items: [AppMenuItem] = [
+        AppMenuItem(title: player.isPlaying ? "Pause" : "Play",
+                    systemImage: player.isPlaying ? "pause.fill" : "play.fill") { player.toggle() },
+        AppMenuItem(title: "Next track", systemImage: "forward.fill") { player.next() },
+        AppMenuItem(title: "Previous track", systemImage: "backward.fill") { player.prev() },
+        .divider(),
+        AppMenuItem(title: "View queue", systemImage: "list.bullet") { state.queueOpen = true },
+    ]
+    if let album {
+        items.append(.divider())
+        items.append(AppMenuItem(title: "Add to playlist…", systemImage: "music.note.list") {
+            state.showAddToPlaylistMenu(for: album)
+        })
+        items.append(AppMenuItem(title: "Go to album", systemImage: "square.stack") {
+            state.openedAlbumID = album.id
+        })
+        items.append(AppMenuItem(title: album.isFavourite ? "Remove favourite" : "Add to favourites",
+                                 systemImage: album.isFavourite ? "heart.slash" : "heart") {
+            state.toggleFavourite(album.id)
+        })
+    }
+    return items
+}
+
 /// Actions when several albums are selected at once.
 @MainActor
 private func selectionMenuItems(_ ids: Set<UUID>, state: AppState) -> [AppMenuItem] {
@@ -135,6 +165,26 @@ extension View {
         modifier(AppContextMenu(items: items))
     }
 }
+
+#if os(iOS)
+extension View {
+    /// Native iOS long-press context menu, built from the same `[AppMenuItem]` model the
+    /// custom menu uses (so callers share one action list). Empty items → no menu.
+    func nativeContextMenu(_ items: @escaping () -> [AppMenuItem]) -> some View {
+        contextMenu {
+            ForEach(items()) { item in
+                if item.isDivider {
+                    Divider()
+                } else {
+                    Button(role: item.role == .destructive ? .destructive : nil, action: item.action) {
+                        Label(item.title, systemImage: item.systemImage)
+                    }
+                }
+            }
+        }
+    }
+}
+#endif
 
 private struct AppContextMenu: ViewModifier {
     let items: () -> [AppMenuItem]

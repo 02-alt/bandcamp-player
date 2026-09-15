@@ -265,6 +265,23 @@ struct AlbumDetailView: View {
         }
     }
 
+    #if os(iOS)
+    /// Shared action list for a track, used by both the row's "…" menu and its long-press menu.
+    private func trackMenuItems(_ i: Int, _ track: Track) -> [AppMenuItem] {
+        [
+            AppMenuItem(title: "Play", systemImage: "play.fill") {
+                state.nowPlayingAlbumID = album.id; player.play(tracks, startAt: i)
+            },
+            AppMenuItem(title: "Play next", systemImage: "text.insert") { player.playNext([track]) },
+            AppMenuItem(title: "Add to queue", systemImage: "text.append") { player.addToQueue([track]) },
+            .divider(),
+            AppMenuItem(title: "View credits", systemImage: "person.2.fill") {
+                trackRef = TrackRef(title: track.title, index: i)
+            },
+        ]
+    }
+    #endif
+
     private func trackRow(_ i: Int, _ track: Track) -> some View {
         // Match on identity OR title/index — the detail list and the player queue are
         // resolved separately, so their Track UUIDs differ even for the same song.
@@ -291,11 +308,12 @@ struct AlbumDetailView: View {
             }
             Spacer(minLength: Space.s2)
             Menu {
-                Button { state.nowPlayingAlbumID = album.id; player.play(tracks, startAt: i) } label: {
-                    Label("Play", systemImage: "play.fill")
-                }
-                Button { trackRef = TrackRef(title: track.title, index: i) } label: {
-                    Label("View credits", systemImage: "person.2.fill")
+                ForEach(trackMenuItems(i, track)) { item in
+                    if item.isDivider {
+                        Divider()
+                    } else {
+                        Button(action: item.action) { Label(item.title, systemImage: item.systemImage) }
+                    }
                 }
             } label: {
                 Image(systemName: "ellipsis").font(.system(size: 17)).foregroundStyle(p.muted)
@@ -305,6 +323,7 @@ struct AlbumDetailView: View {
         .padding(.vertical, Space.s3)
         .contentShape(Rectangle())
         .onTapGesture { state.nowPlayingAlbumID = album.id; player.play(tracks, startAt: i) }
+        .nativeContextMenu { trackMenuItems(i, track) }
         #else
         return Button {
             state.nowPlayingAlbumID = album.id

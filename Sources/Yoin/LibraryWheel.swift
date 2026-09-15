@@ -23,7 +23,67 @@ struct LibraryWheel: View {
     private var centered: Album? { albums.indices.contains(focusIndex) ? albums[focusIndex] : nil }
 
     var body: some View {
+        if albums.isEmpty {
+            emptyState
+        } else {
+            wheel
+        }
+    }
+
+    /// Friendly first-run state: nothing in the library yet. Invites the user to log in to
+    /// Bandcamp (or, once connected, explains that their collection will show up here).
+    private var emptyState: some View {
+        VStack(spacing: Space.s4) {
+            Spacer()
+            Image(systemName: state.isConnected ? "square.stack" : "square.grid.2x2")
+                .font(.system(size: 46, weight: .light))
+                .foregroundStyle(p.muted2)
+            VStack(spacing: Space.s2) {
+                Text(state.isConnected ? "No music yet" : "Your library lives here")
+                    .font(.system(size: 22, weight: .bold)).kerning(-0.4)
+                    .foregroundStyle(p.text)
+                Text(state.isConnected
+                     ? "Albums from your Bandcamp collection will appear here once they sync."
+                     : "Log in to Bandcamp to bring in the music you own.")
+                    .font(.system(size: 15))
+                    .foregroundStyle(p.muted)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, Space.s6)
+            if !state.isConnected {
+                Button { state.connect() } label: {
+                    Text("Log in to Bandcamp")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(p.accentInk)
+                        .padding(.horizontal, Space.s6)
+                        .padding(.vertical, Space.s3)
+                        .background(Capsule().fill(p.accent))
+                }
+                .buttonStyle(.plain)
+                .padding(.top, Space.s2)
+            }
+            Spacer()
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var wheel: some View {
         VStack(spacing: 0) {
+            if let album = centered {
+                VStack(spacing: 2) {
+                    Text(album.title).font(.system(size: 18, weight: .bold)).kerning(-0.3)
+                        .lineLimit(1).foregroundStyle(p.text)
+                    Text(album.artist).font(.system(size: 14))
+                        .lineLimit(1).foregroundStyle(p.muted)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, Space.s5)
+                .padding(.top, Space.s3)
+                .padding(.bottom, Space.s2)
+                .animation(.easeOut(duration: 0.2), value: album.id)
+            }
             GeometryReader { geo in
                 // Sphere: covers scale by cos(θ) so they shrink toward the poles, and sit at
                 // y = R·sinθ so they bunch together near the top/bottom (sinθ flattens) while
@@ -74,19 +134,6 @@ struct LibraryWheel: View {
                     }
                 }
             }
-
-            if let album = centered {
-                VStack(spacing: 2) {
-                    Text(album.title).font(.system(size: 18, weight: .bold)).kerning(-0.3)
-                        .lineLimit(1).foregroundStyle(p.text)
-                    Text(album.artist).font(.system(size: 14))
-                        .lineLimit(1).foregroundStyle(p.muted)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, Space.s5)
-                .padding(.bottom, Space.s3)
-                .animation(.easeOut(duration: 0.2), value: album.id)
-            }
         }
     }
 
@@ -108,7 +155,8 @@ struct LibraryWheel: View {
                         radius: focused ? 26 : 12, y: focused ? 14 : 8)
         }
         .buttonStyle(.plain)
-        .appContextMenu { albumMenuItems(for: album, state: state, player: player) }
+        // Native long-press menu, only on the focused (centred) cover.
+        .nativeContextMenu { focused ? albumMenuItems(for: album, state: state, player: player) : [] }
     }
 }
 #endif

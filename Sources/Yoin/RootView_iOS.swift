@@ -11,16 +11,15 @@ struct RootView_iOS: View {
     enum TabID: Hashable { case library, search, playlists, settings }
     @State private var tab: TabID = .library
     @State private var query = ""
+    /// Shared namespace so the mini-player pill zooms into the Now Playing screen (Apple Music-style).
+    @Namespace private var zoomNS
 
     var body: some View {
         let p = Palette(scheme: state.scheme)
         tabs(p)
-        .fullScreenCover(isPresented: albumDetailShown) {
-            AlbumDetailView(album: state.openedAlbum ?? .placeholder)
-                .environment(\.palette, p)
-        }
         .fullScreenCover(isPresented: $player.expanded) {
             NowPlayingView().environment(\.palette, p)
+                .navigationTransition(.zoom(sourceID: "nowplaying", in: zoomNS))
         }
         .sheet(isPresented: $state.queueOpen) {
             QueueView().environment(\.palette, p)
@@ -56,13 +55,14 @@ struct RootView_iOS: View {
                 state.openedAlbumID = state.albums.first?.id
             }
             if ProcessInfo.processInfo.environment["YOIN_NP"] != nil {
-                player.expanded = true
+                // Defer so the accessory's zoom source is laid out first (mimics a real tap).
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { player.expanded = true }
             }
         }
     }
 
-    /// The four tabs with the system tab bar hidden, plus a custom glass bottom bar
-    /// (Tidal-style: the now-playing row and the tab icons live in one Liquid-Glass capsule).
+    /// The four tabs with the native system tab bar; the mini-player rides in the iOS 26
+    /// bottom accessory (its own Liquid-Glass pill above the tab bar, Apple Music-style).
     @ViewBuilder
     private func tabs(_ p: Palette) -> some View {
         TabView(selection: $tab) {
@@ -76,8 +76,8 @@ struct RootView_iOS: View {
                             }
                             connectToolbarItem
                         }
+                        .albumDetailDestination(p)
                 }
-                .toolbar(.hidden, for: .tabBar)
             }
             Tab("Search", systemImage: "magnifyingglass", value: TabID.search) {
                 NavigationStack {
@@ -85,26 +85,36 @@ struct RootView_iOS: View {
                         .navigationTitle("Search")
                         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
                                     prompt: "Albums & artists")
+                        .albumDetailDestination(p)
                 }
-                .toolbar(.hidden, for: .tabBar)
             }
             Tab("Playlists", systemImage: "music.note.list", value: TabID.playlists) {
                 NavigationStack {
                     PlaylistsView()
                         .navigationTitle("Playlists")
                         .navigationBarTitleDisplayMode(.inline)
+                        .albumDetailDestination(p)
                 }
-                .toolbar(.hidden, for: .tabBar)
             }
             Tab("Settings", systemImage: "gearshape.fill", value: TabID.settings) {
                 NavigationStack { SettingsView() }
-                    .toolbar(.hidden, for: .tabBar)
             }
         }
         .tint(p.text)
         .environment(\.palette, p)
-        .safeAreaInset(edge: .bottom) {
-            GlassBottomBar(tab: $tab).environment(\.palette, p)
+        // Album detail is pushed inside the active tab (not presented), so the native tab
+        // bar + mini-player accessory stay on screen. Clear it when switching tabs so a
+        // stale push doesn't ride along to another tab.
+        .onChange(of: tab) { _, _ in
+            if state.openedAlbumID != nil { state.openedAlbumID = nil }
+        }
+        // Native iOS 26 bottom accessory: the mini-player rides in its own Liquid-Glass
+        // pill above the system tab bar (Apple Music-style two-pill layout). Applied
+        // conditionally (not via empty content) so nothing is shown when nothing is playing —
+        // a conditionally *empty* accessory otherwise leaves a blank pill on iOS 26.
+        .playerAccessory(show: player.current != nil) {
+            MiniNowPlayingBar().environment(\.palette, p)
+                .matchedTransitionSource(id: "nowplaying", in: zoomNS)
         }
     }
 
@@ -150,13 +160,6 @@ struct RootView_iOS: View {
         .scrollIndicators(.hidden)
     }
 
-    // MARK: Presentation bindings
-
-    private var albumDetailShown: Binding<Bool> {
-        Binding(get: { state.openedAlbumID != nil },
-                set: { if !$0 { state.openedAlbumID = nil } })
-    }
-
     @ViewBuilder
     private func noticeBanner(_ p: Palette) -> some View {
         if let notice = state.notice {
@@ -177,14 +180,20 @@ struct RootView_iOS: View {
 /// Compact now-playing bar for the tab bar's bottom accessory. Tap to expand to Now Playing.
 private struct MiniNowPlayingBar: View {
     @EnvironmentObject var player: PlayerEngine
+    @EnvironmentObject var state: AppState
     @Environment(\.palette) private var p
 
     private var track: Track? { player.current }
 
+    // Continuous rotation baked into `baseAngle` on pause so resuming doesn't jump; the live
+    // offset is driven off `spinStart` by the timeline. Mirrors the Now Playing disc.
+    @State private var baseAngle = 0.0
+    @State private var spinStart: Date?
+    private let degPerSecond = 12.0   // ~30s per revolution, matching the Now Playing disc
+
     var body: some View {
         HStack(spacing: Space.s4) {
-            artwork.frame(width: 46, height: 46)
-                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            spinningDisc(46)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(track?.title ?? "").font(.system(size: 15, weight: .semibold))
@@ -205,7 +214,36 @@ private struct MiniNowPlayingBar: View {
         }
         .padding(.horizontal, Space.s2)
         .contentShape(Rectangle())
-        .onTapGesture { withAnimation { player.expanded = true } }
+        // No withAnimation here — the .zoom navigationTransition owns the grow-to-fullscreen.
+        .onTapGesture { player.expanded = true }
+        .nativeContextMenu { nowPlayingMenuItems(state: state, player: player) }
+        .onAppear { if player.isPlaying, spinStart == nil { spinStart = Date() } }
+        .onChange(of: player.isPlaying) { _, playing in
+            if playing {
+                if spinStart == nil { spinStart = Date() }
+            } else if let s = spinStart {
+                baseAngle += Date().timeIntervalSince(s) * degPerSecond
+                spinStart = nil
+            }
+        }
+        .onChange(of: track?.id) { _, _ in
+            // New track: start each song from upright.
+            baseAngle = 0
+            spinStart = player.isPlaying ? Date() : nil
+        }
+    }
+
+    /// Circular album disc that turns slowly while playing (paused when stopped/scrubbing away).
+    private func spinningDisc(_ size: CGFloat) -> some View {
+        TimelineView(.animation(paused: !player.isPlaying)) { tl in
+            let live = spinStart.map { tl.date.timeIntervalSince($0) * degPerSecond } ?? 0
+            artwork
+                .frame(width: size, height: size)
+                .clipShape(Circle())
+                .overlay(Circle().strokeBorder(.white.opacity(0.08), lineWidth: 1))
+                .overlay(Circle().fill(p.page).frame(width: size * 0.14)) // spindle
+                .rotationEffect(.degrees(baseAngle + live))
+        }
     }
 
     @ViewBuilder
@@ -256,49 +294,35 @@ private struct LibraryFilterMenu: View {
     }
 }
 
-/// Tidal-style merged bottom bar: the now-playing row and the tab icons share one
-/// Liquid-Glass capsule (replaces the system tab bar, which is hidden).
-private struct GlassBottomBar: View {
-    @EnvironmentObject var player: PlayerEngine
-    @Environment(\.palette) private var p
-    @Binding var tab: RootView_iOS.TabID
+/// Pushes `AlbumDetailView` onto the current tab's navigation stack when an album is opened,
+/// so the native tab bar + mini-player accessory stay visible (vs. a full-screen cover that
+/// would hide them). Driven by the shared `openedAlbumID` so every entry point keeps working.
+private struct AlbumDetailDestination: ViewModifier {
+    @EnvironmentObject var state: AppState
+    let p: Palette
 
-    var body: some View {
-        VStack(spacing: 0) {
-            if player.current != nil {
-                MiniNowPlayingBar()
-                    .environment(\.palette, p)
-                    .padding(.horizontal, Space.s4)
-                    .padding(.top, Space.s4).padding(.bottom, Space.s3)
-            }
-            HStack(spacing: 0) {
-                tabButton(.library, "square.grid.2x2.fill", "Library")
-                tabButton(.search, "magnifyingglass", "Search")
-                tabButton(.playlists, "music.note.list", "Playlists")
-                tabButton(.settings, "gearshape.fill", "Settings")
-            }
-            .padding(.horizontal, Space.s2)
-            .padding(.top, Space.s2).padding(.bottom, Space.s3)
+    func body(content: Content) -> some View {
+        content.navigationDestination(isPresented: Binding(
+            get: { state.openedAlbumID != nil },
+            set: { if !$0 { state.openedAlbumID = nil } }
+        )) {
+            AlbumDetailView(album: state.openedAlbum ?? .placeholder)
+                .environment(\.palette, p)
+                .toolbar(.hidden, for: .navigationBar)   // use AlbumDetailView's own header
         }
-        .glass(in: RoundedRectangle(cornerRadius: 30, style: .continuous), glow: true)
-        .padding(.horizontal, Space.s3)
+    }
+}
+
+private extension View {
+    func albumDetailDestination(_ p: Palette) -> some View {
+        modifier(AlbumDetailDestination(p: p))
     }
 
-    private func tabButton(_ t: RootView_iOS.TabID, _ icon: String, _ label: String) -> some View {
-        let on = tab == t
-        return Button {
-            withAnimation(.easeInOut(duration: 0.15)) { tab = t }
-        } label: {
-            VStack(spacing: 3) {
-                Image(systemName: icon).font(.system(size: 18))
-                Text(label).font(.system(size: 10, weight: .medium))
-            }
-            .foregroundStyle(on ? p.text : p.muted)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 4)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+    /// Attach the mini-player bottom accessory only when `show` is true. Toggling the modifier
+    /// itself (rather than its content) fully removes the accessory pill when nothing plays.
+    @ViewBuilder
+    func playerAccessory<C: View>(show: Bool, @ViewBuilder _ content: () -> C) -> some View {
+        if show { tabViewBottomAccessory { content() } } else { self }
     }
 }
 #endif
