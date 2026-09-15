@@ -232,6 +232,51 @@ struct BandcampClient {
         }
     }
 
+    /// Album "presentation" text + credits from the album page, and the artist's
+    /// location + bio from the band page. All best-effort — any field may be nil.
+    struct Extras: Sendable {
+        var about: String?
+        var credits: String?
+        var location: String?
+        var bio: String?
+    }
+
+    func albumExtras(forItemURL itemURL: String) async throws -> Extras {
+        guard let url = URL(string: itemURL) else { return Extras() }
+        var extras = Extras()
+        let (data, resp) = try await URLSession.shared.data(for: request(url))
+        try Self.check(resp)
+        if let html = String(data: data, encoding: .utf8) {
+            if let blob = Self.extractTralbum(html), let cur = blob["current"] as? [String: Any] {
+                extras.about = (cur["about"] as? String)?.trimmedNonEmpty
+                extras.credits = (cur["credits"] as? String)?.trimmedNonEmpty
+            }
+            // Some album pages carry the band's location in a JSON "location" field.
+            extras.location = Self.firstGroup(html, pattern: #""location"\s*:\s*"([^"]{2,80})""#)?.trimmedNonEmpty
+        }
+        // The band page (scheme://host/) carries the artist's location + bio.
+        if let scheme = url.scheme, let host = url.host,
+           let bandURL = URL(string: "\(scheme)://\(host)/"),
+           let (bdata, bresp) = try? await URLSession.shared.data(for: request(bandURL)),
+           (try? Self.check(bresp)) != nil,
+           let bhtml = String(data: bdata, encoding: .utf8) {
+            if extras.location == nil {
+                extras.location = Self.firstGroup(bhtml, pattern: #"class="[^"]*\blocation\b[^"]*"[^>]*>\s*([^<]+?)\s*<"#)?.trimmedNonEmpty
+            }
+            if let bio = Self.firstGroup(bhtml, pattern: #"<meta name="[Dd]escription" content="([^"]{2,})""#) {
+                extras.bio = Self.htmlUnescape(bio).trimmedNonEmpty
+            }
+        }
+        return extras
+    }
+
+    private static func firstGroup(_ s: String, pattern: String) -> String? {
+        guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLineSeparators]),
+              let m = re.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)), m.numberOfRanges > 1,
+              let r = Range(m.range(at: 1), in: s) else { return nil }
+        return String(s[r])
+    }
+
     /// Pulls the `data-tralbum` JSON blob out of an album page.
     private static func extractTralbum(_ html: String) -> [String: Any]? {
         for delimiter in ["\"", "'"] {
@@ -278,5 +323,13 @@ struct BandcampClient {
         guard let s = String(data: data.prefix(4000), encoding: .utf8)?.lowercased() else { return false }
         guard s.contains("<html") || s.contains("<!doctype") else { return false }
         return s.contains("/login") || s.contains("name=\"password\"") || s.contains("log in to bandcamp")
+    }
+}
+
+private extension String {
+    /// Trimmed of surrounding whitespace/newlines; nil if that leaves it empty.
+    var trimmedNonEmpty: String? {
+        let t = trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? nil : t
     }
 }

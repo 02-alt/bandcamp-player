@@ -13,7 +13,17 @@ struct AlbumDetailView: View {
     @State private var editShown = false
     @State private var trackRef: TrackRef?
     @State private var coverZoomed = false
+    @State private var extras: BandcampClient.Extras?
+    @State private var showArtist = false
     @Namespace private var coverNS
+
+    /// Other albums by this artist already in the library.
+    private var moreByArtist: [Album] {
+        var seen = Set<String>()
+        return state.albums
+            .filter { $0.id != album.id && $0.artist.caseInsensitiveCompare(live.artist) == .orderedSame }
+            .filter { seen.insert($0.dedupeKey).inserted }
+    }
 
     /// Identifies a track for the per-track credits sheet.
     private struct TrackRef: Identifiable { let id = UUID(); let title: String; let index: Int }
@@ -66,12 +76,12 @@ struct AlbumDetailView: View {
                             }
                     }
                     VStack(spacing: Space.s2) {
-                        Text(live.source == .bandcamp ? "BANDCAMP ALBUM" : "IN YOUR LIBRARY")
-                            .font(.system(size: 11)).kerning(1).foregroundStyle(p.muted2)
                         Text(live.title).font(.system(size: 26, weight: .bold)).kerning(-0.4)
                             .multilineTextAlignment(.center).lineLimit(3)
-                        Text(live.year.isEmpty ? live.artist : "\(live.artist) · \(live.year)")
-                            .font(.system(size: 15)).foregroundStyle(p.muted)
+                        Button { showArtist = true } label: {
+                            Text(live.year.isEmpty ? live.artist : "\(live.artist) · \(live.year)")
+                                .font(.system(size: 15, weight: .medium)).foregroundStyle(p.muted)
+                        }.buttonStyle(.plain)
                     }
                     // Apple-Music-style: Credits · big Play pill · Download.
                     HStack(spacing: Space.s4) {
@@ -166,6 +176,7 @@ struct AlbumDetailView: View {
                 ScrollView { trackListContent }.scrollIndicators(.hidden)
                 #else
                 trackListContent
+                extrasSection
                 #endif
             }
             #if os(macOS)
@@ -217,6 +228,11 @@ struct AlbumDetailView: View {
             EditDetailsSheet(albumID: album.id)
                 .environment(\.palette, p).environmentObject(state)
         }
+        #if os(iOS)
+        .sheet(isPresented: $showArtist) {
+            ArtistSheet(artist: live.artist, extras: extras).environment(\.palette, p)
+        }
+        #endif
         .onAppear { consumeEditRequest() }
         .onChange(of: state.editRequestID) { _, _ in consumeEditRequest() }
     }
@@ -410,8 +426,91 @@ struct AlbumDetailView: View {
         loading = true
         tracks = await state.resolveTracks(for: album)
         loading = false
+        // Album "about" text + artist location/bio, fetched from Bandcamp (best-effort).
+        if extras == nil, let identity = state.identity, let itemURL = live.bandcampItemURL {
+            extras = try? await BandcampClient(identity: identity).albumExtras(forItemURL: itemURL)
+        }
+    }
+
+    #if os(iOS)
+    /// Below the tracks: the album presentation text and other albums by the artist.
+    @ViewBuilder
+    private var extrasSection: some View {
+        VStack(alignment: .leading, spacing: Space.s6) {
+            if let about = extras?.about {
+                VStack(alignment: .leading, spacing: Space.s2) {
+                    Text("ABOUT").font(.system(size: 11, weight: .bold)).kerning(1).foregroundStyle(p.muted2)
+                    Text(about).font(.system(size: 14)).foregroundStyle(p.text.opacity(0.85))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if !moreByArtist.isEmpty {
+                VStack(alignment: .leading, spacing: Space.s3) {
+                    Text("MORE BY \(live.artist.uppercased())")
+                        .font(.system(size: 11, weight: .bold)).kerning(1).foregroundStyle(p.muted2).lineLimit(1)
+                    ScrollView(.horizontal) {
+                        HStack(spacing: Space.s4) {
+                            ForEach(moreByArtist) { a in
+                                Button { state.openedAlbumID = a.id } label: {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        AlbumArt(album: a, corner: 10).frame(width: 132, height: 132)
+                                        Text(a.title).font(.system(size: 12, weight: .semibold))
+                                            .lineLimit(1).frame(width: 132, alignment: .leading)
+                                    }
+                                }.buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    .scrollIndicators(.hidden)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, Space.s5)
+    }
+    #endif
+}
+
+#if os(iOS)
+/// Bottom sheet with the artist's location + bio (fetched from Bandcamp).
+private struct ArtistSheet: View {
+    let artist: String
+    let extras: BandcampClient.Extras?
+    @Environment(\.palette) private var p
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Space.s4) {
+                HStack {
+                    Text(artist).font(.system(size: 24, weight: .bold)).kerning(-0.4)
+                    Spacer()
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark").font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(p.text).frame(width: 32, height: 32)
+                            .background(Circle().fill(p.glassFill))
+                    }.buttonStyle(.plain)
+                }
+                if let loc = extras?.location {
+                    Label(loc, systemImage: "mappin.and.ellipse")
+                        .font(.system(size: 14)).foregroundStyle(p.muted)
+                }
+                if let bio = extras?.bio {
+                    Text(bio).font(.system(size: 15)).foregroundStyle(p.text.opacity(0.9))
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("No artist bio available.").font(.system(size: 14)).foregroundStyle(p.muted2)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(Space.s5)
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .background(p.page)
     }
 }
+#endif
 
 /// Wraps content in a vertical ScrollView on iOS (so the whole album page scrolls),
 /// and leaves it untouched on macOS (which scrolls the tracklist independently).
