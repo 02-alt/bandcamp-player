@@ -45,6 +45,13 @@ struct RootView_iOS: View {
             if ProcessInfo.processInfo.environment["YOIN_SEED"] != nil, state.albums.isEmpty {
                 state.albums = Album.sample
             }
+            if ProcessInfo.processInfo.environment["YOIN_PLAY"] != nil, let a = state.albums.first {
+                player.queue = [Track(title: a.title, artist: a.artist,
+                                      streamURL: URL(string: "https://example.com/x.mp3")!,
+                                      artworkURL: a.artworkURL, albumID: a.id, g0: a.g0, g1: a.g1)]
+                player.index = 0
+                player.isPlaying = true
+            }
             if ProcessInfo.processInfo.environment["YOIN_OPEN"] != nil {
                 state.openedAlbumID = state.albums.first?.id
             }
@@ -54,11 +61,11 @@ struct RootView_iOS: View {
         }
     }
 
-    /// The four-tab TabView. The Tidal-style now-playing bar is attached as the bottom
-    /// accessory only while something is playing (otherwise iOS draws an empty pill).
+    /// The four tabs with the system tab bar hidden, plus a custom glass bottom bar
+    /// (Tidal-style: the now-playing row and the tab icons live in one Liquid-Glass capsule).
     @ViewBuilder
     private func tabs(_ p: Palette) -> some View {
-        let base = TabView(selection: $tab) {
+        TabView(selection: $tab) {
             Tab("Library", systemImage: "square.grid.2x2.fill", value: TabID.library) {
                 NavigationStack {
                     LibraryWheel()
@@ -66,6 +73,7 @@ struct RootView_iOS: View {
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar { connectToolbarItem }
                 }
+                .toolbar(.hidden, for: .tabBar)
             }
             Tab("Search", systemImage: "magnifyingglass", value: TabID.search) {
                 NavigationStack {
@@ -74,6 +82,7 @@ struct RootView_iOS: View {
                         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
                                     prompt: "Albums & artists")
                 }
+                .toolbar(.hidden, for: .tabBar)
             }
             Tab("Playlists", systemImage: "music.note.list", value: TabID.playlists) {
                 NavigationStack {
@@ -81,20 +90,17 @@ struct RootView_iOS: View {
                         .navigationTitle("Playlists")
                         .navigationBarTitleDisplayMode(.inline)
                 }
+                .toolbar(.hidden, for: .tabBar)
             }
             Tab("Settings", systemImage: "gearshape.fill", value: TabID.settings) {
                 NavigationStack { SettingsView() }
+                    .toolbar(.hidden, for: .tabBar)
             }
         }
         .tint(p.text)
         .environment(\.palette, p)
-
-        if player.current != nil {
-            base.tabViewBottomAccessory {
-                MiniNowPlayingBar().environment(\.palette, p)
-            }
-        } else {
-            base
+        .safeAreaInset(edge: .bottom) {
+            GlassBottomBar(tab: $tab).environment(\.palette, p)
         }
     }
 
@@ -212,6 +218,53 @@ private struct MiniNowPlayingBar: View {
     private var coverFallback: some View {
         LinearGradient(colors: [Color(white: track?.g0 ?? 0.28), Color(white: track?.g1 ?? 0.08)],
                        startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+}
+
+/// Tidal-style merged bottom bar: the now-playing row and the tab icons share one
+/// Liquid-Glass capsule (replaces the system tab bar, which is hidden).
+private struct GlassBottomBar: View {
+    @EnvironmentObject var player: PlayerEngine
+    @Environment(\.palette) private var p
+    @Binding var tab: RootView_iOS.TabID
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if player.current != nil {
+                MiniNowPlayingBar()
+                    .environment(\.palette, p)
+                    .padding(.horizontal, Space.s3)
+                    .padding(.top, Space.s3).padding(.bottom, Space.s2)
+                Divider().overlay(p.edgeSoft).padding(.horizontal, Space.s3)
+            }
+            HStack(spacing: 0) {
+                tabButton(.library, "square.grid.2x2.fill", "Library")
+                tabButton(.search, "magnifyingglass", "Search")
+                tabButton(.playlists, "music.note.list", "Playlists")
+                tabButton(.settings, "gearshape.fill", "Settings")
+            }
+            .padding(.horizontal, Space.s2)
+            .padding(.top, Space.s2).padding(.bottom, Space.s3)
+        }
+        .glass(in: RoundedRectangle(cornerRadius: 30, style: .continuous), glow: true)
+        .padding(.horizontal, Space.s3)
+    }
+
+    private func tabButton(_ t: RootView_iOS.TabID, _ icon: String, _ label: String) -> some View {
+        let on = tab == t
+        return Button {
+            withAnimation(.easeInOut(duration: 0.15)) { tab = t }
+        } label: {
+            VStack(spacing: 3) {
+                Image(systemName: icon).font(.system(size: 18))
+                Text(label).font(.system(size: 10, weight: .medium))
+            }
+            .foregroundStyle(on ? p.text : p.muted)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 #endif
