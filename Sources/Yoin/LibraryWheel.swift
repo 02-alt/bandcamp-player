@@ -10,10 +10,19 @@ struct LibraryWheel: View {
     @Environment(\.palette) private var p
 
     @State private var centeredID: UUID?
+    /// The album actually nearest the geometric centre (from live layout), which can differ
+    /// from `scrollPosition`'s idea of centre by a slot — used for the front-most z + info.
+    @State private var focusID: UUID?
 
     private var albums: [Album] { state.visibleAlbums }
     private var centered: Album? {
-        albums.first { $0.id == centeredID } ?? albums.first
+        albums.first { $0.id == focusID } ?? albums.first { $0.id == centeredID } ?? albums.first
+    }
+
+    private struct FocusEntry: Equatable { let id: UUID; let d: CGFloat }
+    private struct FocusKey: PreferenceKey {
+        static let defaultValue: [FocusEntry] = []
+        static func reduce(value: inout [FocusEntry], nextValue: () -> [FocusEntry]) { value += nextValue() }
     }
 
     var body: some View {
@@ -36,18 +45,19 @@ struct LibraryWheel: View {
                                 // the further they are from the centre.
                                 let dist = (ig.frame(in: .named("wheel")).midY - centerY) / centerY
                                 let d = min(abs(dist), 1)
-                                cover(album, side: big, focused: d < 0.1)
+                                cover(album, side: big, focused: album.id == focusID)
                                     .rotation3DEffect(.degrees(max(-85, min(85, dist * 135))),
                                                       axis: (x: 1, y: 0, z: 0),
                                                       anchor: .center, perspective: 0.5)
                                     .scaleEffect(1 - d * 0.18)
                                     .opacity(1 - d * 0.3)
                                     .frame(width: geo.size.width, height: slot)
+                                    .preference(key: FocusKey.self, value: [FocusEntry(id: album.id, d: abs(dist))])
                             }
                             .frame(height: slot)
-                            // The centred cover must sit in front so the covers just above/below
-                            // (which overlap it) tuck behind it instead of hiding it.
-                            .zIndex(album.id == centeredID ? 1 : 0)
+                            // The cover nearest the centre must sit in front so the covers just
+                            // above/below (which overlap it) tuck behind instead of hiding it.
+                            .zIndex(album.id == focusID ? 1 : 0)
                             .id(album.id)
                         }
                     }
@@ -60,6 +70,10 @@ struct LibraryWheel: View {
                 .scrollPosition(id: $centeredID, anchor: .center)
                 .scrollIndicators(.hidden)
                 .scrollClipDisabled()
+                .onPreferenceChange(FocusKey.self) { entries in
+                    let id = entries.min(by: { $0.d < $1.d })?.id
+                    if id != focusID { focusID = id }
+                }
             }
 
             if let album = centered {
