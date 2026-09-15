@@ -5,3 +5,4 @@ xcuserdata/
 
 # iOS xcodebuild derived data
 .ios-build/
+.ios-build-device/

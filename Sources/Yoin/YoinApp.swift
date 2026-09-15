@@ -141,6 +141,8 @@ final class AppState: ObservableObject {
     @Published var filter: Filter = .all { didSet { front = 0 } }
     @Published var nowPlayingAlbumID: UUID?
     @Published var openedAlbumID: UUID?
+    /// When set, the collection map opens pre-flown to this location string (from an album's origin row).
+    @Published var mapFocusLocation: String? = nil
     @Published var searchOpen = false
     @Published var front = 0
 
@@ -672,6 +674,26 @@ final class AppState: ObservableObject {
     }
 
     /// Resolves an album into a playable track queue (downloaded files, local file, or Bandcamp streams).
+    /// Resolve each not-yet-known artist's place of origin (MusicBrainz) into the persistent
+    /// `ArtistLocationStore`, for the collection map. Rate-limited & cancellation-safe; `onResolved`
+    /// fires per hit so geocoding can start immediately.
+    func resolveArtistLocations(for source: [Album], onResolved: (String) async -> Void = { _ in }) async {
+        let store = ArtistLocationStore.shared
+        let artists = Set(source.map { $0.artist.trimmingCharacters(in: .whitespaces) })
+            .filter { !$0.isEmpty && !store.resolved($0) }
+        guard !artists.isEmpty else { return }
+        var processed = 0
+        for artist in artists {
+            if Task.isCancelled { break }
+            let area = await MetadataService.artistArea(artist)
+            store.store(area ?? "", for: artist)
+            if let area, !area.isEmpty { await onResolved(area) }
+            processed += 1
+            if processed % 10 == 0 { store.save() }
+        }
+        store.save()
+    }
+
     func resolveTracks(for album: Album) async -> [Track] {
         if let locals = album.localTracks, !locals.isEmpty {
             return locals.map { fileURL in

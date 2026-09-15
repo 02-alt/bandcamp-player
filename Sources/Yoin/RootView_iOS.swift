@@ -11,6 +11,7 @@ struct RootView_iOS: View {
     enum TabID: Hashable { case library, search, playlists, settings }
     @State private var tab: TabID = .library
     @State private var query = ""
+    @State private var mapShown = false
     /// Shared namespace so the mini-player pill zooms into the Now Playing screen (Apple Music-style).
     @Namespace private var zoomNS
 
@@ -20,6 +21,9 @@ struct RootView_iOS: View {
         .fullScreenCover(isPresented: $player.expanded) {
             NowPlayingView().environment(\.palette, p)
                 .navigationTransition(.zoom(sourceID: "nowplaying", in: zoomNS))
+        }
+        .fullScreenCover(isPresented: $mapShown) {
+            CollectionMapView().environment(\.palette, p)
         }
         .sheet(isPresented: $state.queueOpen) {
             QueueView().environment(\.palette, p)
@@ -58,6 +62,9 @@ struct RootView_iOS: View {
             if ProcessInfo.processInfo.environment["YOIN_OPEN"] != nil {
                 state.openedAlbumID = state.albums.first?.id
             }
+            if ProcessInfo.processInfo.environment["YOIN_MAP"] != nil {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { mapShown = true }
+            }
             if ProcessInfo.processInfo.environment["YOIN_NP"] != nil {
                 // Defer so the accessory's zoom source is laid out first (mimics a real tap).
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { player.expanded = true }
@@ -75,6 +82,9 @@ struct RootView_iOS: View {
                     LibraryWheel()
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Button { mapShown = true } label: { Image(systemName: "globe") }
+                            }
                             ToolbarItem(placement: .principal) {
                                 LibraryFilterMenu().environment(\.palette, p)
                             }

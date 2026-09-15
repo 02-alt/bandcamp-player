@@ -383,6 +383,27 @@ struct MetadataService {
         return out
     }
 
+    /// The artist's place of origin from MusicBrainz: their begin-area (city, `begin-area`)
+    /// qualified by country (`area`) when both exist, else whichever is present. Used by the
+    /// collection map. No API key; rate-limited via `mbGet`.
+    static func artistArea(_ name: String) async -> String? {
+        let q = name.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty, var comps = URLComponents(string: "https://musicbrainz.org/ws/2/artist") else { return nil }
+        let escaped = q.replacingOccurrences(of: "\\", with: "\\\\")
+                       .replacingOccurrences(of: "\"", with: "\\\"")
+        comps.queryItems = [.init(name: "query", value: "artist:\"\(escaped)\""),
+                            .init(name: "limit", value: "1")]
+        guard let url = comps.url, let res: MBArtistSearch = try? await mbGet(url),
+              let a = res.artists.first else { return nil }
+        let city = a.beginArea?.name?.nonEmpty
+        let country = a.area?.name?.nonEmpty
+        if let city {
+            if let country, country != city { return "\(city), \(country)" }
+            return city
+        }
+        return country
+    }
+
     /// MusicBrainz allows ~1 request/second; serialize + space MB calls to stay under it.
     private static func mbGet<T: Decodable>(_ url: URL) async throws -> T {
         await MBThrottle.shared.wait()
@@ -403,6 +424,17 @@ struct MetadataService {
 
 private extension String {
     var nonEmpty: String? { isEmpty ? nil : self }
+}
+
+/// MusicBrainz artist search — just enough to read an artist's begin-area / area (for the map).
+private struct MBArtistSearch: Decodable {
+    struct Area: Decodable { let name: String? }
+    struct Artist: Decodable {
+        let area: Area?
+        let beginArea: Area?
+        enum CodingKeys: String, CodingKey { case area; case beginArea = "begin-area" }
+    }
+    let artists: [Artist]
 }
 
 // MARK: - Wire formats

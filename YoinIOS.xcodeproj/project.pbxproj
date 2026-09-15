@@ -47,6 +47,9 @@
 		D347DC0BCAB3942A899E2E1F /* PlayerBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1913509C4C7B2405D301A9F5 /* PlayerBar.swift */; };
 		D41C74198D1362DE3D37518E /* Recap.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9BDB3D1FFB33229EF5A86C3 /* Recap.swift */; };
 		D6C6F8F504D18DDF528E6619 /* LibraryWheel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15257BDD122B828FE92C291D /* LibraryWheel.swift */; };
+		A1A1A1A1A1A1A1A1A1A1A101 /* GeoStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1B101 /* GeoStore.swift */; };
+		A1A1A1A1A1A1A1A1A1A1A102 /* ArtistLocationStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1B102 /* ArtistLocationStore.swift */; };
+		A1A1A1A1A1A1A1A1A1A1A103 /* CollectionMapiOS.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1B103 /* CollectionMapiOS.swift */; };
 		DC8D7050834AA48EF52861F6 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB952CD32DD88ABB4F663221 /* SettingsView.swift */; };
 		E24EA982C206D51B2DC1AE5B /* Interactions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B463F60B3C5B5DFFB4A73F6 /* Interactions.swift */; };
 		E2B0CAB436C4B11B188490F4 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E8A6F02DB2C3D05A53C18B2 /* Theme.swift */; };
@@ -66,6 +69,9 @@
 		08E8DEAB4740D03D5787FF1A /* ArtistBio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtistBio.swift; sourceTree = "<group>"; };
 		1510352ECCCBAD3F7A880E8E /* BandcampClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BandcampClient.swift; sourceTree = "<group>"; };
 		15257BDD122B828FE92C291D /* LibraryWheel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryWheel.swift; sourceTree = "<group>"; };
+		B1B1B1B1B1B1B1B1B1B1B101 /* GeoStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeoStore.swift; sourceTree = "<group>"; };
+		B1B1B1B1B1B1B1B1B1B1B102 /* ArtistLocationStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtistLocationStore.swift; sourceTree = "<group>"; };
+		B1B1B1B1B1B1B1B1B1B1B103 /* CollectionMapiOS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CollectionMapiOS.swift; sourceTree = "<group>"; };
 		1666934C06FF30439DFE332F /* Metadata.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Metadata.swift; sourceTree = "<group>"; };
 		1913509C4C7B2405D301A9F5 /* PlayerBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerBar.swift; sourceTree = "<group>"; };
 		1AF1CDB9BC070B35A045C53F /* Library.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Library.swift; sourceTree = "<group>"; };
@@ -189,6 +195,9 @@
 				61D005F8CA806DE336BFD4F3 /* WhatsNew.swift */,
 				F81924FA1B32660FB7E237F8 /* YoinApp.swift */,
 				15257BDD122B828FE92C291D /* LibraryWheel.swift */,
+				B1B1B1B1B1B1B1B1B1B1B101 /* GeoStore.swift */,
+				B1B1B1B1B1B1B1B1B1B1B102 /* ArtistLocationStore.swift */,
+				B1B1B1B1B1B1B1B1B1B1B103 /* CollectionMapiOS.swift */,
 				08E8DEAB4740D03D5787FF1A /* ArtistBio.swift */,
 				27C694EE7FD0AAD602713A14 /* Genius.swift */,
 			);
@@ -266,6 +275,9 @@
 				7D77288BD38EC3FC25AB0584 /* Genius.swift in Sources */,
 				941CD30CFE8A99461F436710 /* ArtistBio.swift in Sources */,
 				D6C6F8F504D18DDF528E6619 /* LibraryWheel.swift in Sources */,
+				A1A1A1A1A1A1A1A1A1A1A101 /* GeoStore.swift in Sources */,
+				A1A1A1A1A1A1A1A1A1A1A102 /* ArtistLocationStore.swift in Sources */,
+				A1A1A1A1A1A1A1A1A1A1A103 /* CollectionMapiOS.swift in Sources */,
 				F55D5C0304132C6675AE4758 /* AlbumDetailView.swift in Sources */,
 				3F54BE11706BD79664F8E12E /* ArtistsView.swift in Sources */,
 				79F22679E058E8F2453497A4 /* BandcampClient.swift in Sources */,
