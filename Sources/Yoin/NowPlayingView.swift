@@ -333,8 +333,8 @@ struct NowPlayingView: View {
         HStack(spacing: Space.s2) {
             circleButton("chevron.down") { collapse() }
             Spacer()
-            circleButton("music.mic", active: showLyrics) { toggleLyrics() }   // Lyrics
-            circleButton("person.2") { openCredits() }   // Credits (current song) — matches macOS
+            circleButton("quote.bubble", active: showLyrics) { toggleLyrics() }   // Lyrics — matches macOS
+            circleButton("person.2.fill") { openCredits() }   // Credits (current song)
         }
     }
 
