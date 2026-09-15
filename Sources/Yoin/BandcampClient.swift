@@ -238,6 +238,7 @@ struct BandcampClient {
         var about: String?
         var credits: String?
         var location: String?
+        var label: String?
     }
 
     func albumExtras(forItemURL itemURL: String) async throws -> Extras {
@@ -249,11 +250,23 @@ struct BandcampClient {
             if let blob = Self.extractTralbum(html), let cur = blob["current"] as? [String: Any] {
                 extras.about = (cur["about"] as? String)?.trimmedNonEmpty
                 extras.credits = (cur["credits"] as? String)?.trimmedNonEmpty
+                extras.label = (cur["label"] as? String)?.trimmedNonEmpty
             }
             // The band's stated location line on the album page: <span class="location …">City</span>.
             extras.location = Self.extractLocation(html)
+            // Fall back to the page's description blurb when the artist wrote no "about" text.
+            if extras.about == nil { extras.about = Self.extractOGDescription(html) }
         }
         return extras
+    }
+
+    /// The album page's `og:description` — a fallback "presentation" blurb (release date + tracklist)
+    /// when the artist didn't write an explicit about text.
+    static func extractOGDescription(_ html: String) -> String? {
+        guard let re = try? NSRegularExpression(pattern: #"<meta property="og:description" content="([^"]*)""#) else { return nil }
+        let ns = html as NSString
+        guard let m = re.firstMatch(in: html, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        return htmlUnescape(ns.substring(with: m.range(at: 1))).trimmedNonEmpty
     }
 
     /// The band's location line on an album/band page: `<span class="location …">City, Country</span>`.

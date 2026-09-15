@@ -440,17 +440,27 @@ struct AlbumDetailView: View {
     @ViewBuilder
     private var extrasSection: some View {
         VStack(alignment: .leading, spacing: Space.s6) {
-            if let loc = extras?.location {
-                Button { showArtist = true } label: {
-                    Label(loc, systemImage: "mappin.and.ellipse")
-                        .font(.system(size: 13, weight: .medium)).foregroundStyle(p.muted)
-                }.buttonStyle(.plain)
-            }
             if let about = extras?.about {
                 VStack(alignment: .leading, spacing: Space.s2) {
                     Text("ABOUT").font(.system(size: 11, weight: .bold)).kerning(1).foregroundStyle(p.muted2)
                     Text(about).font(.system(size: 14)).foregroundStyle(p.text.opacity(0.85))
                         .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            // Place + record label.
+            let label = extras?.label ?? live.label
+            if extras?.location != nil || label != nil {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let loc = extras?.location {
+                        Button { showArtist = true } label: {
+                            Label(loc, systemImage: "mappin.and.ellipse")
+                                .font(.system(size: 13, weight: .medium)).foregroundStyle(p.muted)
+                        }.buttonStyle(.plain)
+                    }
+                    if let label {
+                        Label(label, systemImage: "tag")
+                            .font(.system(size: 13, weight: .medium)).foregroundStyle(p.muted)
+                    }
                 }
             }
             if !moreByArtist.isEmpty {
