@@ -28,10 +28,12 @@ struct NowPlayingView: View {
 
     // Top-right actions.
     @State private var creditsShown = false
-    @State private var lyricsShown = false
+    @State private var showLyrics = false          // lyrics replace the disc when true
     @State private var lyrics: SyncedLyrics? = nil
     @State private var lyricsLoading = false
     @State private var lyricsTrackKey = ""
+    @State private var songCredits: [GeniusCredit]? = nil
+    @State private var songCreditsLoading = false
 
     private let degPerSecond = 12.0   // ~30s per revolution — a slow turn
     private let secPerRevolution = 18.0   // drag sensitivity: one full turn = 18s of audio
@@ -64,20 +66,24 @@ struct NowPlayingView: View {
 
                     Spacer(minLength: 0)
 
-                    // Hero disc + progress ring, with the DJ pitch fader alongside it.
-                    HStack(spacing: Space.s5) {
-                        let showFader = player.djMode && pitchVisible
-                        if showFader { Color.clear.frame(width: 34, height: 1) }   // balance so the disc stays centered
-                        ZStack {
-                            Circle().stroke(p.text.opacity(0.12), lineWidth: 4)
-                            Circle()
-                                .trim(from: 0, to: player.progress)
-                                .stroke(p.text, style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                                .rotationEffect(.degrees(-90))
-                            spinningDisc(disc)
+                    // Hero: the disc, or the scrolling lyrics in its place (Lyrics button toggles).
+                    if showLyrics {
+                        lyricsHero.frame(width: content, height: disc + 28)
+                    } else {
+                        HStack(spacing: Space.s5) {
+                            let showFader = player.djMode && pitchVisible
+                            if showFader { Color.clear.frame(width: 34, height: 1) }   // balance so the disc stays centered
+                            ZStack {
+                                Circle().stroke(p.text.opacity(0.12), lineWidth: 4)
+                                Circle()
+                                    .trim(from: 0, to: player.progress)
+                                    .stroke(p.text, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                                    .rotationEffect(.degrees(-90))
+                                spinningDisc(disc)
+                            }
+                            .frame(width: disc + 28, height: disc + 28)
+                            if showFader { djFader(height: disc * 0.82).frame(width: 34) }
                         }
-                        .frame(width: disc + 28, height: disc + 28)
-                        if showFader { djFader(height: disc * 0.82).frame(width: 34) }
                     }
 
                     // Title / artist.
@@ -140,24 +146,25 @@ struct NowPlayingView: View {
                 spinStart = nil
             }
         }
-        .sheet(isPresented: $creditsShown) {
-            CreditsSheet(albumID: album.id, readOnly: true)
-                .environment(\.palette, p).environmentObject(state)
+        .onChange(of: player.current?.id) { _, _ in
+            // New track: refresh whatever's currently open.
+            if showLyrics { Task { await loadLyrics() } }
+            if creditsShown { Task { await loadSongCredits() } }
         }
-        .sheet(isPresented: $lyricsShown) {
-            lyricsSheet
-                .environment(\.palette, p).environmentObject(player)
-                .presentationDetents([.large])
+        .sheet(isPresented: $creditsShown) {
+            songCreditsSheet
+                .environment(\.palette, p)
+                .presentationDetents([.medium, .large])
                 .presentationBackground(.ultraThinMaterial)
                 .presentationDragIndicator(.visible)
         }
     }
 
-    // MARK: Lyrics
+    // MARK: Lyrics (inline, in place of the disc)
 
-    private func openLyrics() {
-        lyricsShown = true
-        Task { await loadLyrics() }
+    private func toggleLyrics() {
+        withAnimation(.easeInOut(duration: 0.25)) { showLyrics.toggle() }
+        if showLyrics { Task { await loadLyrics() } }
     }
 
     private func loadLyrics() async {
@@ -172,34 +179,78 @@ struct NowPlayingView: View {
     }
 
     @ViewBuilder
-    private var lyricsSheet: some View {
-        VStack(spacing: 0) {
-            HStack {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.system(size: 16, weight: .bold)).foregroundStyle(p.text).lineLimit(1)
-                    Text(artist).font(.system(size: 12)).foregroundStyle(p.muted).lineLimit(1)
-                }
-                Spacer()
-                Button("Done") { lyricsShown = false }.foregroundStyle(p.muted)
+    private var lyricsHero: some View {
+        if let lyrics {
+            LyricsPanel(lyrics: lyrics) { t in
+                if player.duration > 0 { player.seek(fraction: t / player.duration) }
             }
-            .padding(.horizontal, Space.s5).padding(.top, Space.s5).padding(.bottom, Space.s3)
+            .environmentObject(player)
+        } else if lyricsLoading {
+            OrbLoadingRow(text: "Finding lyrics…", size: 56)
+        } else {
+            VStack(spacing: Space.s2) {
+                Image(systemName: "music.mic").font(.system(size: 30)).foregroundStyle(p.muted2)
+                Text("No synced lyrics for this track")
+                    .font(.system(size: 14, weight: .medium)).foregroundStyle(p.muted)
+            }
+        }
+    }
 
-            if let lyrics {
-                LyricsPanel(lyrics: lyrics) { t in
-                    if player.duration > 0 { player.seek(fraction: t / player.duration) }
+    // MARK: Credits (current song only, via Genius)
+
+    private func openCredits() {
+        creditsShown = true
+        Task { await loadSongCredits() }
+    }
+
+    private func loadSongCredits() async {
+        songCredits = nil
+        songCreditsLoading = true
+        // Persisted cache first (instant), else fetch this one track from Genius.
+        let key = title.lowercased()
+        if let saved = state.albums.first(where: { $0.id == player.current?.albumID })?.geniusCredits?[key],
+           !saved.isEmpty {
+            songCredits = saved
+        } else {
+            let c = await GeniusService.credits(artist: artist, title: title, album: album.title) ?? []
+            if let id = player.current?.albumID { state.cacheGeniusCredits(albumID: id, key: key, credits: c) }
+            songCredits = c
+        }
+        songCreditsLoading = false
+    }
+
+    @ViewBuilder
+    private var songCreditsSheet: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 20, weight: .bold)).foregroundStyle(p.text).lineLimit(2)
+                Text(artist).font(.system(size: 13)).foregroundStyle(p.muted).lineLimit(1)
+            }
+            .padding(.horizontal, Space.s5).padding(.top, Space.s5).padding(.bottom, Space.s4)
+
+            if let songCredits, !songCredits.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: Space.s5) {
+                        ForEach(Array(songCredits.enumerated()), id: \.offset) { _, c in
+                            HStack(alignment: .top, spacing: Space.s5) {
+                                Text(c.role).font(.system(size: 13)).foregroundStyle(p.muted2)
+                                Spacer(minLength: Space.s4)
+                                Text(c.names).font(.system(size: 15, weight: .medium)).foregroundStyle(p.text)
+                                    .multilineTextAlignment(.trailing)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, Space.s5).padding(.bottom, Space.s6)
                 }
-                .environmentObject(player)
-            } else if lyricsLoading {
-                Spacer()
-                OrbLoadingRow(text: "Finding lyrics…", size: 56)
-                Spacer()
+            } else if songCreditsLoading {
+                Spacer(); OrbLoadingRow(text: "Finding credits…", size: 56); Spacer()
             } else {
                 Spacer()
                 VStack(spacing: Space.s2) {
-                    Image(systemName: "music.mic").font(.system(size: 32)).foregroundStyle(p.muted2)
-                    Text("No synced lyrics for this track").font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(p.muted)
-                }
+                    Image(systemName: "person.2").font(.system(size: 30)).foregroundStyle(p.muted2)
+                    Text("No credits found for this song")
+                        .font(.system(size: 14, weight: .medium)).foregroundStyle(p.muted)
+                }.frame(maxWidth: .infinity)
                 Spacer()
             }
         }
@@ -282,18 +333,18 @@ struct NowPlayingView: View {
         HStack(spacing: Space.s2) {
             circleButton("chevron.down") { collapse() }
             Spacer()
-            circleButton("music.mic") { openLyrics() }        // Lyrics
-            circleButton("person.2.fill") { creditsShown = true }   // Credits
+            circleButton("music.mic", active: showLyrics) { toggleLyrics() }   // Lyrics
+            circleButton("person.2.fill") { openCredits() }   // Credits (current song)
         }
     }
 
-    private func circleButton(_ system: String, action: @escaping () -> Void) -> some View {
+    private func circleButton(_ system: String, active: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: system).font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(p.text)
+                .foregroundStyle(active ? p.accentInk : p.text)
                 .frame(width: 44, height: 44)                 // HIG minimum tap target
-                .background(Circle().fill(p.glassFill))
-                .overlay(Circle().strokeBorder(p.edgeSoft, lineWidth: 1))
+                .background(Circle().fill(active ? p.accent : p.glassFill))
+                .overlay(Circle().strokeBorder(active ? .clear : p.edgeSoft, lineWidth: 1))
         }.buttonStyle(.soft)
     }
 
