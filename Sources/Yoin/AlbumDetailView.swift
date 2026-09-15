@@ -28,6 +28,19 @@ struct AlbumDetailView: View {
 
             VStack(alignment: .leading, spacing: Space.s6) {
                 // Header row
+                #if os(iOS)
+                HStack {
+                    Button { state.openedAlbumID = nil } label: {
+                        Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(p.text)
+                            .frame(width: 40, height: 40)
+                            .background(Circle().fill(p.glassFill))
+                            .overlay(Circle().strokeBorder(p.edgeSoft, lineWidth: 1))
+                    }.buttonStyle(.soft)
+                    Spacer()
+                    headerActions
+                }
+                #else
                 HStack {
                     Button { state.openedAlbumID = nil } label: {
                         HStack(spacing: 6) {
@@ -36,15 +49,8 @@ struct AlbumDetailView: View {
                         }.foregroundStyle(p.muted)
                     }.buttonStyle(.soft)
                     Spacer()
-                    #if os(iOS)
-                    Button { state.toggleFavourite(live.id) } label: {
-                        Image(systemName: live.isFavourite ? "heart.fill" : "heart")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(live.isFavourite ? p.text : p.muted)
-                            .symbolEffect(.bounce, value: live.isFavourite)
-                    }.buttonStyle(.soft)
-                    #endif
                 }
+                #endif
 
                 // Cover + info
                 #if os(iOS)
@@ -66,10 +72,6 @@ struct AlbumDetailView: View {
                             .multilineTextAlignment(.center).lineLimit(3)
                         Text(live.year.isEmpty ? live.artist : "\(live.artist) · \(live.year)")
                             .font(.system(size: 15)).foregroundStyle(p.muted)
-                        HStack(spacing: Space.s2) {
-                            if live.lossless { Pill(text: live.isDownloaded ? "FLAC · OFFLINE" : "LOSSLESS", filled: true) }
-                            Pill(text: live.format)
-                        }.padding(.top, 2)
                     }
                     // Apple-Music-style: Credits · big Play pill · Download.
                     HStack(spacing: Space.s4) {
@@ -287,6 +289,47 @@ struct AlbumDetailView: View {
             ]
         }
     }
+
+    #if os(iOS)
+    /// Grouped glass capsule in the top-right: favourite heart + an "…" actions menu.
+    private var headerActions: some View {
+        HStack(spacing: 0) {
+            Button { state.toggleFavourite(live.id) } label: {
+                Image(systemName: live.isFavourite ? "heart.fill" : "heart")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(live.isFavourite ? p.text : p.muted)
+                    .symbolEffect(.bounce, value: live.isFavourite)
+                    .frame(width: 48, height: 40)
+            }
+            Divider().frame(height: 20).overlay(p.edgeSoft)
+            Menu {
+                Button { creditsShown = true } label: { Label("Credits", systemImage: "person.2.fill") }
+                Button { editShown = true } label: { Label("Edit details", systemImage: "pencil") }
+                if live.canResetToOriginal {
+                    Button { state.resetToOriginal(albumID: live.id) } label: {
+                        Label("Reset to original", systemImage: "arrow.uturn.backward")
+                    }
+                }
+                Menu {
+                    Button { state.createPlaylistAndAdd(live) } label: { Label("New playlist…", systemImage: "plus") }
+                    ForEach(state.playlists) { pl in
+                        Button { state.addAlbum(live, toPlaylist: pl.id) } label: { Text(pl.name) }
+                    }
+                } label: { Label("Add to playlist", systemImage: "music.note.list") }
+                Divider()
+                Button(role: .destructive) {
+                    state.deleteAlbums([live.id]); state.openedAlbumID = nil
+                } label: { Label("Remove from library", systemImage: "trash") }
+            } label: {
+                Image(systemName: "ellipsis").font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(p.text)
+                    .frame(width: 48, height: 40)
+            }
+        }
+        .background(Capsule().fill(p.glassFill))
+        .overlay(Capsule().strokeBorder(p.edgeSoft, lineWidth: 1))
+    }
+    #endif
 
     @ViewBuilder
     private func downloadButton(size: CGFloat = 40) -> some View {
