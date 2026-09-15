@@ -12,6 +12,11 @@ struct PlaylistsView: View {
         state.playlists.first { $0.id == state.selectedPlaylistID } ?? state.playlists.first
     }
 
+    #if os(iOS)
+    @State private var newPlaylistShown = false
+    @State private var newPlaylistName = ""
+    #endif
+
     var body: some View {
         #if os(macOS)
         HStack(spacing: 0) {
@@ -31,16 +36,77 @@ struct PlaylistsView: View {
             if state.selectedPlaylistID == nil { state.selectedPlaylistID = state.playlists.first?.id }
         }
         #else
-        // iOS: single column — the rail is the list; tapping a row pushes its detail.
-        rail
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        // iOS: single column — a native list; tapping a row pushes its detail.
+        iosRail
             .navigationDestination(item: $state.selectedPlaylistID) { id in
                 if let pl = state.playlists.first(where: { $0.id == id }) {
                     PlaylistDetail(playlist: pl)
                 }
             }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { newPlaylistName = ""; newPlaylistShown = true } label: {
+                        Image(systemName: "plus")
+                    }
+                }
+            }
+            .alert("New Playlist", isPresented: $newPlaylistShown) {
+                TextField("Playlist name", text: $newPlaylistName)
+                Button("Create") {
+                    let name = newPlaylistName.trimmingCharacters(in: .whitespaces)
+                    let pl = state.createPlaylist(named: name.isEmpty ? "New Playlist" : name)
+                    state.selectedPlaylistID = pl.id
+                }
+                Button("Cancel", role: .cancel) { }
+            } message: { Text("Name your playlist.") }
         #endif
     }
+
+    #if os(iOS)
+    /// Native iOS list of playlists: full-width rows, swipe to delete, tap to open.
+    private var iosRail: some View {
+        Group {
+            if state.playlists.isEmpty {
+                ContentUnavailableView {
+                    Label("No playlists yet", systemImage: "music.note.list")
+                } description: {
+                    Text("Tap ✚ to create one, or long-press any album and choose “Add to playlist”.")
+                }
+            } else {
+                List {
+                    ForEach(state.playlists) { pl in
+                        Button { state.selectedPlaylistID = pl.id } label: {
+                            HStack(spacing: Space.s4) {
+                                PlaylistMosaic(tracks: pl.coverTracks, side: 56, custom: pl.coverImageData)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(pl.name).font(.system(size: 17, weight: .semibold))
+                                        .foregroundStyle(p.text).lineLimit(1)
+                                    Text("\(pl.tracks.count) track\(pl.tracks.count == 1 ? "" : "s")")
+                                        .font(.system(size: 14)).foregroundStyle(p.muted)
+                                }
+                                Spacer(minLength: 0)
+                                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(p.muted2)
+                            }
+                            .padding(.vertical, 4)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .listRowBackground(Color.clear)
+                        .swipeActions(edge: .trailing) {
+                            Button(role: .destructive) { state.deletePlaylist(pl.id) } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
+                        }
+                    }
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+    #endif
 
     // MARK: Left rail
 
@@ -148,13 +214,120 @@ private struct PlaylistDetail: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
-    @FocusState private var nameFocused: Bool
-    @State private var draftName = ""
     @State private var coverCrop: CoverCropRequest?
     @State private var pickingCover = false
 
+    #if os(macOS)
+    @FocusState private var nameFocused: Bool
+    @State private var draftName = ""
     private var isRenaming: Bool { state.renamingPlaylistID == playlist.id }
+    #endif
 
+    #if os(iOS)
+    @State private var renameShown = false
+    @State private var renameDraft = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.s5) {
+            iosHeader
+            if playlist.tracks.isEmpty {
+                VStack(spacing: Space.s2) {
+                    Text("This playlist is empty").font(.system(size: 15, weight: .medium)).foregroundStyle(p.muted)
+                    Text("Long-press an album → “Add to playlist”.").font(.system(size: 13)).foregroundStyle(p.muted2)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                trackList
+            }
+        }
+        .padding(.horizontal, Space.s4)
+        .padding(.top, Space.s3)
+        .navigationTitle(playlist.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button { renameDraft = playlist.name; renameShown = true } label: {
+                        Label("Rename", systemImage: "pencil")
+                    }
+                    Button { pickCover() } label: { Label("Change cover…", systemImage: "photo") }
+                    if playlist.coverImageData != nil {
+                        Button { state.setPlaylistCover(playlist.id, data: nil) } label: {
+                            Label("Remove custom cover", systemImage: "photo.badge.arrow.down")
+                        }
+                    }
+                    Divider()
+                    Button(role: .destructive) {
+                        state.deletePlaylist(playlist.id); state.selectedPlaylistID = nil
+                    } label: { Label("Delete playlist", systemImage: "trash") }
+                } label: { Image(systemName: "ellipsis.circle") }
+            }
+        }
+        .alert("Rename Playlist", isPresented: $renameShown) {
+            TextField("Playlist name", text: $renameDraft)
+            Button("Save") {
+                let n = renameDraft.trimmingCharacters(in: .whitespaces)
+                if !n.isEmpty { state.renamePlaylist(playlist.id, to: n) }
+            }
+            Button("Cancel", role: .cancel) { }
+        }
+        .sheet(item: $coverCrop) { req in
+            ProfileCropSheet(image: req.image, square: true, title: "Crop cover",
+                             onCancel: { coverCrop = nil },
+                             onCrop: { data in
+                state.setPlaylistCover(playlist.id, data: data)
+                coverCrop = nil
+            })
+            .environment(\.palette, p)
+        }
+        .fileImporter(isPresented: $pickingCover, allowedContentTypes: [.image]) { result in
+            guard case let .success(url) = result else { return }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            if let img = PlatformImage.load(contentsOf: url) {
+                coverCrop = CoverCropRequest(image: img)
+            }
+        }
+    }
+
+    /// Apple Music-style vertical header: centred cover, name, count, then Play / Shuffle.
+    private var iosHeader: some View {
+        VStack(spacing: Space.s4) {
+            PlaylistMosaic(tracks: playlist.coverTracks, side: 200, custom: playlist.coverImageData)
+                .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+                .shadow(color: .black.opacity(0.4), radius: 20, y: 10)
+                .onTapGesture { pickCover() }
+            VStack(spacing: 4) {
+                Text(playlist.name).font(.system(size: 24, weight: .bold)).kerning(-0.4)
+                    .foregroundStyle(p.text).multilineTextAlignment(.center).lineLimit(2)
+                Text("\(playlist.tracks.count) track\(playlist.tracks.count == 1 ? "" : "s")")
+                    .font(.system(size: 14)).foregroundStyle(p.muted)
+            }
+            HStack(spacing: Space.s3) {
+                Button { state.playPlaylist(playlist, on: player) } label: {
+                    Label("Play", systemImage: "play.fill")
+                        .font(.system(size: 16, weight: .bold)).foregroundStyle(p.accentInk)
+                        .frame(maxWidth: .infinity).padding(.vertical, 12)
+                        .background(Capsule().fill(p.accent))
+                }
+                .buttonStyle(.plain).disabled(playlist.tracks.isEmpty)
+                Button {
+                    player.shuffle = true
+                    state.playPlaylist(playlist, on: player)
+                } label: {
+                    Label("Shuffle", systemImage: "shuffle")
+                        .font(.system(size: 16, weight: .bold)).foregroundStyle(p.text)
+                        .frame(maxWidth: .infinity).padding(.vertical, 12)
+                        .background(Capsule().fill(p.glassFill))
+                        .overlay(Capsule().strokeBorder(p.edgeSoft, lineWidth: 1))
+                }
+                .buttonStyle(.plain).disabled(playlist.tracks.isEmpty)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, Space.s2)
+    }
+    #else
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s5) {
             header
@@ -187,9 +360,11 @@ private struct PlaylistDetail: View {
             }
         }
     }
+    #endif
 
     private func pickCover() { pickingCover = true }
 
+    #if os(macOS)
     private var header: some View {
         HStack(alignment: .bottom, spacing: Space.s5) {
             PlaylistMosaic(tracks: playlist.coverTracks, side: 116, custom: playlist.coverImageData)
@@ -263,6 +438,7 @@ private struct PlaylistDetail: View {
             Spacer()
         }
     }
+    #endif
 
     private var trackList: some View {
         List {
@@ -282,12 +458,14 @@ private struct PlaylistDetail: View {
         .scrollIndicators(.hidden)
     }
 
+    #if os(macOS)
     private func commitName() {
         if !draftName.trimmingCharacters(in: .whitespaces).isEmpty {
             state.renamePlaylist(playlist.id, to: draftName)
         }
         state.renamingPlaylistID = nil
     }
+    #endif
 }
 
 private struct PlaylistTrackRow: View {
