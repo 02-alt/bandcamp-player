@@ -9,11 +9,39 @@ struct BCItem: Sendable, Identifiable {
     let itemURL: String?
     let type: String     // "album" | "track"
     var downloadPageURL: String? = nil
+    /// The fan's own "why I love this" note on a collection item (Bandcamp's `why` field).
+    var review: String? = nil
+    /// When the fan bought this item (Bandcamp's `purchased` date).
+    var purchased: Date? = nil
 
     /// High-res cover from Bandcamp's image CDN.
     var artworkURL: URL? {
         guard let artId else { return nil }
         return URL(string: "https://f4.bcbits.com/img/a\(artId)_16.jpg")
+    }
+}
+
+/// A Bandcamp fan the account follows — the app's "friends". Public profile info only.
+struct Friend: Identifiable, Sendable, Hashable, Codable {
+    let id: Int          // fan_id
+    let name: String
+    let imageID: Int?
+    let profileURL: String?
+    let location: String?
+
+    /// Circular avatar from Bandcamp's image CDN. Fan photo ids are zero-padded to 10 digits.
+    var avatarURL: URL? {
+        guard let imageID, imageID > 0 else { return nil }
+        return URL(string: String(format: "https://f4.bcbits.com/img/%010d_50.jpg", imageID))
+    }
+
+    static func parse(_ d: [String: Any]) -> Friend? {
+        guard let id = d["fan_id"] as? Int else { return nil }
+        return Friend(id: id,
+                      name: (d["name"] as? String) ?? "Bandcamp fan",
+                      imageID: d["image_id"] as? Int,
+                      profileURL: d["trackpipe_url"] as? String,
+                      location: (d["location"] as? String).flatMap { $0.isEmpty ? nil : $0 })
     }
 }
 
@@ -106,6 +134,85 @@ struct BandcampClient {
         return out
     }
 
+    // MARK: - Friends (followed fans + their collections)
+
+    /// The logged-in account's username (for building its public profile URL).
+    func username() async throws -> String {
+        let url = URL(string: "https://bandcamp.com/api/fan/2/collection_summary")!
+        let (data, resp) = try await URLSession.shared.data(for: request(url))
+        try Self.check(resp)
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let summary = obj["collection_summary"] as? [String: Any],
+              let name = summary["username"] as? String, !name.isEmpty else {
+            if Self.looksLikeLoginPage(data) { throw BandcampError.notAuthenticated }
+            throw BandcampError.decode
+        }
+        return name
+    }
+
+    /// The fans this account follows — the app's "friends". No clean JSON endpoint, so we read the
+    /// public profile page's embedded data-blob (`item_cache.following_fans`). Returns the first
+    /// batch Bandcamp inlines (~20); deeper paging isn't wired up.
+    func followingFans() async throws -> [Friend] {
+        let name = try await username()
+        guard let url = URL(string: "https://bandcamp.com/\(name)") else { throw BandcampError.decode }
+        let (data, resp) = try await URLSession.shared.data(for: request(url))
+        try Self.check(resp)
+        // Don't run looksLikeLoginPage here — a real HTML profile page legitimately contains
+        // "/login" links; username() already guarded a dead session.
+        guard let blob = Self.extractPageBlob(String(decoding: data, as: UTF8.self)),
+              let cache = blob["item_cache"] as? [String: Any],
+              let fans = cache["following_fans"] as? [String: Any] else { return [] }
+        let meta = blob["following_fans_data"] as? [String: Any]
+        func seq(_ key: String) -> [String] { ((meta?[key] as? [Any]) ?? []).map { "\($0)" } }
+        var order: [String] = []
+        var seen = Set<String>()
+        for k in seq("sequence") + seq("pending_sequence") + Array(fans.keys)
+            where seen.insert(k).inserted { order.append(k) }
+        return order.compactMap { (fans[$0] as? [String: Any]).flatMap(Friend.parse) }
+    }
+
+    /// One page of a fan's collection — items plus the token for the next page (nil at the end).
+    func collectionPage(fanID: Int, olderThan token: String?, count: Int = 20) async throws -> (items: [BCItem], next: String?) {
+        try await itemsPage(endpoint: "collection_items", category: "a", fanID: fanID, token: token, count: count)
+    }
+    /// One page of a fan's wishlist.
+    func wishlistPage(fanID: Int, olderThan token: String?, count: Int = 20) async throws -> (items: [BCItem], next: String?) {
+        try await itemsPage(endpoint: "wishlist_items", category: "w", fanID: fanID, token: token, count: count)
+    }
+
+    private func itemsPage(endpoint: String, category: String, fanID: Int,
+                           token: String?, count: Int) async throws -> (items: [BCItem], next: String?) {
+        let url = URL(string: "https://bandcamp.com/api/fancollection/1/\(endpoint)")!
+        let tok = token ?? "\(Int(Date().timeIntervalSince1970))::\(category)::"
+        let payload: [String: Any] = ["fan_id": fanID, "older_than_token": tok, "count": count]
+        let body = try JSONSerialization.data(withJSONObject: payload)
+        let (data, resp) = try await URLSession.shared.data(for: request(url, method: "POST", body: body))
+        try Self.check(resp)
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let items = obj["items"] as? [[String: Any]] else {
+            if Self.looksLikeLoginPage(data) { throw BandcampError.notAuthenticated }
+            throw BandcampError.decode
+        }
+        let redownload = obj["redownload_urls"] as? [String: String] ?? [:]
+        let parsed = items.compactMap { Self.parse($0, redownload: redownload) }
+        let more = (obj["more_available"] as? Bool) ?? false
+        let last = obj["last_token"] as? String
+        let next = (more && (last?.isEmpty == false)) ? last : nil
+        return (parsed, next)
+    }
+
+    /// Pulls the `data-blob` JSON out of a Bandcamp profile page's `#pagedata` element.
+    static func extractPageBlob(_ html: String) -> [String: Any]? {
+        guard let id = html.range(of: "id=\"pagedata\"") else { return nil }
+        let tail = html[id.upperBound...]
+        guard let db = tail.range(of: "data-blob=\"") else { return nil }
+        let after = tail[db.upperBound...]
+        guard let end = after.firstIndex(of: "\"") else { return nil }
+        let json = htmlUnescape(String(after[..<end]))
+        return (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any]
+    }
+
     /// Defensive parse — Bandcamp's item field names vary.
     private static func parse(_ item: [String: Any], redownload: [String: String]) -> BCItem? {
         func str(_ keys: [String]) -> String? {
@@ -134,9 +241,20 @@ struct BandcampClient {
             artId: int(["item_art_id", "art_id"]),
             itemURL: str(["item_url"]),
             type: str(["item_type"]) ?? "album",
-            downloadPageURL: downloadPage
+            downloadPageURL: downloadPage,
+            review: str(["why"]),
+            purchased: str(["purchased"]).flatMap(parsePurchaseDate)
         )
     }
+
+    /// Bandcamp reports `purchased` like "07 Aug 2024 12:34:56 GMT".
+    private static let purchaseFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "dd MMM yyyy HH:mm:ss zzz"
+        return f
+    }()
+    private static func parsePurchaseDate(_ s: String) -> Date? { purchaseFormatter.date(from: s) }
 
     // MARK: - High-quality download
 

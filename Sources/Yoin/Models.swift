@@ -25,6 +25,9 @@ struct Album: Identifiable, Codable {
     /// Local audio files after a download — lossless & offline.
     var localTracks: [URL]? = nil
     var isFavourite: Bool = false
+    /// A followed fan's "why I love this" note — set only for non-persisted friend-collection
+    /// albums (never encoded; not in CodingKeys).
+    var friendReview: String? = nil
 
     // MARK: Enriched metadata (Discogs / iTunes)
     /// Record label, when known.

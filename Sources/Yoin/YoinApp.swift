@@ -664,6 +664,8 @@ final class AppState: ObservableObject {
             if announce {
                 showNotice("Synced \(bandcampAlbums.count) album\(bandcampAlbums.count == 1 ? "" : "s") from Bandcamp")
             }
+            // Refresh "owned by friends" badges in the background (cheap when the 24h cache is warm).
+            Task { await buildFriendOwnership() }
         } catch {
             let msg = (error as? BandcampError)?.errorDescription ?? error.localizedDescription
             sync = .failed(msg)
@@ -701,6 +703,171 @@ final class AppState: ObservableObject {
                 if !t.isEmpty { player.addToQueue(t) }
             }
         }
+    }
+
+    // MARK: - Friends (followed fans, their collections, and "owned by friends" badges)
+
+    enum FriendsLoad: Equatable { case idle, loading, loaded, failed(String) }
+
+    struct FriendItems {
+        var albums: [Album] = []
+        var next: String? = nil
+        var started = false
+        var loading = false
+        var reachedEnd = false
+        var failed: String? = nil
+        var seen = Set<String>()
+    }
+
+    @Published var friends: [Friend] = []
+    @Published var friendsLoad: FriendsLoad = .idle
+    @Published var friendColl: [Int: FriendItems] = [:]
+    @Published var friendWish: [Int: FriendItems] = [:]
+    /// friends-who-own, keyed by album id, for O(1) badge lookups.
+    @Published private(set) var ownersByAlbumID: [UUID: [Friend]] = [:]
+    /// normalized Bandcamp URL → friends who own it (source of truth; persisted).
+    private var friendOwners: [String: [Friend]] = [:]
+
+    func friendItems(_ friend: Friend, wishlist: Bool) -> FriendItems {
+        (wishlist ? friendWish[friend.id] : friendColl[friend.id]) ?? FriendItems()
+    }
+    private func storeFriendItems(_ items: FriendItems, for friend: Friend, wishlist: Bool) {
+        if wishlist { friendWish[friend.id] = items } else { friendColl[friend.id] = items }
+    }
+
+    /// Load the list of fans this account follows.
+    func syncFriends(force: Bool = false) async {
+        if friendsLoad == .loaded, !force, !friends.isEmpty { return }
+        guard let identity else { friendsLoad = .failed("Not connected to Bandcamp."); return }
+        friendsLoad = .loading
+        do {
+            friends = try await BandcampClient(identity: identity).followingFans()
+            friendsLoad = .loaded
+        } catch {
+            if case BandcampError.notAuthenticated = error { disconnect() }
+            friendsLoad = .failed((error as? LocalizedError)?.errorDescription ?? "Couldn't load friends.")
+        }
+    }
+
+    func startFriendList(_ friend: Friend, wishlist: Bool = false) {
+        var items = friendItems(friend, wishlist: wishlist)
+        guard !items.started else { return }
+        items.started = true
+        storeFriendItems(items, for: friend, wishlist: wishlist)
+        Task { await loadMoreFriend(friend, wishlist: wishlist) }
+    }
+
+    func loadMoreFriend(_ friend: Friend, wishlist: Bool = false) async {
+        var items = friendItems(friend, wishlist: wishlist)
+        guard !items.loading, !items.reachedEnd, let identity else { return }
+        items.loading = true; items.failed = nil
+        storeFriendItems(items, for: friend, wishlist: wishlist)
+        do {
+            let client = BandcampClient(identity: identity)
+            let page = wishlist
+                ? try await client.wishlistPage(fanID: friend.id, olderThan: items.next)
+                : try await client.collectionPage(fanID: friend.id, olderThan: items.next)
+            for bc in page.items {
+                let key = bc.itemURL ?? "id:\(bc.id)"
+                if items.seen.insert(key).inserted { items.albums.append(friendAlbum(from: bc)) }
+            }
+            items.next = page.next
+            items.reachedEnd = (page.next == nil)
+        } catch {
+            if !Task.isCancelled { items.failed = "Couldn't load this list." }
+        }
+        items.loading = false
+        storeFriendItems(items, for: friend, wishlist: wishlist)
+    }
+
+    /// A streamable, non-persisted `Album` built from a friend's collection item.
+    func friendAlbum(from item: BCItem) -> Album {
+        var a = Album(title: item.title, artist: item.artist, year: "", format: "Bandcamp",
+                      lossless: false, g0: 0.3, g1: 0.08)
+        a.source = .bandcamp
+        a.artworkURL = item.artworkURL
+        a.bandcampItemURL = item.itemURL
+        a.friendReview = item.review
+        return a
+    }
+
+    // MARK: Friends who own an album (the macaron badge)
+
+    func owners(of album: Album) -> [Friend] { ownersByAlbumID[album.id] ?? [] }
+
+    func libraryAlbum(forBandcampURL url: String?) -> Album? {
+        guard let url, !url.isEmpty else { return nil }
+        let key = Self.normalizeBCURL(url)
+        return albums.first { $0.bandcampItemURL.map(Self.normalizeBCURL) == key }
+    }
+
+    nonisolated static func normalizeBCURL(_ s: String) -> String {
+        var t = s.lowercased()
+        if let q = t.firstIndex(of: "?") { t = String(t[..<q]) }
+        if let h = t.firstIndex(of: "#") { t = String(t[..<h]) }
+        while t.hasSuffix("/") { t.removeLast() }
+        return t
+    }
+    nonisolated static func taKey(_ title: String, _ artist: String) -> String {
+        "\(title)\u{1}\(artist)".lowercased()
+    }
+
+    private func rebuildOwners() {
+        guard !friendOwners.isEmpty else { ownersByAlbumID = [:]; return }
+        var byID: [UUID: [Friend]] = [:]
+        for a in albums {
+            guard let url = a.bandcampItemURL else { continue }
+            if let fs = friendOwners[Self.normalizeBCURL(url)], !fs.isEmpty { byID[a.id] = fs }
+        }
+        ownersByAlbumID = byID
+    }
+
+    /// Scan each followed friend's collection and record which of your Bandcamp albums they own.
+    /// 24h disk cache for instant badges; pages a bounded number per friend; reveals progressively.
+    func buildFriendOwnership(force: Bool = false) async {
+        if let snap = FriendOwnersCache.load() {
+            friendOwners = snap.index
+            rebuildOwners()
+            if !force, Date().timeIntervalSince(snap.date) < FriendOwnersCache.ttl { return }
+        }
+        guard let identity else { return }
+        await syncFriends()
+        guard !friends.isEmpty else { return }
+        var mineByURL: [String: Bool] = [:]
+        var mineByTA: [String: String] = [:]   // taKey → normalized URL of my album
+        for a in albums where a.source == .bandcamp {
+            guard let u = a.bandcampItemURL else { continue }
+            let k = Self.normalizeBCURL(u)
+            mineByURL[k] = true
+            mineByTA[Self.taKey(a.title, a.artist)] = k
+        }
+        guard !mineByURL.isEmpty || !mineByTA.isEmpty else { return }
+        let client = BandcampClient(identity: identity)
+        var index: [String: [Friend]] = [:]
+        for friend in friends {
+            if Task.isCancelled { break }
+            var token: String? = nil
+            for _ in 0..<8 {   // bounded pages per friend
+                guard let page = try? await client.collectionPage(fanID: friend.id, olderThan: token, count: 50)
+                else { break }
+                for bc in page.items {
+                    var matchKey: String? = nil
+                    if let u = bc.itemURL, mineByURL[Self.normalizeBCURL(u)] == true {
+                        matchKey = Self.normalizeBCURL(u)
+                    } else if let k = mineByTA[Self.taKey(bc.title, bc.artist)] {
+                        matchKey = k
+                    }
+                    if let matchKey, !(index[matchKey]?.contains(friend) ?? false) {
+                        index[matchKey, default: []].append(friend)
+                    }
+                }
+                token = page.next
+                if token == nil { break }
+            }
+            friendOwners = index
+            rebuildOwners()   // progressive reveal after each friend
+        }
+        FriendOwnersCache.save(index)
     }
 
     /// Resolve each not-yet-known artist's place of origin (MusicBrainz) into the persistent

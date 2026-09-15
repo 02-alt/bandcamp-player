@@ -153,6 +153,15 @@ struct AlbumDetailView: View {
                             Text(live.year.isEmpty ? live.artist : "\(live.artist) · \(live.year)")
                                 .font(.system(size: 15, weight: .medium)).foregroundStyle(p.muted)
                         }.buttonStyle(.plain)
+                        let owners = state.owners(of: live)
+                        if !owners.isEmpty {
+                            HStack(spacing: Space.s2) {
+                                OwnersMacaron(friends: owners, size: 22)
+                                Text("\(owners.count) friend\(owners.count == 1 ? "" : "s") you follow own this")
+                                    .font(.system(size: 12)).foregroundStyle(p.muted2)
+                            }
+                            .padding(.top, 2)
+                        }
                     }
                     // Apple-Music-style: Credits · big Play pill · Download.
                     HStack(spacing: Space.s4) {

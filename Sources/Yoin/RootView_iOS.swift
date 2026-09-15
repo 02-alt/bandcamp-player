@@ -12,6 +12,7 @@ struct RootView_iOS: View {
     @State private var tab: TabID = .library
     @State private var query = ""
     @State private var mapShown = false
+    @State private var friendsShown = false
     /// Shared namespace so the mini-player pill zooms into the Now Playing screen (Apple Music-style).
     @Namespace private var zoomNS
 
@@ -25,6 +26,9 @@ struct RootView_iOS: View {
         .fullScreenCover(isPresented: $mapShown) {
             CollectionMapView().environment(\.palette, p)
         }
+        .sheet(isPresented: $friendsShown) {
+            FriendsRootView().environment(\.palette, p)
+        }
         .sheet(isPresented: $state.queueOpen) {
             QueueView().environment(\.palette, p)
         }
@@ -37,6 +41,7 @@ struct RootView_iOS: View {
         .overlay(alignment: .top) { noticeBanner(p) }
         .overlay { ContextMenuLayer().environment(\.palette, p) }
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: state.notice)
+        .task { if state.isConnected { await state.buildFriendOwnership() } }
         .onAppear {
             // Test hook: SIMCTL_CHILD_YOIN_TAB=search jumps to a tab for screenshots.
             switch ProcessInfo.processInfo.environment["YOIN_TAB"] {
@@ -84,6 +89,9 @@ struct RootView_iOS: View {
                         .toolbar {
                             ToolbarItem(placement: .topBarLeading) {
                                 Button { mapShown = true } label: { Image(systemName: "map") }
+                            }
+                            ToolbarItem(placement: .topBarLeading) {
+                                Button { friendsShown = true } label: { Image(systemName: "person.2") }
                             }
                             ToolbarItem(placement: .principal) {
                                 LibraryFilterMenu().environment(\.palette, p)
