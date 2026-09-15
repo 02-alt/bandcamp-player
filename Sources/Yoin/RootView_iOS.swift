@@ -52,7 +52,7 @@ struct RootView_iOS: View {
         let base = TabView(selection: $tab) {
             Tab("Library", systemImage: "square.grid.2x2.fill", value: TabID.library) {
                 NavigationStack {
-                    GridView()
+                    LibraryWheel()
                         .navigationTitle("Library")
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar { connectToolbarItem }
