@@ -9,7 +9,8 @@ struct AlbumDetailView: View {
 
     @State private var tracks: [Track] = []
     @State private var loading = true
-    @State private var creditsShown = false
+    @State private var creditsShown = false          // read-only album-wide credits
+    @State private var editCreditsShown = false      // editable credits (Manage ▸ Album credits…)
     @State private var editShown = false
     @State private var trackRef: TrackRef?
     @State private var coverZoomed = false
@@ -46,7 +47,11 @@ struct AlbumDetailView: View {
         #endif
         .task(id: album.id) { await load() }
         .sheet(isPresented: $creditsShown) {
-            CreditsSheet(albumID: album.id)
+            CreditsSheet(albumID: album.id, readOnly: true)
+                .environment(\.palette, p).environmentObject(state)
+        }
+        .sheet(isPresented: $editCreditsShown) {
+            CreditsSheet(albumID: album.id, readOnly: false)
                 .environment(\.palette, p).environmentObject(state)
         }
         .sheet(item: $trackRef) { ref in
@@ -404,18 +409,23 @@ struct AlbumDetailView: View {
             Divider().frame(height: 20).overlay(p.edgeSoft)
             Menu {
                 Button { creditsShown = true } label: { Label("Credits", systemImage: "person.2.fill") }
-                Button { editShown = true } label: { Label("Edit details", systemImage: "pencil") }
-                if live.canResetToOriginal {
-                    Button { state.resetToOriginal(albumID: live.id) } label: {
-                        Label("Reset to original", systemImage: "arrow.uturn.backward")
-                    }
-                }
                 Menu {
                     Button { state.createPlaylistAndAdd(live) } label: { Label("New playlist…", systemImage: "plus") }
                     ForEach(state.playlists) { pl in
                         Button { state.addAlbum(live, toPlaylist: pl.id) } label: { Text(pl.name) }
                     }
                 } label: { Label("Add to playlist", systemImage: "music.note.list") }
+                Divider()
+                // Maintenance actions — editing details, credits fetch/edit/reset — under Manage.
+                Menu {
+                    Button { editShown = true } label: { Label("Edit details", systemImage: "pencil") }
+                    Button { editCreditsShown = true } label: { Label("Album credits…", systemImage: "square.and.pencil") }
+                    if live.canResetToOriginal {
+                        Button { state.resetToOriginal(albumID: live.id) } label: {
+                            Label("Reset to original", systemImage: "arrow.uturn.backward")
+                        }
+                    }
+                } label: { Label("Manage", systemImage: "slider.horizontal.3") }
                 Divider()
                 Button(role: .destructive) {
                     state.deleteAlbums([live.id]); state.openedAlbumID = nil

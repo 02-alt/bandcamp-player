@@ -443,11 +443,7 @@ struct AlbumAllCreditsView: View {
     private func load() async {
         loading = true
         guard let album else { loading = false; return }
-        if let cached = TracklistCache.shared.displayTracks(for: album) {
-            tracks = cached
-        } else {
-            tracks = await state.resolveTracks(for: album)
-        }
+        tracks = await state.resolveTracks(for: album)
         for t in tracks {
             let key = t.title.lowercased()
             // Persisted cache first (survives relaunch; an empty entry = known "no match").

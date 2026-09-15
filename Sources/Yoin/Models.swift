@@ -39,6 +39,8 @@ struct Album: Identifiable, Codable {
     /// Per-track Genius credits, cached across launches (keyed by the lowercased track title).
     /// An empty array means "resolved, no Genius match" — so we don't ask again.
     var geniusCredits: [String: [GeniusCredit]]? = nil
+    /// The artist's own free-form credits block scraped from the Bandcamp album page.
+    var bcCredits: String? = nil
     /// The confirmed Discogs release, so we can re-open the exact match.
     var discogsReleaseID: Int? = nil
     /// The confirmed MusicBrainz release id (keyless credits source).
@@ -83,7 +85,7 @@ struct Album: Identifiable, Codable {
     private enum CodingKeys: String, CodingKey {
         case id, title, artist, year, format, lossless, g0, g1
         case url, artworkData, artworkURL, source, bandcampItemURL, bandcampDownloadURL, localTracks, isFavourite
-        case label, genre, credits, trackCredits, geniusCredits, discogsReleaseID, musicbrainzID, history
+        case label, genre, credits, trackCredits, geniusCredits, bcCredits, discogsReleaseID, musicbrainzID, history
         case origTitle, origArtist, origArtworkURL
     }
 
