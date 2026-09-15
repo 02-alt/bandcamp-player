@@ -1,52 +1,26 @@
 #if os(iOS)
 import SwiftUI
 
-/// Native iOS shell. A `TabView` of the collection screens (each in its own
-/// `NavigationStack`), with album detail, now-playing, search and the queue
-/// presented as covers/sheets. Reuses the same screen views + `AppState` the
-/// macOS window uses; only the chrome is iOS-native.
+/// Native iOS shell. A `TabView` (Library / Search / Playlists / Settings), each in its
+/// own `NavigationStack`, with album detail / now-playing / queue as covers & sheets, and
+/// a Tidal-style now-playing bar merged into the tab bar via the iOS 26 bottom accessory.
 struct RootView_iOS: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
 
+    enum TabID: Hashable { case library, search, playlists, settings }
+    @State private var tab: TabID = .library
+    @State private var query = ""
+
     var body: some View {
         let p = Palette(scheme: state.scheme)
-        TabView(selection: screenSelection) {
-            Tab("Crate", systemImage: "square.stack.3d.up.fill", value: AppState.Screen.crate) {
-                screen("Crate") { CrateView() }
-            }
-            Tab("Grid", systemImage: "square.grid.2x2.fill", value: AppState.Screen.grid) {
-                screen("Grid") { GridView() }
-            }
-            Tab("Artists", systemImage: "music.mic", value: AppState.Screen.artists) {
-                screen("Artists") { ArtistsView() }
-            }
-            Tab("Playlists", systemImage: "music.note.list", value: AppState.Screen.playlists) {
-                screen("Playlists") { PlaylistsView() }
-            }
-            Tab("Settings", systemImage: "gearshape.fill", value: AppState.Screen.settings) {
-                NavigationStack { SettingsView() }
-            }
-        }
-        .tint(p.text)
-        .environment(\.palette, p)
-        .safeAreaInset(edge: .bottom) {
-            if player.current != nil {
-                MiniNowPlayingBar()
-                    .environment(\.palette, p)
-                    .padding(.horizontal, Space.s4)
-                    .padding(.bottom, Space.s2)
-            }
-        }
+        tabs(p)
         .fullScreenCover(isPresented: albumDetailShown) {
             AlbumDetailView(album: state.openedAlbum ?? .placeholder)
                 .environment(\.palette, p)
         }
         .fullScreenCover(isPresented: $player.expanded) {
             NowPlayingView().environment(\.palette, p)
-        }
-        .fullScreenCover(isPresented: $state.searchOpen) {
-            SearchOverlay().environment(\.palette, p)
         }
         .sheet(isPresented: $state.queueOpen) {
             QueueView().environment(\.palette, p)
@@ -58,49 +32,110 @@ struct RootView_iOS: View {
             WhatsNewView { state.showWhatsNew = false }.environment(\.palette, p)
         }
         .overlay(alignment: .top) { noticeBanner(p) }
-        // The app-styled long-press menu (album actions, add-to-playlist submenu).
         .overlay { ContextMenuLayer().environment(\.palette, p) }
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: state.notice)
-    }
-
-    /// Wrap a collection screen in a nav stack + shared toolbar (search / connect).
-    @ViewBuilder
-    private func screen<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
-        NavigationStack {
-            content()
-                .navigationTitle(title)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        if !state.isConnected {
-                            Button("Connect") { state.connect() }
-                        }
-                    }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button { state.searchOpen = true } label: {
-                            Image(systemName: "magnifyingglass")
-                        }
-                    }
-                }
+        .onAppear {
+            // Test hook: SIMCTL_CHILD_YOIN_TAB=search jumps to a tab for screenshots.
+            switch ProcessInfo.processInfo.environment["YOIN_TAB"] {
+            case "search": tab = .search
+            case "playlists": tab = .playlists
+            case "settings": tab = .settings
+            default: break
+            }
         }
     }
 
-    // MARK: - Bindings bridging AppState's overlay flags to iOS presentation
+    /// The four-tab TabView. The Tidal-style now-playing bar is attached as the bottom
+    /// accessory only while something is playing (otherwise iOS draws an empty pill).
+    @ViewBuilder
+    private func tabs(_ p: Palette) -> some View {
+        let base = TabView(selection: $tab) {
+            Tab("Library", systemImage: "square.grid.2x2.fill", value: TabID.library) {
+                NavigationStack {
+                    GridView()
+                        .navigationTitle("Library")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar { connectToolbarItem }
+                }
+            }
+            Tab("Search", systemImage: "magnifyingglass", value: TabID.search) {
+                NavigationStack {
+                    searchResults
+                        .navigationTitle("Search")
+                        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
+                                    prompt: "Albums & artists")
+                }
+            }
+            Tab("Playlists", systemImage: "music.note.list", value: TabID.playlists) {
+                NavigationStack {
+                    PlaylistsView()
+                        .navigationTitle("Playlists")
+                        .navigationBarTitleDisplayMode(.inline)
+                }
+            }
+            Tab("Settings", systemImage: "gearshape.fill", value: TabID.settings) {
+                NavigationStack { SettingsView() }
+            }
+        }
+        .tint(p.text)
+        .environment(\.palette, p)
 
-    /// Tabs cover crate/grid/artists/playlists/settings; recap (a macOS-only screen
-    /// today) maps onto settings so selection stays valid.
-    private var screenSelection: Binding<AppState.Screen> {
-        Binding(
-            get: { state.screen == .recap ? .settings : state.screen },
-            set: { state.screen = $0 }
-        )
+        if player.current != nil {
+            base.tabViewBottomAccessory {
+                MiniNowPlayingBar().environment(\.palette, p)
+            }
+        } else {
+            base
+        }
     }
 
+    @ToolbarContentBuilder
+    private var connectToolbarItem: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            if !state.isConnected {
+                Button("Connect") { state.connect() }
+            }
+        }
+    }
+
+    // MARK: Search results
+
+    private var searchHits: [Album] {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        let base = q.isEmpty ? state.albums : state.albums.filter {
+            $0.title.lowercased().contains(q) || $0.artist.lowercased().contains(q)
+        }
+        var seen = Set<String>()
+        return base.filter { seen.insert($0.dedupeKey).inserted }
+    }
+
+    @ViewBuilder
+    private var searchResults: some View {
+        let cols = [GridItem(.adaptive(minimum: 160), spacing: Space.s5)]
+        ScrollView {
+            LazyVGrid(columns: cols, alignment: .leading, spacing: Space.s6) {
+                ForEach(searchHits) { album in
+                    Button { state.openedAlbumID = album.id } label: {
+                        VStack(alignment: .leading, spacing: Space.s2) {
+                            AlbumArt(album: album, corner: 12).aspectRatio(1, contentMode: .fit)
+                            Text(album.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                            Text(album.artist).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .appContextMenu { albumMenuItems(for: album, state: state, player: player) }
+                }
+            }
+            .padding(Space.s4)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    // MARK: Presentation bindings
+
     private var albumDetailShown: Binding<Bool> {
-        Binding(
-            get: { state.openedAlbumID != nil },
-            set: { if !$0 { state.openedAlbumID = nil } }
-        )
+        Binding(get: { state.openedAlbumID != nil },
+                set: { if !$0 { state.openedAlbumID = nil } })
     }
 
     @ViewBuilder
@@ -120,7 +155,7 @@ struct RootView_iOS: View {
     }
 }
 
-/// Compact now-playing bar shown above the tab bar. Tap to expand to Now Playing.
+/// Compact now-playing bar for the tab bar's bottom accessory. Tap to expand to Now Playing.
 private struct MiniNowPlayingBar: View {
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
@@ -129,8 +164,8 @@ private struct MiniNowPlayingBar: View {
 
     var body: some View {
         HStack(spacing: Space.s3) {
-            artwork.frame(width: 40, height: 40)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            artwork.frame(width: 32, height: 32)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(track?.title ?? "").font(.system(size: 13, weight: .semibold))
@@ -149,8 +184,7 @@ private struct MiniNowPlayingBar: View {
                     .font(.system(size: 14, weight: .bold)).foregroundStyle(p.muted)
             }
         }
-        .padding(.horizontal, Space.s3).padding(.vertical, Space.s2)
-        .glass(glow: false)
+        .padding(.horizontal, Space.s3)
         .contentShape(Rectangle())
         .onTapGesture { withAnimation { player.expanded = true } }
     }
