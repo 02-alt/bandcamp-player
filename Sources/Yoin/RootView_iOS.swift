@@ -42,6 +42,12 @@ struct RootView_iOS: View {
             case "settings": tab = .settings
             default: break
             }
+            if ProcessInfo.processInfo.environment["YOIN_OPEN"] != nil {
+                state.openedAlbumID = state.albums.first?.id
+            }
+            if ProcessInfo.processInfo.environment["YOIN_NP"] != nil {
+                player.expanded = true
+            }
         }
     }
 

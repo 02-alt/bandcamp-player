@@ -39,6 +39,50 @@ struct AlbumDetailView: View {
                 }
 
                 // Cover + info
+                #if os(iOS)
+                VStack(spacing: Space.s5) {
+                    if !coverZoomed {
+                        AlbumArt(album: live, corner: 18)
+                            .frame(maxWidth: 300)
+                            .aspectRatio(1, contentMode: .fit)
+                            .matchedGeometryEffect(id: "albumCover", in: coverNS)
+                            .shadow(color: .black.opacity(0.5), radius: 30, y: 16)
+                            .onTapGesture {
+                                withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) { coverZoomed = true }
+                            }
+                    }
+                    VStack(spacing: Space.s2) {
+                        Text(live.source == .bandcamp ? "BANDCAMP ALBUM" : "IN YOUR LIBRARY")
+                            .font(.system(size: 11)).kerning(1).foregroundStyle(p.muted2)
+                        Text(live.title).font(.system(size: 26, weight: .bold)).kerning(-0.4)
+                            .multilineTextAlignment(.center).lineLimit(3)
+                        Text(live.year.isEmpty ? live.artist : "\(live.artist) · \(live.year)")
+                            .font(.system(size: 15)).foregroundStyle(p.muted)
+                        HStack(spacing: Space.s2) {
+                            if live.lossless { Pill(text: live.isDownloaded ? "FLAC · OFFLINE" : "LOSSLESS", filled: true) }
+                            Pill(text: live.format)
+                        }.padding(.top, 2)
+                    }
+                    HStack(spacing: Space.s3) {
+                        Button { state.play(live, on: player) } label: {
+                            HStack(spacing: Space.s2) {
+                                Image(systemName: "play.fill").font(.system(size: 13))
+                                Text("Play").font(.system(size: 14, weight: .bold))
+                            }
+                            .foregroundStyle(p.accentInk)
+                            .padding(.vertical, 12).padding(.horizontal, Space.s6)
+                            .background(Capsule().fill(p.accent))
+                        }
+                        .buttonStyle(.soft)
+                        .opacity(live.isPlayable ? 1 : 0.4).disabled(!live.isPlayable)
+
+                        circleButton(live.isFavourite ? "heart.fill" : "heart", bounce: live.isFavourite) { state.toggleFavourite(live.id) }
+                        downloadButton
+                        circleButton("person.2.fill") { creditsShown = true }
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                #else
                 HStack(alignment: .bottom, spacing: Space.s6) {
                     ZStack {
                         Color.clear.frame(width: 220, height: 220)   // reserves layout while zoomed
@@ -100,6 +144,7 @@ struct AlbumDetailView: View {
                     }
                     Spacer()
                 }
+                #endif
 
                 Divider().overlay(p.edgeSoft)
 
@@ -109,8 +154,13 @@ struct AlbumDetailView: View {
                         HStack {
                             Text("TRACKS").font(.system(size: 11, weight: .bold)).kerning(1).foregroundStyle(p.muted2)
                             Spacer()
+                            #if os(macOS)
                             Text("Right-click a track for its credits")
                                 .font(.system(size: 11)).foregroundStyle(p.muted2)
+                            #else
+                            Text("Long-press a track for its credits")
+                                .font(.system(size: 11)).foregroundStyle(p.muted2)
+                            #endif
                         }
                         if loading {
                             OrbLoadingRow(text: "Loading tracks…", size: 64)
@@ -128,7 +178,11 @@ struct AlbumDetailView: View {
                     }
                 }.scrollIndicators(.hidden)
             }
+            #if os(macOS)
             .padding(Space.s7)
+            #else
+            .padding(Space.s4)
+            #endif
 
             // Tap-to-zoom cover lightbox.
             if coverZoomed {
