@@ -153,7 +153,9 @@ final class AppState: ObservableObject {
     /// Whether the "Up Next" queue panel is open.
     @Published var queueOpen = false
     @Published var scheme: ColorScheme = .dark
-    @Published var albums: [Album] = Album.sample
+    // Start empty; the saved library loads in init() and Bandcamp sync fills it.
+    // (Album.sample is demo data only — seeding it left fake "Imported" albums behind.)
+    @Published var albums: [Album] = []
 
     /// Which cover carousel to show on the Crate screen. Persisted.
     @Published var crateStyle: CrateStyle =
