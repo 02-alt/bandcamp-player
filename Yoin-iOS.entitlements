@@ -4,7 +4,7 @@
 <dict>
 	<key>keychain-access-groups</key>
 	<array>
-		<string>com.yoin.player.ios</string>
+		<string>$(AppIdentifierPrefix)com.yoin.player.ios</string>
 	</array>
 </dict>
 </plist>

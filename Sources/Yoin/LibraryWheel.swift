@@ -55,10 +55,11 @@ struct LibraryWheel: View {
                 .frame(width: geo.size.width, height: geo.size.height)
                 .clipped()                       // keep the column inside the wheel area
                 .contentShape(Rectangle())
-                // simultaneous + minimumDistance so a tap still opens a cover, but a drag
-                // scrolls the wheel even when it starts on a cover (which is a Button).
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 6)
+                // High-priority so a drag (finger movement) is claimed by the wheel and the
+                // cover's tap is cancelled — a scroll never opens an album. A pure tap (no
+                // movement past the threshold) still falls through to the cover Button.
+                .highPriorityGesture(
+                    DragGesture(minimumDistance: 10)
                         .onChanged { v in drag = -v.translation.height / ppi }
                         .onEnded { v in
                             let landed = pos + drag
