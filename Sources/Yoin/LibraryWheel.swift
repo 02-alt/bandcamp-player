@@ -55,8 +55,10 @@ struct LibraryWheel: View {
                 .frame(width: geo.size.width, height: geo.size.height)
                 .clipped()                       // keep the column inside the wheel area
                 .contentShape(Rectangle())
-                .gesture(
-                    DragGesture()
+                // simultaneous + minimumDistance so a tap still opens a cover, but a drag
+                // scrolls the wheel even when it starts on a cover (which is a Button).
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 6)
                         .onChanged { v in drag = -v.translation.height / ppi }
                         .onEnded { v in
                             let landed = pos + drag
