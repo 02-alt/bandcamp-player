@@ -236,6 +236,40 @@ struct AlbumDetailView: View {
             || player.current?.title == track.title
             || (player.current != nil && player.index == i)
         let playing = isCurrentAlbum && isCurrentTrack
+        #if os(iOS)
+        return HStack(spacing: Space.s4) {
+            ZStack {
+                if playing && player.isPlaying {
+                    NowPlayingBars(color: p.accent)
+                } else if playing {
+                    Image(systemName: "pause.fill").font(.system(size: 12)).foregroundStyle(p.accent)
+                } else {
+                    Text("\(i + 1)").font(.system(size: 15)).foregroundStyle(p.muted2)
+                }
+            }.frame(width: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(track.title).font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(playing ? p.accent : p.text).lineLimit(1)
+                Text(track.artist).font(.system(size: 14))
+                    .foregroundStyle(p.muted).lineLimit(1)
+            }
+            Spacer(minLength: Space.s2)
+            Menu {
+                Button { state.nowPlayingAlbumID = album.id; player.play(tracks, startAt: i) } label: {
+                    Label("Play", systemImage: "play.fill")
+                }
+                Button { trackRef = TrackRef(title: track.title, index: i) } label: {
+                    Label("View credits", systemImage: "person.2.fill")
+                }
+            } label: {
+                Image(systemName: "ellipsis").font(.system(size: 17)).foregroundStyle(p.muted)
+                    .frame(width: 40, height: 44).contentShape(Rectangle())
+            }
+        }
+        .padding(.vertical, Space.s3)
+        .contentShape(Rectangle())
+        .onTapGesture { state.nowPlayingAlbumID = album.id; player.play(tracks, startAt: i) }
+        #else
         return Button {
             state.nowPlayingAlbumID = album.id
             player.play(tracks, startAt: i)
@@ -270,6 +304,7 @@ struct AlbumDetailView: View {
                 }
             ]
         }
+        #endif
     }
 
     @ViewBuilder
@@ -280,9 +315,6 @@ struct AlbumDetailView: View {
                 Spacer()
                 #if os(macOS)
                 Text("Right-click a track for its credits")
-                    .font(.system(size: 11)).foregroundStyle(p.muted2)
-                #else
-                Text("Long-press a track for its credits")
                     .font(.system(size: 11)).foregroundStyle(p.muted2)
                 #endif
             }
