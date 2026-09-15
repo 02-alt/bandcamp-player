@@ -32,7 +32,7 @@ struct LibraryWheel: View {
                 // Sphere: covers scale by cos(θ) so they shrink toward the poles, and sit at
                 // y = R·sinθ so they bunch together near the top/bottom (sinθ flattens) while
                 // shrinking — the big centre cover with small covers stacking away from it.
-                let big = min(geo.size.width * 0.52, geo.size.height * 0.4)
+                let big = min(geo.size.width * 0.68, geo.size.height * 0.52)
                 let radius = big * 1.15
                 let ppi = big * 0.7                              // drag pixels per one index step
                 ZStack {
