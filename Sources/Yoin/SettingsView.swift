@@ -111,7 +111,8 @@ struct SettingsView: View {
                     }
                 }
 
-                // Cover carousel — the new switch, shown as two visual choices.
+                #if os(macOS)
+                // Cover carousel — the macOS Crate coverflow style (iOS uses the cover wheel).
                 card("Cover carousel", icon: "square.stack") {
                     HStack(spacing: Space.s3) {
                         ForEach(CrateStyle.allCases) { style in
@@ -125,6 +126,7 @@ struct SettingsView: View {
                         }
                     }
                 }
+                #endif
 
                 // DJ mode
                 card("DJ mode", icon: "dial.medium") {
@@ -146,7 +148,8 @@ struct SettingsView: View {
                     }
                 }
 
-                // Mini player
+                #if os(macOS)
+                // Mini player — the macOS floating panel style (iOS has no floating panel).
                 card("Mini player", icon: "pip") {
                     row("Style") {
                         HStack(spacing: 3) {
@@ -158,6 +161,7 @@ struct SettingsView: View {
                     }
                     note("Cover = full-art card. Turntable = a spinning vinyl with the info beside it. Open it with the mini-player button in the player bar.")
                 }
+                #endif
 
                 // Bandcamp
                 card("Bandcamp", icon: "link") {
@@ -223,35 +227,46 @@ struct SettingsView: View {
 
                 // Metadata / credits
                 card("Metadata", icon: "text.badge.checkmark") {
-                    row("Credits source") {
-                        HStack(spacing: 3) {
-                            ForEach(CreditsSource.allCases, id: \.self) { s in
-                                sourceButton(s)
-                            }
+                    let creditsSegments = HStack(spacing: 3) {
+                        ForEach(CreditsSource.allCases, id: \.self) { s in
+                            sourceButton(s)
                         }
-                        .padding(3)
-                        .background(Capsule().fill(p.glassFill))
-                        .overlay(Capsule().strokeBorder(p.edgeSoft, lineWidth: 1))
                     }
+                    .padding(3)
+                    .background(Capsule().fill(p.glassFill))
+                    .overlay(Capsule().strokeBorder(p.edgeSoft, lineWidth: 1))
+                    #if os(macOS)
+                    row("Credits source") { creditsSegments }
+                    #else
+                    VStack(alignment: .leading, spacing: Space.s2) {
+                        Text("Credits source").font(.system(size: 14, weight: .medium))
+                        creditsSegments.frame(maxWidth: .infinity)
+                    }
+                    #endif
                     note(creditsSource == .musicbrainz
                          ? "MusicBrainz — free, no account or token needed."
                          : creditsSource == .discogs
                          ? "Discogs — richest credits, but needs a token below."
                          : "Automatic — uses Discogs if you\u{2019}ve added a token, otherwise MusicBrainz.")
                     Divider().overlay(p.edgeSoft)
-                    row("Discogs token") {
-                        SecureField("paste token", text: $discogsToken)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 12, design: .monospaced))
-                            .frame(width: 200)
-                            .padding(.vertical, 7).padding(.horizontal, Space.s3)
-                            .background(Capsule().fill(p.glassFill))
-                            .overlay(Capsule().strokeBorder(p.edgeSoft, lineWidth: 1))
-                            .accessibilityLabel("Discogs API token")
-                            .onChange(of: discogsToken) { _, v in
-                                MetadataPrefs.discogsToken = v.trimmingCharacters(in: .whitespaces)
-                            }
+                    let tokenField = SecureField("paste token", text: $discogsToken)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12, design: .monospaced))
+                        .padding(.vertical, 7).padding(.horizontal, Space.s3)
+                        .background(Capsule().fill(p.glassFill))
+                        .overlay(Capsule().strokeBorder(p.edgeSoft, lineWidth: 1))
+                        .accessibilityLabel("Discogs API token")
+                        .onChange(of: discogsToken) { _, v in
+                            MetadataPrefs.discogsToken = v.trimmingCharacters(in: .whitespaces)
+                        }
+                    #if os(macOS)
+                    row("Discogs token") { tokenField.frame(width: 200) }
+                    #else
+                    VStack(alignment: .leading, spacing: Space.s2) {
+                        Text("Discogs token").font(.system(size: 14, weight: .medium))
+                        tokenField.frame(maxWidth: .infinity)
                     }
+                    #endif
                     note("Free at discogs.com/settings/developers — enables full personnel credits (Tidal-style). Without it, covers & names still come from iTunes.")
                     Divider().overlay(p.edgeSoft)
                     toggleRow("Auto-enrich imports", isOn: $autoEnrich)
@@ -548,6 +563,7 @@ struct SettingsView: View {
             state.miniPlayerStyle = s
         } label: {
             Text(s.label).font(.system(size: 12, weight: .semibold))
+                .lineLimit(1).fixedSize()
                 .foregroundStyle(on ? p.text : p.muted)
                 .padding(.vertical, 6).padding(.horizontal, 14)
                 .background(Capsule().fill(on ? p.glassFill : .clear)
@@ -566,6 +582,7 @@ struct SettingsView: View {
             MetadataPrefs.creditsSource = s
         } label: {
             Text(s.label).font(.system(size: 12, weight: .semibold))
+                .lineLimit(1).fixedSize()
                 .foregroundStyle(on ? p.text : p.muted)
                 .padding(.vertical, 6).padding(.horizontal, 14)
                 .background(Capsule().fill(on ? p.glassFill : .clear)
