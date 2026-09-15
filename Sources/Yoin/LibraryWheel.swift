@@ -15,7 +15,7 @@ struct LibraryWheel: View {
     @State private var drag: CGFloat = 0        // in-flight drag, in index units
     @State private var started = false
 
-    private let anglePerItem: Double = 30        // degrees between adjacent covers on the cylinder
+    private let anglePerItem: Double = 34        // degrees between adjacent covers on the cylinder
 
     private var albums: [Album] { state.visibleAlbums }
     private var live: CGFloat { pos + drag }
@@ -31,7 +31,7 @@ struct LibraryWheel: View {
             GeometryReader { geo in
                 // Cover size is capped so the column height (2·radius) fits the wheel area
                 // and doesn't bleed into the chrome. radius = big / Δθ makes covers touch.
-                let big = min(geo.size.width * 0.42, geo.size.height * 0.26)
+                let big = min(geo.size.width * 0.56, geo.size.height * 0.34)
                 let radius = big / (anglePerItem * .pi / 180)
                 let ppi = big                                    // drag pixels per one index step
                 ZStack {
