@@ -83,7 +83,7 @@ struct RootView_iOS: View {
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
                             ToolbarItem(placement: .topBarLeading) {
-                                Button { mapShown = true } label: { Image(systemName: "globe") }
+                                Button { mapShown = true } label: { Image(systemName: "map") }
                             }
                             ToolbarItem(placement: .principal) {
                                 LibraryFilterMenu().environment(\.palette, p)
