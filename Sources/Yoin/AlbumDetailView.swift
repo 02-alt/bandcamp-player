@@ -437,9 +437,16 @@ struct AlbumDetailView: View {
 
     #if os(iOS)
     /// Below the tracks: the album presentation text and other albums by the artist.
+    private var hasExtras: Bool {
+        extras?.about != nil || extras?.location != nil
+            || (extras?.label ?? live.label) != nil || !moreByArtist.isEmpty
+    }
+
     @ViewBuilder
     private var extrasSection: some View {
+        if hasExtras {
         VStack(alignment: .leading, spacing: Space.s6) {
+            Divider().overlay(p.edgeSoft)
             if let about = extras?.about {
                 VStack(alignment: .leading, spacing: Space.s2) {
                     Text("ABOUT").font(.system(size: 11, weight: .bold)).kerning(1).foregroundStyle(p.muted2)
@@ -486,6 +493,7 @@ struct AlbumDetailView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, Space.s5)
+        }
     }
     #endif
 }
