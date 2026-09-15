@@ -15,7 +15,7 @@ struct LibraryWheel: View {
     @State private var drag: CGFloat = 0        // in-flight drag, in index units
     @State private var started = false
 
-    private let anglePerItem: Double = 34        // degrees between adjacent covers on the cylinder
+    private let anglePerItem: Double = 20        // degrees between adjacent covers on the sphere
 
     private var albums: [Album] { state.visibleAlbums }
     private var live: CGFloat { pos + drag }
@@ -29,21 +29,25 @@ struct LibraryWheel: View {
                 .padding(.bottom, Space.s2)
 
             GeometryReader { geo in
-                // Cover size is capped so the column height (2·radius) fits the wheel area
-                // and doesn't bleed into the chrome. radius = big / Δθ makes covers touch.
-                let big = min(geo.size.width * 0.56, geo.size.height * 0.34)
-                let radius = big / (anglePerItem * .pi / 180)
-                let ppi = big                                    // drag pixels per one index step
+                // Sphere: covers scale by cos(θ) so they shrink toward the poles, and sit at
+                // y = R·sinθ so they bunch together near the top/bottom (sinθ flattens) while
+                // shrinking — the big centre cover with small covers stacking away from it.
+                let big = min(geo.size.width * 0.52, geo.size.height * 0.4)
+                let radius = big * 1.15
+                let ppi = big * 0.7                              // drag pixels per one index step
                 ZStack {
                     ForEach(visibleIndices(count: albums.count), id: \.self) { i in
                         let rel = Double(i) - Double(live)
                         let angle = rel * anglePerItem
                         let rad = angle * .pi / 180
+                        let s = cos(rad)                          // sphere size falloff
                         cover(albums[i], side: big, focused: i == focusIndex)
-                            .rotation3DEffect(.degrees(angle), axis: (x: 1, y: 0, z: 0),
-                                              anchor: .center, perspective: 0.55)
-                            .scaleEffect(x: 0.4 + 0.6 * cos(rad), y: 1)   // narrow toward the ends (sphere-ish)
-                            .opacity(1 - min(abs(angle) / 90, 1) * 0.5)
+                            // Width shrinks by cosθ; height by cos²θ so covers flatten into
+                            // thin ellipses toward the poles instead of overlapping as cards.
+                            .scaleEffect(x: max(0.05, s), y: max(0.02, s * s))
+                            .rotation3DEffect(.degrees(angle * 0.35), axis: (x: 1, y: 0, z: 0),
+                                              anchor: .center, perspective: 0.5)
+                            .opacity(min(1, s * 1.6 + 0.08))
                             .offset(y: radius * sin(rad))
                             .zIndex(-abs(rel))
                     }
