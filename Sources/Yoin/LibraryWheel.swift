@@ -158,11 +158,11 @@ struct LibraryWheel: View {
                 // off-centre covers are mostly hidden behind it, so skip theirs entirely.
                 .shadow(color: .black.opacity(focused ? 0.55 : 0), radius: focused ? 20 : 0,
                         y: focused ? 12 : 0)
-                .overlay(alignment: .bottomLeading) {
+                .overlay(alignment: .bottomTrailing) {
                     // Only on the focused cover — off-centre covers are foreshortened/hidden.
                     if focused {
                         let owners = state.owners(of: album)
-                        if !owners.isEmpty { OwnersMacaron(friends: owners, size: 26).padding(Space.s3) }
+                        if !owners.isEmpty { OwnersMacaron(friends: owners, size: 39).padding(Space.s3) }
                     }
                 }
         }
