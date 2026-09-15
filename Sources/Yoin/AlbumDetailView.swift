@@ -50,11 +50,11 @@ struct AlbumDetailView: View {
                 #if os(iOS)
                 VStack(spacing: Space.s5) {
                     if !coverZoomed {
-                        AlbumArt(album: live, corner: 18)
-                            .frame(maxWidth: 300)
-                            .aspectRatio(1, contentMode: .fit)
+                        let coverSize = UIScreen.main.bounds.width * 0.74
+                        AlbumArt(album: live, corner: 22)
+                            .frame(width: coverSize, height: coverSize)
                             .matchedGeometryEffect(id: "albumCover", in: coverNS)
-                            .shadow(color: .black.opacity(0.5), radius: 30, y: 16)
+                            .shadow(color: .black.opacity(0.55), radius: 34, y: 18)
                             .onTapGesture {
                                 withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) { coverZoomed = true }
                             }
