@@ -251,8 +251,8 @@ struct BandcampClient {
                 extras.about = (cur["about"] as? String)?.trimmedNonEmpty
                 extras.credits = (cur["credits"] as? String)?.trimmedNonEmpty
             }
-            // Some album pages carry the band's location in a JSON "location" field.
-            extras.location = Self.firstGroup(html, pattern: #""location"\s*:\s*"([^"]{2,80})""#)?.trimmedNonEmpty
+            // The band's stated location line on the album page: <span class="location …">City</span>.
+            extras.location = Self.extractLocation(html)
         }
         // The band page (scheme://host/) carries the artist's location + bio.
         if let scheme = url.scheme, let host = url.host,
@@ -260,14 +260,21 @@ struct BandcampClient {
            let (bdata, bresp) = try? await URLSession.shared.data(for: request(bandURL)),
            (try? Self.check(bresp)) != nil,
            let bhtml = String(data: bdata, encoding: .utf8) {
-            if extras.location == nil {
-                extras.location = Self.firstGroup(bhtml, pattern: #"class="[^"]*\blocation\b[^"]*"[^>]*>\s*([^<]+?)\s*<"#)?.trimmedNonEmpty
-            }
+            if extras.location == nil { extras.location = Self.extractLocation(bhtml) }
             if let bio = Self.firstGroup(bhtml, pattern: #"<meta name="[Dd]escription" content="([^"]{2,})""#) {
                 extras.bio = Self.htmlUnescape(bio).trimmedNonEmpty
             }
         }
         return extras
+    }
+
+    /// The band's location line on an album/band page: `<span class="location …">City, Country</span>`.
+    /// The artist's self-stated origin — reliable, no scraping guesswork.
+    static func extractLocation(_ html: String) -> String? {
+        guard let re = try? NSRegularExpression(pattern: #"class="location[^"]*"[^>]*>([^<]+)</span>"#) else { return nil }
+        let ns = html as NSString
+        guard let m = re.firstMatch(in: html, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        return htmlUnescape(ns.substring(with: m.range(at: 1))).trimmedNonEmpty
     }
 
     private static func firstGroup(_ s: String, pattern: String) -> String? {
