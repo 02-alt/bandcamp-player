@@ -69,9 +69,13 @@ struct RootView_iOS: View {
             Tab("Library", systemImage: "square.grid.2x2.fill", value: TabID.library) {
                 NavigationStack {
                     LibraryWheel()
-                        .navigationTitle("Library")
                         .navigationBarTitleDisplayMode(.inline)
-                        .toolbar { connectToolbarItem }
+                        .toolbar {
+                            ToolbarItem(placement: .principal) {
+                                LibraryFilterMenu().environment(\.palette, p)
+                            }
+                            connectToolbarItem
+                        }
                 }
                 .toolbar(.hidden, for: .tabBar)
             }
@@ -218,6 +222,38 @@ private struct MiniNowPlayingBar: View {
     private var coverFallback: some View {
         LinearGradient(colors: [Color(white: track?.g0 ?? 0.28), Color(white: track?.g1 ?? 0.08)],
                        startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+}
+
+/// Nav-bar pill that shows the current library filter and opens a menu to change it
+/// (replaces the "Library" title and the old filter chips).
+private struct LibraryFilterMenu: View {
+    @EnvironmentObject var state: AppState
+    @Environment(\.palette) private var p
+
+    private let filters: [(AppState.Filter, String)] = [
+        (.all, "All"), (.favourites, "Favourites"), (.downloaded, "Downloaded"),
+        (.bandcamp, "Bandcamp"), (.imported, "Imported"),
+    ]
+    private var currentLabel: String { filters.first { $0.0 == state.filter }?.1 ?? "All" }
+
+    var body: some View {
+        Menu {
+            Picker("Filter", selection: $state.filter) {
+                ForEach(filters, id: \.0) { f in
+                    Text("\(f.1)   \(state.count(for: f.0))").tag(f.0)
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "square.grid.2x2.fill").font(.system(size: 12, weight: .semibold))
+                Text(currentLabel).font(.system(size: 15, weight: .semibold))
+            }
+            .foregroundStyle(p.text)
+            .padding(.vertical, 7).padding(.horizontal, 14)
+            .background(Capsule().fill(p.glassFill))
+            .overlay(Capsule().strokeBorder(p.edgeSoft, lineWidth: 1))
+        }
     }
 }
 

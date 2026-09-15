@@ -24,10 +24,6 @@ struct LibraryWheel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            FilterChips()
-                .padding(.horizontal, Space.s4)
-                .padding(.bottom, Space.s2)
-
             GeometryReader { geo in
                 // Sphere: covers scale by cos(θ) so they shrink toward the poles, and sit at
                 // y = R·sinθ so they bunch together near the top/bottom (sinθ flattens) while
