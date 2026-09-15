@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		E7CE7930B6711813D77E3F79 /* ZIPFoundation in Frameworks */ = {isa = PBXBuildFile; productRef = A164ABC79105A65C8B73CC87 /* ZIPFoundation */; };
 		F55D5C0304132C6675AE4758 /* AlbumDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB8F100665DE97B21BAA679B /* AlbumDetailView.swift */; };
 		3F54BE11706BD79664F8E12E /* ArtistsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2919CEF045E2C58DFA37AE9D /* ArtistsView.swift */; };
 		79F22679E058E8F2453497A4 /* BandcampClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1510352ECCCBAD3F7A880E8E /* BandcampClient.swift */; };
@@ -115,6 +116,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				E7CE7930B6711813D77E3F79 /* ZIPFoundation in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -199,6 +201,9 @@
 /* Begin PBXNativeTarget section */
 		0E8A3AD980EC179856012B7E /* Yoin */ = {
 			isa = PBXNativeTarget;
+			packageProductDependencies = (
+				A164ABC79105A65C8B73CC87 /* ZIPFoundation */,
+			);
 			buildConfigurationList = D84E7DE8661A59154109AC1C /* Build configuration list for PBXNativeTarget "Yoin" */;
 			buildPhases = (
 				72A8017E75795FC05F78F54C /* Sources */,
@@ -234,6 +239,9 @@
 			mainGroup = EDA6D6223944636B9C5B54AA;
 			productRefGroup = 4FCFB17C3E55E8A168D5907F /* Products */;
 			projectDirPath = "";
+			packageReferences = (
+				0B90C27AAFB771CC6A4173D2 /* XCRemoteSwiftPackageReference "ZIPFoundation" */,
+			);
 			projectRoot = "";
 			targets = (
 				0E8A3AD980EC179856012B7E /* Yoin */,
@@ -394,6 +402,25 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		0B90C27AAFB771CC6A4173D2 /* XCRemoteSwiftPackageReference "ZIPFoundation" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/weichsel/ZIPFoundation.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 0.9.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		A164ABC79105A65C8B73CC87 /* ZIPFoundation */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 0B90C27AAFB771CC6A4173D2 /* XCRemoteSwiftPackageReference "ZIPFoundation" */;
+			productName = ZIPFoundation;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 98F54143AB4E86B28C3AFEE0 /* Project object */;
 }

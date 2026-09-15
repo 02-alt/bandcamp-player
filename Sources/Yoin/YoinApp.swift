@@ -5,6 +5,9 @@ import AppKit
 import AVFoundation
 import UniformTypeIdentifiers
 import WebKit
+#if canImport(ZIPFoundation)
+import ZIPFoundation
+#endif
 
 #if os(macOS)
 /// Forces the SPM executable to behave like a normal foreground app (window + Dock icon).
@@ -104,6 +107,9 @@ struct YoinApp: App {
                     if let s = ProcessInfo.processInfo.environment["YOIN_SCREEN"],
                        let screen = AppState.Screen(debugName: s) {
                         state.screen = screen
+                    }
+                    if ProcessInfo.processInfo.environment["YOIN_LOGIN"] != nil {
+                        state.showLogin = true
                     }
                 }
         }
@@ -789,10 +795,11 @@ final class AppState: ObservableObject {
         try p.run()
         p.waitUntilExit()
         if p.terminationStatus != 0 { throw BandcampError.decode }
+        #elseif canImport(ZIPFoundation)
+        // iOS: Process/ditto is unavailable — extract with ZIPFoundation.
+        try FileManager.default.unzipItem(at: zip, to: dest)
         #else
-        // TODO(iOS, Phase 3): Process/ditto is unavailable on iOS — integrate a zip
-        // library (e.g. ZIPFoundation) here. Until then, album downloads are disabled.
-        throw BandcampError.decode
+        throw BandcampError.decode   // no zip backend available
         #endif
     }
 
