@@ -332,9 +332,29 @@ private struct AlbumDetailDestination: ViewModifier {
             get: { state.openedAlbumID != nil },
             set: { if !$0 { state.openedAlbumID = nil } }
         )) {
-            AlbumDetailView(album: state.openedAlbum ?? .placeholder)
-                .environment(\.palette, p)
-                .toolbar(.hidden, for: .navigationBar)   // use AlbumDetailView's own header
+            // Resolve the album reactively inside the destination — a plain
+            // `openedAlbum ?? .placeholder` is captured once at push time, so any moment
+            // where the lookup is briefly nil locks in the "Nothing here" placeholder.
+            AlbumDetailHost(p: p)
+        }
+    }
+}
+
+/// Renders the opened album, re-resolving it from state each update; auto-dismisses if the id
+/// no longer maps to a library album (e.g. an external/removed album) rather than showing a blank.
+private struct AlbumDetailHost: View {
+    @EnvironmentObject var state: AppState
+    let p: Palette
+
+    var body: some View {
+        Group {
+            if let album = state.openedAlbum {
+                AlbumDetailView(album: album)
+                    .environment(\.palette, p)
+                    .toolbar(.hidden, for: .navigationBar)   // use AlbumDetailView's own header
+            } else {
+                Color.clear.onAppear { state.openedAlbumID = nil }
+            }
         }
     }
 }
