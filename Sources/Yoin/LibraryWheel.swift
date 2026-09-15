@@ -98,6 +98,9 @@ struct LibraryWheel: View {
                         let rad = angle * .pi / 180
                         let s = cos(rad)                          // sphere size falloff
                         cover(albums[i], side: big, focused: i == focusIndex)
+                            // Flatten each cover to one GPU layer first, so the scale/3D/opacity
+                            // below composite in a single pass instead of re-blending sub-layers.
+                            .compositingGroup()
                             // Width shrinks by cosθ; height by cos²θ so covers flatten into
                             // thin ellipses toward the poles instead of overlapping as cards.
                             .scaleEffect(x: max(0.05, s), y: max(0.02, s * s))
@@ -151,8 +154,10 @@ struct LibraryWheel: View {
         Button { state.openedAlbumID = album.id } label: {
             AlbumArt(album: album, corner: 14)
                 .frame(width: side, height: side)
-                .shadow(color: .black.opacity(focused ? 0.6 : 0.3),
-                        radius: focused ? 26 : 12, y: focused ? 14 : 8)
+                // Only the focused cover casts a (blurred, expensive) shadow — the squished
+                // off-centre covers are mostly hidden behind it, so skip theirs entirely.
+                .shadow(color: .black.opacity(focused ? 0.55 : 0), radius: focused ? 20 : 0,
+                        y: focused ? 12 : 0)
         }
         .buttonStyle(.plain)
         // Native long-press menu, only on the focused (centred) cover.

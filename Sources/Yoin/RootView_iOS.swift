@@ -44,6 +44,10 @@ struct RootView_iOS: View {
             if ProcessInfo.processInfo.environment["YOIN_SEED"] != nil, state.albums.isEmpty {
                 state.albums = Album.sample
             }
+            // One-time seed of the Genius token from a launch env var (avoids typing it on device).
+            if let tok = ProcessInfo.processInfo.environment["YOIN_GENIUS_TOKEN"], !tok.isEmpty {
+                MetadataPrefs.geniusToken = tok
+            }
             if ProcessInfo.processInfo.environment["YOIN_PLAY"] != nil, let a = state.albums.first {
                 player.queue = [Track(title: a.title, artist: a.artist,
                                       streamURL: URL(string: "https://example.com/x.mp3")!,

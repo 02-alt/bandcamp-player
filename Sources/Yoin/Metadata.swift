@@ -69,6 +69,15 @@ enum MetadataPrefs {
         }
     }
 
+    /// Genius read-only client access token — powers per-track song credits (Genius.swift).
+    static var geniusToken: String? {
+        get { Keychain.get(account: "geniusToken").flatMap { $0.isEmpty ? nil : $0 } }
+        set {
+            if let v = newValue, !v.isEmpty { Keychain.set(v, account: "geniusToken") }
+            else { Keychain.delete(account: "geniusToken") }
+        }
+    }
+
     /// Default on — imports auto-enrich when possible.
     static var autoEnrich: Bool {
         get { UserDefaults.standard.object(forKey: autoKey) as? Bool ?? true }

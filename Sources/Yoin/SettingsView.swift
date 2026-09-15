@@ -24,6 +24,7 @@ struct SettingsView: View {
     private var downloadedCount: Int { state.albums.filter { $0.isDownloaded }.count }
 
     @State private var discogsToken = MetadataPrefs.discogsToken ?? ""
+    @State private var geniusToken = MetadataPrefs.geniusToken ?? ""
     @State private var autoEnrich = MetadataPrefs.autoEnrich
     @State private var creditsSource = MetadataPrefs.creditsSource
 
@@ -268,6 +269,26 @@ struct SettingsView: View {
                     }
                     #endif
                     note("Free at discogs.com/settings/developers — enables full personnel credits (Tidal-style). Without it, covers & names still come from iTunes.")
+                    Divider().overlay(p.edgeSoft)
+                    let geniusField = SecureField("paste token", text: $geniusToken)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12, design: .monospaced))
+                        .padding(.vertical, 7).padding(.horizontal, Space.s3)
+                        .background(Capsule().fill(p.glassFill))
+                        .overlay(Capsule().strokeBorder(p.edgeSoft, lineWidth: 1))
+                        .accessibilityLabel("Genius API token")
+                        .onChange(of: geniusToken) { _, v in
+                            MetadataPrefs.geniusToken = v.trimmingCharacters(in: .whitespaces)
+                        }
+                    #if os(macOS)
+                    row("Genius token") { geniusField.frame(width: 200) }
+                    #else
+                    VStack(alignment: .leading, spacing: Space.s2) {
+                        Text("Genius token").font(.system(size: 14, weight: .medium))
+                        geniusField.frame(maxWidth: .infinity)
+                    }
+                    #endif
+                    note("Free at genius.com/api-clients — create a client and paste its Client Access Token. Powers the per-song credits in an album\u{2019}s Credits.")
                     Divider().overlay(p.edgeSoft)
                     toggleRow("Auto-enrich imports", isOn: $autoEnrich)
                         .onChange(of: autoEnrich) { _, v in MetadataPrefs.autoEnrich = v }
