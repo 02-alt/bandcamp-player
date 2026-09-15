@@ -90,7 +90,7 @@ struct RootView_iOS: View {
                             ToolbarItem(placement: .topBarLeading) {
                                 Button { mapShown = true } label: { Image(systemName: "map") }
                             }
-                            ToolbarItem(placement: .topBarLeading) {
+                            ToolbarItem(placement: .topBarTrailing) {
                                 Button { friendsShown = true } label: { Image(systemName: "person.2") }
                             }
                             ToolbarItem(placement: .principal) {
