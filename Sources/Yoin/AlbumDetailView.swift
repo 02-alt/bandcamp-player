@@ -161,41 +161,21 @@ struct AlbumDetailView: View {
 
                 Divider().overlay(p.edgeSoft)
 
-                // Tracklist
-                ScrollView {
-                    VStack(alignment: .leading, spacing: Space.s3) {
-                        HStack {
-                            Text("TRACKS").font(.system(size: 11, weight: .bold)).kerning(1).foregroundStyle(p.muted2)
-                            Spacer()
-                            #if os(macOS)
-                            Text("Right-click a track for its credits")
-                                .font(.system(size: 11)).foregroundStyle(p.muted2)
-                            #else
-                            Text("Long-press a track for its credits")
-                                .font(.system(size: 11)).foregroundStyle(p.muted2)
-                            #endif
-                        }
-                        if loading {
-                            OrbLoadingRow(text: "Loading tracks…", size: 64)
-                        } else if tracks.isEmpty {
-                            Text("Couldn't load tracks for this album.")
-                                .font(.system(size: 13)).foregroundStyle(p.muted)
-                                .frame(maxWidth: .infinity, minHeight: 120)
-                        } else {
-                            VStack(spacing: 0) {
-                                ForEach(Array(tracks.enumerated()), id: \.element.id) { i, track in
-                                    trackRow(i, track)
-                                }
-                            }
-                        }
-                    }
-                }.scrollIndicators(.hidden)
+                // Tracklist — on iOS the whole page scrolls (below); macOS scrolls it here.
+                #if os(macOS)
+                ScrollView { trackListContent }.scrollIndicators(.hidden)
+                #else
+                trackListContent
+                #endif
             }
             #if os(macOS)
             .padding(Space.s7)
             #else
-            .padding(Space.s4)
+            .padding(.horizontal, Space.s4)
+            .padding(.top, Space.s2)
+            .padding(.bottom, 48)
             #endif
+            .modifier(ScrollIfIOS())
 
             // Tap-to-zoom cover lightbox.
             if coverZoomed {
@@ -221,7 +201,9 @@ struct AlbumDetailView: View {
                 .zIndex(10)
             }
         }
+        #if os(macOS)
         .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+        #endif
         .task(id: album.id) { await load() }
         .sheet(isPresented: $creditsShown) {
             CreditsSheet(albumID: album.id)
@@ -288,6 +270,37 @@ struct AlbumDetailView: View {
                 }
             ]
         }
+    }
+
+    @ViewBuilder
+    private var trackListContent: some View {
+        VStack(alignment: .leading, spacing: Space.s3) {
+            HStack {
+                Text("TRACKS").font(.system(size: 11, weight: .bold)).kerning(1).foregroundStyle(p.muted2)
+                Spacer()
+                #if os(macOS)
+                Text("Right-click a track for its credits")
+                    .font(.system(size: 11)).foregroundStyle(p.muted2)
+                #else
+                Text("Long-press a track for its credits")
+                    .font(.system(size: 11)).foregroundStyle(p.muted2)
+                #endif
+            }
+            if loading {
+                OrbLoadingRow(text: "Loading tracks…", size: 64)
+            } else if tracks.isEmpty {
+                Text("Couldn't load tracks for this album.")
+                    .font(.system(size: 13)).foregroundStyle(p.muted)
+                    .frame(maxWidth: .infinity, minHeight: 120)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(tracks.enumerated()), id: \.element.id) { i, track in
+                        trackRow(i, track)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     #if os(iOS)
@@ -365,6 +378,18 @@ struct AlbumDetailView: View {
         loading = true
         tracks = await state.resolveTracks(for: album)
         loading = false
+    }
+}
+
+/// Wraps content in a vertical ScrollView on iOS (so the whole album page scrolls),
+/// and leaves it untouched on macOS (which scrolls the tracklist independently).
+private struct ScrollIfIOS: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        ScrollView { content }.scrollIndicators(.hidden)
+        #else
+        content
+        #endif
     }
 }
 
