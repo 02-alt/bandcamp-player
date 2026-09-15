@@ -26,6 +26,13 @@ struct NowPlayingView: View {
     // Whether the DJ pitch fader is shown (toggled by the icon next to the volume bar).
     @State private var pitchVisible = true
 
+    // Top-right actions.
+    @State private var creditsShown = false
+    @State private var lyricsShown = false
+    @State private var lyrics: SyncedLyrics? = nil
+    @State private var lyricsLoading = false
+    @State private var lyricsTrackKey = ""
+
     private let degPerSecond = 12.0   // ~30s per revolution — a slow turn
     private let secPerRevolution = 18.0   // drag sensitivity: one full turn = 18s of audio
 
@@ -123,6 +130,69 @@ struct NowPlayingView: View {
                 spinStart = nil
             }
         }
+        .sheet(isPresented: $creditsShown) {
+            CreditsSheet(albumID: album.id, readOnly: true)
+                .environment(\.palette, p).environmentObject(state)
+        }
+        .sheet(isPresented: $lyricsShown) {
+            lyricsSheet
+                .environment(\.palette, p).environmentObject(player)
+                .presentationDetents([.large])
+                .presentationBackground(.ultraThinMaterial)
+                .presentationDragIndicator(.visible)
+        }
+    }
+
+    // MARK: Lyrics
+
+    private func openLyrics() {
+        lyricsShown = true
+        Task { await loadLyrics() }
+    }
+
+    private func loadLyrics() async {
+        let key = LyricsStore.key(artist: artist, title: title)
+        guard key != lyricsTrackKey else { return }   // already loaded for this track
+        lyricsTrackKey = key
+        lyrics = nil
+        lyricsLoading = true
+        lyrics = await LyricsService.synced(artist: artist, title: title,
+                                            album: album.title, durationSec: player.duration)
+        lyricsLoading = false
+    }
+
+    @ViewBuilder
+    private var lyricsSheet: some View {
+        VStack(spacing: 0) {
+            HStack {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(.system(size: 16, weight: .bold)).foregroundStyle(p.text).lineLimit(1)
+                    Text(artist).font(.system(size: 12)).foregroundStyle(p.muted).lineLimit(1)
+                }
+                Spacer()
+                Button("Done") { lyricsShown = false }.foregroundStyle(p.muted)
+            }
+            .padding(.horizontal, Space.s5).padding(.top, Space.s5).padding(.bottom, Space.s3)
+
+            if let lyrics {
+                LyricsPanel(lyrics: lyrics) { t in
+                    if player.duration > 0 { player.seek(fraction: t / player.duration) }
+                }
+                .environmentObject(player)
+            } else if lyricsLoading {
+                Spacer()
+                OrbLoadingRow(text: "Finding lyrics…", size: 56)
+                Spacer()
+            } else {
+                Spacer()
+                VStack(spacing: Space.s2) {
+                    Image(systemName: "music.mic").font(.system(size: 32)).foregroundStyle(p.muted2)
+                    Text("No synced lyrics for this track").font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(p.muted)
+                }
+                Spacer()
+            }
+        }
     }
 
     /// Album disc that turns slowly while playing, driven by a clock so the
@@ -199,19 +269,22 @@ struct NowPlayingView: View {
     // MARK: Sections
 
     private var header: some View {
-        HStack {
-            Button { collapse() } label: {
-                Image(systemName: "chevron.down").font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(p.text)
-                    .frame(width: 40, height: 40)
-                    .background(Circle().fill(p.glassFill))
-                    .overlay(Circle().strokeBorder(p.edgeSoft, lineWidth: 1))
-            }.buttonStyle(.soft)
+        HStack(spacing: Space.s2) {
+            circleButton("chevron.down") { collapse() }
             Spacer()
-            Text("NOW PLAYING").font(.system(size: 11, weight: .bold)).kerning(1.5).foregroundStyle(p.muted2)
-            Spacer()
-            Color.clear.frame(width: 40, height: 40)
+            circleButton("music.mic") { openLyrics() }        // Lyrics
+            circleButton("person.2.fill") { creditsShown = true }   // Credits
         }
+    }
+
+    private func circleButton(_ system: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: system).font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(p.text)
+                .frame(width: 40, height: 40)
+                .background(Circle().fill(p.glassFill))
+                .overlay(Circle().strokeBorder(p.edgeSoft, lineWidth: 1))
+        }.buttonStyle(.soft)
     }
 
     /// Vertical DJ pitch fader beside the disc — drag to slow/speed the track (pitch follows).

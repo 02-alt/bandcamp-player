@@ -50,6 +50,8 @@
 		A1A1A1A1A1A1A1A1A1A1A101 /* GeoStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1B101 /* GeoStore.swift */; };
 		A1A1A1A1A1A1A1A1A1A1A102 /* ArtistLocationStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1B102 /* ArtistLocationStore.swift */; };
 		A1A1A1A1A1A1A1A1A1A1A103 /* CollectionMapiOS.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1B103 /* CollectionMapiOS.swift */; };
+		A1A1A1A1A1A1A1A1A1A1A104 /* Lyrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1B104 /* Lyrics.swift */; };
+		A1A1A1A1A1A1A1A1A1A1A105 /* LyricsPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1B105 /* LyricsPanel.swift */; };
 		DC8D7050834AA48EF52861F6 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB952CD32DD88ABB4F663221 /* SettingsView.swift */; };
 		E24EA982C206D51B2DC1AE5B /* Interactions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B463F60B3C5B5DFFB4A73F6 /* Interactions.swift */; };
 		E2B0CAB436C4B11B188490F4 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E8A6F02DB2C3D05A53C18B2 /* Theme.swift */; };
@@ -72,6 +74,8 @@
 		B1B1B1B1B1B1B1B1B1B1B101 /* GeoStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeoStore.swift; sourceTree = "<group>"; };
 		B1B1B1B1B1B1B1B1B1B1B102 /* ArtistLocationStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtistLocationStore.swift; sourceTree = "<group>"; };
 		B1B1B1B1B1B1B1B1B1B1B103 /* CollectionMapiOS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CollectionMapiOS.swift; sourceTree = "<group>"; };
+		B1B1B1B1B1B1B1B1B1B1B104 /* Lyrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Lyrics.swift; sourceTree = "<group>"; };
+		B1B1B1B1B1B1B1B1B1B1B105 /* LyricsPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LyricsPanel.swift; sourceTree = "<group>"; };
 		1666934C06FF30439DFE332F /* Metadata.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Metadata.swift; sourceTree = "<group>"; };
 		1913509C4C7B2405D301A9F5 /* PlayerBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerBar.swift; sourceTree = "<group>"; };
 		1AF1CDB9BC070B35A045C53F /* Library.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Library.swift; sourceTree = "<group>"; };
@@ -198,6 +202,8 @@
 				B1B1B1B1B1B1B1B1B1B1B101 /* GeoStore.swift */,
 				B1B1B1B1B1B1B1B1B1B1B102 /* ArtistLocationStore.swift */,
 				B1B1B1B1B1B1B1B1B1B1B103 /* CollectionMapiOS.swift */,
+				B1B1B1B1B1B1B1B1B1B1B104 /* Lyrics.swift */,
+				B1B1B1B1B1B1B1B1B1B1B105 /* LyricsPanel.swift */,
 				08E8DEAB4740D03D5787FF1A /* ArtistBio.swift */,
 				27C694EE7FD0AAD602713A14 /* Genius.swift */,
 			);
@@ -278,6 +284,8 @@
 				A1A1A1A1A1A1A1A1A1A1A101 /* GeoStore.swift in Sources */,
 				A1A1A1A1A1A1A1A1A1A1A102 /* ArtistLocationStore.swift in Sources */,
 				A1A1A1A1A1A1A1A1A1A1A103 /* CollectionMapiOS.swift in Sources */,
+				A1A1A1A1A1A1A1A1A1A1A104 /* Lyrics.swift in Sources */,
+				A1A1A1A1A1A1A1A1A1A1A105 /* LyricsPanel.swift in Sources */,
 				F55D5C0304132C6675AE4758 /* AlbumDetailView.swift in Sources */,
 				3F54BE11706BD79664F8E12E /* ArtistsView.swift in Sources */,
 				79F22679E058E8F2453497A4 /* BandcampClient.swift in Sources */,
