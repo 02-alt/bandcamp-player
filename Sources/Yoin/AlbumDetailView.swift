@@ -36,6 +36,14 @@ struct AlbumDetailView: View {
                         }.foregroundStyle(p.muted)
                     }.buttonStyle(.soft)
                     Spacer()
+                    #if os(iOS)
+                    Button { state.toggleFavourite(live.id) } label: {
+                        Image(systemName: live.isFavourite ? "heart.fill" : "heart")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(live.isFavourite ? p.text : p.muted)
+                            .symbolEffect(.bounce, value: live.isFavourite)
+                    }.buttonStyle(.soft)
+                    #endif
                 }
 
                 // Cover + info
@@ -63,23 +71,26 @@ struct AlbumDetailView: View {
                             Pill(text: live.format)
                         }.padding(.top, 2)
                     }
-                    HStack(spacing: Space.s3) {
+                    // Apple-Music-style: Credits · big Play pill · Download.
+                    HStack(spacing: Space.s4) {
+                        circleButton("person.2.fill", size: 52) { creditsShown = true }
+
                         Button { state.play(live, on: player) } label: {
                             HStack(spacing: Space.s2) {
-                                Image(systemName: "play.fill").font(.system(size: 13))
-                                Text("Play").font(.system(size: 14, weight: .bold))
+                                Image(systemName: "play.fill").font(.system(size: 15, weight: .bold))
+                                Text("Play").font(.system(size: 17, weight: .bold))
                             }
                             .foregroundStyle(p.accentInk)
-                            .padding(.vertical, 12).padding(.horizontal, Space.s6)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 15)
                             .background(Capsule().fill(p.accent))
                         }
                         .buttonStyle(.soft)
                         .opacity(live.isPlayable ? 1 : 0.4).disabled(!live.isPlayable)
 
-                        circleButton(live.isFavourite ? "heart.fill" : "heart", bounce: live.isFavourite) { state.toggleFavourite(live.id) }
-                        downloadButton
-                        circleButton("person.2.fill") { creditsShown = true }
+                        downloadButton(size: 52)
                     }
+                    .padding(.top, Space.s2)
                 }
                 .frame(maxWidth: .infinity)
                 #else
@@ -127,7 +138,7 @@ struct AlbumDetailView: View {
                             .opacity(live.isPlayable ? 1 : 0.4).disabled(!live.isPlayable)
 
                             circleButton(live.isFavourite ? "heart.fill" : "heart", bounce: live.isFavourite) { state.toggleFavourite(live.id) }
-                            downloadButton
+                            downloadButton()
 
                             Button { creditsShown = true } label: {
                                 HStack(spacing: Space.s2) {
@@ -277,32 +288,31 @@ struct AlbumDetailView: View {
         }
     }
 
-    private var downloadButton: some View {
-        Group {
-            if album.canDownload, state.downloads[album.id] != .done {
-                if state.downloads[album.id] == .downloading {
-                    circleProgress
-                } else {
-                    circleButton("arrow.down") { state.download(album) }
-                }
-            } else if album.isDownloaded {
-                circleButton("checkmark") {}
+    @ViewBuilder
+    private func downloadButton(size: CGFloat = 40) -> some View {
+        if album.canDownload, state.downloads[album.id] != .done {
+            if state.downloads[album.id] == .downloading {
+                circleProgress(size: size)
+            } else {
+                circleButton("arrow.down", size: size) { state.download(album) }
             }
+        } else if album.isDownloaded {
+            circleButton("checkmark", size: size) {}
         }
     }
 
-    private var circleProgress: some View {
+    private func circleProgress(size: CGFloat = 40) -> some View {
         ZStack { Circle().fill(p.glassFill); OrbLoader(size: 64) }
-            .frame(width: 40, height: 40)
+            .frame(width: size, height: size)
             .overlay(Circle().strokeBorder(p.edgeSoft, lineWidth: 1))
     }
 
-    private func circleButton(_ system: String, bounce: Bool = false, _ action: @escaping () -> Void) -> some View {
+    private func circleButton(_ system: String, bounce: Bool = false, size: CGFloat = 40, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: system).font(.system(size: 14)).foregroundStyle(p.text)
+            Image(systemName: system).font(.system(size: size * 0.36)).foregroundStyle(p.text)
                 .contentTransition(.symbolEffect(.replace))
                 .symbolEffect(.bounce, value: bounce)
-                .frame(width: 40, height: 40)
+                .frame(width: size, height: size)
                 .background(Circle().fill(p.glassFill))
                 .overlay(Circle().strokeBorder(p.edgeSoft, lineWidth: 1))
         }.buttonStyle(.soft)
