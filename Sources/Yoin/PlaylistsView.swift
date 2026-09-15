@@ -63,17 +63,37 @@ struct PlaylistsView: View {
     }
 
     #if os(iOS)
-    /// Native iOS list of playlists: full-width rows, swipe to delete, tap to open.
+    /// Native iOS list: a Radio row on top, then your playlists (swipe to delete, tap to open).
     private var iosRail: some View {
-        Group {
+        List {
+            Section {
+                Button { state.startLibraryRadio(on: player) } label: {
+                    HStack(spacing: Space.s4) {
+                        Image(systemName: "antenna.radiowaves.left.and.right")
+                            .font(.system(size: 22, weight: .semibold)).foregroundStyle(p.accentInk)
+                            .frame(width: 56, height: 56)
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(p.accent))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Radio").font(.system(size: 17, weight: .semibold)).foregroundStyle(p.text)
+                            Text("Endless mix from your library").font(.system(size: 14)).foregroundStyle(p.muted)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "play.fill").font(.system(size: 15)).foregroundStyle(p.muted2)
+                    }
+                    .padding(.vertical, 4).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .listRowBackground(Color.clear)
+            }
+
             if state.playlists.isEmpty {
-                ContentUnavailableView {
-                    Label("No playlists yet", systemImage: "music.note.list")
-                } description: {
-                    Text("Tap ✚ to create one, or long-press any album and choose “Add to playlist”.")
+                Section {
+                    Text("No playlists yet. Tap ✚ to create one, or long-press any album and choose “Add to playlist”.")
+                        .font(.system(size: 14)).foregroundStyle(p.muted)
+                        .listRowBackground(Color.clear)
                 }
             } else {
-                List {
+                Section("Playlists") {
                     ForEach(state.playlists) { pl in
                         Button { state.selectedPlaylistID = pl.id } label: {
                             HStack(spacing: Space.s4) {
@@ -100,10 +120,10 @@ struct PlaylistsView: View {
                         }
                     }
                 }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
             }
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
     #endif

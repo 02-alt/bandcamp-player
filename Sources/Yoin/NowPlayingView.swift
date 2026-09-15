@@ -282,7 +282,6 @@ struct NowPlayingView: View {
         HStack(spacing: Space.s2) {
             circleButton("chevron.down") { collapse() }
             Spacer()
-            circleButton("antenna.radiowaves.left.and.right") { state.startLibraryRadio(on: player) }  // Radio
             circleButton("music.mic") { openLyrics() }        // Lyrics
             circleButton("person.2.fill") { creditsShown = true }   // Credits
         }
