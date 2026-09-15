@@ -450,8 +450,7 @@ struct AlbumDetailView: View {
             if let about = extras?.about {
                 VStack(alignment: .leading, spacing: Space.s2) {
                     Text("ABOUT").font(.system(size: 11, weight: .bold)).kerning(1).foregroundStyle(p.muted2)
-                    Text(about).font(.system(size: 14)).foregroundStyle(p.text.opacity(0.85))
-                        .fixedSize(horizontal: false, vertical: true)
+                    ExpandableText(text: about, lineLimit: 5)
                 }
             }
             // Place + record label.
@@ -499,6 +498,44 @@ struct AlbumDetailView: View {
 }
 
 #if os(iOS)
+/// Text clamped to `lineLimit` lines with a "More"/"Show less" toggle — shown only when the
+/// text actually overflows (measured by comparing the clamped vs full rendered height).
+private struct ExpandableText: View {
+    let text: String
+    let lineLimit: Int
+    @Environment(\.palette) private var p
+    @State private var expanded = false
+    @State private var truncated = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(text)
+                .font(.system(size: 14)).foregroundStyle(p.text.opacity(0.85))
+                .lineLimit(expanded ? nil : lineLimit)
+                .fixedSize(horizontal: false, vertical: true)
+                .background(
+                    Text(text).font(.system(size: 14)).lineLimit(lineLimit)
+                        .fixedSize(horizontal: false, vertical: true).hidden()
+                        .overlay(GeometryReader { clamped in
+                            Text(text).font(.system(size: 14))
+                                .fixedSize(horizontal: false, vertical: true).hidden()
+                                .background(GeometryReader { full in
+                                    Color.clear.onAppear {
+                                        truncated = full.size.height > clamped.size.height + 1
+                                    }
+                                })
+                        })
+                )
+            if truncated {
+                Button(expanded ? "Show less" : "More") {
+                    withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
+                }
+                .font(.system(size: 13, weight: .semibold)).foregroundStyle(p.accent)
+            }
+        }
+    }
+}
+
 /// Bottom sheet with the artist's location + bio. Location comes from Bandcamp
 /// (the album page); the bio is fetched + cached by ArtistBioService
 /// (MusicBrainz → Wikipedia, then Genius), the same source the macOS app uses.
