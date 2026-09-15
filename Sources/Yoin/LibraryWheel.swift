@@ -24,7 +24,7 @@ struct LibraryWheel: View {
 
             GeometryReader { geo in
                 let big = min(geo.size.width * 0.62, geo.size.height * 0.46)
-                let slot = big * 0.34         // tight pitch so tilted covers stack into a continuous column
+                let slot = big * 0.4          // pitch: covers overlap into a column, focus stays on top
                 let centerY = geo.size.height / 2
                 ScrollView(.vertical) {
                     LazyVStack(spacing: 0) {
@@ -43,9 +43,11 @@ struct LibraryWheel: View {
                                     .scaleEffect(1 - d * 0.18)
                                     .opacity(1 - d * 0.3)
                                     .frame(width: geo.size.width, height: slot)
-                                    .zIndex(1 - d)
                             }
                             .frame(height: slot)
+                            // The centred cover must sit in front so the covers just above/below
+                            // (which overlap it) tuck behind it instead of hiding it.
+                            .zIndex(album.id == centeredID ? 1 : 0)
                             .id(album.id)
                         }
                     }
