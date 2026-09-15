@@ -47,7 +47,17 @@ struct NowPlayingView: View {
 
     var body: some View {
         GeometryReader { geo in
+            #if os(iOS)
+            // Phone: a large disc and near-full-width controls (the macOS half-width layout
+            // leaves huge side gutters on a narrow screen).
+            let disc = min(min(geo.size.width * 0.72, geo.size.height * 0.42), 440)
+            let content = geo.size.width - Space.s5 * 2
+            let pagePad = Space.s5
+            #else
             let disc = min(min(geo.size.width * 0.5, geo.size.height * 0.44), 420)
+            let content = disc + 120
+            let pagePad = Space.s7
+            #endif
             ZStack {
                 VStack(spacing: Space.s6) {
                     header
@@ -78,17 +88,17 @@ struct NowPlayingView: View {
                             Text(artist).font(.system(size: 15)).foregroundStyle(p.muted).lineLimit(1)
                         }.buttonStyle(.soft(hover: 1.0, press: 0.99, brighten: 0))
                     }
-                    .frame(maxWidth: disc + 120)
+                    .frame(maxWidth: content)
 
-                    scrubber.frame(maxWidth: disc + 120)
+                    scrubber.frame(maxWidth: content)
 
                     transport
 
                     Spacer(minLength: 0)
 
-                    bottomBar.frame(maxWidth: disc + 120)
+                    bottomBar.frame(maxWidth: content)
                 }
-                .padding(Space.s7)
+                .padding(pagePad)
                 .frame(width: geo.size.width, height: geo.size.height)
             }
             .offset(y: dragOffset)
@@ -272,6 +282,7 @@ struct NowPlayingView: View {
         HStack(spacing: Space.s2) {
             circleButton("chevron.down") { collapse() }
             Spacer()
+            circleButton("antenna.radiowaves.left.and.right") { state.startLibraryRadio(on: player) }  // Radio
             circleButton("music.mic") { openLyrics() }        // Lyrics
             circleButton("person.2.fill") { creditsShown = true }   // Credits
         }
@@ -279,9 +290,9 @@ struct NowPlayingView: View {
 
     private func circleButton(_ system: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: system).font(.system(size: 15, weight: .semibold))
+            Image(systemName: system).font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(p.text)
-                .frame(width: 40, height: 40)
+                .frame(width: 44, height: 44)                 // HIG minimum tap target
                 .background(Circle().fill(p.glassFill))
                 .overlay(Circle().strokeBorder(p.edgeSoft, lineWidth: 1))
         }.buttonStyle(.soft)
@@ -360,6 +371,7 @@ struct NowPlayingView: View {
             Button { player.prev() } label: {
                 Image(systemName: "backward.fill").font(.system(size: 20))
                     .foregroundStyle(player.current == nil ? p.muted2 : p.text)
+                    .frame(width: 44, height: 44)
             }.buttonStyle(.soft).disabled(player.current == nil)
 
             Button { playOrToggle() } label: {
@@ -375,6 +387,7 @@ struct NowPlayingView: View {
             Button { player.next() } label: {
                 Image(systemName: "forward.fill").font(.system(size: 20))
                     .foregroundStyle(player.hasNext ? p.text : p.muted2)
+                    .frame(width: 44, height: 44)
             }.buttonStyle(.soft).disabled(!player.hasNext)
         }
     }

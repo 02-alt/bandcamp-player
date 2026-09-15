@@ -674,6 +674,35 @@ final class AppState: ObservableObject {
     }
 
     /// Resolves an album into a playable track queue (downloaded files, local file, or Bandcamp streams).
+    /// Lightweight "radio": build an endless-feeling station from your own library, seeded by the
+    /// currently-playing album's genre (same-genre albums first, then the rest shuffled). Starts the
+    /// first album immediately, then resolves & appends the others in the background so the queue
+    /// keeps filling. Replaces the current queue.
+    func startLibraryRadio(on player: PlayerEngine) {
+        let seed = nowPlayingAlbum ?? albums.first { $0.id == player.current?.albumID }
+        let seedGenre = seed?.genre?.trimmingCharacters(in: .whitespaces)
+        var pool = albums.filter { $0.isPlayable && $0.id != seed?.id }
+        guard !pool.isEmpty else { showNotice("Add or download music to start radio."); return }
+        pool.shuffle()
+        if let g = seedGenre, !g.isEmpty {
+            // Same-genre albums first (stable within each group so the shuffle is preserved).
+            pool.sort { a, _ in a.genre?.localizedCaseInsensitiveContains(g) ?? false }
+        }
+        let picks = Array(pool.prefix(12))
+        Task { @MainActor in
+            guard let first = picks.first else { return }
+            let firstTracks = await resolveTracks(for: first)
+            guard !firstTracks.isEmpty else { return }
+            nowPlayingAlbumID = first.id
+            player.play(firstTracks)
+            showNotice("Radio — from your library")
+            for a in picks.dropFirst() {
+                let t = await resolveTracks(for: a)
+                if !t.isEmpty { player.addToQueue(t) }
+            }
+        }
+    }
+
     /// Resolve each not-yet-known artist's place of origin (MusicBrainz) into the persistent
     /// `ArtistLocationStore`, for the collection map. Rate-limited & cancellation-safe; `onResolved`
     /// fires per hit so geocoding can start immediately.
