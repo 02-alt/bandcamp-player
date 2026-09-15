@@ -238,7 +238,6 @@ struct BandcampClient {
         var about: String?
         var credits: String?
         var location: String?
-        var bio: String?
     }
 
     func albumExtras(forItemURL itemURL: String) async throws -> Extras {
@@ -254,17 +253,6 @@ struct BandcampClient {
             // The band's stated location line on the album page: <span class="location …">City</span>.
             extras.location = Self.extractLocation(html)
         }
-        // The band page (scheme://host/) carries the artist's location + bio.
-        if let scheme = url.scheme, let host = url.host,
-           let bandURL = URL(string: "\(scheme)://\(host)/"),
-           let (bdata, bresp) = try? await URLSession.shared.data(for: request(bandURL)),
-           (try? Self.check(bresp)) != nil,
-           let bhtml = String(data: bdata, encoding: .utf8) {
-            if extras.location == nil { extras.location = Self.extractLocation(bhtml) }
-            if let bio = Self.firstGroup(bhtml, pattern: #"<meta name="[Dd]escription" content="([^"]{2,})""#) {
-                extras.bio = Self.htmlUnescape(bio).trimmedNonEmpty
-            }
-        }
         return extras
     }
 
@@ -275,13 +263,6 @@ struct BandcampClient {
         let ns = html as NSString
         guard let m = re.firstMatch(in: html, range: NSRange(location: 0, length: ns.length)) else { return nil }
         return htmlUnescape(ns.substring(with: m.range(at: 1))).trimmedNonEmpty
-    }
-
-    private static func firstGroup(_ s: String, pattern: String) -> String? {
-        guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLineSeparators]),
-              let m = re.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)), m.numberOfRanges > 1,
-              let r = Range(m.range(at: 1), in: s) else { return nil }
-        return String(s[r])
     }
 
     /// Pulls the `data-tralbum` JSON blob out of an album page.

@@ -230,7 +230,10 @@ struct AlbumDetailView: View {
         }
         #if os(iOS)
         .sheet(isPresented: $showArtist) {
-            ArtistSheet(artist: live.artist, extras: extras).environment(\.palette, p)
+            ArtistSheet(artist: live.artist,
+                        location: extras?.location,
+                        ownedTitles: ([live] + moreByArtist).map(\.title))
+                .environment(\.palette, p)
         }
         #endif
         .onAppear { consumeEditRequest() }
@@ -478,12 +481,18 @@ struct AlbumDetailView: View {
 }
 
 #if os(iOS)
-/// Bottom sheet with the artist's location + bio (fetched from Bandcamp).
+/// Bottom sheet with the artist's location + bio. Location comes from Bandcamp
+/// (the album page); the bio is fetched + cached by ArtistBioService
+/// (MusicBrainz → Wikipedia, then Genius), the same source the macOS app uses.
 private struct ArtistSheet: View {
     let artist: String
-    let extras: BandcampClient.Extras?
+    let location: String?
+    let ownedTitles: [String]
     @Environment(\.palette) private var p
     @Environment(\.dismiss) private var dismiss
+
+    @State private var bio: ArtistBio?
+    @State private var loading = true
 
     var body: some View {
         ScrollView {
@@ -497,15 +506,23 @@ private struct ArtistSheet: View {
                             .background(Circle().fill(p.glassFill))
                     }.buttonStyle(.plain)
                 }
-                if let loc = extras?.location {
+                if let loc = location {
                     Label(loc, systemImage: "mappin.and.ellipse")
                         .font(.system(size: 14)).foregroundStyle(p.muted)
                 }
-                if let bio = extras?.bio {
-                    Text(bio).font(.system(size: 15)).foregroundStyle(p.text.opacity(0.9))
+                if let bio, !bio.text.isEmpty {
+                    Text(bio.text).font(.system(size: 15)).foregroundStyle(p.text.opacity(0.9))
                         .fixedSize(horizontal: false, vertical: true)
+                    if let src = bio.sourceURL, let url = URL(string: src) {
+                        Link("Read more on \(bio.sourceName)", destination: url)
+                            .font(.system(size: 13)).foregroundStyle(p.accent)
+                    } else {
+                        Text("Source: \(bio.sourceName)").font(.system(size: 12)).foregroundStyle(p.muted2)
+                    }
+                } else if loading {
+                    HStack(spacing: Space.s2) { OrbLoader(size: 48); Text("Looking up…").font(.system(size: 13)).foregroundStyle(p.muted) }
                 } else {
-                    Text("No artist bio available.").font(.system(size: 14)).foregroundStyle(p.muted2)
+                    Text("No artist bio found.").font(.system(size: 14)).foregroundStyle(p.muted2)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -514,6 +531,10 @@ private struct ArtistSheet: View {
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .background(p.page)
+        .task {
+            bio = await ArtistBioService.bio(artist: artist, ownedAlbumTitles: ownedTitles)
+            loading = false
+        }
     }
 }
 #endif
