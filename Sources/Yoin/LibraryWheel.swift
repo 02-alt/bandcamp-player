@@ -23,17 +23,23 @@ struct LibraryWheel: View {
                 .padding(.bottom, Space.s2)
 
             GeometryReader { geo in
-                let big = min(geo.size.width * 0.66, geo.size.height * 0.5)
+                let big = min(geo.size.width * 0.42, geo.size.height * 0.32)
                 ScrollView(.vertical) {
-                    LazyVStack(spacing: Space.s5) {
+                    // Slight overlap + shrinking neighbours so 2–3 covers peek above/below.
+                    LazyVStack(spacing: -big * 0.12) {
                         ForEach(albums) { album in
                             cover(album, side: big)
                                 .scrollTransition(.interactive, axis: .vertical) { content, phase in
-                                    let d = min(abs(phase.value), 1)
+                                    let v = Double(phase.value)          // -1 (top) … 0 (centre) … 1 (bottom)
+                                    let d = min(abs(v), 1)
                                     return content
-                                        .scaleEffect(1 - d * 0.44)
-                                        .opacity(1 - d * 0.6)
+                                        .scaleEffect(1 - d * 0.32)
+                                        .rotation3DEffect(.degrees(v * 52),
+                                                          axis: (x: 1, y: 0, z: 0),
+                                                          anchor: .center, perspective: 0.55)
+                                        .opacity(1 - d * 0.55)
                                 }
+                                .zIndex(album.id == centeredID ? 1 : 0)   // centred cover on top
                                 .id(album.id)
                         }
                     }
