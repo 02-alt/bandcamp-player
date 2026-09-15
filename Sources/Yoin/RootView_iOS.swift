@@ -169,6 +169,10 @@ struct RootView_iOS: View {
                     Button { state.openedAlbumID = album.id } label: {
                         VStack(alignment: .leading, spacing: Space.s2) {
                             AlbumArt(album: album, corner: 12).aspectRatio(1, contentMode: .fit)
+                                .overlay(alignment: .bottomLeading) {
+                                    let owners = state.owners(of: album)
+                                    if !owners.isEmpty { OwnersMacaron(friends: owners, size: 22).padding(Space.s2) }
+                                }
                             Text(album.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                             Text(album.artist).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
                         }
