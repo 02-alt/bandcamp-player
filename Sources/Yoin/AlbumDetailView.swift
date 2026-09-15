@@ -36,33 +36,99 @@ struct AlbumDetailView: View {
         ZStack(alignment: .top) {
             p.page.ignoresSafeArea()
 
-            VStack(alignment: .leading, spacing: Space.s6) {
-                // Header row
-                #if os(iOS)
-                HStack {
-                    Button { state.openedAlbumID = nil } label: {
-                        Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(p.text)
-                            .frame(width: 40, height: 40)
-                            .background(Circle().fill(p.glassFill))
-                            .overlay(Circle().strokeBorder(p.edgeSoft, lineWidth: 1))
-                    }.buttonStyle(.soft)
-                    Spacer()
-                    headerActions
-                }
-                #else
-                HStack {
-                    Button { state.openedAlbumID = nil } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold))
-                            Text("Back").font(.system(size: 13, weight: .semibold))
-                        }.foregroundStyle(p.muted)
-                    }.buttonStyle(.soft)
-                    Spacer()
-                }
-                #endif
+            content
 
-                // Cover + info
+            // Tap-to-zoom cover lightbox.
+            if coverZoomed { lightbox }
+        }
+        #if os(macOS)
+        .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+        #endif
+        .task(id: album.id) { await load() }
+        .sheet(isPresented: $creditsShown) {
+            CreditsSheet(albumID: album.id)
+                .environment(\.palette, p).environmentObject(state)
+        }
+        .sheet(item: $trackRef) { ref in
+            TrackCreditsSheet(albumID: album.id, title: ref.title, index: ref.index)
+                .environment(\.palette, p).environmentObject(state)
+        }
+        .sheet(isPresented: $editShown) {
+            EditDetailsSheet(albumID: album.id)
+                .environment(\.palette, p).environmentObject(state)
+        }
+        #if os(iOS)
+        .sheet(isPresented: $showArtist) {
+            ArtistSheet(artist: live.artist,
+                        location: extras?.location,
+                        ownedTitles: ([live] + moreByArtist).map(\.title))
+                .environment(\.palette, p)
+        }
+        #endif
+        .onAppear { consumeEditRequest() }
+        .onChange(of: state.editRequestID) { _, _ in consumeEditRequest() }
+    }
+
+    // MARK: - Composed content
+
+    @ViewBuilder private var content: some View {
+        #if os(iOS)
+        // Header pinned on top; everything below it scrolls.
+        VStack(spacing: 0) {
+            header
+                .padding(.horizontal, Space.s4)
+                .padding(.top, Space.s2)
+                .padding(.bottom, Space.s3)
+            ScrollView {
+                VStack(alignment: .leading, spacing: Space.s6) {
+                    coverInfo
+                    Divider().overlay(p.edgeSoft)
+                    trackListContent
+                    extrasSection
+                }
+                .padding(.horizontal, Space.s4)
+                .padding(.bottom, 48)
+            }
+            .scrollIndicators(.hidden)
+        }
+        #else
+        VStack(alignment: .leading, spacing: Space.s6) {
+            header
+            coverInfo
+            Divider().overlay(p.edgeSoft)
+            ScrollView { trackListContent }.scrollIndicators(.hidden)
+        }
+        .padding(Space.s7)
+        #endif
+    }
+
+    @ViewBuilder private var header: some View {
+        #if os(iOS)
+        HStack {
+            Button { state.openedAlbumID = nil } label: {
+                Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(p.text)
+                    .frame(width: 40, height: 40)
+                    .background(Circle().fill(p.glassFill))
+                    .overlay(Circle().strokeBorder(p.edgeSoft, lineWidth: 1))
+            }.buttonStyle(.soft)
+            Spacer()
+            headerActions
+        }
+        #else
+        HStack {
+            Button { state.openedAlbumID = nil } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold))
+                    Text("Back").font(.system(size: 13, weight: .semibold))
+                }.foregroundStyle(p.muted)
+            }.buttonStyle(.soft)
+            Spacer()
+        }
+        #endif
+    }
+
+    @ViewBuilder private var coverInfo: some View {
                 #if os(iOS)
                 VStack(spacing: Space.s5) {
                     if !coverZoomed {
@@ -168,76 +234,27 @@ struct AlbumDetailView: View {
                     Spacer()
                 }
                 #endif
+    }
 
-                Divider().overlay(p.edgeSoft)
-
-                // Tracklist — on iOS the whole page scrolls (below); macOS scrolls it here.
-                #if os(macOS)
-                ScrollView { trackListContent }.scrollIndicators(.hidden)
-                #else
-                trackListContent
-                extrasSection
-                #endif
+    @ViewBuilder private var lightbox: some View {
+        GeometryReader { geo in
+            let side = min(min(geo.size.width, geo.size.height) - 120, 640)
+            ZStack {
+                Rectangle().fill(.black.opacity(0.82)).ignoresSafeArea()
+                    .transition(.opacity)
+                AlbumArt(album: live, corner: 28)
+                    .frame(width: max(side, 200), height: max(side, 200))
+                    .matchedGeometryEffect(id: "albumCover", in: coverNS)
+                    .shadow(color: .black.opacity(0.6), radius: 50, y: 24)
+                    .modifier(LinkCursor())
             }
-            #if os(macOS)
-            .padding(Space.s7)
-            #else
-            .padding(.horizontal, Space.s4)
-            .padding(.top, Space.s2)
-            .padding(.bottom, 48)
-            #endif
-            .modifier(ScrollIfIOS())
-
-            // Tap-to-zoom cover lightbox.
-            if coverZoomed {
-                GeometryReader { geo in
-                    let side = min(min(geo.size.width, geo.size.height) - 120, 640)
-                    ZStack {
-                        Rectangle().fill(.black.opacity(0.82)).ignoresSafeArea()
-                            .transition(.opacity)
-                        AlbumArt(album: live, corner: 28)
-                            .frame(width: max(side, 200), height: max(side, 200))
-                            .matchedGeometryEffect(id: "albumCover", in: coverNS)
-                            .shadow(color: .black.opacity(0.6), radius: 50, y: 24)
-                            .modifier(LinkCursor())
-                    }
-                    .frame(width: geo.size.width, height: geo.size.height)
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        withAnimation(.spring(response: 0.42, dampingFraction: 0.85)) {
-                            coverZoomed = false
-                        }
-                    }
-                }
-                .zIndex(10)
+            .frame(width: geo.size.width, height: geo.size.height)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.85)) { coverZoomed = false }
             }
         }
-        #if os(macOS)
-        .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
-        #endif
-        .task(id: album.id) { await load() }
-        .sheet(isPresented: $creditsShown) {
-            CreditsSheet(albumID: album.id)
-                .environment(\.palette, p).environmentObject(state)
-        }
-        .sheet(item: $trackRef) { ref in
-            TrackCreditsSheet(albumID: album.id, title: ref.title, index: ref.index)
-                .environment(\.palette, p).environmentObject(state)
-        }
-        .sheet(isPresented: $editShown) {
-            EditDetailsSheet(albumID: album.id)
-                .environment(\.palette, p).environmentObject(state)
-        }
-        #if os(iOS)
-        .sheet(isPresented: $showArtist) {
-            ArtistSheet(artist: live.artist,
-                        location: extras?.location,
-                        ownedTitles: ([live] + moreByArtist).map(\.title))
-                .environment(\.palette, p)
-        }
-        #endif
-        .onAppear { consumeEditRequest() }
-        .onChange(of: state.editRequestID) { _, _ in consumeEditRequest() }
+        .zIndex(10)
     }
 
     /// Auto-open the Edit sheet when something (e.g. Combine) requested it for this album.
