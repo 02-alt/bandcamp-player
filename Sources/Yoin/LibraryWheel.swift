@@ -24,7 +24,7 @@ struct LibraryWheel: View {
 
             GeometryReader { geo in
                 let big = min(geo.size.width * 0.62, geo.size.height * 0.46)
-                let slot = big * 0.5          // layout pitch — half the cover, so covers overlap
+                let slot = big * 0.34         // tight pitch so tilted covers stack into a continuous column
                 let centerY = geo.size.height / 2
                 ScrollView(.vertical) {
                     LazyVStack(spacing: 0) {
@@ -36,12 +36,12 @@ struct LibraryWheel: View {
                                 // the further they are from the centre.
                                 let dist = (ig.frame(in: .named("wheel")).midY - centerY) / centerY
                                 let d = min(abs(dist), 1)
-                                cover(album, side: big, focused: d < 0.14)
-                                    .rotation3DEffect(.degrees(max(-84, min(84, dist * 120))),
+                                cover(album, side: big, focused: d < 0.1)
+                                    .rotation3DEffect(.degrees(max(-85, min(85, dist * 135))),
                                                       axis: (x: 1, y: 0, z: 0),
-                                                      anchor: .center, perspective: 0.55)
-                                    .scaleEffect(1 - d * 0.24)
-                                    .opacity(1 - d * 0.42)
+                                                      anchor: .center, perspective: 0.5)
+                                    .scaleEffect(1 - d * 0.18)
+                                    .opacity(1 - d * 0.3)
                                     .frame(width: geo.size.width, height: slot)
                                     .zIndex(1 - d)
                             }
@@ -71,12 +71,6 @@ struct LibraryWheel: View {
                 .padding(.horizontal, Space.s5)
                 .padding(.bottom, Space.s3)
                 .animation(.easeOut(duration: 0.2), value: album.id)
-            }
-        }
-        .onAppear {
-            // Start a few covers in so the wheel shows albums above *and* below the focus.
-            if centeredID == nil, albums.count > 2 {
-                centeredID = albums[min(3, albums.count - 1)].id
             }
         }
     }
