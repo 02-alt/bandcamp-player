@@ -334,7 +334,7 @@ struct NowPlayingView: View {
             circleButton("chevron.down") { collapse() }
             Spacer()
             circleButton("music.mic", active: showLyrics) { toggleLyrics() }   // Lyrics
-            circleButton("person.2.fill") { openCredits() }   // Credits (current song)
+            circleButton("person.2") { openCredits() }   // Credits (current song) — matches macOS
         }
     }
 
