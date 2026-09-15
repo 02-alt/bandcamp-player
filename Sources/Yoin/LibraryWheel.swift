@@ -1,29 +1,26 @@
 #if os(iOS)
 import SwiftUI
 
-/// iOS Library: a vertical "cover wheel". Album covers scroll vertically with the
-/// centered one enlarged and in focus (square covers), the rest shrinking and fading
-/// toward the edges. The centered album's info + Play sit below.
+/// iOS Library: a vertical "cover wheel". Covers are mapped onto a rotating cylinder —
+/// the centred one is flat and large, and neighbours rotate toward edge-on, foreshortening
+/// into thin strips. Positioned by angle (y = R·sinθ with R chosen so covers touch), so
+/// they stack into one continuous, gapless column instead of spaced cards.
 struct LibraryWheel: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
 
-    @State private var centeredID: UUID?
-    /// The album actually nearest the geometric centre (from live layout), which can differ
-    /// from `scrollPosition`'s idea of centre by a slot — used for the front-most z + info.
-    @State private var focusID: UUID?
+    /// Fractional index at the centre of the wheel; integer = an album snapped to centre.
+    @State private var pos: CGFloat = 0
+    @State private var drag: CGFloat = 0        // in-flight drag, in index units
+    @State private var started = false
+
+    private let anglePerItem: Double = 30        // degrees between adjacent covers on the cylinder
 
     private var albums: [Album] { state.visibleAlbums }
-    private var centered: Album? {
-        albums.first { $0.id == focusID } ?? albums.first { $0.id == centeredID } ?? albums.first
-    }
-
-    private struct FocusEntry: Equatable { let id: UUID; let d: CGFloat }
-    private struct FocusKey: PreferenceKey {
-        static let defaultValue: [FocusEntry] = []
-        static func reduce(value: inout [FocusEntry], nextValue: () -> [FocusEntry]) { value += nextValue() }
-    }
+    private var live: CGFloat { pos + drag }
+    private var focusIndex: Int { Int(live.rounded()) }
+    private var centered: Album? { albums.indices.contains(focusIndex) ? albums[focusIndex] : nil }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -32,47 +29,46 @@ struct LibraryWheel: View {
                 .padding(.bottom, Space.s2)
 
             GeometryReader { geo in
-                let big = min(geo.size.width * 0.62, geo.size.height * 0.46)
-                let slot = big * 0.4          // pitch: covers overlap into a column, focus stays on top
-                let centerY = geo.size.height / 2
-                ScrollView(.vertical) {
-                    LazyVStack(spacing: 0) {
-                        ForEach(albums) { album in
-                            GeometryReader { ig in
-                                // Distance of this slot's centre from the viewport centre,
-                                // normalised over the half-height. Drives a true cylinder:
-                                // covers rotate toward edge-on (foreshorten to thin strips)
-                                // the further they are from the centre.
-                                let dist = (ig.frame(in: .named("wheel")).midY - centerY) / centerY
-                                let d = min(abs(dist), 1)
-                                cover(album, side: big, focused: album.id == focusID)
-                                    .rotation3DEffect(.degrees(max(-85, min(85, dist * 135))),
-                                                      axis: (x: 1, y: 0, z: 0),
-                                                      anchor: .center, perspective: 0.5)
-                                    .scaleEffect(1 - d * 0.18)
-                                    .opacity(1 - d * 0.3)
-                                    .frame(width: geo.size.width, height: slot)
-                                    .preference(key: FocusKey.self, value: [FocusEntry(id: album.id, d: abs(dist))])
-                            }
-                            .frame(height: slot)
-                            // The cover nearest the centre must sit in front so the covers just
-                            // above/below (which overlap it) tuck behind instead of hiding it.
-                            .zIndex(album.id == focusID ? 1 : 0)
-                            .id(album.id)
-                        }
+                // Cover size is capped so the column height (2·radius) fits the wheel area
+                // and doesn't bleed into the chrome. radius = big / Δθ makes covers touch.
+                let big = min(geo.size.width * 0.42, geo.size.height * 0.26)
+                let radius = big / (anglePerItem * .pi / 180)
+                let ppi = big                                    // drag pixels per one index step
+                ZStack {
+                    ForEach(visibleIndices(count: albums.count), id: \.self) { i in
+                        let rel = Double(i) - Double(live)
+                        let angle = rel * anglePerItem
+                        let rad = angle * .pi / 180
+                        cover(albums[i], side: big, focused: i == focusIndex)
+                            .rotation3DEffect(.degrees(angle), axis: (x: 1, y: 0, z: 0),
+                                              anchor: .center, perspective: 0.55)
+                            .scaleEffect(x: 0.4 + 0.6 * cos(rad), y: 1)   // narrow toward the ends (sphere-ish)
+                            .opacity(1 - min(abs(angle) / 90, 1) * 0.5)
+                            .offset(y: radius * sin(rad))
+                            .zIndex(-abs(rel))
                     }
-                    .scrollTargetLayout()
-                    // Padding so the first and last covers can reach the centre.
-                    .padding(.vertical, centerY - slot / 2)
                 }
-                .coordinateSpace(name: "wheel")
-                .scrollTargetBehavior(.viewAligned)
-                .scrollPosition(id: $centeredID, anchor: .center)
-                .scrollIndicators(.hidden)
-                .scrollClipDisabled()
-                .onPreferenceChange(FocusKey.self) { entries in
-                    let id = entries.min(by: { $0.d < $1.d })?.id
-                    if id != focusID { focusID = id }
+                .frame(width: geo.size.width, height: geo.size.height)
+                .clipped()                       // keep the column inside the wheel area
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture()
+                        .onChanged { v in drag = -v.translation.height / ppi }
+                        .onEnded { v in
+                            let landed = pos + drag
+                            drag = 0
+                            let extra = -(v.predictedEndTranslation.height - v.translation.height) / ppi
+                            let target = min(max(0, (landed + extra).rounded()), CGFloat(max(0, albums.count - 1)))
+                            pos = landed
+                            withAnimation(.spring(response: 0.5, dampingFraction: 0.82)) { pos = target }
+                        }
+                )
+                .onAppear {
+                    // Open a few covers in so the wheel shows albums above *and* below the focus.
+                    if !started {
+                        started = true
+                        if albums.count > 3 { pos = CGFloat(min(3, albums.count - 1)) }
+                    }
                 }
             }
 
@@ -91,16 +87,26 @@ struct LibraryWheel: View {
         }
     }
 
+    /// Indices whose covers are within the visible half-cylinder (|angle| < 90°).
+    private func visibleIndices(count: Int) -> [Int] {
+        guard count > 0 else { return [] }
+        let span = Int((90.0 / anglePerItem).rounded(.up)) + 1
+        let lo = max(0, focusIndexApprox() - span)
+        let hi = min(count - 1, focusIndexApprox() + span)
+        return Array(lo...hi)
+    }
+    private func focusIndexApprox() -> Int { Int(live.rounded()) }
+
     private func cover(_ album: Album, side: CGFloat, focused: Bool) -> some View {
         Button { state.openedAlbumID = album.id } label: {
-            AlbumArt(album: album, corner: 16)
+            AlbumArt(album: album, corner: 14)
                 .frame(width: side, height: side)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .strokeBorder(.white.opacity(focused ? 0.9 : 0), lineWidth: 2)
                 )
-                .shadow(color: .black.opacity(focused ? 0.6 : 0.35),
-                        radius: focused ? 30 : 16, y: focused ? 18 : 10)
+                .shadow(color: .black.opacity(focused ? 0.6 : 0.3),
+                        radius: focused ? 26 : 12, y: focused ? 14 : 8)
         }
         .buttonStyle(.plain)
         .appContextMenu { albumMenuItems(for: album, state: state, player: player) }
