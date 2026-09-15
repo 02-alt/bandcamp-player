@@ -104,10 +104,6 @@ struct LibraryWheel: View {
         Button { state.openedAlbumID = album.id } label: {
             AlbumArt(album: album, corner: 14)
                 .frame(width: side, height: side)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(.white.opacity(focused ? 0.9 : 0), lineWidth: 2)
-                )
                 .shadow(color: .black.opacity(focused ? 0.6 : 0.3),
                         radius: focused ? 26 : 12, y: focused ? 14 : 8)
         }

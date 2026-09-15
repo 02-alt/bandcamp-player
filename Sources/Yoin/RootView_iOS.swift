@@ -182,28 +182,28 @@ private struct MiniNowPlayingBar: View {
     private var track: Track? { player.current }
 
     var body: some View {
-        HStack(spacing: Space.s3) {
-            artwork.frame(width: 32, height: 32)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        HStack(spacing: Space.s4) {
+            artwork.frame(width: 46, height: 46)
+                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
 
-            VStack(alignment: .leading, spacing: 1) {
-                Text(track?.title ?? "").font(.system(size: 13, weight: .semibold))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(track?.title ?? "").font(.system(size: 15, weight: .semibold))
                     .lineLimit(1).foregroundStyle(p.text)
-                Text(track?.artist ?? "").font(.system(size: 11))
+                Text(track?.artist ?? "").font(.system(size: 13))
                     .lineLimit(1).foregroundStyle(p.muted)
             }
-            Spacer(minLength: Space.s2)
+            Spacer(minLength: Space.s3)
 
             Button { player.toggle() } label: {
                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 16, weight: .bold)).foregroundStyle(p.text)
+                    .font(.system(size: 22, weight: .bold)).foregroundStyle(p.text)
             }
             Button { player.next() } label: {
                 Image(systemName: "forward.fill")
-                    .font(.system(size: 14, weight: .bold)).foregroundStyle(p.muted)
+                    .font(.system(size: 20, weight: .bold)).foregroundStyle(p.text)
             }
         }
-        .padding(.horizontal, Space.s3)
+        .padding(.horizontal, Space.s2)
         .contentShape(Rectangle())
         .onTapGesture { withAnimation { player.expanded = true } }
     }
@@ -251,8 +251,7 @@ private struct LibraryFilterMenu: View {
             }
             .foregroundStyle(p.text)
             .padding(.vertical, 7).padding(.horizontal, 14)
-            .background(Capsule().fill(p.glassFill))
-            .overlay(Capsule().strokeBorder(p.edgeSoft, lineWidth: 1))
+            .glass(in: Capsule(), interactive: true)
         }
     }
 }
@@ -269,9 +268,8 @@ private struct GlassBottomBar: View {
             if player.current != nil {
                 MiniNowPlayingBar()
                     .environment(\.palette, p)
-                    .padding(.horizontal, Space.s3)
-                    .padding(.top, Space.s3).padding(.bottom, Space.s2)
-                Divider().overlay(p.edgeSoft).padding(.horizontal, Space.s3)
+                    .padding(.horizontal, Space.s4)
+                    .padding(.top, Space.s4).padding(.bottom, Space.s3)
             }
             HStack(spacing: 0) {
                 tabButton(.library, "square.grid.2x2.fill", "Library")
