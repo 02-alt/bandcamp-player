@@ -908,12 +908,13 @@ final class AppState: ObservableObject {
                 for i in tracks.indices { tracks[i].albumID = album.id }
                 return tracks
             } catch {
+                // Passive helper: called for track lists, radio, friend albums and ownership too —
+                // so don't pop a global banner on a generic failure (it fired spuriously while a
+                // song was already playing). Only a dead session is worth surfacing here.
                 NSLog("Bandcamp track resolve failed: \(error)")
                 if case BandcampError.notAuthenticated = error {
                     showNotice("Your Bandcamp session expired — reconnect to keep playing.")
                     disconnect()
-                } else {
-                    showNotice("Couldn't load “\(album.title)” from Bandcamp.")
                 }
                 return []
             }
