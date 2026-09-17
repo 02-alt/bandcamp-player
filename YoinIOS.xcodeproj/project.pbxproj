@@ -54,6 +54,12 @@
 		A1A1A1A1A1A1A1A1A1A1A105 /* LyricsPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1B105 /* LyricsPanel.swift */; };
 		A1A1A1A1A1A1A1A1A1A1A106 /* FriendOwnersCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1B106 /* FriendOwnersCache.swift */; };
 		A1A1A1A1A1A1A1A1A1A1A107 /* FriendsViewiOS.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1B107 /* FriendsViewiOS.swift */; };
+		A1A1A1A1A1A1A1A1A1A1A1F3 /* FirstListeniOS.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1B1F3 /* FirstListeniOS.swift */; };
+		A1A1A1A1A1A1A1A1A1A1A1F2 /* UnboxRevealiOS.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1B1F2 /* UnboxRevealiOS.swift */; };
+		A1A1A1A1A1A1A1A1A1A1A1F1 /* AudioEQ.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1B1F1 /* AudioEQ.swift */; };
+		AMB1AMB1AMB1AMB1AMB10001 /* AmbientBackdrop.swift in Sources */ = {isa = PBXBuildFile; fileRef = AMB1AMB1AMB1AMB1AMB10002 /* AmbientBackdrop.swift */; };
+		A1A1A1A1A1A1A1A1A1A1A1D0 /* ProfileDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1B1D0 /* ProfileDetailView.swift */; };
+		A1A1A1A1A1A1A1A1A1A1A1D1 /* ArtistDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1B1D1 /* ArtistDetailView.swift */; };
 		DC8D7050834AA48EF52861F6 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB952CD32DD88ABB4F663221 /* SettingsView.swift */; };
 		E24EA982C206D51B2DC1AE5B /* Interactions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B463F60B3C5B5DFFB4A73F6 /* Interactions.swift */; };
 		E2B0CAB436C4B11B188490F4 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E8A6F02DB2C3D05A53C18B2 /* Theme.swift */; };
@@ -66,6 +72,7 @@
 		FBED62841E1C876A0BC5C34B /* VinylMiniPlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56248FC747583FC19B04D4B6 /* VinylMiniPlayerView.swift */; };
 		FCF0B244D05F81BD14FEF4FC /* StatsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38BACAF083C02484DB2F597A /* StatsView.swift */; };
 		FFFD9B8D8495EC1292A080A5 /* Library.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AF1CDB9BC070B35A045C53F /* Library.swift */; };
+		A55E7CA7A100000000000B01 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A55E7CA7A100000000000C01 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -80,6 +87,12 @@
 		B1B1B1B1B1B1B1B1B1B1B105 /* LyricsPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LyricsPanel.swift; sourceTree = "<group>"; };
 		B1B1B1B1B1B1B1B1B1B1B106 /* FriendOwnersCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FriendOwnersCache.swift; sourceTree = "<group>"; };
 		B1B1B1B1B1B1B1B1B1B1B107 /* FriendsViewiOS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FriendsViewiOS.swift; sourceTree = "<group>"; };
+		B1B1B1B1B1B1B1B1B1B1B1F3 /* FirstListeniOS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirstListeniOS.swift; sourceTree = "<group>"; };
+		B1B1B1B1B1B1B1B1B1B1B1F2 /* UnboxRevealiOS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnboxRevealiOS.swift; sourceTree = "<group>"; };
+		B1B1B1B1B1B1B1B1B1B1B1F1 /* AudioEQ.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioEQ.swift; sourceTree = "<group>"; };
+		AMB1AMB1AMB1AMB1AMB10002 /* AmbientBackdrop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AmbientBackdrop.swift; sourceTree = "<group>"; };
+		B1B1B1B1B1B1B1B1B1B1B1D0 /* ProfileDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileDetailView.swift; sourceTree = "<group>"; };
+		B1B1B1B1B1B1B1B1B1B1B1D1 /* ArtistDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtistDetailView.swift; sourceTree = "<group>"; };
 		1666934C06FF30439DFE332F /* Metadata.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Metadata.swift; sourceTree = "<group>"; };
 		1913509C4C7B2405D301A9F5 /* PlayerBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerBar.swift; sourceTree = "<group>"; };
 		1AF1CDB9BC070B35A045C53F /* Library.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Library.swift; sourceTree = "<group>"; };
@@ -129,6 +142,7 @@
 		F81924FA1B32660FB7E237F8 /* YoinApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YoinApp.swift; sourceTree = "<group>"; };
 		FE9EDBCF3387CB3E8B3E5922 /* VarispeedPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VarispeedPlayer.swift; sourceTree = "<group>"; };
 		FF755E1B528505DF2CEFA88C /* NowPlayingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NowPlayingView.swift; sourceTree = "<group>"; };
+		A55E7CA7A100000000000C01 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -210,6 +224,12 @@
 				B1B1B1B1B1B1B1B1B1B1B105 /* LyricsPanel.swift */,
 				B1B1B1B1B1B1B1B1B1B1B106 /* FriendOwnersCache.swift */,
 				B1B1B1B1B1B1B1B1B1B1B107 /* FriendsViewiOS.swift */,
+				B1B1B1B1B1B1B1B1B1B1B1F3 /* FirstListeniOS.swift */,
+				B1B1B1B1B1B1B1B1B1B1B1F2 /* UnboxRevealiOS.swift */,
+				B1B1B1B1B1B1B1B1B1B1B1F1 /* AudioEQ.swift */,
+				AMB1AMB1AMB1AMB1AMB10002 /* AmbientBackdrop.swift */,
+				B1B1B1B1B1B1B1B1B1B1B1D0 /* ProfileDetailView.swift */,
+				B1B1B1B1B1B1B1B1B1B1B1D1 /* ArtistDetailView.swift */,
 				08E8DEAB4740D03D5787FF1A /* ArtistBio.swift */,
 				27C694EE7FD0AAD602713A14 /* Genius.swift */,
 			);
@@ -221,6 +241,7 @@
 			isa = PBXGroup;
 			children = (
 				505A6B84EDF6A46EB3D10AE0 /* Info-iOS.plist */,
+				A55E7CA7A100000000000C01 /* Assets.xcassets */,
 				E54ED815E4F7D7A7177E9F81 /* Sources */,
 				4FCFB17C3E55E8A168D5907F /* Products */,
 			);
@@ -234,6 +255,7 @@
 			buildConfigurationList = D84E7DE8661A59154109AC1C /* Build configuration list for PBXNativeTarget "Yoin" */;
 			buildPhases = (
 				72A8017E75795FC05F78F54C /* Sources */,
+				A55E7CA7A100000000000R01 /* Resources */,
 				F01580CCB5F725E4E879D491 /* Frameworks */,
 			);
 			buildRules = (
@@ -279,6 +301,17 @@
 		};
 /* End PBXProject section */
 
+/* Begin PBXResourcesBuildPhase section */
+		A55E7CA7A100000000000R01 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A55E7CA7A100000000000B01 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		72A8017E75795FC05F78F54C /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -294,6 +327,12 @@
 				A1A1A1A1A1A1A1A1A1A1A105 /* LyricsPanel.swift in Sources */,
 				A1A1A1A1A1A1A1A1A1A1A106 /* FriendOwnersCache.swift in Sources */,
 				A1A1A1A1A1A1A1A1A1A1A107 /* FriendsViewiOS.swift in Sources */,
+				A1A1A1A1A1A1A1A1A1A1A1F3 /* FirstListeniOS.swift in Sources */,
+				A1A1A1A1A1A1A1A1A1A1A1F2 /* UnboxRevealiOS.swift in Sources */,
+				A1A1A1A1A1A1A1A1A1A1A1F1 /* AudioEQ.swift in Sources */,
+				AMB1AMB1AMB1AMB1AMB10001 /* AmbientBackdrop.swift in Sources */,
+				A1A1A1A1A1A1A1A1A1A1A1D0 /* ProfileDetailView.swift in Sources */,
+				A1A1A1A1A1A1A1A1A1A1A1D1 /* ArtistDetailView.swift in Sources */,
 				F55D5C0304132C6675AE4758 /* AlbumDetailView.swift in Sources */,
 				3F54BE11706BD79664F8E12E /* ArtistsView.swift in Sources */,
 				79F22679E058E8F2453497A4 /* BandcampClient.swift in Sources */,
@@ -364,6 +403,7 @@
 		88E6700796B683108D5F4889 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GENERATE_ASSET_SYMBOLS = NO;
 				CODE_SIGN_ENTITLEMENTS = "Yoin-iOS.entitlements";
 				CODE_SIGN_IDENTITY = "Apple Development";
@@ -406,6 +446,7 @@
 		FDA287C7C64DC2E983A802E8 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GENERATE_ASSET_SYMBOLS = NO;
 				CODE_SIGN_ENTITLEMENTS = "Yoin-iOS.entitlements";
 				CODE_SIGN_IDENTITY = "Apple Development";

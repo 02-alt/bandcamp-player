@@ -30,15 +30,21 @@ enum WhatsNew {
 
     /// The highlights of the latest update. Keep it short — three or four lines.
     static let items: [Feature] = [
-        Feature(symbol: "music.note.list",
-                title: "Playlists & a live queue",
-                detail: "Build playlists, drag to reorder, and line up what plays next in the new Up Next panel. Right-click any album → Add to playlist, and give each one its own cropped cover."),
-        Feature(symbol: "playpause.fill",
-                title: "Media keys & Now Playing",
-                detail: "Control Yoin from your keyboard's play/pause keys, Control Center, AirPods, and the lock screen — with cover art in the system Now Playing panel."),
-        Feature(symbol: "chart.bar.fill",
-                title: "Listening stats",
-                detail: "A new stats card in Settings: your top artist (tap the card to flip it for your most-played track), top genres, and an 18-week listening heatmap."),
+        Feature(symbol: "person.2.fill",
+                title: "Friends",
+                detail: "See what the people you follow own and wishlist, jump into their collections, and spot a little macaron on any cover a friend already owns."),
+        Feature(symbol: "map.fill",
+                title: "Collection map",
+                detail: "A world map of where your music comes from — every album pinned to its artist's hometown, with your top country at a glance."),
+        Feature(symbol: "quote.bubble",
+                title: "Lyrics & credits",
+                detail: "Now Playing shows time-synced lyrics that scroll with the song, plus the credits for whatever's playing — tap the buttons up top."),
+        Feature(symbol: "square.stack.fill",
+                title: "Playlists & Sets",
+                detail: "Native playlists, plus Sets — a vinyl box of whole albums you can reorder and play front to back."),
+        Feature(symbol: "circle.circle",
+                title: "New Library wheel",
+                detail: "Your covers now curve around a real 3D cylinder you can spin — flick through the whole collection with one thumb."),
     ]
 
     /// True when these notes haven't been seen on this build yet — and advances the marker so
@@ -61,6 +67,23 @@ struct WhatsNewView: View {
     let onClose: () -> Void
 
     var body: some View {
+        #if os(iOS)
+        // A floating Liquid Glass card centred over a frosted backdrop (tap outside to dismiss).
+        ZStack {
+            Rectangle().fill(.ultraThinMaterial).ignoresSafeArea()
+                .overlay(Color.black.opacity(0.2).ignoresSafeArea())
+                .contentShape(Rectangle())
+                .onTapGesture { onClose() }
+            card
+                .frame(maxWidth: 460)
+                .padding(Space.s5)
+        }
+        #else
+        card
+        #endif
+    }
+
+    private var card: some View {
         VStack(alignment: .leading, spacing: Space.s5) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -113,7 +136,6 @@ struct WhatsNewView: View {
         }
         .padding(Space.s6)
         .macFrame(width: 430)
-        .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(p.page))
-        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
+        .glass(radius: Radius.card, glow: true)   // floating Liquid Glass — no flat grey fill
     }
 }
