@@ -1,5 +1,65 @@
 import SwiftUI
 
+/// A compact "where your music comes from" tile that opens the collection map, headlined by the
+/// top country. Sits next to the listening-stats card in Settings (the macOS `MapStatCard` port).
+struct MapStatCard: View {
+    @EnvironmentObject var state: AppState
+    @Environment(\.palette) private var p
+    @ObservedObject private var geo = GeoStore.shared
+    @ObservedObject private var artistLoc = ArtistLocationStore.shared
+
+    private var top: (name: String, count: Int)? {
+        CollectionGeo.topCountry(albums: state.albums, loc: artistLoc, geo: geo)
+    }
+    private var placeCount: Int {
+        CollectionGeo.places(albums: state.albums, loc: artistLoc, geo: geo).count
+    }
+
+    /// Detail line under the headline (album/place counts, or the invitation when unresolved).
+    private var detail: String {
+        if top != nil {
+            let a = top!.count, pl = placeCount
+            return "\(a) album\(a == 1 ? "" : "s") · \(pl) place\(pl == 1 ? "" : "s")"
+        }
+        return "See where your music comes from"
+    }
+
+    var body: some View {
+        Button { state.showCollectionMap = true } label: {
+            HStack(spacing: Space.s4) {
+                Image(systemName: "globe.europe.africa.fill")
+                    .font(.title2)
+                    .foregroundStyle(p.accent)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("TOP COUNTRY").font(.caption2.weight(.bold)).kerning(1).foregroundStyle(p.muted2)
+                    Text(top?.name ?? "Collection map").font(.headline)
+                        .foregroundStyle(p.text).lineLimit(1)
+                    Text(detail).font(.caption).foregroundStyle(p.muted).lineLimit(2)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                    .foregroundStyle(p.muted2).accessibilityHidden(true)
+            }
+            .padding(Space.s5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).fill(p.glassFill))
+            .overlay(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        // One VoiceOver element: "Top country, United States. 25 albums, 40 places. Button."
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(top != nil ? "Top country, \(top!.name). \(detail)" : "Collection map. \(detail)")
+        .accessibilityHint("Opens the collection map")
+        .accessibilityAddTraits(.isButton)
+        .task {
+            // Best-effort geocode so the top country can appear without opening the map first.
+            let strings = CollectionGeo.locationStrings(albums: state.albums, loc: artistLoc)
+            await geo.resolve(strings)
+        }
+    }
+}
+
 /// Always-on listening stats, shown as a card in Settings: streaks, this month's
 /// headline numbers, top artists & genres, and a contribution-style heatmap.
 struct ListeningStatsCard: View {

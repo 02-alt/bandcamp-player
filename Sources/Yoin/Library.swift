@@ -17,9 +17,31 @@ enum Library {
         try? data.write(to: fileURL, options: .atomic)
     }
 
+    /// iOS re-roots the app's data container (a new UUID in the path) on some reinstalls /
+    /// restores, which strands absolute file URLs saved earlier — the files are still on disk
+    /// under the *current* container, just at a different prefix. Re-root any stored path onto
+    /// the current Documents dir so imported/downloaded songs survive app updates. No-op on
+    /// macOS (paths live under ~/Music, not /Documents/).
+    private static func rebased(_ url: URL) -> URL {
+        #if os(iOS)
+        let p = url.path
+        guard let r = p.range(of: "/Documents/") else { return url }
+        guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return url }
+        return docs.appendingPathComponent(String(p[r.upperBound...]))
+        #else
+        return url
+        #endif
+    }
+
     static func load() -> [Album] {
         guard let data = try? Data(contentsOf: fileURL),
               var albums = try? JSONDecoder().decode([Album].self, from: data) else { return [] }
+        // Re-root stored file URLs onto the current container (see `rebased`) BEFORE the
+        // existence checks, so a container change doesn't wrongly drop everything local.
+        for i in albums.indices {
+            if let u = albums[i].url { albums[i].url = rebased(u) }
+            if let tracks = albums[i].localTracks { albums[i].localTracks = tracks.map(rebased) }
+        }
         // Drop download links to files that no longer exist on disk.
         for i in albums.indices {
             if let tracks = albums[i].localTracks {

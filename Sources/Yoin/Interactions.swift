@@ -10,6 +10,12 @@ enum Motion {
     static let glide = Animation.spring(response: 0.34, dampingFraction: 0.78)
     /// Soft lift for cards raising toward the cursor.
     static let lift = Animation.spring(response: 0.34, dampingFraction: 0.72)
+    /// Medium settle for content that eases into place (drag-cancel, crossfades, list swaps).
+    static let settle = Animation.spring(response: 0.35, dampingFraction: 0.82)
+    /// Hero grow/shrink for zoom lightboxes and cover transitions.
+    static let zoom = Animation.spring(response: 0.42, dampingFraction: 0.84)
+    /// Screen / overlay / panel toggles — a low-bounce spring replacing fixed easeInOut swaps.
+    static let screen = Animation.spring(response: 0.4, dampingFraction: 0.9)
 }
 
 // MARK: - Universal button feel

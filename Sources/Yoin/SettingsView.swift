@@ -37,7 +37,66 @@ struct SettingsView: View {
 
     private var year: Int { Calendar.current.component(.year, from: Date()) }
 
+    // iOS-only sheet toggle for the year-end recap (macOS routes it via state.screen).
+    @State private var showRecap = false
+    @State private var showTripPrep = false
+    @State private var tripBudget = 15
+    @AppStorage("cloudSyncImports") private var cloudSyncImports = false
+
+    /// Count of cloud-available imported albums not yet downloaded to this device.
+    private var cloudPendingCount: Int {
+        state.cloudCatalog.filter { item in !state.albums.contains { $0.id == item.id } }.count
+    }
+
     var body: some View {
+        Group {
+            #if os(iOS)
+            iosForm
+            #else
+            macBody
+            #endif
+        }
+        #if os(macOS)
+        .sheet(isPresented: $state.cloudSendOpen) {
+            CloudSendView().environmentObject(state).environment(\.palette, p)
+        }
+        #endif
+        .sheet(isPresented: $showCrop) {
+            if let img = cropImage {
+                ProfileCropSheet(image: img,
+                                 onCancel: { showCrop = false; cropImage = nil },
+                                 onCrop: { data in
+                    state.profile.avatar = data
+                    state.saveProfile()
+                    showCrop = false
+                    cropImage = nil
+                })
+            }
+        }
+        .fileImporter(isPresented: $pickingPhoto, allowedContentTypes: [.image]) { result in
+            guard case let .success(url) = result else { return }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            if let img = PlatformImage.load(contentsOf: url) {
+                cropImage = img
+                showCrop = true
+            }
+        }
+        #if !os(macOS)
+        .fileImporter(isPresented: $importingMusic,
+                      allowedContentTypes: [.audio, .folder],
+                      allowsMultipleSelection: true) { result in
+            guard case let .success(urls) = result else { return }
+            for url in urls { state.importSecurityScoped(url) }
+        }
+        .sheet(isPresented: $showRecap) {
+            RecapView().environment(\.palette, p)
+                .presentationDragIndicator(.visible)
+        }
+        #endif
+    }
+
+    private var macBody: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Pinned header — the title + close button stay on top while sections scroll beneath.
             header
@@ -97,6 +156,9 @@ struct SettingsView: View {
                     note("Copies a private link — your listening data rides inside the URL, so nothing is uploaded. Each album links to Bandcamp so friends can support the artists.")
                 }
 
+                // Where your music comes from — opens the collection map.
+                MapStatCard()
+
                 // Listening stats — always-on counterpart to the year-end recap.
                 ListeningStatsCard()
 
@@ -110,6 +172,9 @@ struct SettingsView: View {
                             themePreview(.dark)
                         } action: { if state.scheme != .dark { state.toggleScheme() } }
                     }
+                    Divider().overlay(p.edgeSoft)
+                    toggleRow("Ambient player background", isOn: $state.ambientPlayerBG)
+                    note("Now Playing fills its background with slowly drifting, blurred copies of the cover — the Apple Music look. Off falls back to a single blurred cover. Automatically disabled under Reduce Motion.")
                 }
 
                 #if os(macOS)
@@ -129,10 +194,10 @@ struct SettingsView: View {
                 }
                 #endif
 
-                // DJ mode
-                card("DJ mode", icon: "dial.medium") {
-                    toggleRow("Turntable speed control", isOn: $player.djMode)
-                    note("Slow the track down or speed it up — pitch bends with the tempo like a turntable. A speed fader appears on the Now Playing screen.")
+                // Slowed + Reverb (DJ mode)
+                card("Slowed + Reverb", icon: "dial.medium") {
+                    toggleRow("Slowed + reverb engine", isOn: $player.djMode)
+                    note("Slow tracks down (or speed them up) with the pitch bending like a turntable, then deepen the pitch further and wrap it in reverb for that dreamy chopped-and-screwed sound. Speed also appears as a fader on Now Playing. Pitch & reverb apply to downloaded tracks.")
                     if player.djMode {
                         Divider().overlay(p.edgeSoft)
                         row("Speed") {
@@ -141,10 +206,43 @@ struct SettingsView: View {
                         }
                         Slider(value: $player.speed, in: 0.5...1.5, step: 0.01)
                             .accessibilityLabel("Playback speed")
+                        // Scrolls horizontally so the preset row never clips its last pill on a
+                        // narrow screen.
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: Space.s2) {
+                                pillButton("0.80× slowed", subtle: true) { player.speed = 0.80 }
+                                pillButton("0.75× screwed", subtle: true) { player.speed = 0.75 }
+                                pillButton("1.0× reset", subtle: true) { player.speed = 1.0 }
+                                pillButton("1.25× fast", subtle: true) { player.speed = 1.25 }
+                            }
+                        }
+
+                        Divider().overlay(p.edgeSoft)
+                        row("Extra pitch") {
+                            Text(player.pitch == 0 ? "0 st"
+                                 : String(format: "%+.0f st", player.pitch))
+                                .font(.system(size: 13, design: .monospaced)).foregroundStyle(p.muted)
+                        }
+                        Slider(value: $player.pitch, in: -12...12, step: 1)
+                            .accessibilityLabel("Extra pitch, semitones")
+                        note("An independent pitch shift on top of the speed drop — go lower for a deeper, more \u{201C}screwed\u{201D} timbre without changing the tempo.")
+
+                        Divider().overlay(p.edgeSoft)
+                        row("Reverb") {
+                            Text(String(format: "%.0f%%", player.reverbMix))
+                                .font(.system(size: 13, design: .monospaced)).foregroundStyle(p.muted)
+                        }
+                        Slider(value: $player.reverbMix, in: 0...100, step: 1)
+                            .accessibilityLabel("Reverb wet/dry mix")
+
+                        Divider().overlay(p.edgeSoft)
                         HStack(spacing: Space.s2) {
-                            pillButton("0.75× screwed", subtle: true) { player.speed = 0.75 }
-                            pillButton("1.0× reset", subtle: true) { player.speed = 1.0 }
-                            pillButton("1.25× fast", subtle: true) { player.speed = 1.25 }
+                            pillButton("Slowed + reverb") {
+                                player.speed = 0.80; player.pitch = 0; player.reverbMix = 40
+                            }
+                            pillButton("Dry reset", subtle: true) {
+                                player.speed = 1.0; player.pitch = 0; player.reverbMix = 0
+                            }
                         }
                     }
                 }
@@ -216,6 +314,17 @@ struct SettingsView: View {
                         pillButton("Import purchased albums") { state.importFromAppleMusic() }
                     }
                     note("Pulls albums you own in the Apple Music app. Pick the whole library, an artist, or a single album. Track numbers in filenames are cleaned off titles automatically.")
+                    Divider().overlay(p.edgeSoft)
+                    toggleRow("Send imported songs to iPhone", isOn: $cloudSyncImports)
+                    if cloudSyncImports {
+                        Divider().overlay(p.edgeSoft)
+                        row("Albums to send") {
+                            pillButton(state.cloudUploadedIDs.isEmpty ? "Choose albums"
+                                       : "Choose albums (\(state.cloudUploadedIDs.count) sent)",
+                                       subtle: true) { state.cloudSendOpen = true }
+                        }
+                    }
+                    note("Pick which imported albums to put in your private iCloud so the iPhone app can download them. Uses your iCloud storage; Bandcamp albums aren't included (they re-download per device).")
                 }
                 #else
                 card("Import music", icon: "square.and.arrow.down") {
@@ -223,6 +332,17 @@ struct SettingsView: View {
                         pillButton("Choose files or folders", subtle: true) { importingMusic = true }
                     }
                     note("Import audio files, or an album folder, from the Files app or iCloud Drive. Track numbers in filenames are cleaned off titles automatically.")
+                    Divider().overlay(p.edgeSoft)
+                    toggleRow("Sync imported songs from iCloud", isOn: $cloudSyncImports)
+                        .onChange(of: cloudSyncImports) { _, on in if on { state.cloudSyncStartup() } }
+                    if cloudSyncImports {
+                        Divider().overlay(p.edgeSoft)
+                        row("From your Mac") {
+                            pillButton(cloudPendingCount > 0 ? "Choose songs (\(cloudPendingCount))" : "Choose songs",
+                                       subtle: true) { state.cloudSyncOpen = true }
+                        }
+                    }
+                    note("Pick which songs you imported on the Mac app to download here. Uses your iCloud storage.")
                 }
                 #endif
 
@@ -357,36 +477,658 @@ struct SettingsView: View {
             }
             .scrollIndicators(.hidden)
         }
-        .sheet(isPresented: $showCrop) {
-            if let img = cropImage {
-                ProfileCropSheet(image: img,
-                                 onCancel: { showCrop = false; cropImage = nil },
-                                 onCrop: { data in
-                    state.profile.avatar = data
-                    state.saveProfile()
-                    showCrop = false
-                    cropImage = nil
-                })
-            }
-        }
-        .fileImporter(isPresented: $pickingPhoto, allowedContentTypes: [.image]) { result in
-            guard case let .success(url) = result else { return }
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            if let img = PlatformImage.load(contentsOf: url) {
-                cropImage = img
-                showCrop = true
-            }
-        }
-        #if !os(macOS)
-        .fileImporter(isPresented: $importingMusic,
-                      allowedContentTypes: [.audio, .folder],
-                      allowsMultipleSelection: true) { result in
-            guard case let .success(urls) = result else { return }
-            for url in urls { state.importSecurityScoped(url) }
-        }
-        #endif
     }
+
+    // MARK: iOS — native grouped Form
+
+    #if os(iOS)
+    private var iosForm: some View {
+        Form {
+            // Profile — tappable card that pushes the full profile screen.
+            Section {
+                NavigationLink {
+                    ProfileDetailView()
+                } label: {
+                    HStack(spacing: Space.s4) {
+                        avatar.frame(width: 60, height: 60).accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(state.profile.hasName ? state.profile.name : "Your name")
+                                .font(.title2.bold())
+                                .foregroundStyle(state.profile.hasName ? p.text : p.muted)
+                            Text(state.profile.about.isEmpty
+                                 ? "Add a photo, name and about"
+                                 : state.profile.about)
+                                .font(.subheadline)
+                                .foregroundStyle(p.muted)
+                                .lineLimit(1)
+                        }
+                    }
+                    .padding(.vertical, Space.s2)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityHint("Edit your profile")
+                }
+            }
+
+            // Prep for trip — a travel postcard promoted right under the profile.
+            Section {
+                Button { showTripPrep = true } label: { tripPrepCard }
+                    .buttonStyle(.plain)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
+
+            // You — recap, map, stats, share (icons give affordance in the monochrome theme).
+            Section {
+                Button { showRecap = true } label: {
+                    Label("Your \(String(year)) recap", systemImage: "sparkles")
+                }
+                Button { state.showCollectionMap = true } label: {
+                    Label("Collection map", systemImage: "globe.europe.africa.fill")
+                }
+                NavigationLink { statsScreen } label: {
+                    Label("Listening stats", systemImage: "chart.bar.fill")
+                }
+                Button { shareTopTen() } label: {
+                    Label(shareCopied ? "Link copied" : "Share top 10",
+                          systemImage: shareCopied ? "checkmark" : "square.and.arrow.up")
+                        .contentTransition(.symbolEffect(.replace))
+                }
+            } header: { Text("You") } footer: {
+                Text("Share copies a private link — your listening data rides inside the URL, so nothing is uploaded.")
+            }
+
+            // Playback
+            Section {
+                NavigationLink { nowPlayingScreen } label: { Label("Now Playing", systemImage: "play.circle") }
+                NavigationLink { equalizerScreen } label: { Label("Equalizer", systemImage: "slider.horizontal.3") }
+                NavigationLink { djScreen } label: { Label("Slowed + Reverb", systemImage: "dial.medium") }
+                NavigationLink { appearanceScreen } label: { Label("Appearance", systemImage: "paintbrush") }
+            } header: { Text("Playback") }
+
+            // Library
+            Section {
+                NavigationLink { bandcampScreen } label: {
+                    LabeledContent {
+                        Text(state.isConnected ? "Connected" : "Not connected").foregroundStyle(p.muted)
+                    } label: {
+                        Label("Bandcamp", systemImage: "link")
+                    }
+                }
+                Button { importingMusic = true } label: { Label("Import music", systemImage: "square.and.arrow.down") }
+                Button { state.cloudSyncOpen = true } label: {
+                    LabeledContent {
+                        if cloudPendingCount > 0 { Text("\(cloudPendingCount)").foregroundStyle(p.muted) }
+                    } label: {
+                        Label("Songs from your Mac", systemImage: "icloud.and.arrow.down")
+                    }
+                }
+                NavigationLink { downloadsScreen } label: { Label("Downloads", systemImage: "arrow.down.circle") }
+                NavigationLink { libraryHealthScreen } label: { Label("Library health", systemImage: "stethoscope") }
+                NavigationLink { metadataScreen } label: { Label("Metadata", systemImage: "text.badge.plus") }
+            } header: { Text("Library") } footer: {
+                if !state.isOnline { Text("You're offline — streaming is paused; downloaded music still plays.") }
+            }
+
+            // About
+            Section {
+                NavigationLink { aboutScreen } label: { Label("About", systemImage: "info.circle") }
+            }
+        }
+        .navigationTitle("Settings")
+        .navigationBarTitleDisplayMode(.large)
+        .tint(p.accent)
+        .navigationDestination(isPresented: $showTripPrep) { tripPrepScreen }
+    }
+
+    // Postcard palette — a postcard is a physical paper object, so these stay fixed regardless
+    // of the app's light/dark theme (paper is cream, ink is dark, airmail stripes red/blue).
+    private var postcardPaper: Color { Color(red: 0.96, green: 0.94, blue: 0.89) }
+    private var postcardInk: Color { Color(red: 0.16, green: 0.14, blue: 0.12) }
+    private var airmailRed: Color { Color(red: 0.78, green: 0.18, blue: 0.18) }
+    private var airmailBlue: Color { Color(red: 0.13, green: 0.28, blue: 0.60) }
+
+    /// "Prep for trip" as a travel postcard: airmail-striped border, a postage stamp with a
+    /// postmark, and handwritten-style copy on the left — reads as a keepsake, not a row.
+    private var tripPrepCard: some View {
+        ZStack {
+            postcardPaper
+
+            // Airmail border: alternating red/blue dashes, inset from the paper edge.
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(airmailRed, style: StrokeStyle(lineWidth: 5, dash: [11, 11]))
+                .padding(7)
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(airmailBlue, style: StrokeStyle(lineWidth: 5, dash: [11, 11], dashPhase: 11))
+                .padding(7)
+
+            HStack(alignment: .top, spacing: Space.s4) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("POSTCARD")
+                        .font(.system(size: 10, weight: .heavy)).kerning(2.5)
+                        .foregroundStyle(postcardInk.opacity(0.4))
+                    Spacer(minLength: 6)
+                    Text("Prep for trip")
+                        .font(.system(size: 25, weight: .heavy, design: .serif))
+                        .foregroundStyle(postcardInk)
+                    Text("Pack your library — download a mix before you fly, ready offline.")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(postcardInk.opacity(0.6))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Spacer(minLength: 0)
+
+                VStack(alignment: .trailing, spacing: 8) {
+                    postageStamp
+                    // Address lines, like the right half of a real postcard.
+                    VStack(alignment: .trailing, spacing: 5) {
+                        ForEach([34.0, 46.0, 40.0], id: \.self) { w in
+                            Capsule().fill(postcardInk.opacity(0.22))
+                                .frame(width: w, height: 2)
+                        }
+                    }
+                }
+            }
+            .padding(Space.s5)
+        }
+        .frame(height: 158)
+        .frame(maxWidth: .infinity)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .shadow(color: .black.opacity(0.28), radius: 10, y: 5)
+        .padding(.vertical, Space.s2)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Prep for trip")
+        .accessibilityHint("Bulk-download your library for offline travel")
+    }
+
+    /// A postage stamp (perforated edge) with a plane and a circular postmark stamped over it.
+    private var postageStamp: some View {
+        Image(systemName: "airplane")
+            .font(.system(size: 22, weight: .bold))
+            .foregroundStyle(airmailRed)
+            .frame(width: 44, height: 52)
+            .background(Color.white)
+            .overlay(Rectangle().strokeBorder(postcardInk.opacity(0.25),
+                                              style: StrokeStyle(lineWidth: 2, dash: [2.5, 2.5])))
+            .rotationEffect(.degrees(5))
+            .overlay(alignment: .bottomLeading) {
+                // Postmark: concentric rings clipping off the stamp's lower-left corner.
+                ZStack {
+                    Circle().strokeBorder(postcardInk.opacity(0.45), lineWidth: 1.5)
+                    Circle().strokeBorder(postcardInk.opacity(0.45), lineWidth: 1.5).padding(4)
+                    Image(systemName: "globe")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(postcardInk.opacity(0.45))
+                }
+                .frame(width: 30, height: 30)
+                .offset(x: -12, y: 10)
+            }
+    }
+
+    // MARK: iOS — pushed detail screens (keep the top level short and scannable)
+
+    @ViewBuilder private var statsScreen: some View {
+        Form {
+            MapStatCard()
+                .listRowInsets(EdgeInsets(top: Space.s4, leading: Space.s4, bottom: Space.s4, trailing: Space.s4))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            ListeningStatsCard()
+                .listRowInsets(EdgeInsets(top: Space.s2, leading: Space.s4, bottom: Space.s4, trailing: Space.s4))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+        }
+        .navigationTitle("Listening stats")
+        .navigationBarTitleDisplayMode(.inline)
+        .tint(p.accent)
+    }
+
+    @ViewBuilder private var nowPlayingScreen: some View {
+        Form {
+            Section {
+                Picker("Style", selection: $state.nowPlayingStyle) {
+                    ForEach(NowPlayingStyle.allCases) { Text($0.label).tag($0) }
+                }
+                // The corner designer is a native menu-pill Picker in the SAME section as the
+                // style picker (so they read as a matched pair), with the live phone mockup below.
+                if state.nowPlayingStyle == .panels {
+                    Picker("Top-right button", selection: $state.npCornerAction) {
+                        ForEach(NPCornerAction.allCases) { a in
+                            Label(a.label, systemImage: a == .none ? "circle.dashed" : a.icon).tag(a)
+                        }
+                    }
+                    VStack(spacing: Space.s4) {
+                        cornerPhoneMockup
+                    }
+                    .padding(.vertical, Space.s2)
+                    .frame(maxWidth: .infinity)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .listRowBackground(Color.clear)
+                }
+            } footer: {
+                Text(state.nowPlayingStyle == .panels
+                     ? "\(state.nowPlayingStyle.blurb) The top-right corner is free — give it a quick action, or leave it empty."
+                     : state.nowPlayingStyle.blurb)
+            }
+        }
+        .navigationTitle("Now Playing")
+        .navigationBarTitleDisplayMode(.inline)
+        .tint(p.accent)
+    }
+
+    // MARK: Corner-action visual picker
+
+    // Full logical iPhone-15 point size; the real screen is designed at this size then scaled
+    // down, so its layout/proportions are always correct (never hand-cramped).
+    private let mockDesignW: CGFloat = 393
+    private let mockDesignH: CGFloat = 852
+    private let mockTargetW: CGFloat = 150
+
+    /// A real, dimmed Now-Playing screen inside an iPhone bezel, whose top-right button reflects
+    /// the chosen action live.
+    private var cornerPhoneMockup: some View {
+        let scale = mockTargetW / mockDesignW
+        let screenRadius: CGFloat = 56 * scale
+        let bezel: CGFloat = 7
+        // Drive the layout size from a Color.clear box (a definite 150×~325); the scaled full-size
+        // screen rides in an overlay, which never contributes to layout — so `scaleEffect`'s
+        // 393×852 layout footprint can't leak out and inflate the row.
+        return Color.clear
+            .frame(width: mockTargetW, height: mockDesignH * scale)
+            .overlay {
+                nowPlayingFullPreview
+                    .frame(width: mockDesignW, height: mockDesignH)
+                    .scaleEffect(scale)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: screenRadius, style: .continuous))
+            .padding(bezel)
+            .background(RoundedRectangle(cornerRadius: screenRadius + bezel, style: .continuous).fill(.black))
+            .overlay(RoundedRectangle(cornerRadius: screenRadius + bezel, style: .continuous)
+                .strokeBorder(.white.opacity(0.14), lineWidth: 1))
+            .shadow(color: .black.opacity(0.4), radius: 22, y: 12)
+            .animation(.spring(response: 0.32, dampingFraction: 0.7), value: state.npCornerAction)
+    }
+
+    /// The panels Now-Playing screen laid out at full phone size (dim + live corner button
+    /// included), for `cornerPhoneMockup` to scale down. Static / non-interactive.
+    private var nowPlayingFullPreview: some View {
+        let album = previewAlbum
+        let title = player.current?.title ?? album.title
+        let artist = player.current?.artist ?? album.artist
+        return ZStack {
+            AmbientBackdrop(active: false, page: p.page) { AlbumArt(album: album, corner: 0) }
+            VStack(spacing: 0) {
+                Color.clear.frame(height: 40)                         // status-bar space
+                HStack {
+                    previewCircle("chevron.down")
+                    Spacer()
+                    previewCircle("chevron.down").opacity(0)          // reserve; live button sits above the dim
+                }.padding(.horizontal, 22)
+                Spacer(minLength: 0)
+                AlbumArt(album: album, corner: 18)
+                    .frame(width: mockDesignW * 0.66, height: mockDesignW * 0.66)
+                    .shadow(color: .black.opacity(0.16), radius: 20, y: 8)
+                HStack(spacing: 7) {
+                    ForEach(0..<3, id: \.self) { i in
+                        Circle().fill(i == 1 ? p.text : p.text.opacity(0.25)).frame(width: 7, height: 7)
+                    }
+                }.padding(.top, 18)
+                Spacer(minLength: 0)
+                VStack(spacing: 6) {
+                    Text(title).font(.system(size: 24, weight: .bold)).kerning(-0.4).lineLimit(1)
+                    Text(artist).font(.system(size: 15)).foregroundStyle(p.muted).lineLimit(1)
+                }.padding(.horizontal, 24)
+                VStack(spacing: 8) {
+                    Capsule().fill(p.text.opacity(0.22)).frame(height: 4)
+                        .overlay(alignment: .leading) { Circle().fill(p.text).frame(width: 12, height: 12) }
+                    HStack { Text("0:00"); Spacer(); Text(previewDuration) }
+                        .font(.system(size: 12, design: .monospaced)).foregroundStyle(p.muted2)
+                }.padding(.horizontal, 26).padding(.top, 28)
+                HStack(spacing: 44) {
+                    Image(systemName: "backward.fill").font(.system(size: 22))
+                    Image(systemName: "play.circle.fill").font(.system(size: 64))
+                    Image(systemName: "forward.fill").font(.system(size: 22))
+                }.foregroundStyle(p.text).padding(.top, 30)
+                Spacer(minLength: 0)
+                HStack(spacing: 14) {
+                    Image(systemName: "heart").foregroundStyle(p.muted)
+                    Image(systemName: "speaker.fill")
+                    Capsule().fill(p.text.opacity(0.28)).frame(height: 4)
+                        .overlay(alignment: .leading) { Capsule().fill(p.text).frame(width: 150, height: 4) }
+                    Image(systemName: "speaker.wave.3.fill")
+                }.font(.system(size: 13)).foregroundStyle(p.text.opacity(0.6))
+                    .padding(.horizontal, 26).padding(.bottom, 40)
+            }
+            .foregroundStyle(p.text)
+            // Dim the whole screen, then float the Dynamic Island + live corner button on top.
+            Rectangle().fill(.black.opacity(0.3))
+            VStack(spacing: 0) {
+                Capsule().fill(.black).frame(width: 118, height: 34).padding(.top, 14)
+                HStack { Spacer(); cornerLiveButton }.padding(.horizontal, 22).padding(.top, 6)
+                Spacer()
+            }
+        }
+    }
+
+    /// The album shown in the preview — resolved exactly like the real Now-Playing screen so it
+    /// mirrors what's actually loaded.
+    private var previewAlbum: Album {
+        if let id = player.current?.albumID, let a = state.albums.first(where: { $0.id == id }) { return a }
+        return state.nowPlayingAlbum ?? state.current
+    }
+
+    private func previewCircle(_ system: String) -> some View {
+        Image(systemName: system).font(.system(size: 16, weight: .semibold)).foregroundStyle(p.text)
+            .frame(width: 44, height: 44)
+            .background(Circle().fill(p.glassFill))
+            .overlay(Circle().strokeBorder(p.edgeSoft, lineWidth: 1))
+    }
+
+    private var previewDuration: String {
+        let d = player.duration
+        guard d.isFinite, d > 0 else { return "0:00" }
+        let s = Int(d)
+        return String(format: "%d:%02d", s / 60, s % 60)
+    }
+
+    /// The native-looking corner button that swaps its glyph (and pulses) as the action changes.
+    private var cornerLiveButton: some View {
+        let none = state.npCornerAction == .none
+        return Image(systemName: none ? "circle.dashed" : state.npCornerAction.icon)
+            .font(.system(size: 18, weight: .semibold))
+            .foregroundStyle(.white.opacity(none ? 0.55 : 1))
+            .frame(width: 44, height: 44)
+            .background(Circle().fill(.white.opacity(none ? 0.06 : 0.18)))
+            .overlay(Circle().strokeBorder(.white.opacity(none ? 0.25 : 0.45), lineWidth: 1.5))
+            .contentTransition(.symbolEffect(.replace))
+            .symbolEffect(.bounce, value: state.npCornerAction)
+    }
+
+    @ViewBuilder private var appearanceScreen: some View {
+        Form {
+            Section {
+                Picker("Theme", selection: Binding(
+                    get: { state.scheme },
+                    set: { if $0 != state.scheme { state.toggleScheme() } })) {
+                    Text("Light").tag(ColorScheme.light)
+                    Text("Dark").tag(ColorScheme.dark)
+                }
+                .pickerStyle(.segmented)
+            }
+            Section {
+                Toggle("Ambient player background", isOn: $state.ambientPlayerBG)
+            } footer: {
+                Text("Now Playing fills its background with slowly drifting, blurred copies of the cover — the Apple Music look. Off falls back to a single blurred cover. Automatically disabled under Reduce Motion.")
+            }
+        }
+        .navigationTitle("Appearance")
+        .navigationBarTitleDisplayMode(.inline)
+        .tint(p.accent)
+    }
+
+    @ViewBuilder private var equalizerScreen: some View {
+        Form {
+            Section {
+                Toggle("Equalizer", isOn: $player.eqEnabled)
+                Picker("Preset", selection: $player.eqPresetName) {
+                    Text("Auto").tag("Auto")
+                    ForEach(EQ.presets) { Text($0.name).tag($0.name) }
+                    Text("Custom").tag("Custom")
+                }
+                if player.eqEnabled {
+                    EQEditor(gains: player.eqGains) { band, db in player.setEQBand(band, db) }
+                        .environment(\.palette, p)
+                        .padding(.vertical, Space.s2)
+                }
+            } footer: {
+                Text("A 10-band graphic EQ. “Auto” picks a curve from the album’s genre; drag any band for a custom sound.")
+            }
+        }
+        .navigationTitle("Equalizer")
+        .navigationBarTitleDisplayMode(.inline)
+        .tint(p.accent)
+    }
+
+    @ViewBuilder private var djScreen: some View {
+        Form {
+            Section {
+                Toggle("Slowed + reverb engine", isOn: $player.djMode)
+            } footer: {
+                Text("Slow tracks down (or speed them up) with the pitch bending like a turntable, then deepen the pitch further and wrap it in reverb for that dreamy chopped-and-screwed sound. Pitch & reverb apply to downloaded tracks.")
+            }
+            if player.djMode {
+                Section("Speed") {
+                    HStack {
+                        Text("Speed")
+                        Spacer()
+                        Text(String(format: "%.2f×", player.speed))
+                            .font(.system(size: 13, design: .monospaced)).foregroundStyle(p.muted)
+                    }
+                    Slider(value: $player.speed, in: 0.5...1.5, step: 0.01)
+                        .accessibilityLabel("Playback speed")
+                    HStack(spacing: Space.s2) {
+                        Button("0.80×") { player.speed = 0.80 }
+                        Button("0.75×") { player.speed = 0.75 }
+                        Button("1.0×") { player.speed = 1.0 }
+                        Button("1.25×") { player.speed = 1.25 }
+                    }
+                    .buttonStyle(.bordered).controlSize(.small)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                }
+                Section {
+                    HStack {
+                        Text("Extra pitch")
+                        Spacer()
+                        Text(player.pitch == 0 ? "0 st" : String(format: "%+.0f st", player.pitch))
+                            .font(.system(size: 13, design: .monospaced)).foregroundStyle(p.muted)
+                    }
+                    Slider(value: $player.pitch, in: -12...12, step: 1)
+                        .accessibilityLabel("Extra pitch, semitones")
+                } footer: {
+                    Text("An independent pitch shift on top of the speed drop — go lower for a deeper, more “screwed” timbre without changing the tempo.")
+                }
+                Section("Reverb") {
+                    HStack {
+                        Text("Mix")
+                        Spacer()
+                        Text(String(format: "%.0f%%", player.reverbMix))
+                            .font(.system(size: 13, design: .monospaced)).foregroundStyle(p.muted)
+                    }
+                    Slider(value: $player.reverbMix, in: 0...100, step: 1)
+                        .accessibilityLabel("Reverb wet/dry mix")
+                }
+                Section {
+                    Button("Slowed + reverb") {
+                        player.speed = 0.80; player.pitch = 0; player.reverbMix = 40
+                    }
+                    Button("Dry reset", role: .destructive) {
+                        player.speed = 1.0; player.pitch = 0; player.reverbMix = 0
+                    }
+                }
+            }
+        }
+        .navigationTitle("Slowed + Reverb")
+        .navigationBarTitleDisplayMode(.inline)
+        .tint(p.accent)
+    }
+
+    @ViewBuilder private var bandcampScreen: some View {
+        Form {
+            Section {
+                if state.isConnected {
+                    LabeledContent("Account", value: "Connected")
+                    let syncing = state.sync == .syncing
+                    Button {
+                        Task { await state.syncBandcamp(announce: true) }
+                    } label: {
+                        HStack {
+                            Text(syncing ? "Syncing…" : "Sync now")
+                            if syncing { Spacer(); OrbLoader(size: 14) }
+                        }
+                    }.disabled(syncing)
+                    if !AppState.hiddenBandcamp.isEmpty {
+                        Button("Restore \(AppState.hiddenBandcamp.count) removed album\(AppState.hiddenBandcamp.count == 1 ? "" : "s")") {
+                            state.restoreRemovedBandcamp()
+                        }
+                    }
+                    Button("Disconnect", role: .destructive) { state.disconnect() }
+                } else {
+                    Button("Connect Bandcamp") { state.connect() }
+                }
+            } footer: {
+                if state.isConnected {
+                    Text("\(state.albums.filter { $0.source == .bandcamp }.count) albums synced.")
+                }
+            }
+        }
+        .navigationTitle("Bandcamp")
+        .navigationBarTitleDisplayMode(.inline)
+        .tint(p.accent)
+    }
+
+    @ViewBuilder private var metadataScreen: some View {
+        Form {
+            Section {
+                Picker("Credits source", selection: Binding(
+                    get: { creditsSource },
+                    set: { creditsSource = $0; MetadataPrefs.creditsSource = $0 })) {
+                    ForEach(CreditsSource.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                SecureField("Discogs token", text: $discogsToken)
+                    .autocorrectionDisabled().textInputAutocapitalization(.never)
+                    .onChange(of: discogsToken) { _, v in
+                        MetadataPrefs.discogsToken = v.trimmingCharacters(in: .whitespaces)
+                    }
+                SecureField("Genius token", text: $geniusToken)
+                    .autocorrectionDisabled().textInputAutocapitalization(.never)
+                    .onChange(of: geniusToken) { _, v in
+                        MetadataPrefs.geniusToken = v.trimmingCharacters(in: .whitespaces)
+                    }
+                Toggle("Auto-enrich imports", isOn: $autoEnrich)
+                    .onChange(of: autoEnrich) { _, v in MetadataPrefs.autoEnrich = v }
+            } footer: {
+                Text("Discogs/Genius tokens are free and unlock full personnel credits. On import, Yoin fetches cover art, cleans names, and pulls credits.")
+            }
+        }
+        .navigationTitle("Metadata")
+        .navigationBarTitleDisplayMode(.inline)
+        .tint(p.accent)
+    }
+
+    @ViewBuilder private var downloadsScreen: some View {
+        Form {
+            Section {
+                Button("Download all in FLAC") { state.downloadAll() }
+                    .disabled(downloadableCount == 0)
+            } footer: {
+                Text("\(downloadedCount) downloaded · \(downloadableCount) remaining. Highest quality available, saved to Files. Streaming is 128 kbps.")
+            }
+        }
+        .navigationTitle("Downloads")
+        .navigationBarTitleDisplayMode(.inline)
+        .tint(p.accent)
+    }
+
+    @ViewBuilder private var tripPrepScreen: some View {
+        let candidates = state.tripPrepCandidates(count: tripBudget)
+        let bytes = candidates.reduce(Int64(0)) { $0 + state.estimatedSizeBytes($1) }
+        let sizeText = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        Form {
+            Section {
+                Stepper(value: $tripBudget, in: 5...60, step: 5) {
+                    Text("Album budget: \(tripBudget)")
+                }
+                LabeledContent("Ready to download", value: "\(candidates.count) album\(candidates.count == 1 ? "" : "s")")
+                LabeledContent("Estimated size", value: sizeText)
+            } footer: {
+                Text("A mix of your most-played, recently-played, and a few never-heard records — downloaded as FLAC for offline listening.")
+            }
+            Section {
+                if let tp = state.tripPrep {
+                    HStack { Text("Downloading… \(tp.done)/\(tp.total)"); Spacer(); ProgressView() }
+                } else {
+                    Button {
+                        state.prepForTrip(count: tripBudget)
+                    } label: { Label("Download \(candidates.count) album\(candidates.count == 1 ? "" : "s")", systemImage: "airplane.departure") }
+                    .disabled(candidates.isEmpty)
+                }
+            } footer: {
+                Text("\(state.offlineAlbums.count) album\(state.offlineAlbums.count == 1 ? "" : "s") already offline.")
+            }
+        }
+        .navigationTitle("Prep for trip")
+        .navigationBarTitleDisplayMode(.inline)
+        .tint(p.accent)
+    }
+
+    @ViewBuilder private var libraryHealthScreen: some View {
+        Form {
+            switch state.health {
+            case .idle:
+                Section { HStack { Spacer(); ProgressView("Scanning…"); Spacer() } }
+            case .done(let issues):
+                if issues.isEmpty {
+                    Section {
+                        ContentUnavailableView("Everything looks healthy", systemImage: "checkmark.seal.fill",
+                                               description: Text("Every album has a source that can play."))
+                    }
+                } else {
+                    Section {
+                        ForEach(issues) { issue in
+                            HStack(spacing: Space.s3) {
+                                Image(systemName: issue.kind == .missingFile ? "externaldrive.badge.xmark" : "exclamationmark.triangle")
+                                    .foregroundStyle(.orange)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(issue.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                                    Text("\(issue.artist) · \(issue.reason)").font(.system(size: 12)).foregroundStyle(p.muted).lineLimit(2)
+                                }
+                                Spacer(minLength: 0)
+                                if issue.canRedownload {
+                                    Button("Fix") {
+                                        if let a = state.albums.first(where: { $0.id == issue.id }) { state.download(a) }
+                                    }.buttonStyle(.borderless)
+                                }
+                            }
+                        }
+                    } header: { Text("\(issues.count) issue\(issues.count == 1 ? "" : "s")") }
+                }
+            }
+        }
+        .navigationTitle("Library health")
+        .navigationBarTitleDisplayMode(.inline)
+        .tint(p.accent)
+        .task { state.scanLibraryHealth() }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { state.scanLibraryHealth() } label: { Image(systemName: "arrow.clockwise") }
+            }
+        }
+    }
+
+    @ViewBuilder private var aboutScreen: some View {
+        Form {
+            Section {
+                LabeledContent("Version", value: "v\(appVersion) · iOS")
+                Button("What's new") { state.showWhatsNew = true }
+            } footer: {
+                Text("Everything at btbr is made with love — hope you'll like the app.\n\nA big thank you to everyone at 22, and especially Rayane, for the push in everyday life.\n— buildtoberemembered")
+            }
+            Section {
+                Link(destination: URL(string: "https://buymeacoffee.com/builttoberemembered")!) {
+                    Label("Buy me a coffee", systemImage: "cup.and.saucer.fill")
+                }
+            } header: {
+                Text("Support")
+            } footer: {
+                Text("Yoin is made by one person. If it earns a spot in your rotation, a coffee keeps it going 💛")
+            }
+        }
+        .navigationTitle("About")
+        .navigationBarTitleDisplayMode(.inline)
+        .tint(p.accent)
+    }
+    #endif
 
     // MARK: Header
 

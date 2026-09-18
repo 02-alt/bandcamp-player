@@ -6,5 +6,18 @@
 	<array>
 		<string>$(AppIdentifierPrefix)com.yoin.player.ios</string>
 	</array>
+	<!-- CloudKit: pull IMPORTED (.local) albums the macOS app uploaded, from one shared
+	     private-database container (must match CloudSync.containerID and the macOS target). -->
+	<key>com.apple.developer.icloud-container-identifiers</key>
+	<array>
+		<string>iCloud.com.yoin.shared</string>
+	</array>
+	<key>com.apple.developer.icloud-services</key>
+	<array>
+		<string>CloudKit</string>
+	</array>
+	<!-- Silent push so the phone pulls when the Mac uploads. -->
+	<key>aps-environment</key>
+	<string>development</string>
 </dict>
 </plist>

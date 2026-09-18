@@ -2,6 +2,18 @@ import SwiftUI
 #if canImport(AppKit)
 import AppKit
 #endif
+#if canImport(UIKit)
+import UIKit
+#endif
+
+/// Open a URL from a non-View context (menu action), on either platform.
+@MainActor func openExternalURL(_ url: URL) {
+    #if canImport(UIKit)
+    UIApplication.shared.open(url)
+    #elseif canImport(AppKit)
+    NSWorkspace.shared.open(url)
+    #endif
+}
 
 // MARK: - Model
 
@@ -14,7 +26,9 @@ struct AppMenuItem: Identifiable {
     var role: Role = .normal
     /// Destructive rows require a press-and-hold before firing.
     var holdToConfirm: Bool = false
-    var action: () -> Void
+    /// If set, this row is a submenu of these children instead of a plain action.
+    var children: [AppMenuItem]? = nil
+    var action: () -> Void = {}
 
     static func divider() -> AppMenuItem {
         AppMenuItem(title: "—divider—", systemImage: "", action: {})
@@ -46,6 +60,7 @@ func albumMenuItems(for album: Album, state: AppState, player: PlayerEngine) -> 
         items.append(AppMenuItem(title: "Play next", systemImage: "text.insert") { state.playNextAlbum(album, on: player) })
         items.append(AppMenuItem(title: "Add to queue", systemImage: "text.append") { state.addAlbumToQueue(album, on: player) })
         items.append(AppMenuItem(title: "Add to playlist…", systemImage: "music.note.list") { state.showAddToPlaylistMenu(for: album) })
+        items.append(AppMenuItem(title: "Add to set…", systemImage: "square.grid.2x2") { state.showAddToSetMenu(for: album) })
     }
     items.append(AppMenuItem(title: album.isFavourite ? "Remove favourite" : "Add to favourites",
                              systemImage: album.isFavourite ? "heart.slash" : "heart") { state.toggleFavourite(album.id) })
@@ -77,13 +92,27 @@ func nowPlayingMenuItems(state: AppState, player: PlayerEngine) -> [AppMenuItem]
                     systemImage: player.isPlaying ? "pause.fill" : "play.fill") { player.toggle() },
         AppMenuItem(title: "Next track", systemImage: "forward.fill") { player.next() },
         AppMenuItem(title: "Previous track", systemImage: "backward.fill") { player.prev() },
-        .divider(),
-        AppMenuItem(title: "View queue", systemImage: "list.bullet") { state.queueOpen = true },
     ]
+    // Liking is a library action — a not-owned preview offers "Buy on Bandcamp" instead.
+    if track.isPreview {
+        if let url = track.previewSourceURL.flatMap({ URL(string: $0) }) {
+            items.append(AppMenuItem(title: "Buy on Bandcamp", systemImage: "bag.fill") { openExternalURL(url) })
+        }
+    } else {
+        items.append(AppMenuItem(title: state.isLiked(track) ? "Unlike song" : "Like song",
+                                 systemImage: state.isLiked(track) ? "heart.slash" : "heart") {
+            state.toggleLikedSong(track)
+        })
+    }
+    items.append(.divider())
+    items.append(AppMenuItem(title: "View queue", systemImage: "list.bullet") { state.queueOpen = true })
     if let album {
         items.append(.divider())
         items.append(AppMenuItem(title: "Add to playlist…", systemImage: "music.note.list") {
             state.showAddToPlaylistMenu(for: album)
+        })
+        items.append(AppMenuItem(title: "Add to set…", systemImage: "square.grid.2x2") {
+            state.showAddToSetMenu(for: album)
         })
         items.append(AppMenuItem(title: "Go to album", systemImage: "square.stack") {
             state.openedAlbumID = album.id
@@ -166,15 +195,24 @@ extension View {
     }
 }
 
-#if os(iOS)
 extension View {
-    /// Native iOS long-press context menu, built from the same `[AppMenuItem]` model the
-    /// custom menu uses (so callers share one action list). Empty items → no menu.
+    /// Native context menu (long-press on iOS, right-click on macOS), built from the same
+    /// `[AppMenuItem]` model the custom menu uses (so callers share one action list).
     func nativeContextMenu(_ items: @escaping () -> [AppMenuItem]) -> some View {
         contextMenu {
             ForEach(items()) { item in
                 if item.isDivider {
                     Divider()
+                } else if let kids = item.children {
+                    Menu {
+                        ForEach(kids) { k in
+                            Button(role: k.role == .destructive ? .destructive : nil, action: k.action) {
+                                Label(k.title, systemImage: k.systemImage)
+                            }
+                        }
+                    } label: {
+                        Label(item.title, systemImage: item.systemImage)
+                    }
                 } else {
                     Button(role: item.role == .destructive ? .destructive : nil, action: item.action) {
                         Label(item.title, systemImage: item.systemImage)
@@ -184,7 +222,6 @@ extension View {
         }
     }
 }
-#endif
 
 private struct AppContextMenu: ViewModifier {
     let items: () -> [AppMenuItem]
@@ -231,9 +268,13 @@ struct ContextMenuLayer: View {
             if let menu = state.activeMenu {
                 let g = geo.frame(in: .global)
                 let cursor = CGPoint(x: menu.location.x - g.minX, y: menu.location.y - g.minY)
-                // Flip/clamp so the card always stays fully on screen.
+                // Flip/clamp so the card always stays fully on screen — and clear of the
+                // status bar / Dynamic Island (top) and home indicator (bottom), since the
+                // ZStack ignores the safe area.
+                let minY = geo.safeAreaInsets.top + 8
+                let maxY = max(minY, geo.size.height - size.height - geo.safeAreaInsets.bottom - 8)
                 let x = min(max(8, cursor.x), max(8, geo.size.width - size.width - 8))
-                let y = min(max(8, cursor.y), max(8, geo.size.height - size.height - 8))
+                let y = min(max(minY, cursor.y), maxY)
 
                 ZStack(alignment: .topLeading) {
                     // Click-away scrim (also catches the mouse so the app doesn't react underneath).

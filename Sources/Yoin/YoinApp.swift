@@ -52,7 +52,14 @@ struct YoinApp: App {
                     // Log every finished track to listening history for the recap.
                     player.trackFinished = { [weak state] track, elapsed, duration in
                         state?.recordPlay(track, elapsed: elapsed, duration: duration)
+                        // A preview played (nearly) to the end used up its one free full listen.
+                        if track.isPreview, duration > 0, elapsed >= duration * 0.9 { state?.markSampled(track) }
                     }
+                    // Preview cap: uncapped first listen, then 30s + a buy wall on later plays.
+                    player.previewCap = { [weak state] track in state?.previewCap(for: track) }
+                    player.previewCapReached = { [weak state] track in state?.showPreviewWall(for: track) }
+                    // Feed the now-playing album's genre to the EQ "Auto" preset.
+                    player.currentGenre = { [weak state] in state?.nowPlayingAlbum?.genre }
                     // Show the "What's New" card once on the first launch after an update.
                     if WhatsNew.shouldAutoShow() { state.showWhatsNew = true }
                 }
@@ -77,6 +84,7 @@ struct YoinApp: App {
 #if os(iOS)
 @main
 struct YoinApp: App {
+    @UIApplicationDelegateAdaptor(CloudPushDelegate.self) private var cloudDelegate
     @StateObject private var state = AppState()
     @StateObject private var player = PlayerEngine()
 
@@ -100,8 +108,17 @@ struct YoinApp: App {
                     // Log every finished track to listening history for the recap.
                     player.trackFinished = { [weak state] track, elapsed, duration in
                         state?.recordPlay(track, elapsed: elapsed, duration: duration)
+                        // A preview played (nearly) to the end used up its one free full listen.
+                        if track.isPreview, duration > 0, elapsed >= duration * 0.9 { state?.markSampled(track) }
                     }
+                    // Preview cap: uncapped first listen, then 30s + a buy wall on later plays.
+                    player.previewCap = { [weak state] track in state?.previewCap(for: track) }
+                    player.previewCapReached = { [weak state] track in state?.showPreviewWall(for: track) }
+                    // Feed the now-playing album's genre to the EQ "Auto" preset.
+                    player.currentGenre = { [weak state] in state?.nowPlayingAlbum?.genre }
                     if WhatsNew.shouldAutoShow() { state.showWhatsNew = true }
+                    // Pull imported songs the Mac uploaded to iCloud (+ register for push).
+                    state.cloudSyncStartup()
                     // Test affordance: `SIMCTL_CHILD_YOIN_SCREEN=settings simctl launch …`
                     // jumps straight to a screen so simulator screenshots can verify it.
                     if let s = ProcessInfo.processInfo.environment["YOIN_SCREEN"],
@@ -135,16 +152,149 @@ final class AppState: ObservableObject {
             }
         }
     }
-    enum Filter: Hashable { case all, favourites, downloaded, bandcamp, imported }
+    enum Filter: Hashable { case all, new, favourites, downloaded, bandcamp, imported }
 
     @Published var screen: Screen = .crate
     @Published var filter: Filter = .all { didSet { front = 0 } }
     @Published var nowPlayingAlbumID: UUID?
     @Published var openedAlbumID: UUID?
+    /// When set, the artist page opens for this artist name (from the Now Playing artist tap, the
+    /// Artists grid, etc.). Presented as a full-screen cover in RootView_iOS.
+    @Published var openedArtist: String?
+    /// A Bandcamp album URL for the opened artist, when the entry point knows one (an external
+    /// album page, a preview track). Lets the artist page fetch their discography + band bio even
+    /// when nothing by them is owned/playing. Nil for owned-artist entry points (Artists grid).
+    @Published var openedArtistSourceURL: String?
     /// When set, the collection map opens pre-flown to this location string (from an album's origin row).
     @Published var mapFocusLocation: String? = nil
+    /// Set true to request the collection map open (from anywhere: the album origin row, stat card).
+    @Published var showCollectionMap = false
     @Published var searchOpen = false
     @Published var front = 0
+
+    // MARK: - Preview mode (music you don't own)
+    /// Persisted keys of preview tracks that already had their one free full listen. Keyed by
+    /// normalized Bandcamp album URL + track index, so it survives re-resolves and relaunches.
+    @Published private(set) var sampledPreviews: Set<String> = AppState.loadSampledPreviews()
+    /// When set, the "Buy to hear the rest" wall is shown (a preview hit its cap).
+    @Published var previewWall: PreviewWall?
+    /// Seconds of a capped preview the listener hears before the buy wall.
+    static let previewCapSeconds: Double = 30
+
+    struct PreviewWall: Identifiable {
+        let id = UUID()
+        let title: String
+        let artist: String
+        let url: URL?
+    }
+
+    // Liked songs (individual tracks, distinct from whole-album favourites)
+    /// Sentinel id for the virtual "Liked Songs" playlist shown in the Playlists tab.
+    static let likedSongsID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+    @Published var likedTracks: [PlaylistTrack] = LikedSongsStore.load()
+
+    /// The liked songs presented as a (virtual, non-persisted) playlist so the Playlists
+    /// screen can render/play them with the existing UI.
+    var likedSongsPlaylist: Playlist {
+        var pl = Playlist(name: "Liked Songs", tracks: likedTracks)
+        pl.id = Self.likedSongsID
+        return pl
+    }
+
+    func isLiked(_ track: Track) -> Bool {
+        guard let id = track.albumID, let idx = track.trackIndex else { return false }
+        return likedTracks.contains { $0.albumID == id && $0.trackIndex == idx }
+    }
+
+    /// Like / unlike the given song, persisting immediately.
+    func toggleLikedSong(_ track: Track) {
+        guard let id = track.albumID, let idx = track.trackIndex else {
+            showNotice("Can't favourite this song."); return
+        }
+        if let existing = likedTracks.firstIndex(where: { $0.albumID == id && $0.trackIndex == idx }) {
+            likedTracks.remove(at: existing)
+            showNotice("Removed from Liked Songs")
+        } else if let entry = likedEntry(for: track) {
+            likedTracks.insert(entry, at: 0)   // newest first
+            showNotice("Added to Liked Songs")
+        }
+        LikedSongsStore.save(likedTracks)
+    }
+
+    func unlikeSongs(at offsets: IndexSet) {
+        likedTracks.remove(atOffsets: offsets)
+        LikedSongsStore.save(likedTracks)
+    }
+
+    /// Build a Liked-Songs entry for a single (usually now-playing) track.
+    private func likedEntry(for track: Track) -> PlaylistTrack? {
+        guard let albumID = track.albumID, let index = track.trackIndex else { return nil }
+        let album = albums.first { $0.id == albumID }
+        return PlaylistTrack(albumID: albumID,
+                             albumTitle: album?.title ?? track.title,
+                             artist: track.artist,
+                             title: track.title,
+                             trackIndex: index,
+                             artworkURL: track.artworkURL ?? album?.artworkURL,
+                             artworkData: track.artworkData ?? album?.artworkData,
+                             g0: track.g0, g1: track.g1)
+    }
+
+    // Smart playlists (auto-generated from a rule)
+    @Published var rebuildingSmart: Set<UUID> = []
+    private var smartRebuildPending: Set<UUID> = []
+    private var lastSmartRebuild: Date = .distantPast
+
+    /// Create (or re-select) an auto-generated playlist for a rule, open it, and build it.
+    func createSmartPlaylist(_ rule: SmartRule) {
+        if let existing = playlists.first(where: { $0.smart == rule }) {
+            selectedPlaylistID = existing.id
+            Task { await rebuildSmartPlaylist(existing.id) }
+            return
+        }
+        let pl = createPlaylist(named: rule.defaultName)
+        if let i = playlists.firstIndex(where: { $0.id == pl.id }) {
+            playlists[i].smart = rule
+            persistPlaylists()
+        }
+        selectedPlaylistID = pl.id
+        Task { await rebuildSmartPlaylist(pl.id) }
+    }
+
+    /// Recompute one smart playlist's tracks from current history + library.
+    func rebuildSmartPlaylist(_ id: UUID) async {
+        guard playlists.first(where: { $0.id == id })?.smart != nil else { return }
+        if rebuildingSmart.contains(id) { smartRebuildPending.insert(id); return }
+        rebuildingSmart.insert(id)
+        defer { rebuildingSmart.remove(id) }
+        repeat {
+            smartRebuildPending.remove(id)
+            guard let rule = playlists.first(where: { $0.id == id })?.smart else { return }
+            let snapshot = albums
+            let history = HistoryStore.load()
+            let tracks = await SmartPlaylistBuilder.build(rule, albums: snapshot, history: history) { album in
+                await self.resolveTracks(for: album)
+            }
+            guard let i = playlists.firstIndex(where: { $0.id == id }) else { return }
+            playlists[i].tracks = tracks
+            persistPlaylists()
+        } while smartRebuildPending.contains(id)
+    }
+
+    /// Refresh every smart playlist (called on launch, after a Bandcamp sync, and on demand).
+    func rebuildSmartPlaylists() async {
+        lastSmartRebuild = Date()
+        for id in playlists.filter({ $0.isSmart }).map(\.id) {
+            await rebuildSmartPlaylist(id)
+        }
+    }
+
+    /// Throttled variant for the Playlists tab `.task` (which re-fires on every visit).
+    func rebuildSmartPlaylistsIfStale(minInterval: TimeInterval = 90) async {
+        guard playlists.contains(where: { $0.isSmart }),
+              Date().timeIntervalSince(lastSmartRebuild) >= minInterval else { return }
+        await rebuildSmartPlaylists()
+    }
 
     // Playlists
     @Published var playlists: [Playlist] = PlaylistStore.load()
@@ -176,12 +326,45 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// How the Now Playing screen presents its hero. Persisted.
+    /// `.disc` = the spinning jog-wheel disc; `.panels` = a swipeable Info / Cover / Lyrics
+    /// hero (only the top area pages; the transport stays fixed). iOS-facing.
+    @Published var nowPlayingStyle: NowPlayingStyle =
+        NowPlayingStyle(rawValue: UserDefaults.standard.string(forKey: "yoin.nowPlayingStyle") ?? "") ?? .disc {
+        didSet { UserDefaults.standard.set(nowPlayingStyle.rawValue, forKey: "yoin.nowPlayingStyle") }
+    }
+
+    /// The customizable top-right button on the Now Playing screen (Panels style only).
+    /// Default `.none`. Persisted.
+    @Published var npCornerAction: NPCornerAction =
+        NPCornerAction(rawValue: UserDefaults.standard.string(forKey: "yoin.npCornerAction") ?? "") ?? .none {
+        didSet { UserDefaults.standard.set(npCornerAction.rawValue, forKey: "yoin.npCornerAction") }
+    }
+
+    /// Apple-Music-style ambient player background: layered, slowly orbiting copies of the
+    /// cover, heavily blurred + oversaturated. When off (or under Reduce Motion) the Now
+    /// Playing screen falls back to a single static blurred cover. Persisted. Default on.
+    @Published var ambientPlayerBG: Bool =
+        UserDefaults.standard.object(forKey: "yoin.ambientPlayerBG") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(ambientPlayerBG, forKey: "yoin.ambientPlayerBG") }
+    }
+
     /// The user's display identity (name + avatar) for recaps and shares.
     @Published var profile: Profile = ProfileStore.load()
     func saveProfile() { ProfileStore.save(profile) }
 
     /// Transient, user-facing error/status message (auto-clears). Rendered as a banner in RootView.
     @Published var notice: String?
+
+    // MARK: Cloud sync (imported songs received from the Mac)
+    /// Imported albums available in iCloud (metadata only — no audio until downloaded).
+    @Published var cloudCatalog: [CloudSync.CatalogItem] = []
+    /// Ids currently being downloaded from iCloud (drives per-row progress).
+    @Published var cloudDownloading: Set<UUID> = []
+    /// Whether the "Songs from your Mac" picker sheet is open (iOS).
+    @Published var cloudSyncOpen = false
+    /// Guard so overlapping catalog refreshes don't stack.
+    var cloudCatalogLoading = false
     func showNotice(_ message: String) {
         notice = message
         let token = message
@@ -224,6 +407,17 @@ final class AppState: ObservableObject {
         withAnimation(.easeOut(duration: 0.12)) { activeMenu = nil }
     }
 
+    /// The "Add to playlist/set" chooser (a bottom sheet on iOS; also used by Now Playing on
+    /// macOS). Cross-platform because NowPlayingView references it on both platforms.
+    struct AddToChooser: Identifiable {
+        let id = UUID()
+        let album: Album
+        let kind: PlaylistKind
+    }
+    #if os(iOS)
+    @Published var addToChooser: AddToChooser?
+    #endif
+
     /// Bandcamp album URLs the user removed — filtered out on re-sync so they stay gone.
     private static let hiddenKey = "yoin.hiddenBandcamp"
     static var hiddenBandcamp: Set<String> {
@@ -249,12 +443,167 @@ final class AppState: ObservableObject {
         // Restore the saved library (imported files + downloaded Bandcamp albums).
         let saved = Library.load()
         if !saved.isEmpty { albums = saved }
+        hydrateAlbumPages()   // so a cold-launch album open shows its tracklist + About instantly
+        refreshCloudUploadedState()   // seed which imported albums are already on iCloud
         // If we already have a saved session, refresh the collection on launch.
         if identity != nil { Task { await syncBandcamp() } }
+        #if os(iOS)
+        // A CloudKit silent push (relayed by CloudPushDelegate) → refresh what's available.
+        NotificationCenter.default.addObserver(forName: .cloudSyncShouldPull, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.refreshCloudCatalog(announce: true) }
+        }
+        #endif
+    }
+
+    // MARK: - Persisted album pages (instant album-page opens across launches)
+
+    /// Disk mirror of resolved pages, keyed by Bandcamp item URL (stable across album-id churn).
+    private var pageDisk: [String: AlbumPageStore.Entry] = [:]
+    /// Albums whose cached tracks came from disk — their stream URLs may have expired, so they're
+    /// shown for display but re-resolved before playback.
+    private var stalePageIDs: Set<UUID> = []
+
+    /// Load persisted pages and seed the in-memory caches for the albums we currently own.
+    private func hydrateAlbumPages() {
+        pageDisk = AlbumPageStore.load()
+        guard !pageDisk.isEmpty else { return }
+        for album in albums where album.source == .bandcamp {
+            guard let url = album.bandcampItemURL, let entry = pageDisk[url] else { continue }
+            trackCache[album.id] = entry.tracks.map { var t = $0; t.albumID = album.id; return t }
+            extrasCache[album.id] = entry.extras
+            stalePageIDs.insert(album.id)   // display-only until re-resolved (tokens expire)
+        }
+    }
+
+    /// Persist a freshly-resolved page so the next launch opens it instantly.
+    private func persistAlbumPage(_ album: Album, tracks: [Track], extras: BandcampClient.Extras) {
+        guard let url = album.bandcampItemURL else { return }
+        pageDisk[url] = AlbumPageStore.Entry(tracks: tracks, extras: extras, savedAt: Date())
+        AlbumPageStore.save(pageDisk)
     }
 
     /// Write the current library to disk.
     func persist() { Library.save(albums) }
+
+    // MARK: - Cloud sync (imported songs → iCloud → iPhone)
+
+    /// Whether the Mac "Send to iPhone" picker sheet is open.
+    @Published var cloudSendOpen = false
+    /// Imported albums that have been sent to iCloud (drives the picker's per-album state).
+    @Published var cloudUploadedIDs: Set<UUID> = []
+    /// Imported albums currently uploading (drives per-row progress in the picker).
+    @Published var cloudUploadingIDs: Set<UUID> = []
+
+    /// Seed `cloudUploadedIDs` from what's already on record. Call once at launch.
+    func refreshCloudUploadedState() {
+        cloudUploadedIDs = Set(albums.filter { CloudUploader.isUploaded($0.id) }.map { $0.id })
+    }
+
+    /// Imported (local) albums eligible to send, newest first.
+    var sendableAlbums: [Album] { albums.filter { CloudSync.isSyncable($0) } }
+
+    /// Send one imported album to iCloud (user-chosen). Shows progress + a notice.
+    func cloudSend(_ album: Album) {
+        guard CloudUploader.isEnabled, !cloudUploadingIDs.contains(album.id) else { return }
+        cloudUploadingIDs.insert(album.id)
+        Task { @MainActor in
+            await CloudUploader.shared.upload(album)
+            self.cloudUploadingIDs.remove(album.id)
+            if CloudUploader.isUploaded(album.id) {
+                self.cloudUploadedIDs.insert(album.id)
+                self.showNotice("Sent “\(album.title)” to iPhone")
+            } else {
+                self.showNotice("Couldn't send “\(album.title)”.")
+            }
+        }
+    }
+
+    /// Remove one album from iCloud (un-send).
+    func cloudUnsend(_ id: UUID) {
+        Task { @MainActor in
+            await CloudUploader.shared.delete(id: id)
+            self.cloudUploadedIDs.remove(id)
+        }
+    }
+
+    /// Send every imported album not yet on iCloud.
+    func cloudSendAll() { for a in sendableAlbums where !cloudUploadedIDs.contains(a.id) { cloudSend(a) } }
+
+    /// Upload every eligible imported album — used by the "Send all" affordance.
+    func cloudBackfill() {
+        let snapshot = albums
+        Task.detached { await CloudUploader.shared.uploadAll(snapshot) }
+    }
+
+    /// Start cloud sync on the iOS app: register for push and load the catalog of what's
+    /// available (metadata only — no songs are downloaded until the user picks them).
+    func cloudSyncStartup() {
+        guard CloudUploader.isEnabled else { return }
+        Task { await CloudDownloader.shared.ensureSubscription() }
+        refreshCloudCatalog(announce: false)
+    }
+
+    /// Load the list of imported albums available in iCloud (metadata only). When `announce`
+    /// is true, shows a notice if new (not-yet-downloaded) songs are available.
+    func refreshCloudCatalog(announce: Bool = true) {
+        guard CloudUploader.isEnabled, !cloudCatalogLoading else { return }
+        cloudCatalogLoading = true
+        Task { @MainActor in
+            defer { self.cloudCatalogLoading = false }
+            do {
+                let items = try await CloudDownloader.shared.fetchCatalog()
+                // iCloud is only a transfer buffer: purge anything already on this phone so it
+                // stops using cloud space (covers a delete that didn't land after a download).
+                for it in items where self.cloudAlreadyHave(it.id) {
+                    await CloudDownloader.shared.delete(id: it.id)
+                }
+                let pending = items.filter { !self.cloudAlreadyHave($0.id) }
+                self.cloudCatalog = pending
+                if announce, !pending.isEmpty {
+                    self.showNotice("\(pending.count) song\(pending.count == 1 ? "" : "s") available from your Mac")
+                }
+            } catch {
+                NSLog("refreshCloudCatalog failed: \(error.localizedDescription)")
+                if announce { self.showNotice("Couldn't reach iCloud.") }
+            }
+        }
+    }
+
+    /// Whether an available cloud album has already been downloaded into the library.
+    func cloudAlreadyHave(_ id: UUID) -> Bool { albums.contains { $0.id == id } }
+
+    /// Download one chosen album from iCloud and add it to the library. Shows progress via
+    /// `cloudDownloading` and a notice on completion.
+    func downloadCloudAlbum(_ item: CloudSync.CatalogItem) {
+        guard !cloudDownloading.contains(item.id), !cloudAlreadyHave(item.id) else { return }
+        cloudDownloading.insert(item.id)
+        let dir = Self.libraryFolder.appendingPathComponent("Cloud", isDirectory: true)
+        Task { @MainActor in
+            defer { self.cloudDownloading.remove(item.id) }
+            do {
+                let album = try await CloudDownloader.shared.download(id: item.id, writingFilesTo: dir)
+                if let idx = self.albums.firstIndex(where: { $0.id == album.id }) {
+                    self.albums[idx] = album
+                } else {
+                    self.albums.insert(album, at: 0)
+                }
+                self.persist()
+                // Received → free the iCloud copy and drop it from the available list.
+                self.cloudCatalog.removeAll { $0.id == album.id }
+                await CloudDownloader.shared.delete(id: album.id)
+                self.showNotice("Added “\(album.title)”")
+            } catch {
+                NSLog("downloadCloudAlbum failed: \(error.localizedDescription)")
+                self.showNotice("Couldn't download “\(item.title)”.")
+            }
+        }
+    }
+
+    /// Download every available album not already in the library.
+    func downloadAllCloud() {
+        for item in cloudCatalog where !cloudAlreadyHave(item.id) { downloadCloudAlbum(item) }
+    }
+
 
     /// Log a finished track to listening history (feeds the year-end recap).
     /// Called by PlayerEngine whenever a track stops being active.
@@ -288,6 +637,7 @@ final class AppState: ObservableObject {
     var visibleAlbums: [Album] {
         switch filter {
         case .all:        return albums
+        case .new:        return albums.filter { isNewArrival($0) }
         case .favourites: return albums.filter { $0.isFavourite }
         case .downloaded: return albums.filter { $0.isDownloaded }
         case .bandcamp:   return albums.filter { $0.source == .bandcamp }
@@ -298,6 +648,7 @@ final class AppState: ObservableObject {
     func count(for f: Filter) -> Int {
         switch f {
         case .all:        return albums.count
+        case .new:        return albums.filter { isNewArrival($0) }.count
         case .favourites: return albums.filter { $0.isFavourite }.count
         case .downloaded: return albums.filter { $0.isDownloaded }.count
         case .bandcamp:   return albums.filter { $0.source == .bandcamp }.count
@@ -305,8 +656,88 @@ final class AppState: ObservableObject {
         }
     }
 
+    // MARK: - New arrivals + unbox reveal
+    static let newArrivalWindow: TimeInterval = 30 * 24 * 3600
+    /// Bought/added within the last 30 days.
+    func isNewArrival(_ a: Album) -> Bool {
+        guard a.isPlayable, let d = a.dateAdded else { return false }
+        return Date().timeIntervalSince(d) <= Self.newArrivalWindow
+    }
+
+    @Published var showNewAlbumReveal = false
+    /// The just-arrived albums to unbox (empty → show the whole recent set as a demo).
+    @Published var unboxAlbums: [Album] = []
+    /// Set to open the focused "First Listen" screen for an album (start-to-finish).
+    @Published var firstListenAlbum: Album?
+
+    private static let celebratedKey = "yoin.celebratedAlbums"
+    private static let unboxInitKey = "yoin.unboxInitialized"
+    private static var celebratedAlbums: Set<String> {
+        get { Set(UserDefaults.standard.stringArray(forKey: celebratedKey) ?? []) }
+        set { UserDefaults.standard.set(Array(newValue), forKey: celebratedKey) }
+    }
+
+    /// After a sync, fire the unbox reveal for genuinely-new purchases (not seen last sync).
+    private func celebrateNewArrivals(in synced: [Album], previousURLs: Set<String>) {
+        var celebrated = Self.celebratedAlbums
+        // First run: seed every current new-arrival as already-seen so a backlog doesn't all unbox.
+        if !UserDefaults.standard.bool(forKey: Self.unboxInitKey) {
+            for a in synced where isNewArrival(a) { celebrated.insert(a.dedupeKey) }
+            Self.celebratedAlbums = celebrated
+            UserDefaults.standard.set(true, forKey: Self.unboxInitKey)
+            return
+        }
+        let fresh = synced.filter { a in
+            guard let url = a.bandcampItemURL, !previousURLs.contains(url) else { return false }
+            return isNewArrival(a) && !celebrated.contains(a.dedupeKey)
+        }
+        guard !fresh.isEmpty else { return }
+        fresh.forEach { celebrated.insert($0.dedupeKey) }
+        Self.celebratedAlbums = celebrated
+        unboxAlbums = fresh
+        withAnimation(.easeInOut(duration: 0.35)) { showNewAlbumReveal = true }
+    }
+
     var nowPlayingAlbum: Album? { albums.first { $0.id == nowPlayingAlbumID } }
     var openedAlbum: Album? { albums.first { $0.id == openedAlbumID } }
+
+    // MARK: - Preview mode helpers
+    /// Whether an album is in the user's own library (owned) vs an external/preview album.
+    func ownsAlbum(_ album: Album) -> Bool { albums.contains { $0.id == album.id } }
+
+    /// A stable key for a preview track, or nil if it isn't a keyable preview.
+    func previewKey(_ t: Track) -> String? {
+        guard t.isPreview, let src = t.previewSourceURL else { return nil }
+        return Self.normalizeBCURL(src) + "|" + String(t.trackIndex ?? -1)
+    }
+
+    /// The playback cap (seconds) for a track: nil = uncapped. A preview track plays in full for
+    /// its first listen, then is capped to `previewCapSeconds` on every later play.
+    func previewCap(for t: Track) -> Double? {
+        guard let key = previewKey(t) else { return nil }
+        return sampledPreviews.contains(key) ? Self.previewCapSeconds : nil
+    }
+
+    /// Record that a preview track had its one free full listen.
+    func markSampled(_ t: Track) {
+        guard let key = previewKey(t), !sampledPreviews.contains(key) else { return }
+        sampledPreviews.insert(key)
+        Self.saveSampledPreviews(sampledPreviews)
+    }
+
+    /// Raise the buy wall for a preview track that hit its cap.
+    func showPreviewWall(for t: Track) {
+        previewWall = PreviewWall(title: t.title, artist: t.artist,
+                                  url: t.previewSourceURL.flatMap { URL(string: $0) })
+    }
+
+    private static let sampledDefaultsKey = "yoin.sampledPreviews.v1"
+    private static func loadSampledPreviews() -> Set<String> {
+        Set(UserDefaults.standard.stringArray(forKey: sampledDefaultsKey) ?? [])
+    }
+    private static func saveSampledPreviews(_ s: Set<String>) {
+        UserDefaults.standard.set(Array(s), forKey: sampledDefaultsKey)
+    }
 
     func toggleFavourite(_ id: UUID) {
         guard let i = albums.firstIndex(where: { $0.id == id }) else { return }
@@ -494,6 +925,25 @@ final class AppState: ObservableObject {
         withAnimation(Motion.glide) { screen = .playlists }
     }
 
+    /// Add a single track (from an album's resolved tracklist) to a playlist.
+    func addTrack(_ track: Track, index: Int, of album: Album, toPlaylist id: UUID) {
+        guard let i = playlists.firstIndex(where: { $0.id == id }) else { return }
+        let entry = PlaylistTrack(albumID: album.id, albumTitle: album.title,
+                                  artist: track.artist.isEmpty ? album.artist : track.artist,
+                                  title: track.title, trackIndex: index,
+                                  artworkURL: album.artworkURL, artworkData: album.artworkData,
+                                  g0: album.g0, g1: album.g1)
+        playlists[i].tracks.append(entry)
+        persistPlaylists()
+        showNotice("Added “\(track.title)” to \(playlists[i].name)")
+    }
+
+    /// Create a new playlist and drop a single track into it.
+    func createPlaylistAndAdd(track: Track, index: Int, of album: Album) {
+        let pl = createPlaylist()
+        addTrack(track, index: index, of: album, toPlaylist: pl.id)
+    }
+
     func removeFromPlaylist(_ id: UUID, at offsets: IndexSet) {
         guard let i = playlists.firstIndex(where: { $0.id == id }) else { return }
         playlists[i].tracks.remove(atOffsets: offsets)
@@ -508,39 +958,137 @@ final class AppState: ObservableObject {
 
     /// Present the "Add to playlist…" chooser (a follow-up menu re-anchored at the last spot).
     func showAddToPlaylistMenu(for album: Album) {
+        #if os(iOS)
+        addToChooser = AddToChooser(album: album, kind: .playlist)
+        return
+        #else
         var items: [AppMenuItem] = [
             AppMenuItem(title: "New playlist…", systemImage: "plus") { self.createPlaylistAndAdd(album) }
         ]
-        if !playlists.isEmpty {
+        let lists = playlists.filter { $0.kind == .playlist }
+        if !lists.isEmpty {
             items.append(.divider())
-            for pl in playlists {
+            for pl in lists {
                 items.append(AppMenuItem(title: pl.name, systemImage: "music.note.list") {
                     self.addAlbum(album, toPlaylist: pl.id)
                 })
             }
         }
         showMenu(items, at: lastMenuLocation)
+        #endif
     }
 
-    /// Resolve a playlist into a playable queue — each member album resolved once, then
-    /// its stored track picked by index (so cross-album reordering plays in the right order).
-    func resolvePlaylistTracks(_ playlist: Playlist) async -> [Track] {
-        var byAlbum: [UUID: [Track]] = [:]
-        var result: [Track] = []
-        for entry in playlist.tracks {
-            let resolved: [Track]
-            if let cached = byAlbum[entry.albumID] {
-                resolved = cached
-            } else if let album = albums.first(where: { $0.id == entry.albumID }) {
-                resolved = await resolveTracks(for: album)
-                byAlbum[entry.albumID] = resolved
-            } else {
-                byAlbum[entry.albumID] = []
-                resolved = []
-            }
-            if resolved.indices.contains(entry.trackIndex) { result.append(resolved[entry.trackIndex]) }
+    // MARK: - Sets (vinyl boxes of whole albums)
+
+    @discardableResult
+    func createSet(named name: String = "New Set") -> Playlist {
+        var candidate = name
+        var n = 2
+        while playlists.contains(where: { $0.name == candidate }) { candidate = "\(name) \(n)"; n += 1 }
+        let s = Playlist(name: candidate, kind: .set)
+        playlists.insert(s, at: 0)
+        persistPlaylists()
+        return s
+    }
+
+    /// Add a whole album to a set (no-op if it's already in there).
+    func addAlbum(_ album: Album, toSet id: UUID) {
+        guard let i = playlists.firstIndex(where: { $0.id == id }), playlists[i].kind == .set else { return }
+        guard !playlists[i].albumRefs.contains(where: { $0.id == album.id }) else {
+            showNotice("Already in \(playlists[i].name)"); return
         }
-        return result
+        playlists[i].albumRefs.append(SetAlbum(id: album.id, title: album.title, artist: album.artist,
+                                               artworkURL: album.artworkURL, artworkData: album.artworkData,
+                                               g0: album.g0, g1: album.g1))
+        persistPlaylists()
+        showNotice("Added to \(playlists[i].name)")
+    }
+
+    /// Create a new set, drop this album in, and jump to it in rename mode.
+    func createSetAndAdd(_ album: Album) {
+        let s = createSet()
+        addAlbum(album, toSet: s.id)
+        selectedPlaylistID = s.id
+        renamingPlaylistID = s.id
+        withAnimation(Motion.glide) { screen = .playlists }
+    }
+
+    func removeFromSet(_ id: UUID, albumID: UUID) {
+        guard let i = playlists.firstIndex(where: { $0.id == id }) else { return }
+        playlists[i].albumRefs.removeAll { $0.id == albumID }
+        persistPlaylists()
+    }
+
+    func moveInSet(_ id: UUID, from offsets: IndexSet, to dest: Int) {
+        guard let i = playlists.firstIndex(where: { $0.id == id }) else { return }
+        playlists[i].albumRefs.move(fromOffsets: offsets, toOffset: dest)
+        persistPlaylists()
+    }
+
+    /// Present the "Add to set…" chooser (a follow-up menu re-anchored at the last spot).
+    func showAddToSetMenu(for album: Album) {
+        #if os(iOS)
+        addToChooser = AddToChooser(album: album, kind: .set)
+        return
+        #else
+        var items: [AppMenuItem] = [
+            AppMenuItem(title: "New set…", systemImage: "plus") { self.createSetAndAdd(album) }
+        ]
+        let sets = playlists.filter { $0.kind == .set }
+        if !sets.isEmpty {
+            items.append(.divider())
+            for s in sets {
+                items.append(AppMenuItem(title: s.name, systemImage: "square.grid.2x2") {
+                    self.addAlbum(album, toSet: s.id)
+                })
+            }
+        }
+        showMenu(items, at: lastMenuLocation)
+        #endif
+    }
+
+    /// Resolve several albums' tracklists concurrently — the per-album Bandcamp page fetches
+    /// overlap on the network instead of running one-after-another, so a playlist/set/mix starts
+    /// after ~one round-trip of latency rather than N. Order is reassembled by the caller.
+    private func resolveTracksParallel(_ albumIDs: [UUID]) async -> [UUID: [Track]] {
+        var out: [UUID: [Track]] = [:]
+        await withTaskGroup(of: (UUID, [Track]).self) { group in
+            for id in Set(albumIDs) {
+                if let album = albums.first(where: { $0.id == id }) {
+                    group.addTask { (id, await self.resolveTracks(for: album)) }
+                } else {
+                    out[id] = []
+                }
+            }
+            for await (id, tracks) in group { out[id] = tracks }
+        }
+        return out
+    }
+
+    /// Play a set: resolve each member album (concurrently) and queue every track in order.
+    func playSet(_ set: Playlist, on player: PlayerEngine, startAtAlbum albumID: UUID? = nil) {
+        Task {
+            let byAlbum = await resolveTracksParallel(set.albumRefs.map(\.id))
+            var tracks: [Track] = []
+            var startIndex = 0
+            for ref in set.albumRefs {
+                if ref.id == albumID { startIndex = tracks.count }
+                tracks.append(contentsOf: byAlbum[ref.id] ?? [])
+            }
+            guard !tracks.isEmpty else { showNotice("Couldn't load “\(set.name)”."); return }
+            nowPlayingAlbumID = nil    // set context — per-track album lives on each Track
+            player.play(tracks, startAt: min(startIndex, tracks.count - 1))
+        }
+    }
+
+    /// Resolve a playlist into a playable queue — member albums resolved concurrently, then each
+    /// stored track picked by index (so cross-album reordering plays in the right order).
+    func resolvePlaylistTracks(_ playlist: Playlist) async -> [Track] {
+        let byAlbum = await resolveTracksParallel(playlist.tracks.map(\.albumID))
+        return playlist.tracks.compactMap { entry in
+            let resolved = byAlbum[entry.albumID] ?? []
+            return resolved.indices.contains(entry.trackIndex) ? resolved[entry.trackIndex] : nil
+        }
     }
 
     func playPlaylist(_ playlist: Playlist, on player: PlayerEngine, startAt index: Int = 0) {
@@ -636,6 +1184,10 @@ final class AppState: ObservableObject {
                 a.origArtworkURL = item.artworkURL
                 // Carry over the user's edits/enrichment if we already had this album.
                 if let url = item.itemURL, let prev = existingByURL[url] {
+                    // Preserve the stable identity — a fresh UUID here would strand every
+                    // reference to this album (openedAlbumID, nowPlayingAlbumID, playlist tracks),
+                    // so e.g. tapping a cover after an auto-sync would open nothing.
+                    a.id = prev.id
                     a.title = prev.title
                     a.artist = prev.artist
                     a.year = prev.year
@@ -654,13 +1206,17 @@ final class AppState: ObservableObject {
                     a.localTracks = local
                     a.format = "FLAC (offline)"
                 }
+                // Purchase date (else keep the prior/first-seen date) — drives new-arrival detection.
+                a.dateAdded = item.purchased ?? item.itemURL.flatMap { existingByURL[$0]?.dateAdded } ?? Date()
                 return a
             }
+            let previousURLs = Set(existingByURL.keys)
             albums.removeAll { $0.source == .bandcamp }
             albums.insert(contentsOf: bandcampAlbums, at: 0)
             front = 0
             sync = .done(bandcampAlbums.count)
             persist()
+            celebrateNewArrivals(in: bandcampAlbums, previousURLs: previousURLs)
             if announce {
                 showNotice("Synced \(bandcampAlbums.count) album\(bandcampAlbums.count == 1 ? "" : "s") from Bandcamp")
             }
@@ -719,6 +1275,9 @@ final class AppState: ObservableObject {
         var seen = Set<String>()
     }
 
+    /// Whether the Friends browser sheet is showing (an AppState flag so a friend-album row can
+    /// close it and open the owned album underneath).
+    @Published var friendsBrowserOpen = false
     @Published var friends: [Friend] = []
     @Published var friendsLoad: FriendsLoad = .idle
     @Published var friendColl: [Int: FriendItems] = [:]
@@ -728,6 +1287,80 @@ final class AppState: ObservableObject {
     /// normalized Bandcamp URL → friends who own it (source of truth; persisted).
     private var friendOwners: [String: [Friend]] = [:]
 
+    // MARK: "What's new since you last looked"
+    /// Newest collection item keys per friend (Bandcamp item URLs), refreshed on open/scan.
+    @Published var friendRecent: [Int: Set<String>] = [:]
+    /// Keys already looked at per friend — never expires. Drives the "new" dot and per-album tag.
+    @Published var friendSeen: [Int: Set<String>] = [:]
+    private var friendsCacheLoaded = false
+    private var friendsCacheDate: Date?
+    private var friendCollRefreshed: Set<Int> = []   // page-1 re-fetched this session (collection)
+    private var friendWishRefreshed: Set<Int> = []   // page-1 re-fetched this session (wishlist)
+
+    /// The key a friend-collection album is tracked by (its Bandcamp URL). URL-less items opt out.
+    static func friendItemKey(_ album: Album) -> String? { album.bandcampItemURL }
+
+    /// New (unseen) collection keys for a friend — empty until we have a prior baseline for them.
+    func friendNewKeys(_ id: Int) -> Set<String> {
+        guard let seen = friendSeen[id] else { return [] }   // no baseline yet → nothing is "new"
+        return (friendRecent[id] ?? []).subtracting(seen)
+    }
+    func friendHasNew(_ id: Int) -> Bool { !friendNewKeys(id).isEmpty }
+    func albumIsNew(_ album: Album, friendID: Int) -> Bool {
+        guard let key = Self.friendItemKey(album) else { return false }
+        return friendNewKeys(friendID).contains(key)
+    }
+
+    /// Record a friend's newest keys, establishing a silent baseline the first time we see them.
+    private func noteFriendRecent(_ id: Int, _ keys: Set<String>, persist: Bool = true) {
+        guard !keys.isEmpty else { return }
+        friendRecent[id] = keys
+        if friendSeen[id] == nil { friendSeen[id] = keys }   // baseline — nothing flagged new first time
+        if persist { saveFriendsCache() }
+    }
+
+    /// Mark everything currently known for a friend as seen (called when you leave their page).
+    func markFriendSeen(_ id: Int) {
+        guard let recent = friendRecent[id], friendSeen[id] != recent else { return }
+        friendSeen[id] = recent
+        saveFriendsCache()
+    }
+
+    /// Populate the browser from disk once, so it opens instantly. The TTL only decides whether to
+    /// refresh in the background — the cached data is always shown.
+    func loadFriendsCacheIfNeeded() {
+        guard !friendsCacheLoaded else { return }
+        friendsCacheLoaded = true
+        guard let snap = FriendsCache.load() else { return }
+        friendsCacheDate = snap.date
+        if !snap.friends.isEmpty, friends.isEmpty { friends = snap.friends; friendsLoad = .loaded }
+        func hydrate(_ albums: [Album]) -> FriendItems {
+            var s = FriendItems()
+            s.albums = albums; s.started = true
+            s.seen = Set(albums.compactMap { $0.bandcampItemURL })
+            return s
+        }
+        for (id, albums) in snap.coll where friendColl[id] == nil { friendColl[id] = hydrate(albums) }
+        for (id, albums) in snap.wish where friendWish[id] == nil { friendWish[id] = hydrate(albums) }
+        friendRecent = snap.recent.mapValues(Set.init)
+        friendSeen = snap.seen.mapValues(Set.init)
+    }
+
+    private func saveFriendsCache() {
+        let cap = 40
+        let coll = friendColl.compactMapValues { $0.albums.isEmpty ? nil : Array($0.albums.prefix(cap)) }
+        let wish = friendWish.compactMapValues { $0.albums.isEmpty ? nil : Array($0.albums.prefix(cap)) }
+        FriendsCache.save(.init(date: friendsCacheDate ?? Date(), friends: friends,
+                                coll: coll, wish: wish,
+                                recent: friendRecent.mapValues(Array.init),
+                                seen: friendSeen.mapValues(Array.init)))
+    }
+
+    /// True for a cancelled network request or a cancelled Task — work torn down, not a failure.
+    nonisolated static func isCancellation(_ error: Error) -> Bool {
+        error is CancellationError || (error as? URLError)?.code == .cancelled
+    }
+
     func friendItems(_ friend: Friend, wishlist: Bool) -> FriendItems {
         (wishlist ? friendWish[friend.id] : friendColl[friend.id]) ?? FriendItems()
     }
@@ -735,52 +1368,533 @@ final class AppState: ObservableObject {
         if wishlist { friendWish[friend.id] = items } else { friendColl[friend.id] = items }
     }
 
-    /// Load the list of fans this account follows.
+    /// Load the list of fans this account follows. Shows the disk cache first; only hits the network
+    /// when the cache is missing, empty, or older than the TTL (or forced).
     func syncFriends(force: Bool = false) async {
-        if friendsLoad == .loaded, !force, !friends.isEmpty { return }
         guard let identity else { friendsLoad = .failed("Not connected to Bandcamp."); return }
+        loadFriendsCacheIfNeeded()
+        if friendsLoad == .loading { return }
+        let stale = friendsCacheDate.map { Date().timeIntervalSince($0) > FriendsCache.ttl } ?? true
+        if !force, !stale, friendsLoad == .loaded, !friends.isEmpty { return }
         friendsLoad = .loading
         do {
             friends = try await BandcampClient(identity: identity).followingFans()
             friendsLoad = .loaded
+            friendsCacheDate = Date()
+            saveFriendsCache()
         } catch {
+            if Self.isCancellation(error) { if friendsLoad == .loading { friendsLoad = .idle }; return }
+            if !friends.isEmpty { friendsLoad = .loaded; return }   // a cached list beats an error
             if case BandcampError.notAuthenticated = error { disconnect() }
             friendsLoad = .failed((error as? LocalizedError)?.errorDescription ?? "Couldn't load friends.")
         }
     }
 
+    /// First page of a friend's list. Shows the cache instantly, then refreshes page 1 once per
+    /// session so the newest additions (and the "new" tags) are current.
     func startFriendList(_ friend: Friend, wishlist: Bool = false) {
         var items = friendItems(friend, wishlist: wishlist)
-        guard !items.started else { return }
+        if items.started {
+            let refreshed = wishlist ? friendWishRefreshed.contains(friend.id) : friendCollRefreshed.contains(friend.id)
+            if !refreshed { Task { await refreshFriendFirstPage(friend, wishlist: wishlist) } }
+            return
+        }
         items.started = true
         storeFriendItems(items, for: friend, wishlist: wishlist)
         Task { await loadMoreFriend(friend, wishlist: wishlist) }
     }
 
+    /// Re-fetch a friend's first (newest) page and replace it, fixing the paging cursor and
+    /// surfacing anything added since the cache was written.
+    private func refreshFriendFirstPage(_ friend: Friend, wishlist: Bool) async {
+        guard let identity else { return }
+        if wishlist { friendWishRefreshed.insert(friend.id) } else { friendCollRefreshed.insert(friend.id) }
+        do {
+            let client = BandcampClient(identity: identity)
+            let page = wishlist
+                ? try await client.wishlistPage(fanID: friend.id, olderThan: nil)
+                : try await client.collectionPage(fanID: friend.id, olderThan: nil)
+            var t = friendItems(friend, wishlist: wishlist)
+            var albums: [Album] = []
+            var seen: Set<String> = []
+            for item in page.items {
+                let key = item.itemURL ?? "id:\(item.id)"
+                if seen.insert(key).inserted { albums.append(friendAlbum(from: item)) }
+            }
+            let extra = t.albums.filter { a in !seen.contains(a.bandcampItemURL ?? "") }
+            t.albums = albums + extra
+            t.seen = Set(t.albums.compactMap { $0.bandcampItemURL })
+            t.next = page.next
+            t.reachedEnd = (page.next == nil) && extra.isEmpty
+            t.started = true
+            storeFriendItems(t, for: friend, wishlist: wishlist)
+            if !wishlist { noteFriendRecent(friend.id, Set(page.items.compactMap { $0.itemURL })) }
+        } catch { /* keep the cached page on a failed refresh */ }
+    }
+
     func loadMoreFriend(_ friend: Friend, wishlist: Bool = false) async {
         var items = friendItems(friend, wishlist: wishlist)
         guard !items.loading, !items.reachedEnd, let identity else { return }
-        items.loading = true; items.failed = nil
+        let isFirstPage = items.next == nil && items.albums.isEmpty
+        items.loading = true; items.started = true; items.failed = nil
         storeFriendItems(items, for: friend, wishlist: wishlist)
         do {
             let client = BandcampClient(identity: identity)
             let page = wishlist
                 ? try await client.wishlistPage(fanID: friend.id, olderThan: items.next)
                 : try await client.collectionPage(fanID: friend.id, olderThan: items.next)
+            var t = friendItems(friend, wishlist: wishlist)
             for bc in page.items {
                 let key = bc.itemURL ?? "id:\(bc.id)"
-                if items.seen.insert(key).inserted { items.albums.append(friendAlbum(from: bc)) }
+                if t.seen.insert(key).inserted { t.albums.append(friendAlbum(from: bc)) }
             }
-            items.next = page.next
-            items.reachedEnd = (page.next == nil)
+            t.next = page.next
+            t.reachedEnd = (page.next == nil)
+            t.loading = false
+            storeFriendItems(t, for: friend, wishlist: wishlist)
+            if isFirstPage, !wishlist { noteFriendRecent(friend.id, Set(page.items.compactMap { $0.itemURL })) }
+            else { saveFriendsCache() }
         } catch {
-            if !Task.isCancelled { items.failed = "Couldn't load this list." }
+            var t = friendItems(friend, wishlist: wishlist)
+            t.loading = false
+            if Self.isCancellation(error) {
+                if t.albums.isEmpty { t.started = false }   // let the next appearance refetch
+            } else {
+                t.failed = "Couldn't load this list."
+            }
+            storeFriendItems(t, for: friend, wishlist: wishlist)
         }
-        items.loading = false
-        storeFriendItems(items, for: friend, wishlist: wishlist)
+    }
+
+    // MARK: - Recap mix (soundtrack the year-in-review) + save-as-playlist
+
+    /// One representative track per top album of the year — the track you played most on it,
+    /// falling back to the opener. Ranked by the album's plays. `limit` caps how many albums
+    /// we resolve (each may be a network fetch).
+    private func recapTopTracks(_ recap: Recap, limit: Int) async -> [(album: Album, track: Track, index: Int)] {
+        func nt(_ s: String) -> String { s.lowercased().trimmingCharacters(in: .whitespaces) }
+        let hist = HistoryStore.load().filter {
+            Calendar.current.component(.year, from: $0.date) == recap.year && $0.isRealListen
+        }
+        var perAlbum: [String: [String: Int]] = [:]
+        for e in hist { perAlbum[nt(e.albumTitle), default: [:]][e.trackTitle, default: 0] += 1 }
+
+        // Resolve all the candidate albums' tracklists concurrently, then pick in ranked order.
+        let items = Array(recap.items.prefix(limit))
+        let byAlbum = await resolveTracksParallel(items.compactMap(\.albumID))
+        var out: [(Album, Track, Int)] = []
+        for item in items {
+            guard let id = item.albumID, let album = albums.first(where: { $0.id == id }) else { continue }
+            let tracks = byAlbum[id] ?? []
+            guard !tracks.isEmpty else { continue }
+            let wanted = perAlbum[nt(item.title)]?.max { $0.value < $1.value }?.key
+            let idx = wanted.flatMap { w in tracks.firstIndex { nt($0.title) == nt(w) } } ?? 0
+            out.append((album, tracks[idx], idx))
+        }
+        return out
+    }
+
+    /// Play a mix of the year's most-listened tracks — the recap's soundtrack.
+    func playRecapMix(_ recap: Recap, on player: PlayerEngine, completion: @escaping () -> Void = {}) {
+        Task {
+            let picks = await recapTopTracks(recap, limit: 20)
+            let queue = picks.map(\.track)
+            guard !queue.isEmpty else { completion(); return }
+            nowPlayingAlbumID = nil          // mix context — album lives on each Track
+            player.play(queue)
+            showNotice("Playing your \(String(recap.year)) mix")
+            completion()
+        }
+    }
+
+    /// Save the year's most-listened tracks as an ordinary, editable playlist.
+    func saveRecapPlaylist(_ recap: Recap) {
+        Task {
+            let picks = await recapTopTracks(recap, limit: 30)
+            guard !picks.isEmpty else { showNotice("Couldn't build the \(String(recap.year)) playlist."); return }
+            let tracks = picks.map { p in
+                PlaylistTrack(albumID: p.album.id, albumTitle: p.album.title, artist: p.album.artist,
+                              title: p.track.title, trackIndex: p.index,
+                              artworkURL: p.album.artworkURL, artworkData: p.album.artworkData,
+                              g0: p.album.g0, g1: p.album.g1)
+            }
+            var name = "\(String(recap.year)) Recap", n = 2
+            while playlists.contains(where: { $0.name == name }) { name = "\(String(recap.year)) Recap \(n)"; n += 1 }
+            playlists.insert(Playlist(name: name, tracks: tracks), at: 0)
+            persistPlaylists()
+            showNotice("Saved “\(name)” · \(tracks.count) track\(tracks.count == 1 ? "" : "s")")
+        }
+    }
+
+    // MARK: - Your Bandcamp wishlist (saved-but-not-bought items)
+
+    /// Wishlist items, modelled as streamable/buyable albums but kept OUT of `albums` so they never
+    /// count toward the owned library, stats, or radio. Not persisted — always fresh from Bandcamp.
+    @Published var wishlist: [Album] = []
+    enum WishlistLoad: Equatable { case idle, loading, loaded, failed(String) }
+    @Published var wishlistLoad: WishlistLoad = .idle
+    private var wishlistRefreshed = false   // network-refreshed at least once this session
+
+    /// Fetch the account's own Bandcamp wishlist (a few pages), for the collection map's Wishlist layer.
+    func syncWishlist(force: Bool = false) async {
+        guard let identity else { wishlistLoad = .failed("Connect your Bandcamp account to see your wishlist."); return }
+        if wishlistLoad == .loading { return }
+        // Show the last disk snapshot instantly on cold launch, then refresh in the background.
+        if wishlist.isEmpty, let cached = WishlistCache.load(), !cached.isEmpty {
+            wishlist = cached
+            wishlistLoad = .loaded
+        }
+        if !force, wishlistRefreshed { return }   // already refreshed from the network this session
+        wishlistLoad = wishlist.isEmpty ? .loading : .loaded   // keep showing cached while refreshing
+        do {
+            let client = BandcampClient(identity: identity)
+            let fanID = try await client.fanID()
+            var out: [Album] = []
+            var seen = Set<String>()
+            var token: String? = nil
+            for _ in 0..<10 {   // cap the pull so a huge wishlist doesn't page forever
+                let page = try await client.wishlistPage(fanID: fanID, olderThan: token)
+                for bc in page.items {
+                    let key = bc.itemURL ?? "id:\(bc.id)"
+                    if seen.insert(key).inserted {
+                        var a = friendAlbum(from: bc)
+                        a.format = "Wishlist"
+                        out.append(a)
+                    }
+                }
+                token = page.next
+                if token == nil { break }
+            }
+            wishlist = out
+            wishlistLoad = .loaded
+            wishlistRefreshed = true
+            WishlistCache.save(out)
+        } catch {
+            if Self.isCancellation(error) { if wishlistLoad == .loading { wishlistLoad = .idle }; return }
+            if case BandcampError.notAuthenticated = error { disconnect() }
+            wishlistLoad = .failed((error as? LocalizedError)?.errorDescription ?? "Couldn't load your wishlist.")
+        }
+    }
+
+    // MARK: - Network reachability (Offline pill)
+
+    @Published var isOnline = true
+    let networkMonitor = NetworkMonitor()
+
+    func startNetworkMonitoring() {
+        networkMonitor.onChange = { [weak self] online in
+            guard let self else { return }
+            if self.isOnline != online { self.isOnline = online }
+        }
+        networkMonitor.start()
+    }
+
+    // MARK: - Trip prep (bulk offline download)
+
+    struct TripPrepState: Equatable { var done: Int; var total: Int }
+    @Published var tripPrep: TripPrepState? = nil
+
+    static let avgFlacTrackBytes: Int64 = 35 * 1024 * 1024
+
+    /// Bandcamp albums currently saved offline — the "trip" library.
+    var offlineAlbums: [Album] { albums.filter { $0.isDownloaded } }
+
+    /// Real listens for an album, from history (by album id).
+    func playCount(for album: Album) -> Int {
+        HistoryStore.load().reduce(0) { $0 + (($1.albumID == album.id && $1.isRealListen) ? 1 : 0) }
+    }
+
+    func estimatedTrackCount(_ album: Album) -> Int {
+        if let n = album.localTracks?.count, n > 0 { return n }
+        let digits = album.format.prefix { $0.isNumber }
+        if let n = Int(digits), n > 0 { return n }
+        return 10
+    }
+    func estimatedSizeBytes(_ album: Album) -> Int64 {
+        Int64(estimatedTrackCount(album)) * Self.avgFlacTrackBytes
+    }
+
+    /// The albums "Prep for trip" would download: a blend of most-listened, recently-played and a
+    /// few never-heard records, from not-yet-downloaded Bandcamp albums, capped at `count` (~5:3:2).
+    func tripPrepCandidates(count: Int) -> [Album] {
+        let pool = albums.filter { $0.canDownload }
+        guard count > 0, !pool.isEmpty else { return [] }
+        var lastPlayed: [UUID: Date] = [:]
+        let history = HistoryStore.load()
+        for e in history {
+            guard let id = e.albumID else { continue }
+            if let cur = lastPlayed[id] { if e.date > cur { lastPlayed[id] = e.date } } else { lastPlayed[id] = e.date }
+        }
+        var plays: [UUID: Int] = [:]
+        for e in history where e.isRealListen { if let id = e.albumID { plays[id, default: 0] += 1 } }
+        let played = pool.filter { (plays[$0.id] ?? 0) > 0 }
+        let never = pool.filter { (plays[$0.id] ?? 0) == 0 }
+        let mostListened = played.sorted { (plays[$0.id] ?? 0) > (plays[$1.id] ?? 0) }
+        let recent = played.sorted { (lastPlayed[$0.id] ?? .distantPast) > (lastPlayed[$1.id] ?? .distantPast) }
+        var rng = SeededRNG(seed: UInt64(max(0, Int(Date().timeIntervalSince1970) / 86_400)))
+        let discovery = never.shuffled(using: &rng)
+        var chosen: [Album] = []
+        var seen = Set<UUID>()
+        var i = 0, j = 0, k = 0
+        func take(_ list: [Album], _ idx: inout Int) {
+            while idx < list.count {
+                let a = list[idx]; idx += 1
+                if seen.insert(a.id).inserted { chosen.append(a); return }
+            }
+        }
+        while chosen.count < count {
+            let before = chosen.count
+            for _ in 0..<5 where chosen.count < count { take(mostListened, &i) }
+            for _ in 0..<3 where chosen.count < count { take(recent, &j) }
+            for _ in 0..<2 where chosen.count < count { take(discovery, &k) }
+            if chosen.count == before { break }
+        }
+        return chosen
+    }
+
+    /// Download a trip-sized selection, one at a time, reporting progress via `tripPrep`.
+    func prepForTrip(count: Int) {
+        guard tripPrep == nil else { return }
+        let picks = tripPrepCandidates(count: count)
+        guard !picks.isEmpty else { showNotice("Everything's already downloaded — you're trip-ready."); return }
+        tripPrep = TripPrepState(done: 0, total: picks.count)
+        Task {
+            for a in picks {
+                await downloadOne(a)
+                if var st = tripPrep { st.done += 1; tripPrep = st }
+            }
+            let n = picks.count
+            tripPrep = nil
+            showNotice("Trip-ready — \(n) album\(n == 1 ? "" : "s") saved offline.")
+        }
+    }
+
+    // MARK: - Library health (local scan: missing files / no source)
+
+    enum HealthState: Equatable {
+        case idle
+        case done([LibraryIssue])
+    }
+    @Published var health: HealthState = .idle
+
+    /// Check every album for a playable source on disk. (The online "dead album" detector — which
+    /// probes Bandcamp pages — isn't ported to iOS yet; this covers local/missing-source problems.)
+    func scanLibraryHealth() {
+        let fm = FileManager.default
+        var issues: [LibraryIssue] = []
+        for a in albums {
+            let localMissing: Bool = {
+                if let u = a.url, !fm.fileExists(atPath: u.path) { return true }
+                if let ts = a.localTracks, ts.contains(where: { !fm.fileExists(atPath: $0.path) }) { return true }
+                return false
+            }()
+            if a.source == .local {
+                if a.url == nil && !a.hasLocalFiles {
+                    issues.append(LibraryIssue(id: a.id, title: a.title, artist: a.artist, reason: "No audio file", canRedownload: false, kind: .noSource))
+                } else if localMissing {
+                    issues.append(LibraryIssue(id: a.id, title: a.title, artist: a.artist, reason: "Audio file missing on disk", canRedownload: false, kind: .missingFile))
+                }
+            } else {   // bandcamp
+                if a.bandcampItemURL == nil && !a.hasLocalFiles {
+                    issues.append(LibraryIssue(id: a.id, title: a.title, artist: a.artist, reason: "No streamable source", canRedownload: a.bandcampDownloadURL != nil, kind: .noSource))
+                } else if a.hasLocalFiles && localMissing {
+                    issues.append(LibraryIssue(id: a.id, title: a.title, artist: a.artist, reason: "Downloaded files missing on disk", canRedownload: a.bandcampDownloadURL != nil, kind: .missingFile))
+                }
+            }
+        }
+        health = .done(issues)
+    }
+
+    // MARK: - Radio (endless station over the user's own library)
+
+    @Published var radioActive = false
+    @Published var currentRadioLabel: String?
+    private var currentRadioSeed: RadioSeed?
+    @Published var radioStarting: RadioSeed?
+    @Published var savedRadios: [SavedRadio] = SavedRadioStore.load()
+    private var radioRefilling = false
+    private var radioGeneration = 0
+    lazy var radio = RadioStation(
+        library: { [weak self] in self?.albums ?? [] },
+        resolve: { [weak self] album in await self?.resolveTracks(for: album) ?? [] },
+        history: { HistoryStore.load() }
+    )
+
+    /// Start an endless station seeded from an album (optionally a specific track within it).
+    func startRadio(album: Album, track: Track? = nil, on player: PlayerEngine) {
+        startRadio(seeds: [album], seedTrack: track, nowPlayingID: track == nil ? album.id : nil,
+                   seed: .album(title: album.title, artist: album.artist),
+                   label: album.artist.isEmpty ? album.title : album.artist, on: player)
+    }
+
+    /// Start a station seeded from a whole artist's catalogue.
+    func startRadioForArtist(_ name: String, on player: PlayerEngine) {
+        let seeds = albums.filter { $0.isPlayable && $0.artist.caseInsensitiveCompare(name) == .orderedSame }
+        guard !seeds.isEmpty else { showNotice("No playable music by \(name)."); return }
+        startRadio(seeds: seeds, seed: .artist(name), label: name, on: player)
+    }
+
+    /// Start a station for a mood. When albums carry matching genre tags it stays inside the mood;
+    /// when the library has no genres tagged for this mood, it gracefully falls back to an endless
+    /// mix of the whole library (rather than erroring) so a mood tap always plays something.
+    func startRadioForMood(_ mood: Mood, on player: PlayerEngine) {
+        let playable = albums.filter { $0.isPlayable }
+        guard !playable.isEmpty else { showNotice("Add or download music to start radio."); return }
+        let matches = playable.filter { mood.matches($0.genre) }
+        let onTheme = !matches.isEmpty
+        let seeds = Array((onTheme ? matches : playable).shuffled().prefix(4))
+        // Only restrict the station to the mood when we actually have genre data to restrict by.
+        let restrict: ((Album) -> Bool)? = onTheme ? { mood.matches($0.genre) } : nil
+        radioStarting = .mood(mood)
+        if onTheme, RadioPrefs.moodOnline, let key = RadioPrefs.lastfmKey {
+            radioGeneration &+= 1; radioRefilling = false
+            let generation = radioGeneration
+            Task {
+                let boost = await LastFMClient.topArtists(forTag: mood.lastfmTag, key: key)
+                startRadio(seeds: seeds, restrictTo: restrict, artistBoost: boost,
+                           generation: generation, seed: .mood(mood), label: mood.label, on: player)
+            }
+        } else {
+            startRadio(seeds: seeds, restrictTo: restrict, seed: .mood(mood), label: mood.label, on: player)
+        }
+    }
+
+    /// Start an endless station from one spot on the collection map.
+    func startRadioForPlace(_ name: String, albums placeAlbums: [Album], on player: PlayerEngine) {
+        var seen = Set<UUID>()
+        let seeds = placeAlbums.compactMap { a -> Album? in
+            let owned = a.isPlayable ? a : libraryAlbum(forBandcampURL: a.bandcampItemURL)
+            guard let owned, owned.isPlayable, seen.insert(owned.id).inserted else { return nil }
+            return owned
+        }
+        guard !seeds.isEmpty else { showNotice("No playable music from \(name)."); return }
+        startRadio(seeds: Array(seeds.shuffled().prefix(4)), seed: .place(name), label: name, on: player)
+    }
+
+    /// Shared radio launcher: reset any current station, build the opening tracks, play.
+    private func startRadio(seeds: [Album], seedTrack: Track? = nil, nowPlayingID: UUID? = nil,
+                            restrictTo: ((Album) -> Bool)? = nil, artistBoost: [String: Double] = [:],
+                            generation: Int? = nil, seed: RadioSeed, label: String, on player: PlayerEngine) {
+        if generation == nil { radioGeneration &+= 1; radioRefilling = false }
+        let generation = generation ?? radioGeneration
+        if generation == radioGeneration { radioStarting = seed }
+        Task {
+            let opening = await radio.start(seeds: seeds, seedTrack: seedTrack,
+                                            restrictTo: restrictTo, artistBoost: artistBoost)
+            guard generation == radioGeneration else { return }
+            radioStarting = nil
+            guard !opening.isEmpty else { showNotice("Couldn't start radio."); return }
+            nowPlayingAlbumID = nowPlayingID
+            radioActive = true
+            currentRadioSeed = seed
+            currentRadioLabel = label
+            player.play(opening)
+            showNotice("Radio: \(label)")
+        }
+    }
+
+    func stopRadio(on player: PlayerEngine? = nil) {
+        radioStarting = nil
+        guard radioActive else { return }
+        radioGeneration &+= 1
+        radioRefilling = false
+        radioActive = false
+        currentRadioSeed = nil
+        currentRadioLabel = nil
+        radio.stop()
+    }
+
+    /// Called as the playhead advances — refills the station before the queue runs dry.
+    func radioTopUpIfNeeded(on player: PlayerEngine) {
+        guard radioActive, !radioRefilling else { return }
+        guard player.queue.count - player.index <= 5 else { return }
+        radioRefilling = true
+        let generation = radioGeneration
+        Task {
+            let more = await radio.topUp()
+            guard generation == radioGeneration else { return }
+            radioRefilling = false
+            if radioActive, !more.isEmpty { player.addToQueue(more) }
+        }
+    }
+
+    // MARK: Saved radio stations
+
+    func persistRadios() { SavedRadioStore.save(savedRadios) }
+
+    var isCurrentRadioSaved: Bool {
+        guard let seed = currentRadioSeed else { return false }
+        return savedRadios.contains { $0.seed == seed }
+    }
+
+    func saveCurrentRadio() {
+        guard let seed = currentRadioSeed, let name = currentRadioLabel else { return }
+        guard !savedRadios.contains(where: { $0.seed == seed }) else { showNotice("Already saved"); return }
+        savedRadios.insert(SavedRadio(name: name, seed: seed), at: 0)
+        persistRadios()
+        showNotice("Saved “\(name)” to Radio")
+    }
+
+    func deleteSavedRadio(_ id: UUID) {
+        savedRadios.removeAll { $0.id == id }
+        persistRadios()
+    }
+
+    /// A representative library album for a saved-station seed, so its tile can show a cover.
+    func radioCoverAlbum(for seed: RadioSeed) -> Album? {
+        func withArt(_ list: [Album]) -> Album? { list.first { $0.artwork != nil || $0.artworkURL != nil } ?? list.first }
+        func byArtist(_ name: String) -> [Album] { albums.filter { $0.artist.caseInsensitiveCompare(name) == .orderedSame } }
+        switch seed {
+        case .mood: return nil
+        case .artist(let name): return withArt(byArtist(name))
+        case .album(let title, let artist):
+            let t = title.lowercased()
+            return albums.first { $0.artist.caseInsensitiveCompare(artist) == .orderedSame && $0.title.lowercased() == t }
+                ?? withArt(byArtist(artist))
+        case .place(let name): return withArt(albumsLocated(at: name))
+        }
+    }
+
+    /// Playable owned albums whose artist origin resolves to `name` — the pool behind a place station.
+    private func albumsLocated(at name: String) -> [Album] {
+        let store = ArtistLocationStore.shared
+        return albums.filter { $0.isPlayable && store.location(forArtist: $0.artist) == name }
+    }
+
+    /// Play a saved station (regenerates fresh from the current library).
+    func playSavedRadio(_ saved: SavedRadio, on player: PlayerEngine) {
+        switch saved.seed {
+        case .mood(let m): startRadioForMood(m, on: player)
+        case .artist(let name): startRadioForArtist(name, on: player)
+        case .album(_, let artist):
+            if let a = radioCoverAlbum(for: saved.seed) { startRadio(album: a, on: player) }
+            else { startRadioForArtist(artist, on: player) }
+        case .place(let name):
+            let here = albumsLocated(at: name)
+            if here.isEmpty { showNotice("No music from \(name) in your library anymore.") }
+            else { startRadioForPlace(name, albums: here, on: player) }
+        }
     }
 
     /// A streamable, non-persisted `Album` built from a friend's collection item.
+    /// The artist's Bandcamp discography as external (not-owned) albums, for the artist page when
+    /// the user owns nothing by them. Any release already in the library is dropped (it's shown in
+    /// the owned grid instead). Best-effort; returns [] without a session or on failure.
+    func artistDiscography(fromItemURL url: String, artist: String) async -> [Album] {
+        guard let identity else { return [] }
+        let releases = await BandcampClient(identity: identity).discography(fromItemURL: url)
+        let ownedURLs = Set(albums.compactMap { $0.bandcampItemURL.map(Self.normalizeBCURL) })
+        return releases.compactMap { r in
+            guard !ownedURLs.contains(Self.normalizeBCURL(r.url)) else { return nil }
+            var a = Album(title: r.title, artist: artist, year: "", format: "Bandcamp",
+                          lossless: false, g0: 0.3, g1: 0.08)
+            a.source = .bandcamp
+            a.bandcampItemURL = r.url
+            a.artworkURL = r.artURL.flatMap { URL(string: $0) }
+            return a
+        }
+    }
+
     func friendAlbum(from item: BCItem) -> Album {
         var a = Album(title: item.title, artist: item.artist, year: "", format: "Bandcamp",
                       lossless: false, g0: 0.3, g1: 0.08)
@@ -794,6 +1908,13 @@ final class AppState: ObservableObject {
     // MARK: Friends who own an album (the macaron badge)
 
     func owners(of album: Album) -> [Friend] { ownersByAlbumID[album.id] ?? [] }
+
+    /// Friends who own the album at a given Bandcamp URL — for non-library albums (wishlist,
+    /// friends' picks) whose local id won't match `ownersByAlbumID`.
+    func owners(forBandcampURL url: String?) -> [Friend] {
+        guard let url, !url.isEmpty else { return [] }
+        return friendOwners[Self.normalizeBCURL(url)] ?? []
+    }
 
     func libraryAlbum(forBandcampURL url: String?) -> Album? {
         guard let url, !url.isEmpty else { return nil }
@@ -890,22 +2011,42 @@ final class AppState: ObservableObject {
         store.save()
     }
 
-    func resolveTracks(for album: Album) async -> [Track] {
+    /// Session cache of resolved Bandcamp tracklists, so re-opening an album is instant
+    /// instead of re-fetching the page from Bandcamp every time.
+    private var trackCache: [UUID: [Track]] = [:]
+
+    /// Synchronously returns already-resolved tracks for an album, if we have them —
+    /// lets the album screen render its tracklist with no loading flash on revisit.
+    func cachedTracks(for album: Album) -> [Track]? {
         if let locals = album.localTracks, !locals.isEmpty {
-            return locals.map { fileURL in
+            return locals.enumerated().map { i, fileURL in
                 Track(title: FilenameCleaner.trackTitle(fileURL.deletingPathExtension().lastPathComponent),
                       artist: album.artist, streamURL: fileURL,
-                      artworkURL: album.artworkURL, albumID: album.id, g0: album.g0, g1: album.g1)
+                      artworkURL: album.artworkURL, albumID: album.id, trackIndex: i, g0: album.g0, g1: album.g1)
             }
         }
         if let url = album.url {
             return [Track(title: album.title, artist: album.artist, streamURL: url,
-                          artworkData: album.artworkData, albumID: album.id, g0: album.g0, g1: album.g1)]
+                          artworkData: album.artworkData, albumID: album.id, trackIndex: 0, g0: album.g0, g1: album.g1)]
         }
+        return trackCache[album.id]
+    }
+
+    func resolveTracks(for album: Album) async -> [Track] {
+        // A disk-hydrated (stale) page has expired stream URLs — re-resolve before playing it.
+        if !stalePageIDs.contains(album.id), let cached = cachedTracks(for: album) { return cached }
         if album.source == .bandcamp, let identity, let itemURL = album.bandcampItemURL {
             do {
                 var tracks = try await BandcampClient(identity: identity).tracks(forItemURL: itemURL)
-                for i in tracks.indices { tracks[i].albumID = album.id }
+                let preview = !ownsAlbum(album)
+                for i in tracks.indices {
+                    tracks[i].albumID = album.id; tracks[i].trackIndex = i
+                    tracks[i].isPreview = preview
+                    tracks[i].previewSourceURL = preview ? album.bandcampItemURL : nil
+                }
+                trackCache[album.id] = tracks
+                stalePageIDs.remove(album.id)
+                persistAlbumPage(album, tracks: tracks, extras: extrasCache[album.id] ?? BandcampClient.Extras())
                 return tracks
             } catch {
                 // Passive helper: called for track lists, radio, friend albums and ownership too —
@@ -916,10 +2057,69 @@ final class AppState: ObservableObject {
                     showNotice("Your Bandcamp session expired — reconnect to keep playing.")
                     disconnect()
                 }
-                return []
+                return cachedTracks(for: album) ?? []   // fall back to stale display tracks if any
             }
         }
-        return []
+        return cachedTracks(for: album) ?? []
+    }
+
+    /// Album presentation Extras, cached across opens (mirrors `trackCache` — was refetched on
+    /// every open even though the tracklist came back instantly from cache).
+    private var extrasCache: [UUID: BandcampClient.Extras] = [:]
+    func cachedExtras(for album: Album) -> BandcampClient.Extras? { extrasCache[album.id] }
+    /// True when the album's cached tracks came from disk (stream URLs may have expired) — the
+    /// detail view shows them instantly but should refresh in the background before playback.
+    func isStalePage(_ album: Album) -> Bool { stalePageIDs.contains(album.id) }
+
+    /// Warm the album page (tracks + Extras) in the background — e.g. for the album the library
+    /// wheel is currently centred on — so opening it is instant. No-op if already cached or
+    /// in flight, or not a Bandcamp album.
+    private var prefetchingPages: Set<UUID> = []
+    func prefetchAlbumPage(_ album: Album?) {
+        guard let album, album.source == .bandcamp, identity != nil, album.bandcampItemURL != nil else { return }
+        // Warm if not cached yet, OR if only a stale disk copy exists (refresh its stream URLs).
+        let warm = cachedTracks(for: album) != nil && cachedExtras(for: album) != nil && !stalePageIDs.contains(album.id)
+        if warm { return }
+        guard prefetchingPages.insert(album.id).inserted else { return }                  // already fetching
+        Task {
+            _ = await resolveAlbumPage(for: album)
+            prefetchingPages.remove(album.id)
+        }
+    }
+
+    /// Resolve the album detail page in ONE network fetch: tracks *and* Extras. Uses the caches
+    /// when present (a reopen hits neither the network nor the old double download), otherwise
+    /// fetches the page a single time and populates both `trackCache` and `extrasCache`.
+    func resolveAlbumPage(for album: Album) async -> (tracks: [Track], extras: BandcampClient.Extras) {
+        let tracks = cachedTracks(for: album)
+        let extras = extrasCache[album.id]
+        // Fully cached AND session-fresh → no fetch. A stale (disk-hydrated) page still fetches to
+        // refresh its stream URLs, but its display already showed instantly from the cache.
+        if !stalePageIDs.contains(album.id), let tracks, let extras { return (tracks, extras) }
+        guard album.source == .bandcamp, let identity, let itemURL = album.bandcampItemURL else {
+            return (tracks ?? [], extras ?? BandcampClient.Extras())
+        }
+        do {
+            var page = try await BandcampClient(identity: identity).albumPage(forItemURL: itemURL)
+            let preview = !ownsAlbum(album)
+            for i in page.tracks.indices {
+                page.tracks[i].albumID = album.id; page.tracks[i].trackIndex = i
+                page.tracks[i].isPreview = preview
+                page.tracks[i].previewSourceURL = preview ? album.bandcampItemURL : nil
+            }
+            if !page.tracks.isEmpty { trackCache[album.id] = page.tracks }
+            extrasCache[album.id] = page.extras
+            stalePageIDs.remove(album.id)
+            persistAlbumPage(album, tracks: page.tracks, extras: page.extras)
+            return (cachedTracks(for: album) ?? page.tracks, page.extras)
+        } catch {
+            NSLog("Bandcamp album page resolve failed: \(error)")
+            if case BandcampError.notAuthenticated = error {
+                showNotice("Your Bandcamp session expired — reconnect to keep playing.")
+                disconnect()
+            }
+            return (tracks ?? [], extras ?? BandcampClient.Extras())
+        }
     }
 
     // MARK: - Bandcamp download (lossless, offline)

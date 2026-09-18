@@ -6,6 +6,10 @@ struct CrateView: View {
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
 
+    /// When true, render only the fanned deck (no Now Spinning panel) — used by the iOS
+    /// landscape library, which shows the crate carousel on its own.
+    var deckOnly: Bool = false
+
     // "Wall" style shows a deeper, wider spread of covers.
     private var visible: Int { state.crateStyle == .spread ? 14 : 9 }
     private let dragPerCard: CGFloat = 55   // px of horizontal drag per album step
@@ -25,7 +29,15 @@ struct CrateView: View {
                 ? min(min(max(geo.size.width * 0.55, 170), geo.size.height * 0.34), 330)
                 : min(min(max(geo.size.width * 0.46, 180), geo.size.height * 0.72), 560)
 
-            if compact {
+            if deckOnly {
+                // Just the fan, spanning the whole view (no side panel / buttons). Size the
+                // front cover off the height so it fills the shelf — the compact `cardSize`
+                // above caps by height*0.34 for a stacked layout we don't use here, which
+                // would leave the covers tiny.
+                let deckCard = min(geo.size.height * 0.72, geo.size.width * 0.5)
+                deck(cardSize: deckCard, fanned: true, width: geo.size.width)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if compact {
                 VStack(spacing: Space.s5) {
                     deck(cardSize: cardSize, fanned: true, width: geo.size.width)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)

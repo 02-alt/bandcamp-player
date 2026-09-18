@@ -334,12 +334,33 @@ struct BandcampClient {
             NSLog("Bandcamp: couldn't find data-tralbum on \(itemURL)")
             throw BandcampError.decode
         }
+        guard blob["trackinfo"] is [[String: Any]] else { throw BandcampError.decode }
+        return Self.mapTracks(blob)
+    }
 
+    /// Fetch the album page ONCE and parse BOTH the streamable tracks and the presentation
+    /// Extras — so opening an album doesn't download the same HTML twice (tracks + extras).
+    /// Best-effort: returns whatever parsed (empty tracks / nil fields) rather than throwing on
+    /// a soft parse miss, so a missing "about" never blocks the tracklist.
+    func albumPage(forItemURL itemURL: String) async throws -> (tracks: [Track], extras: Extras) {
+        guard let url = URL(string: itemURL) else { return ([], Extras()) }
+        let (data, resp) = try await URLSession.shared.data(for: request(url))
+        try Self.check(resp)
+        guard let html = String(data: data, encoding: .utf8) else {
+            if Self.looksLikeLoginPage(data) { throw BandcampError.notAuthenticated }
+            throw BandcampError.decode
+        }
+        let blob = Self.extractTralbum(html)
+        if blob == nil, Self.looksLikeLoginPage(data) { throw BandcampError.notAuthenticated }
+        return (blob.map(Self.mapTracks) ?? [], Self.parseExtras(html, blob))
+    }
+
+    /// Map a parsed `data-tralbum` blob to streamable tracks.
+    private static func mapTracks(_ blob: [String: Any]) -> [Track] {
         let albumArtist = (blob["artist"] as? String) ?? "Unknown Artist"
         let artId = blob["art_id"] as? Int
         let artURL = artId.map { URL(string: "https://f4.bcbits.com/img/a\($0)_16.jpg")! }
-        guard let trackInfo = blob["trackinfo"] as? [[String: Any]] else { throw BandcampError.decode }
-
+        guard let trackInfo = blob["trackinfo"] as? [[String: Any]] else { return [] }
         return trackInfo.compactMap { t in
             guard let files = t["file"] as? [String: Any],
                   var stream = files["mp3-128"] as? String else { return nil }
@@ -352,7 +373,7 @@ struct BandcampClient {
 
     /// Album "presentation" text + credits from the album page, and the artist's
     /// location + bio from the band page. All best-effort — any field may be nil.
-    struct Extras: Sendable {
+    struct Extras: Sendable, Codable {
         var about: String?
         var credits: String?
         var location: String?
@@ -361,21 +382,118 @@ struct BandcampClient {
 
     func albumExtras(forItemURL itemURL: String) async throws -> Extras {
         guard let url = URL(string: itemURL) else { return Extras() }
-        var extras = Extras()
         let (data, resp) = try await URLSession.shared.data(for: request(url))
         try Self.check(resp)
-        if let html = String(data: data, encoding: .utf8) {
-            if let blob = Self.extractTralbum(html), let cur = blob["current"] as? [String: Any] {
-                extras.about = (cur["about"] as? String)?.trimmedNonEmpty
-                extras.credits = (cur["credits"] as? String)?.trimmedNonEmpty
-                extras.label = (cur["label"] as? String)?.trimmedNonEmpty
-            }
-            // The band's stated location line on the album page: <span class="location …">City</span>.
-            extras.location = Self.extractLocation(html)
-            // Fall back to the page's description blurb when the artist wrote no "about" text.
-            if extras.about == nil { extras.about = Self.extractOGDescription(html) }
+        guard let html = String(data: data, encoding: .utf8) else { return Extras() }
+        return Self.parseExtras(html, Self.extractTralbum(html))
+    }
+
+    /// Parse the presentation Extras (about/credits/label/location) from an album page's HTML
+    /// and its already-extracted `data-tralbum` blob.
+    private static func parseExtras(_ html: String, _ blob: [String: Any]?) -> Extras {
+        var extras = Extras()
+        if let cur = blob?["current"] as? [String: Any] {
+            extras.about = (cur["about"] as? String)?.trimmedNonEmpty
+            extras.credits = (cur["credits"] as? String)?.trimmedNonEmpty
+            extras.label = (cur["label"] as? String)?.trimmedNonEmpty
         }
+        // The band's stated location line on the album page: <span class="location …">City</span>.
+        extras.location = extractLocation(html)
+        // Fall back to the page's description blurb when the artist wrote no "about" text.
+        if extras.about == nil { extras.about = extractOGDescription(html) }
         return extras
+    }
+
+    /// The artist's own biography from their Bandcamp band page (best-effort). Derives the band
+    /// root (e.g. `https://jawnino.bandcamp.com`) from any of their item URLs, then reads the
+    /// `#bio-text` block the artist wrote.
+    func artistBio(fromItemURL itemURL: String) async -> String? {
+        guard let u = URL(string: itemURL), let scheme = u.scheme, let host = u.host,
+              let bandURL = URL(string: "\(scheme)://\(host)") else { return nil }
+        guard let (data, resp) = try? await URLSession.shared.data(for: request(bandURL)),
+              ((try? Self.check(resp)) != nil),
+              let html = String(data: data, encoding: .utf8) else { return nil }
+        return Self.extractBandBio(html)
+    }
+
+    /// One release in an artist's Bandcamp discography (from their band page music grid).
+    struct BandRelease: Sendable { let title: String; let url: String; let artURL: String? }
+
+    /// The artist's full discography, read from their Bandcamp band page's music grid. Best-effort;
+    /// returns [] if the page can't be fetched/parsed. Derives the band root from any item URL.
+    func discography(fromItemURL itemURL: String) async -> [BandRelease] {
+        guard let u = URL(string: itemURL), let scheme = u.scheme, let host = u.host,
+              let bandURL = URL(string: "\(scheme)://\(host)/music") else { return [] }
+        guard let (data, resp) = try? await URLSession.shared.data(for: request(bandURL)),
+              ((try? Self.check(resp)) != nil),
+              let html = String(data: data, encoding: .utf8) else { return [] }
+        return Self.parseDiscography(html, host: host, scheme: scheme)
+    }
+
+    /// Parse the `music-grid` on a band page. Prefers its `data-client-items` JSON (present only on
+    /// some layouts); otherwise walks each rendered `<li class="music-grid-item">` for its link,
+    /// title, and cover (the common case — the grid art lives in each item's `<img>`).
+    static func parseDiscography(_ html: String, host: String, scheme: String) -> [BandRelease] {
+        func absolute(_ path: String) -> String { path.hasPrefix("http") ? path : "\(scheme)://\(host)\(path)" }
+        let ns = html as NSString
+        var out: [BandRelease] = []
+        var seen = Set<String>()
+
+        // Preferred: the JSON blob some layouts ship with (art via art_id).
+        if let re = try? NSRegularExpression(pattern: #"id="music-grid"[^>]*data-client-items="([^"]*)""#),
+           let m = re.firstMatch(in: html, range: NSRange(location: 0, length: ns.length)),
+           let data = htmlUnescape(ns.substring(with: m.range(at: 1))).data(using: .utf8),
+           let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+            for item in arr {
+                guard let page = item["page_url"] as? String, seen.insert(page).inserted else { continue }
+                let title = (item["title"] as? String)?.trimmedNonEmpty ?? "Untitled"
+                let art = (item["art_id"] as? Int).map { "https://f4.bcbits.com/img/a\($0)_16.jpg" }
+                out.append(BandRelease(title: title, url: absolute(page), artURL: art))
+            }
+        }
+
+        // The rendered grid items (usual case): pull link, title, and cover from each <li>.
+        if let re = try? NSRegularExpression(pattern: #"<li[^>]*music-grid-item[\s\S]*?</li>"#) {
+            for m in re.matches(in: html, range: NSRange(location: 0, length: ns.length)) {
+                let block = ns.substring(with: m.range)
+                guard let href = firstGroup(#"href="(/(?:album|track)/[^"]+)""#, block),
+                      seen.insert(href).inserted else { continue }
+                let title = firstGroup(#"<p class="title">([\s\S]*?)</p>"#, block).map {
+                    htmlUnescape($0.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression))
+                        .trimmedNonEmpty ?? "Untitled"
+                } ?? "Untitled"
+                // Prefer a lazy-load data-original; else the <img src>; skip blank.gif placeholders.
+                let art = firstGroup(#"data-original="(https://f4\.bcbits\.com/img/[^"]+)""#, block)
+                    ?? firstGroup(#"src="(https://f4\.bcbits\.com/img/(?!blank)[^"]+)""#, block)
+                out.append(BandRelease(title: title, url: absolute(href), artURL: art.map(upsizeArt)))
+            }
+        }
+        return out
+    }
+
+    /// First capture group of `pattern` in `s`, or nil.
+    private static func firstGroup(_ pattern: String, _ s: String) -> String? {
+        guard let re = try? NSRegularExpression(pattern: pattern) else { return nil }
+        let ns = s as NSString
+        guard let m = re.firstMatch(in: s, range: NSRange(location: 0, length: ns.length)),
+              m.numberOfRanges > 1 else { return nil }
+        return ns.substring(with: m.range(at: 1))
+    }
+
+    /// Upscale a Bandcamp art URL to a crisp size (grid ships `_2` ≈ 350px; `_16` ≈ 700px).
+    private static func upsizeArt(_ url: String) -> String {
+        url.replacingOccurrences(of: #"_\d+\.jpg$"#, with: "_16.jpg", options: .regularExpression)
+    }
+
+    /// The `#bio-text` block on a Bandcamp band page — the artist's self-written bio.
+    static func extractBandBio(_ html: String) -> String? {
+        guard let re = try? NSRegularExpression(pattern: #"id="bio-text"[^>]*>([\s\S]*?)</p>"#) else { return nil }
+        let ns = html as NSString
+        guard let m = re.firstMatch(in: html, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        let raw = ns.substring(with: m.range(at: 1))
+            .replacingOccurrences(of: "<br[^>]*>", with: "\n", options: .regularExpression)
+            .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+        return htmlUnescape(raw).trimmedNonEmpty
     }
 
     /// The album page's `og:description` — a fallback "presentation" blurb (release date + tracklist)

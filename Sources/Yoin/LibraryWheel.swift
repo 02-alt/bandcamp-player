@@ -9,16 +9,21 @@ struct LibraryWheel: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
+    /// Shared namespace so a tapped cover zooms into the album detail (Apple-Music hero).
+    var coverNS: Namespace.ID? = nil
 
     /// Fractional index at the centre of the wheel; integer = an album snapped to centre.
     @State private var pos: CGFloat = 0
     @State private var drag: CGFloat = 0        // in-flight drag, in index units
     @State private var started = false
+    @State private var settleTask: Task<Void, Never>?
 
     private let anglePerItem: Double = 20        // degrees between adjacent covers on the sphere
 
     private var albums: [Album] { state.visibleAlbums }
-    private var live: CGFloat { pos + drag }
+    /// Guarded so a transient non-finite `pos`/`drag` (e.g. a 0-height geometry making `ppi` 0 →
+    /// division by zero during a re-layout) can never reach `Int(_:)`, which traps on NaN/infinity.
+    private var live: CGFloat { let v = pos + drag; return v.isFinite ? v : 0 }
     private var focusIndex: Int { Int(live.rounded()) }
     private var centered: Album? { albums.indices.contains(focusIndex) ? albums[focusIndex] : nil }
 
@@ -26,7 +31,38 @@ struct LibraryWheel: View {
         if albums.isEmpty {
             emptyState
         } else {
-            wheel
+            // Portrait: the vertical cover wheel. Landscape (horizontal): the same
+            // fanned "record crate" the Mac shows on its main screen — a wide shelf of
+            // covers receding to the right beside a Now Spinning panel.
+            GeometryReader { geo in
+                Group {
+                    if geo.size.width > geo.size.height {
+                        // Deck on the left, a dedicated info column on the right — the fan
+                        // spans only the space it's given, so the carousel shrinks to make
+                        // room and the title/artist read cleanly off the artwork.
+                        HStack(spacing: Space.s5) {
+                            CrateView(deckOnly: true)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            landscapeInfo
+                                .frame(width: min(300, geo.size.width * 0.30))
+                        }
+                        .padding(.trailing, Space.s6)
+                        // Lift the shelf above the native mini-player accessory so the covers
+                        // sit higher and don't crowd the player bar. Offset (not padding) so the
+                        // covers keep their full size — padding would shrink the deck's height.
+                        .offset(y: -6)
+                    } else {
+                        wheel
+                    }
+                }
+                .frame(width: geo.size.width, height: geo.size.height)
+            }
+            // Prefetch the album the wheel settles on, so tapping it opens instantly. `.task(id:)`
+            // cancels while you scroll; the short sleep debounces to a stable centre.
+            .task(id: centered?.id) {
+                try? await Task.sleep(nanoseconds: 350_000_000)
+                if !Task.isCancelled { state.prefetchAlbumPage(centered) }
+            }
         }
     }
 
@@ -69,6 +105,72 @@ struct LibraryWheel: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    /// Info column for the crate's front album, shown to the right of the landscape shelf.
+    /// The fanned deck has no side panel of its own, so this gives the title/artist their
+    /// own space (off the artwork) instead of floating over the front cover.
+    private var landscapeInfo: some View {
+        let album = state.current
+        return VStack(alignment: .leading, spacing: Space.s2) {
+            Text("IN THE CRATE").font(.system(size: 11)).kerning(1)
+                .foregroundStyle(p.muted2)
+                .padding(.bottom, Space.s2)
+            Text(album.title).font(.system(size: 24, weight: .bold)).kerning(-0.4)
+                .lineLimit(3).foregroundStyle(p.text)
+            Text(album.year.isEmpty ? album.artist : "\(album.artist) · \(album.year)")
+                .font(.system(size: 15))
+                .lineLimit(2).foregroundStyle(p.muted)
+
+            // Format / genre pills.
+            HStack(spacing: Space.s2) {
+                if album.lossless { Pill(text: "LOSSLESS", filled: true) }
+                Pill(text: album.format)
+                if let g = album.genre?.split(separator: ",").first.map(String.init) {
+                    Pill(text: g.trimmingCharacters(in: .whitespaces))
+                }
+            }
+            .padding(.top, Space.s3)
+
+            // Play / shuffle / favourite.
+            HStack(spacing: Space.s3) {
+                Button { state.play(album, on: player) } label: {
+                    HStack(spacing: Space.s2) {
+                        Image(systemName: "play.fill").font(.system(size: 12))
+                        Text("Play").font(.system(size: 14, weight: .bold))
+                    }
+                    .foregroundStyle(p.accentInk)
+                    .padding(.vertical, 10).padding(.horizontal, Space.s5)
+                    .background(Capsule().fill(p.accent))
+                    .fixedSize()
+                }
+                .buttonStyle(.plain)
+                .opacity(album.isPlayable ? 1 : 0.4)
+                .disabled(!album.isPlayable)
+
+                infoIcon("shuffle") { player.shuffle = true; state.play(album, on: player) }
+                infoIcon(album.isFavourite ? "heart.fill" : "heart") { state.toggleFavourite(album.id) }
+            }
+            .padding(.top, Space.s4)
+
+            Spacer(minLength: 0)
+        }
+        // Top-align with the covers rather than centring in the tall column.
+        .padding(.top, Space.s6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .animation(.easeOut(duration: 0.2), value: album.id)
+    }
+
+    /// Small circular control used in the landscape info column.
+    private func infoIcon(_ system: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: system).font(.system(size: 15, weight: .medium))
+                .foregroundStyle(p.text)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 38, height: 38)
+                .background(Circle().fill(p.text.opacity(0.08)))
+        }
+        .buttonStyle(.plain)
+    }
+
     private var wheel: some View {
         VStack(spacing: 0) {
             if let album = centered {
@@ -90,7 +192,7 @@ struct LibraryWheel: View {
                 // shrinking — the big centre cover with small covers stacking away from it.
                 let big = min(geo.size.width * 0.68, geo.size.height * 0.52)
                 let radius = big * 1.15
-                let ppi = big * 0.7                              // drag pixels per one index step
+                let ppi = max(1, big * 0.7)                      // drag pixels per index step (never 0 → no ÷0)
                 ZStack {
                     ForEach(visibleIndices(count: albums.count), id: \.self) { i in
                         let rel = Double(i) - Double(live)
@@ -107,8 +209,19 @@ struct LibraryWheel: View {
                             .rotation3DEffect(.degrees(angle * 0.35), axis: (x: 1, y: 0, z: 0),
                                               anchor: .center, perspective: 0.5)
                             .opacity(min(1, s * 1.6 + 0.08))
+                            // Shallow depth-of-field: covers soften as they recede toward the
+                            // top/bottom ends; the centred one (rel≈0) stays crisp.
+                            .blur(radius: CGFloat(min(1.6, abs(rel) * 0.6)))
                             .offset(y: radius * sin(rad))
                             .zIndex(-abs(rel))
+                    }
+                    // Fixed, invisible hero source at the centre — the zoom into album detail grows
+                    // from here. Keeping it OFF the moving covers stops the focused cover from
+                    // popping to a promoted layer mid-scroll.
+                    if let coverNS, let centered {
+                        Color.clear.frame(width: big, height: big)
+                            .allowsHitTesting(false)
+                            .matchedTransitionSource(id: centered.id, in: coverNS)
                     }
                 }
                 .frame(width: geo.size.width, height: geo.size.height)
@@ -119,14 +232,14 @@ struct LibraryWheel: View {
                 // movement past the threshold) still falls through to the cover Button.
                 .highPriorityGesture(
                     DragGesture(minimumDistance: 10)
-                        .onChanged { v in drag = -v.translation.height / ppi }
+                        .onChanged { v in settleTask?.cancel(); drag = -v.translation.height / ppi }
                         .onEnded { v in
                             let landed = pos + drag
                             drag = 0
+                            pos = landed
                             let extra = -(v.predictedEndTranslation.height - v.translation.height) / ppi
                             let target = min(max(0, (landed + extra).rounded()), CGFloat(max(0, albums.count - 1)))
-                            pos = landed
-                            withAnimation(.spring(response: 0.5, dampingFraction: 0.82)) { pos = target }
+                            startSettle(to: target, velocity: extra * 6)
                         }
                 )
                 .onAppear {
@@ -144,11 +257,40 @@ struct LibraryWheel: View {
     private func visibleIndices(count: Int) -> [Int] {
         guard count > 0 else { return [] }
         let span = Int((90.0 / anglePerItem).rounded(.up)) + 1
-        let lo = max(0, focusIndexApprox() - span)
-        let hi = min(count - 1, focusIndexApprox() + span)
+        // Clamp the focus into range: `pos` can be stale relative to the current album count
+        // (a filter change, a re-layout on rotation / when a cover presents), and an out-of-range
+        // focus makes `lo > hi` → `Array(lo...hi)` traps with an invalid range. This was the crash
+        // wrongly blamed on opening the map (the map present just re-lays-out the library).
+        let focus = min(max(0, focusIndexApprox()), count - 1)
+        let lo = max(0, focus - span)
+        let hi = min(count - 1, focus + span)
+        guard lo <= hi else { return [] }
         return Array(lo...hi)
     }
     private func focusIndexApprox() -> Int { Int(live.rounded()) }
+
+    /// Per-frame spring settle. Driving `pos` frame-by-frame (rather than one `withAnimation`)
+    /// keeps `zIndex` correct throughout — otherwise SwiftUI applies the target's z-order at the
+    /// start of the animation and the landed cover pops on top while it's still sliding in.
+    private func startSettle(to target: CGFloat, velocity: CGFloat) {
+        settleTask?.cancel()
+        let maxIndex = CGFloat(max(0, albums.count - 1))
+        settleTask = Task { @MainActor in
+            var p = pos
+            var v = velocity
+            let stiffness: CGFloat = 130    // ω₀ ≈ 11.4 rad/s → ~0.55s settle
+            let damping: CGFloat = 17       // ζ ≈ 0.75 → loose, a touch of glide
+            let dt: CGFloat = 1.0 / 120.0
+            while !Task.isCancelled {
+                v += (-stiffness * (p - target) - damping * v) * dt
+                p = min(max(0, p + v * dt), maxIndex)
+                pos = p
+                if abs(p - target) < 0.001 && abs(v) < 0.02 { break }
+                try? await Task.sleep(nanoseconds: 8_000_000)
+            }
+            if !Task.isCancelled { pos = target }
+        }
+    }
 
     private func cover(_ album: Album, side: CGFloat, focused: Bool) -> some View {
         Button { state.openedAlbumID = album.id } label: {

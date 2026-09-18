@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ArtistsView: View {
     @EnvironmentObject var state: AppState
+    @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
 
     private struct Artist: Identifiable {
@@ -21,11 +22,36 @@ struct ArtistsView: View {
 
     private let columns = [GridItem(.adaptive(minimum: 150), spacing: Space.s6)]
 
+    private func artistMenu(_ name: String) -> [AppMenuItem] {
+        let playable = state.albums.filter {
+            $0.artist.localizedCaseInsensitiveCompare(name) == .orderedSame && $0.isPlayable
+        }
+        var items: [AppMenuItem] = []
+        if !playable.isEmpty {
+            items.append(AppMenuItem(title: "Play all", systemImage: "play.fill") { playArtist(playable, shuffled: false) })
+            items.append(AppMenuItem(title: "Shuffle", systemImage: "shuffle") { playArtist(playable, shuffled: true) })
+        }
+        items.append(AppMenuItem(title: "Artist radio", systemImage: "antenna.radiowaves.left.and.right") {
+            state.startRadioForArtist(name, on: player)
+        })
+        items.append(.divider())
+        items.append(AppMenuItem(title: "Go to artist", systemImage: "music.mic") { state.openedArtist = name })
+        return items
+    }
+
+    /// Play (or shuffle) every playable album by an artist: the first plays, the rest queue up.
+    private func playArtist(_ albums: [Album], shuffled: Bool) {
+        guard let first = albums.first else { return }
+        player.shuffle = shuffled
+        state.play(first, on: player)
+        for a in albums.dropFirst() { state.addAlbumToQueue(a, on: player) }
+    }
+
     var body: some View {
         ScrollView {
             LazyVGrid(columns: columns, alignment: .leading, spacing: Space.s6) {
                 ForEach(artists) { artist in
-                    VStack(spacing: Space.s3) {
+                    let tile = VStack(spacing: Space.s3) {
                         AlbumArt(album: artist.cover, corner: 500)
                             .aspectRatio(1, contentMode: .fit)
                             .clipShape(Circle())
@@ -36,6 +62,13 @@ struct ArtistsView: View {
                                 .font(.system(size: 12)).foregroundStyle(p.muted)
                         }
                     }
+                    #if os(iOS)
+                    Button { state.openedArtist = artist.name } label: { tile }
+                        .buttonStyle(.soft(hover: 1.0, press: 0.98, brighten: 0))
+                        .nativeContextMenu { artistMenu(artist.name) }
+                    #else
+                    tile
+                    #endif
                 }
             }
             .padding(.top, Space.s2)

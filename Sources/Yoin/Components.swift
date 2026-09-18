@@ -1,28 +1,45 @@
 import SwiftUI
 
 /// Album cover (monochrome gradient placeholder; real artwork drops in later).
+/// Artwork — embedded bytes or a remote URL — is decoded + downsampled OFF the main thread,
+/// so scrolling a grid/wheel of fresh covers never hitches on a synchronous JPEG decode.
 struct AlbumArt: View {
     let album: Album
     var corner: CGFloat = Radius.sm
     @Environment(\.palette) private var p
+    @State private var image: PlatformImage?
+
+    /// Re-load only when the actual artwork source changes, not on every unrelated album mutation.
+    private var artKey: String {
+        if let d = album.artworkData { return "d:\(album.id.uuidString):\(d.count)" }
+        return album.artworkURL?.absoluteString ?? "none"
+    }
 
     var body: some View {
         RoundedRectangle(cornerRadius: corner, style: .continuous)
             .fill(album.cover)
             .overlay {
-                if let art = album.artwork {
-                    Image(platformImage: art)
+                if let image {
+                    Image(platformImage: image)
                         .resizable().scaledToFill()
-                        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
-                } else if let remote = album.artworkURL {
-                    CachedRemoteImage(url: remote) { Color.clear }
-                        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
                 }
             }
+            // Clip to the square cover: `scaledToFill` overflows for a non-square (imported)
+            // image, and `.overlay` doesn't clip that overflow — so clip the whole cover here.
+            .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: corner, style: .continuous)
                     .strokeBorder(p.edgeSoft, lineWidth: 1)
             )
+            .task(id: artKey) {
+                if let d = album.artworkData {
+                    image = await ArtworkCache.embedded(id: album.id, data: d)
+                } else if let remote = album.artworkURL {
+                    image = await ArtworkCache.remote(remote)
+                } else {
+                    image = nil
+                }
+            }
     }
 }
 

@@ -4,11 +4,25 @@ import SwiftUI
 /// The user's display identity for recaps/shares: a name and a (cropped) avatar.
 struct Profile: Codable, Equatable {
     var name: String = ""
+    /// Free-text "about" blurb shown on the profile screen.
+    var about: String = ""
     /// Square PNG data for the avatar, already cropped. Nil = no photo set.
     var avatar: Data? = nil
 
     var avatarImage: PlatformImage? { avatar.flatMap { PlatformImage(data: $0) } }
     var hasName: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    init(name: String = "", about: String = "", avatar: Data? = nil) {
+        self.name = name; self.about = about; self.avatar = avatar
+    }
+
+    // Tolerant decode so profiles saved before `about` existed still load.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        about = try c.decodeIfPresent(String.self, forKey: .about) ?? ""
+        avatar = try c.decodeIfPresent(Data.self, forKey: .avatar)
+    }
 }
 
 /// Persists the profile next to the library.

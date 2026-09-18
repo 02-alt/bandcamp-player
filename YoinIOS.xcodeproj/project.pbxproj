@@ -31,6 +31,11 @@
 		66431433F09E5BA4F7FCB661 /* YoinApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F81924FA1B32660FB7E237F8 /* YoinApp.swift */; };
 		79F22679E058E8F2453497A4 /* BandcampClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1510352ECCCBAD3F7A880E8E /* BandcampClient.swift */; };
 		7C800B86456E87B732529997 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFBA001F7032147FC6C6F498 /* Models.swift */; };
+		2237e0ef5823608390bb177f /* CloudSendView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39ed61c9afc175035f337af0 /* CloudSendView.swift */; };
+		53aec0bfead35f153c65a0fe /* CloudSyncView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2b5c85fc8a3a964247ba357d /* CloudSyncView.swift */; };
+		f237127e573b7fee9adcd692 /* CloudSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 714b7396a016f9336a511d27 /* CloudSync.swift */; };
+		4962688d164b61988858a75e /* CloudUploader.swift in Sources */ = {isa = PBXBuildFile; fileRef = f25f0d2b350c83cc221e469d /* CloudUploader.swift */; };
+		897b7adca12a7db91cb1b88b /* CloudDownloader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 916777c6e37d1ffe38dd2cff /* CloudDownloader.swift */; };
 		7CE42732BD89A9EE6ED4DCF1 /* MiniPlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA23B7C5C16907D2E85CA6AF /* MiniPlayerView.swift */; };
 		7D77288BD38EC3FC25AB0584 /* Genius.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27C694EE7FD0AAD602713A14 /* Genius.swift */; };
 		7E54F187C2F2CC20C9CAEB0C /* CreditsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B183E588DFA970C7399C0810 /* CreditsView.swift */; };
@@ -138,6 +143,11 @@
 		EB952CD32DD88ABB4F663221 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		EEA575406156195CC9FCAE04 /* SearchOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchOverlay.swift; sourceTree = "<group>"; };
 		EFBA001F7032147FC6C6F498 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
+		39ed61c9afc175035f337af0 /* CloudSendView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudSendView.swift; sourceTree = "<group>"; };
+		2b5c85fc8a3a964247ba357d /* CloudSyncView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudSyncView.swift; sourceTree = "<group>"; };
+		714b7396a016f9336a511d27 /* CloudSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudSync.swift; sourceTree = "<group>"; };
+		f25f0d2b350c83cc221e469d /* CloudUploader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudUploader.swift; sourceTree = "<group>"; };
+		916777c6e37d1ffe38dd2cff /* CloudDownloader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudDownloader.swift; sourceTree = "<group>"; };
 		F6DA4DEFDEBD2EF5B761F245 /* ScratchAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScratchAudio.swift; sourceTree = "<group>"; };
 		F81924FA1B32660FB7E237F8 /* YoinApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YoinApp.swift; sourceTree = "<group>"; };
 		FE9EDBCF3387CB3E8B3E5922 /* VarispeedPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VarispeedPlayer.swift; sourceTree = "<group>"; };
@@ -188,6 +198,11 @@
 				6A312CF8BB8D2A1AC93F3993 /* MiniPlayerController.swift */,
 				EA23B7C5C16907D2E85CA6AF /* MiniPlayerView.swift */,
 				EFBA001F7032147FC6C6F498 /* Models.swift */,
+				39ed61c9afc175035f337af0 /* CloudSendView.swift */,
+				2b5c85fc8a3a964247ba357d /* CloudSyncView.swift */,
+				714b7396a016f9336a511d27 /* CloudSync.swift */,
+				f25f0d2b350c83cc221e469d /* CloudUploader.swift */,
+				916777c6e37d1ffe38dd2cff /* CloudDownloader.swift */,
 				C698EC985B009CF31E734391 /* NowPlayingCenter.swift */,
 				FF755E1B528505DF2CEFA88C /* NowPlayingView.swift */,
 				3AB33A5E0F1B9D62E11C81A6 /* Orb.swift */,
@@ -353,6 +368,11 @@
 				FA2CCF5A1A8DB67FC109A117 /* MiniPlayerController.swift in Sources */,
 				7CE42732BD89A9EE6ED4DCF1 /* MiniPlayerView.swift in Sources */,
 				7C800B86456E87B732529997 /* Models.swift in Sources */,
+				2237e0ef5823608390bb177f /* CloudSendView.swift in Sources */,
+				53aec0bfead35f153c65a0fe /* CloudSyncView.swift in Sources */,
+				f237127e573b7fee9adcd692 /* CloudSync.swift in Sources */,
+				4962688d164b61988858a75e /* CloudUploader.swift in Sources */,
+				897b7adca12a7db91cb1b88b /* CloudDownloader.swift in Sources */,
 				60D91064977AB22A4E22864D /* NowPlayingCenter.swift in Sources */,
 				9594B92DB11E7F1B98FAD388 /* NowPlayingView.swift in Sources */,
 				C5DC9D74FBFAF84E85E27A42 /* Orb.swift in Sources */,
@@ -408,7 +428,7 @@
 				CODE_SIGN_ENTITLEMENTS = "Yoin-iOS.entitlements";
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				DEVELOPMENT_TEAM = JLR4F273N8;
 				ENABLE_PREVIEWS = NO;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -451,7 +471,7 @@
 				CODE_SIGN_ENTITLEMENTS = "Yoin-iOS.entitlements";
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				DEVELOPMENT_TEAM = JLR4F273N8;
 				ENABLE_PREVIEWS = NO;
 				GENERATE_INFOPLIST_FILE = NO;

@@ -26,27 +26,55 @@ enum ArtistBioService {
 
     /// Cached-or-fetched bio for an artist. `ownedAlbumTitles` are album titles the user owns by
     /// this artist — used to corroborate a name-based Wikipedia match.
+    /// `bandcampItemURL`/`identity`: pass any owned album's Bandcamp URL + the signed-in identity so
+    /// the artist's own Bandcamp band-page bio can be used (best source for self-released artists).
     @MainActor
-    static func bio(artist: String, ownedAlbumTitles: [String]) async -> ArtistBio? {
+    static func bio(artist: String, ownedAlbumTitles: [String],
+                    bandcampItemURL: String? = nil, identity: String? = nil) async -> ArtistBio? {
         let key = artist.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { return nil }
-        if let hit = BioStore.shared.cached(key) { return hit.text.isEmpty ? nil : hit }
-        let bio = await fetch(artist: artist, owned: ownedAlbumTitles)
+        if let hit = BioStore.shared.cached(key) {
+            if !hit.text.isEmpty { return hit }
+            // Cached miss. Earlier lookups may have run without a Bandcamp URL (e.g. the artist page
+            // opened before we knew one) and cached an empty result. If we now have a URL to try,
+            // fetch just the band-page bio rather than trusting the stale miss.
+            if let itemURL = bandcampItemURL, let identity,
+               let text = await BandcampClient(identity: identity).artistBio(fromItemURL: itemURL) {
+                let b = ArtistBio(text: text, sourceName: "Bandcamp", sourceURL: itemURL)
+                BioStore.shared.store(b, for: key)
+                return b
+            }
+            return nil
+        }
+        let bio = await fetch(artist: artist, owned: ownedAlbumTitles,
+                              bandcampItemURL: bandcampItemURL, identity: identity)
         BioStore.shared.store(bio ?? ArtistBio(text: "", sourceName: "", sourceURL: nil), for: key)
         return bio
     }
 
     // MARK: Fetch pipeline
 
-    private static func fetch(artist: String, owned: [String]) async -> ArtistBio? {
+    private static func fetch(artist: String, owned: [String],
+                             bandcampItemURL: String?, identity: String?) async -> ArtistBio? {
+        // 1. Wikipedia — MusicBrainz-verified, then guarded by-name.
         if let b = await resolveOne(artist, owned: owned) { return b }
         // Collaboration string ("A & B", "A, B x C") → try each member; return the first notable one.
         let parts = splitArtists(artist)
         if parts.count > 1 {
             for name in parts { if let b = await resolveOne(name, owned: owned) { return b } }
         }
-        // Tier 3: Genius artist description (broader indie coverage than Wikipedia).
+        // 2. Bandcamp — the artist's own bio on their band page (best for underground/self-released).
+        if let itemURL = bandcampItemURL, let identity,
+           let text = await BandcampClient(identity: identity).artistBio(fromItemURL: itemURL) {
+            return ArtistBio(text: text, sourceName: "Bandcamp", sourceURL: itemURL)
+        }
+        // 3. Genius artist description.
         if let g = await GeniusService.artistDescription(artist: artist) { return g }
+        // 4. Last.fm — strong indie/underground coverage (needs the user's API key).
+        if let lfmKey = RadioPrefs.lastfmKey,
+           let r = await LastFMClient.artistBio(artist, key: lfmKey) {
+            return ArtistBio(text: r.text, sourceName: "Last.fm", sourceURL: r.url)
+        }
         return nil
     }
 

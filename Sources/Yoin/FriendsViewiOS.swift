@@ -1,5 +1,6 @@
 #if os(iOS)
 import SwiftUI
+import UIKit
 
 // MARK: - Avatar + owners macaron (shared by Friends UI and album badges)
 
@@ -66,7 +67,19 @@ struct FriendsRootView: View {
             content
                 .navigationTitle("Friends")
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
+                .toolbar {
+                    // The follower count next to the title (matches the macOS badge).
+                    ToolbarItem(placement: .principal) {
+                        VStack(spacing: 0) {
+                            Text("Friends").font(.system(size: 17, weight: .semibold)).foregroundStyle(p.text)
+                            if !state.friends.isEmpty {
+                                Text("\(state.friends.count) following")
+                                    .font(.system(size: 11)).foregroundStyle(p.muted)
+                            }
+                        }
+                    }
+                    ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
+                }
                 .navigationDestination(for: Friend.self) { FriendDetailView(friend: $0) }
                 .task { await state.syncFriends() }
         }
@@ -77,7 +90,10 @@ struct FriendsRootView: View {
         if state.friends.isEmpty {
             switch state.friendsLoad {
             case .loading:
-                ProgressView().controlSize(.large).frame(maxWidth: .infinity, maxHeight: .infinity)
+                List(0..<8, id: \.self) { _ in
+                    FriendSkeletonRow().listRowBackground(Color.clear).listRowSeparator(.hidden)
+                }
+                .listStyle(.plain).scrollContentBackground(.hidden)
             case .failed(let msg):
                 ContentUnavailableView("Couldn’t load friends", systemImage: "person.2.slash",
                                        description: Text(msg))
@@ -87,24 +103,66 @@ struct FriendsRootView: View {
             }
         } else {
             List(state.friends) { friend in
-                NavigationLink(value: friend) {
-                    HStack(spacing: Space.s4) {
-                        Avatar(friend: friend, size: 48)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(friend.name).font(.system(size: 17, weight: .semibold))
-                                .foregroundStyle(p.text).lineLimit(1)
-                            if let loc = friend.location {
-                                Text(loc).font(.system(size: 14)).foregroundStyle(p.muted).lineLimit(1)
-                            }
-                        }
-                    }
-                    .padding(.vertical, 2)
-                }
-                .listRowBackground(Color.clear)
+                NavigationLink(value: friend) { friendRow(friend) }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 4, leading: Space.s4, bottom: 4, trailing: Space.s4))
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
+            // Clear the mini-player pinned at the sheet's bottom edge so the last row isn't hidden.
+            .contentMargins(.bottom, Space.s7 * 2, for: .scrollContent)
+            .refreshable { await state.syncFriends(force: true) }
         }
+    }
+
+    @ViewBuilder private func friendRow(_ friend: Friend) -> some View {
+        let newCount = state.friendNewKeys(friend.id).count
+        HStack(spacing: Space.s4) {
+            Avatar(friend: friend, size: 48)
+                // Accent dot when this friend has added music since you last looked.
+                .overlay(alignment: .topTrailing) {
+                    if newCount > 0 {
+                        Circle().fill(p.accent).frame(width: 13, height: 13)
+                            .overlay(Circle().strokeBorder(p.page, lineWidth: 2))
+                            .offset(x: 2, y: -2)
+                    }
+                }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(friend.name).font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(p.text).lineLimit(1)
+                if newCount > 0 {
+                    Text("\(newCount) new record\(newCount == 1 ? "" : "s")")
+                        .font(.system(size: 14, weight: .medium)).foregroundStyle(p.accent).lineLimit(1)
+                } else if let loc = friend.location {
+                    Text(loc).font(.system(size: 14)).foregroundStyle(p.muted).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(Space.s3)
+        .contentShape(Rectangle())
+        .glass(radius: 18)   // native Liquid Glass card, matching the album rows
+    }
+}
+
+/// Shimmering placeholder row shown while the friends list loads.
+struct FriendSkeletonRow: View {
+    @Environment(\.palette) private var p
+    @State private var shimmer = false
+    var body: some View {
+        HStack(spacing: Space.s4) {
+            Circle().fill(p.glassFill).frame(width: 48, height: 48)
+            VStack(alignment: .leading, spacing: 6) {
+                Capsule().fill(p.glassFill).frame(width: 140, height: 13)
+                Capsule().fill(p.glassFill).frame(width: 90, height: 11)
+            }
+            Spacer()
+        }
+        .padding(.vertical, 2)
+        .opacity(shimmer ? 0.45 : 0.9)
+        .animation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: shimmer)
+        .onAppear { shimmer = true }
     }
 }
 
@@ -115,6 +173,9 @@ struct FriendDetailView: View {
     @Environment(\.palette) private var p
     @Environment(\.openURL) private var openURL
     @State private var wishlist = false
+    /// External (not-owned) album to push. Driven programmatically so the *whole* row is one tap
+    /// target — a NavigationLink-in-label inside a List only navigates from the disclosure arrow.
+    @State private var route: ExternalRoute?
 
     private var items: AppState.FriendItems { state.friendItems(friend, wishlist: wishlist) }
 
@@ -142,14 +203,20 @@ struct FriendDetailView: View {
             if let msg = items.failed, items.albums.isEmpty {
                 Text(msg).font(.system(size: 14)).foregroundStyle(p.muted).listRowBackground(Color.clear)
             } else if items.albums.isEmpty && (items.loading || !items.started) {
-                HStack { Spacer(); ProgressView(); Spacer() }.listRowBackground(Color.clear)
+                ForEach(0..<6, id: \.self) { _ in
+                    AlbumSkeletonRow().listRowBackground(Color.clear).listRowSeparator(.hidden)
+                }
             } else if items.albums.isEmpty {
-                Text(wishlist ? "No wishlist items." : "No collection items.")
-                    .font(.system(size: 14)).foregroundStyle(p.muted).listRowBackground(Color.clear)
+                ContentUnavailableView(wishlist ? "No wishlist items" : "No collection items",
+                                       systemImage: wishlist ? "heart" : "square.stack")
+                    .listRowBackground(Color.clear)
             } else {
                 ForEach(items.albums) { album in
-                    row(album)
+                    FriendAlbumRow(album: album, friend: friend,
+                                   onOpenExternal: { route = ExternalRoute(album: $0) })
                         .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 4, leading: Space.s4, bottom: 4, trailing: Space.s4))
                 }
                 if !items.reachedEnd {
                     Button {
@@ -166,48 +233,132 @@ struct FriendDetailView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
+        // Clear the mini-player pinned at the sheet's bottom edge so the last row isn't hidden.
+        .contentMargins(.bottom, Space.s7 * 2, for: .scrollContent)
         .navigationTitle(friend.name)
         .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(item: $route) { r in
+            ExternalAlbumDetailView(album: r.album, note: "In \(friend.name)'s library")
+                .environment(\.palette, p)
+        }
         .task(id: wishlist) { state.startFriendList(friend, wishlist: wishlist) }
+        .onDisappear { state.markFriendSeen(friend.id) }   // everything shown is now "seen"
+    }
+}
+
+/// A pushable external-album route (Album isn't Hashable, so wrap it for `navigationDestination`).
+struct ExternalRoute: Identifiable, Hashable {
+    let album: Album
+    var id: UUID { album.id }
+    static func == (l: ExternalRoute, r: ExternalRoute) -> Bool { l.id == r.id }
+    func hash(into h: inout Hasher) { h.combine(id) }
+}
+
+/// One album in a friend's collection/wishlist: cover, title (+ OWNED / NEW tags), artist, an
+/// expandable "why I love this" note, an inline Bandcamp button, and a rich context menu.
+struct FriendAlbumRow: View {
+    let album: Album
+    let friend: Friend
+    /// Called for a not-owned album — the parent pushes the external detail page. Passing this up
+    /// (instead of a NavigationLink here) is what makes the whole card, not just an arrow, tappable.
+    var onOpenExternal: (Album) -> Void
+    @EnvironmentObject var state: AppState
+    @EnvironmentObject var player: PlayerEngine
+    @Environment(\.palette) private var p
+    @Environment(\.openURL) private var openURL
+    @State private var noteExpanded = false
+
+    private var owned: Album? { state.libraryAlbum(forBandcampURL: album.bandcampItemURL) }
+    private var bandcampURL: URL? { album.bandcampItemURL.flatMap(URL.init(string:)) }
+
+    @ViewBuilder private var rowContent: some View {
+        let owned = owned
+        let isNew = state.albumIsNew(album, friendID: friend.id)
+        HStack(alignment: .top, spacing: Space.s3) {
+            AlbumArt(album: album, corner: 8).frame(width: 52, height: 52)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: Space.s2) {
+                    Text(album.title).font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(p.text).lineLimit(1)
+                    if owned != nil { tag("OWNED", bg: p.accent, fg: p.accentInk) }
+                    else if isNew { tag("NEW", bg: p.accent.opacity(0.9), fg: p.accentInk) }
+                }
+                Text(album.artist).font(.system(size: 13)).foregroundStyle(p.muted).lineLimit(1)
+                if let why = album.friendReview, !why.isEmpty {
+                    Text("“\(why)”").font(.system(size: 13)).italic().foregroundStyle(p.muted2)
+                        .lineLimit(noteExpanded ? nil : 3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 1)
+                }
+            }
+            Spacer(minLength: 0)
+            if bandcampURL != nil {
+                Button { if let u = bandcampURL { openURL(u) } } label: {
+                    Image(systemName: "bag").font(.system(size: 15)).foregroundStyle(p.muted)
+                        .frame(width: 40, height: 40)
+                }
+                .buttonStyle(.plain)
+                .glass(in: Circle(), interactive: true)   // native Liquid Glass secondary control
+            }
+        }
+        .padding(Space.s3)
+        .contentShape(Rectangle())
     }
 
-    @ViewBuilder private func row(_ album: Album) -> some View {
-        let owned = state.libraryAlbum(forBandcampURL: album.bandcampItemURL)
-        Button {
-            if let owned { state.openedAlbumID = owned.id }
-            else { state.play(album, on: player) }
-        } label: {
-            HStack(alignment: .top, spacing: Space.s3) {
-                AlbumArt(album: album, corner: 8).frame(width: 52, height: 52)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: Space.s2) {
-                        Text(album.title).font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(p.text).lineLimit(1)
-                        if owned != nil {
-                            Text("OWNED").font(.system(size: 9, weight: .bold)).kerning(0.5)
-                                .foregroundStyle(p.accentInk)
-                                .padding(.horizontal, 5).padding(.vertical, 2)
-                                .background(Capsule().fill(p.accent))
-                        }
-                    }
-                    Text(album.artist).font(.system(size: 13)).foregroundStyle(p.muted).lineLimit(1)
-                    if let why = album.friendReview, !why.isEmpty {
-                        Text("“\(why)”").font(.system(size: 13)).italic().foregroundStyle(p.muted2)
-                            .lineLimit(3).padding(.top, 1)
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.vertical, 4).contentShape(Rectangle())
-        }
+    var body: some View {
+        // One Button = one tap target across the whole card. The nested bag button keeps its own
+        // (smaller) hit region, and long-press still opens the context menu.
+        Button { open() } label: { rowContent }
         .buttonStyle(.plain)
+        .glass(radius: 18)   // native Liquid Glass card
         .contextMenu {
             Button { state.play(album, on: player) } label: { Label("Play", systemImage: "play.fill") }
             if let owned { Button { state.openedAlbumID = owned.id } label: { Label("Go to album", systemImage: "square.stack") } }
-            if let s = album.bandcampItemURL, let url = URL(string: s) {
-                Button { openURL(url) } label: { Label("Open on Bandcamp", systemImage: "safari") }
+            if let why = album.friendReview, !why.isEmpty {
+                Button { withAnimation(Motion.settle) { noteExpanded.toggle() } } label: {
+                    Label(noteExpanded ? "Collapse note" : "Read full note",
+                          systemImage: noteExpanded ? "chevron.up" : "text.quote")
+                }
+                Button { UIPasteboard.general.string = why } label: { Label("Copy note", systemImage: "doc.on.doc") }
+            }
+            if let u = bandcampURL {
+                Button { openURL(u) } label: { Label("Open on Bandcamp", systemImage: "safari") }
             }
         }
+    }
+
+    private func open() {
+        if let owned {
+            state.openedAlbumID = owned.id   // opens under the sheet, which closes itself
+        } else {
+            onOpenExternal(album)
+        }
+    }
+
+    private func tag(_ text: String, bg: Color, fg: Color) -> some View {
+        Text(text).font(.system(size: 9, weight: .bold)).kerning(0.5).foregroundStyle(fg)
+            .padding(.horizontal, 5).padding(.vertical, 2)
+            .background(Capsule().fill(bg))
+    }
+}
+
+/// Shimmering placeholder row while a friend's collection loads.
+struct AlbumSkeletonRow: View {
+    @Environment(\.palette) private var p
+    @State private var shimmer = false
+    var body: some View {
+        HStack(spacing: Space.s3) {
+            RoundedRectangle(cornerRadius: 8, style: .continuous).fill(p.glassFill).frame(width: 52, height: 52)
+            VStack(alignment: .leading, spacing: 6) {
+                Capsule().fill(p.glassFill).frame(width: 160, height: 13)
+                Capsule().fill(p.glassFill).frame(width: 100, height: 11)
+            }
+            Spacer()
+        }
+        .padding(.vertical, 4)
+        .opacity(shimmer ? 0.45 : 0.9)
+        .animation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: shimmer)
+        .onAppear { shimmer = true }
     }
 }
 #endif
