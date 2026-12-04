@@ -1,4 +1,5 @@
 import SwiftUI
+import QuartzCore
 import CabinCore
 
 struct GridView: View {
@@ -59,6 +60,7 @@ struct GridView: View {
                 }
             }
             .scrollIndicators(.never)
+            .modifier(TracksScrolling())
             .measureWidth { gridWidth = $0 }
         }
     }
@@ -170,9 +172,14 @@ struct AlbumCard: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
+    @Environment(\.gridIsScrolling) private var isScrolling
     @State private var hovering = false
 
     private var selected: Bool { state.selection.contains(album.id) }
+    /// Hover effects are held off while the grid scrolls: otherwise every card that slides under
+    /// a still pointer lifts, animates its shadow and mounts a glass Play button — measured at
+    /// ~15 fps on a 144 Hz display with the cursor over the grid. They resume when scrolling stops.
+    private var lit: Bool { hovering && !isScrolling }
 
     var body: some View {
         Button {
@@ -207,10 +214,10 @@ struct AlbumCard: View {
                                 .strokeBorder(p.accent, lineWidth: 3)
                         }
                     }
-                    .scaleEffect(hovering && !state.selecting ? 1.035 : 1)
-                    .shadow(color: .black.opacity(hovering ? 0.5 : 0.3),
-                            radius: hovering ? 22 : 14, y: hovering ? 16 : 10)
-                    .animation(Motion.lift, value: hovering)
+                    .scaleEffect(lit && !state.selecting ? 1.035 : 1)
+                    .shadow(color: .black.opacity(lit ? 0.5 : 0.3),
+                            radius: lit ? 22 : 14, y: lit ? 16 : 10)
+                    .animation(Motion.lift, value: lit)
                     .opacity(state.selecting && !selected ? 0.6 : 1)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(album.title).font(.uiBody.weight(.semibold)).lineLimit(1).help(album.title)
@@ -233,23 +240,26 @@ struct AlbumCard: View {
     }
 
     /// Play button that fades up from the cover on hover.
+    /// Mounted only while hovered: a Liquid Glass button is costly even at opacity 0, and with one
+    /// on every card the grid scrolled at ~75 fps on a 144 Hz display (see QAScrollBench).
     @ViewBuilder private var hoverPlay: some View {
         if album.isPlayable {
             ZStack {
-                RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
-                    .fill(.black.opacity(hovering ? 0.28 : 0))
-                Button { state.play(album, on: player) } label: {
-                    Image(systemName: "play.fill").font(.system(size: 16))
-                        .frame(width: 24, height: 24)
+                if lit {
+                    RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                        .fill(.black.opacity(0.28))
+                        .transition(.opacity)
+                    Button { state.play(album, on: player) } label: {
+                        Image(systemName: "play.fill").font(.system(size: 16))
+                            .frame(width: 24, height: 24)
+                    }
+                    .modifier(GlassButton(prominent: true, shape: .circle))
+                    .controlSize(.extraLarge)
+                    .tip("Play")
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
                 }
-                .modifier(GlassButton(prominent: true, shape: .circle))
-                .controlSize(.extraLarge)
-                .tip("Play")
-                .scaleEffect(hovering ? 1 : 0.6)
-                .opacity(hovering ? 1 : 0)
             }
-            .animation(Motion.lift, value: hovering)
-            .allowsHitTesting(hovering)
+            .animation(Motion.lift, value: lit)
         }
     }
 
@@ -275,14 +285,19 @@ struct AlbumCard: View {
             .padding(Space.s2)
     }
 
+    /// Download status on the cover. At rest it's a flat translucent chip — no material or glass:
+    /// a backdrop-sampling badge on every card was the single biggest scroll cost in the grid
+    /// (~77 → ~127 fps at 144 Hz with both cover buttons slimmed). The hovered card swaps the
+    /// download chip for the real interactive glass button.
     @ViewBuilder
     private func downloadControl(_ album: Album) -> some View {
         let badge: (Image, Bool) -> AnyView = { image, spinning in
             AnyView(
                 ZStack {
-                    Circle().fill(.ultraThinMaterial).overlay(Circle().strokeBorder(p.edge, lineWidth: 1))
+                    Circle().fill(Color.black.opacity(0.38))
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.16), lineWidth: 1))
                     if spinning { OrbLoader(size: 18) }
-                    else { image.font(.uiCallout).foregroundStyle(p.text) }
+                    else { image.font(.uiCallout).foregroundStyle(.white) }
                 }
                 .frame(width: 30, height: 30).padding(Space.s2)
             )
@@ -302,6 +317,12 @@ struct AlbumCard: View {
         case nil:
             if album.isDownloaded {
                 badge(Image(systemName: "checkmark"), false)
+            } else if album.canDownload, !lit {
+                badge(Image(systemName: "arrow.down"), false)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Download")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { state.download(album) }
             } else if album.canDownload {
                 Button { state.download(album) } label: {
                     Image(systemName: "arrow.down").font(.uiCallout).frame(width: 16, height: 16)
@@ -372,5 +393,46 @@ private struct GridSortSelect: View {
             .modifier(GlassButton(prominent: state.selecting)).controlSize(.large)
         }
         .fixedSize()
+    }
+}
+
+// MARK: - Scroll activity
+
+private struct GridIsScrollingKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /// True while the enclosing grid is scrolling (and briefly after) — see `TracksScrolling`.
+    var gridIsScrolling: Bool {
+        get { self[GridIsScrollingKey.self] }
+        set { self[GridIsScrollingKey.self] = newValue }
+    }
+}
+
+/// Publishes `gridIsScrolling` to a scroll view's content: true from the first offset change until
+/// the offset has been still for ~150 ms. Flips twice per scroll, not per frame (the per-frame
+/// offset callback only stamps a time in a reference box). macOS 15+; a no-op before.
+struct TracksScrolling: ViewModifier {
+    @State private var scrolling = false
+    @State private var lastMove = MoveStamp()
+
+    private final class MoveStamp { var time: CFTimeInterval = 0 }
+
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) {
+            content
+                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, _ in
+                    lastMove.time = CACurrentMediaTime()
+                    if !scrolling { scrolling = true }
+                }
+                .task(id: scrolling) {
+                    guard scrolling else { return }
+                    while !Task.isCancelled {
+                        try? await Task.sleep(for: .milliseconds(100))
+                        if CACurrentMediaTime() - lastMove.time > 0.15 { scrolling = false; return }
+                    }
+                }
+                .environment(\.gridIsScrolling, scrolling)
+        } else {
+            content
+        }
     }
 }

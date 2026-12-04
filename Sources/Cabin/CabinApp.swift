@@ -145,6 +145,7 @@ struct CabinApp: App {
                     case "search": state.searchOpen = true; state.searchQuery = ProcessInfo.processInfo.environment["CABIN_QUERY"] ?? "carrot"
                     default: break
                     }
+                    QAScrollBench.startIfRequested()
                     // Fill in missing credits for the whole library, slowly, in the background.
                     CreditBackfill.start(state: state)
                     #if DEBUG

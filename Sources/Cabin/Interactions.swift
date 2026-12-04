@@ -78,15 +78,28 @@ struct SoftButtonStyle: ButtonStyle {
         let brighten: Double
         @State private var hovering = false
 
+        /// Most call sites pass `hover: 1.0, brighten: 0` (cards and rows that draw their own hover),
+        /// where tracking hover changes nothing visible. Skipping it there drops a hover region per
+        /// row/card — SwiftUI re-hit-tests every hover region on each frame of a scroll.
+        private var tracksHover: Bool { hoverScale != 1 || brighten != 0 }
+
         var body: some View {
-            configuration.label
-                .brightness(hovering && !configuration.isPressed ? brighten : 0)
-                .scaleEffect(configuration.isPressed ? pressScale : (hovering ? hoverScale : 1))
-                .opacity(configuration.isPressed ? 0.92 : 1)
-                .animation(configuration.isPressed ? Motion.pressIn : Motion.pressOut, value: configuration.isPressed)
-                .animation(Motion.hover, value: hovering)
-                .onHover { hovering = $0 }
-                .modifier(LinkCursor())
+            if tracksHover {
+                configuration.label
+                    .brightness(hovering && !configuration.isPressed ? brighten : 0)
+                    .scaleEffect(configuration.isPressed ? pressScale : (hovering ? hoverScale : 1))
+                    .opacity(configuration.isPressed ? 0.92 : 1)
+                    .animation(configuration.isPressed ? Motion.pressIn : Motion.pressOut, value: configuration.isPressed)
+                    .animation(Motion.hover, value: hovering)
+                    .onHover { hovering = $0 }
+                    .modifier(LinkCursor())
+            } else {
+                configuration.label
+                    .scaleEffect(configuration.isPressed ? pressScale : 1)
+                    .opacity(configuration.isPressed ? 0.92 : 1)
+                    .animation(configuration.isPressed ? Motion.pressIn : Motion.pressOut, value: configuration.isPressed)
+                    .modifier(LinkCursor())
+            }
         }
     }
 }
