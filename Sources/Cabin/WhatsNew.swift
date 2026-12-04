@@ -31,12 +31,9 @@ enum WhatsNew {
 
     /// The highlights of the latest update. Keep it short — three or four lines.
     static let items: [Feature] = [
-        Feature(symbol: "gauge.with.dots.needle.33percent",
-                title: "Lighter while playing",
-                detail: "Cabin barely touches the CPU while music plays now — the dancing bars, the spinning record and the timer no longer redraw the whole window, so resizing it is smooth again."),
-        Feature(symbol: "arrow.counterclockwise",
-                title: "Play again at the end",
-                detail: "When an album or single has played out, pressing Play starts it again instead of doing nothing."),
+        Feature(symbol: "square.grid.3x3",
+                title: "Smoother scrolling",
+                detail: "The album grid scrolls far more smoothly, especially on large and high-refresh displays — covers no longer pop their buttons and lift as they slide under the pointer mid-scroll."),
     ]
 
     /// True when these notes haven't been seen on this build yet — and advances the marker so
