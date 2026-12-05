@@ -6,6 +6,25 @@
     <description>Yoin auto-update feed.</description>
     <language>en</language>
     <item>
+      <title>Cabin 1.09.26.45</title>
+      <pubDate>Sat, 05 Dec 2026 10:00:00 GMT</pubDate>
+      <sparkle:version>53</sparkle:version>
+      <sparkle:shortVersionString>1.09.26.45</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[
+        <h2>Cabin 1.09.26.45 &mdash; Smoother scrolling</h2>
+        <ul>
+          <li><b>Smoother grid scrolling</b> &mdash; the album grid scrolls without stutter, even in big libraries.</li>
+        </ul>
+      ]]></description>
+      <enclosure url="https://github.com/02-alt/bandcamp-player/releases/download/v1.09.26.45/Cabin.dmg"
+                 sparkle:version="53"
+                 sparkle:shortVersionString="1.09.26.45"
+                 length="15183038"
+                 type="application/octet-stream"
+                 sparkle:edSignature="PF0PpVkfK+W99+MMQ0zSSjNX+iIaQ8DMWTuux/K/kER8uD/gNwgVc9GiNocE1Cn3S01YGiKRqQy2XnHL1aXuCA==" />
+    </item>
+    <item>
       <title>Cabin 1.09.26.44</title>
       <pubDate>Thu, 29 Oct 2026 10:37:22 GMT</pubDate>
       <sparkle:version>52</sparkle:version>
