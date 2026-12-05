@@ -692,7 +692,9 @@ final class AppState: ObservableObject {
     @Published var recapFocusMonth: ReceiptMonth?
     // Screenshot runs never touch the keychain: every rebuild re-triggers macOS's access prompt,
     // which blocks launch until someone answers it. A placeholder keeps the connected UI.
-    @Published var identity: String? = AppState.isScreenshotRun ? "screenshot" : Keychain.get(account: "identity")
+    @Published var identity: String? = AppState.isScreenshotRun ? "screenshot" : Keychain.get(account: "identity") {
+        didSet { BandcampStream.identity = identity }
+    }
     @Published var sync: SyncState = .idle
     /// Items fetched / total owned during a sync — drives the launch progress bar. Backed by a
     /// separate observable (`SyncProgress`) so the frequent updates don't invalidate the whole app;
@@ -797,6 +799,7 @@ final class AppState: ObservableObject {
     nonisolated static let isScreenshotRun = ProcessInfo.processInfo.environment["CABIN_WINDOW"] != nil
 
     init() {
+        BandcampStream.identity = identity   // didSet doesn't fire for the initial value
         observeSystemAppearance()
         // Demo: force the fresh-install state (no library, not connected) without touching real data.
         if ProcessInfo.processInfo.environment["CABIN_DEMO_EMPTY"] == "1" {

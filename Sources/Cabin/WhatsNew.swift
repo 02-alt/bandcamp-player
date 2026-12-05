@@ -34,6 +34,9 @@ enum WhatsNew {
         Feature(symbol: "square.grid.3x3",
                 title: "Smoother scrolling",
                 detail: "The album grid scrolls far more smoothly, especially on large and high-refresh displays — covers no longer pop their buttons and lift as they slide under the pointer mid-scroll."),
+        Feature(symbol: "play.circle",
+                title: "Every track plays",
+                detail: "Albums whose artist only streams a couple of singles publicly now play in full for you, since you own them — no more skipping to the next playable song."),
     ]
 
     /// True when these notes haven't been seen on this build yet — and advances the marker so

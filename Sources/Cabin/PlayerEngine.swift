@@ -602,7 +602,7 @@ final class PlayerEngine: ObservableObject {
 
     /// Play the current track through AVPlayer (normal path / streams).
     private func startAV(_ track: Track, at t: Double, playing: Bool) {
-        let item = AVPlayerItem(url: track.streamURL)
+        let item = BandcampStream.playerItem(for: track.streamURL)
         // DJ mode bends pitch with tempo (turntable feel); otherwise keep audio natural.
         item.audioTimePitchAlgorithm = djMode ? .varispeed : .timeDomain
         let p = player ?? AVPlayer()
@@ -766,7 +766,7 @@ final class PlayerEngine: ObservableObject {
         // the decks are AVPlayer-only.
         guard !wantsDJ(nextTrack) else { return }
 
-        let item = AVPlayerItem(url: nextTrack.streamURL)
+        let item = BandcampStream.playerItem(for: nextTrack.streamURL)
         item.audioTimePitchAlgorithm = .timeDomain
         let attach = prepareDSP(for: item)
         deckBTapLive = false

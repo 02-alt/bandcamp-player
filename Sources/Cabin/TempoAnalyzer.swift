@@ -53,7 +53,7 @@ final class TempoAnalyzer {
     }
 
     private nonisolated static func downloadToTemp(_ url: URL) async throws -> URL {
-        let (tmp, _) = try await URLSession.shared.download(from: url)
+        let (tmp, _) = try await URLSession.shared.download(from: await BandcampStream.resolve(url))
         let ext = url.pathExtension.isEmpty ? "mp3" : url.pathExtension
         let dest = FileManager.default.temporaryDirectory
             .appendingPathComponent("cabin-bpm-\(UUID().uuidString).\(ext)")
