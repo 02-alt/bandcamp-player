@@ -31,9 +31,9 @@ enum WhatsNew {
 
     /// The highlights of the latest update. Keep it short — three or four lines.
     static let items: [Feature] = [
-        Feature(symbol: "square.grid.3x3",
-                title: "Smoother scrolling",
-                detail: "The album grid scrolls far more smoothly, especially on large and high-refresh displays — covers no longer pop their buttons and lift as they slide under the pointer mid-scroll."),
+        Feature(symbol: "clock",
+                title: "Track times",
+                detail: "Every track on an album page shows its length, and the album's total running time sits next to how many times you've played it — imported albums included."),
         Feature(symbol: "play.circle",
                 title: "Every track plays",
                 detail: "Albums whose artist only streams a couple of singles publicly now play in full for you, since you own them — no more skipping to the next playable song."),
