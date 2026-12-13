@@ -6,6 +6,27 @@
     <description>Yoin auto-update feed.</description>
     <language>en</language>
     <item>
+      <title>Cabin 1.12.26.2</title>
+      <pubDate>Sun, 13 Dec 2026 22:33:16 GMT</pubDate>
+      <sparkle:version>56</sparkle:version>
+      <sparkle:shortVersionString>1.12.26.2</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[
+        <h2>Cabin 1.12.26.2 &mdash; Your recap, richer</h2>
+        <ul>
+          <li><b>What you bought</b> &mdash; shared recaps now open on the albums you bought on Bandcamp that year: a shelf to browse, each a tap from its Bandcamp page, plus a button to your Bandcamp profile.</li>
+          <li><b>Every month&rsquo;s top 5</b> &mdash; a shared year recap shows all twelve months; hover or tap one for the five albums you played most.</li>
+          <li><b>A recap page that scrolls</b> &mdash; one long scroll, a section per idea, covers you can hover for play counts, and a share button on every section.</li>
+        </ul>
+      ]]></description>
+      <enclosure url="https://github.com/02-alt/bandcamp-player/releases/download/v1.12.26.2/Cabin.dmg"
+                 sparkle:version="56"
+                 sparkle:shortVersionString="1.12.26.2"
+                 length="15463851"
+                 type="application/octet-stream"
+                 sparkle:edSignature="iaAf2muec2MWGrkSLm+pcQv/nPIrnDGQV7+DLTEZGv3ING2OptNbny1MWbUTSy09A/XI22XOcasfwhqVpuC2Cw==" />
+    </item>
+    <item>
       <title>Cabin 1.12.26.1</title>
       <pubDate>Sun, 13 Dec 2026 18:16:53 GMT</pubDate>
       <sparkle:version>55</sparkle:version>
