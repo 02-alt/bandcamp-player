@@ -120,6 +120,11 @@
   /* Album of the month */
   .months { display: grid; grid-template-columns: repeat(var(--n), 1fr); gap: 12px; width: 100%; max-width: 520px; margin-top: 26px; }
   .months .cv { width: 100%; aspect-ratio: 1; border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,.5); }
+  .months.many { grid-template-columns: repeat(6, 1fr); max-width: 640px; }
+  @media (max-width: 560px) { .months.many { grid-template-columns: repeat(4, 1fr); } }
+  .months > div { cursor: default; }
+  .months > div .cv { transition: transform .2s var(--ease), box-shadow .2s; }
+  .months > div:hover .cv, .months > div.tipped .cv { transform: translateY(-3px); box-shadow: 0 14px 34px rgba(0,0,0,.6), 0 0 0 1.5px rgba(255,255,255,.5); }
   .months span { display: block; margin-top: 8px; font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--label2); }
 
   /* Facts strip */
@@ -162,6 +167,17 @@
   .tip .ar { display: block; font-size: 13px; color: var(--label2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .tip .st { display: block; margin-top: 5px; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--label); white-space: nowrap; }
   .tip .st + .st { margin-top: 1px; font-weight: 500; letter-spacing: 0; text-transform: none; font-size: 13px; color: var(--label2); }
+
+  /* A month's top 5, in the hover card */
+  .tip.month { display: block; width: 300px; max-width: calc(100vw - 24px); padding: 12px 14px; }
+  .tip .mh { font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--label2); margin-bottom: 8px; }
+  .tip .mr { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
+  .tip .mr .n { width: 12px; font-size: 13px; font-weight: 700; color: var(--label3); text-align: center; flex: none; font-variant-numeric: tabular-nums; }
+  .tip .mr .cv { width: 34px; height: 34px; border-radius: 5px; }
+  .tip .mr .tx { flex: 1; min-width: 0; }
+  .tip .mr b { font-size: 14px; }
+  .tip .mr .ar { font-size: 12px; }
+  .tip .mr .p { font-size: 12px; font-weight: 600; color: var(--label2); flex: none; font-variant-numeric: tabular-nums; }
 
   .msg { min-height: 100svh; display: grid; place-content: center; text-align: center; gap: 6px; padding: 24px; color: var(--label2); font-size: 15px; }
   .msg b { color: var(--label); font-size: 20px; }
@@ -380,12 +396,13 @@
       <div class="genres">${d.g.slice(0, 3).map(g => `<div>${esc(g)}</div>`).join('')}</div>${shareBtn('genres')}`, 1);
   }
 
-  // 8 — album of the month (year recaps)
+  // 8 — month by month (year recaps); hover a month for its top 5
   const am = (d.am || []).filter(m => m.m >= 1 && m.m <= 12);
   if (!d.mo && am.length) {
-    add('months', artURL(am[am.length - 1].i), `<div class="eyebrow">Album of the month</div>
+    add('months', artURL(am[am.length - 1].i), `<div class="eyebrow">Month by month</div>
       <div class="word" style="font-size:clamp(36px,9vw,60px)">My months</div>
-      <div class="months" style="--n:${am.length}">${am.map(m => `<div><div class="cv ${artURL(m.i) ? '' : 'none'}"${bg(artURL(m.i))}></div><span>${MONTHS[m.m].slice(0, 3)}</span></div>`).join('')}</div>
+      <div class="line" style="font-size:16px">${am.some(m => (m.t || []).length) ? (matchMedia('(hover: hover)').matches ? 'Hover a month for its top 5.' : 'Tap a month for its top 5.') : 'The album I played most, each month.'}</div>
+      <div class="months${am.length > 4 ? ' many' : ''}" style="--n:${am.length}">${am.map((m, k) => `<div data-tip="m${k}"><div class="cv ${artURL(m.i) ? '' : 'none'}"${bg(artURL(m.i))}></div><span>${MONTHS[m.m].slice(0, 3)}</span></div>`).join('')}</div>
       ${shareBtn('months')}`, null);
   }
 
@@ -467,11 +484,27 @@
   const tip = document.getElementById('tip');
   let tipFor = null;
   const hideTip = () => { tip.classList.remove('on'); if (tipFor) tipFor.classList.remove('tipped'); tipFor = null; };
+  function monthCard(m) {
+    const top = (m.t || []).filter(x => x.t);
+    if (!top.length) {
+      const o = pool[info.get(artURL(m.i))];
+      return o && `<div class="mh">${MONTHS[m.m]}</div><div class="mr"><div class="cv"${bg(o.u)}></div><div class="tx"><b>${esc(o.t || '')}</b><span class="ar">${esc(o.a || '')}</span></div></div>`;
+    }
+    return `<div class="mh">${MONTHS[m.m]} · top ${top.length}</div>${top.map((x, k) => `<div class="mr"><span class="n">${k + 1}</span><div class="cv ${artURL(x.i) ? '' : 'none'}"${bg(artURL(x.i))}></div><div class="tx"><b>${esc(x.t)}</b><span class="ar">${esc(x.a)}</span></div><span class="p">${fmt(x.p)}</span></div>`).join('')}`;
+  }
   function showTip(el) {
-    const o = pool[+el.dataset.tip]; if (!o) return;
+    const key = el.dataset.tip;
+    let html;
+    if (key[0] === 'm') { html = monthCard(am[+key.slice(1)] || {}); tip.classList.add('month'); }
+    else {
+      const o = pool[+key];
+      html = o && `<div class="cv"${bg(o.u)}></div><div class="tx">${o.t ? `<b>${esc(o.t)}</b><span class="ar">${esc(o.a)}</span>` : ''}${o.lines.map(l => `<span class="st">${esc(l)}</span>`).join('')}</div>`;
+      tip.classList.remove('month');
+    }
+    if (!html) return;
     if (tipFor && tipFor !== el) tipFor.classList.remove('tipped');
     tipFor = el; el.classList.add('tipped');
-    tip.innerHTML = `<div class="cv"${bg(o.u)}></div><div class="tx">${o.t ? `<b>${esc(o.t)}</b><span class="ar">${esc(o.a)}</span>` : ''}${o.lines.map(l => `<span class="st">${esc(l)}</span>`).join('')}</div>`;
+    tip.innerHTML = html;
     const r = el.getBoundingClientRect(), w = tip.offsetWidth || 260, h = tip.offsetHeight || 80, m = 12;
     let x = r.left + r.width / 2 - w / 2, y = r.bottom + 10;
     if (y + h > innerHeight - m) y = r.top - h - 10;
