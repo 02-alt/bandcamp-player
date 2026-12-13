@@ -6,6 +6,27 @@
     <description>Yoin auto-update feed.</description>
     <language>en</language>
     <item>
+      <title>Cabin 1.12.26.1</title>
+      <pubDate>Sun, 13 Dec 2026 18:16:53 GMT</pubDate>
+      <sparkle:version>55</sparkle:version>
+      <sparkle:shortVersionString>1.12.26.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[
+        <h2>Cabin 1.12.26.1 &mdash; Share your recap</h2>
+        <ul>
+          <li><b>Share your recap</b> &mdash; the share button on your recap makes a short link to a four-screen story anyone can open in a browser, no app needed. It&rsquo;s kept in iCloud under a random link; Cabin runs no servers.</li>
+          <li><b>Recaps from friends</b> &mdash; when a friend with Cabin sends you theirs, open it in Cabin: your taste match, which of their favourites you own, and the rest to listen to or buy. It&rsquo;s kept under a Recap tab on their page in Friends.</li>
+          <li><b>Send yours back</b> &mdash; reply with your own recap for the same year or month in one click.</li>
+        </ul>
+      ]]></description>
+      <enclosure url="https://github.com/02-alt/bandcamp-player/releases/download/v1.12.26.1/Cabin.dmg"
+                 sparkle:version="55"
+                 sparkle:shortVersionString="1.12.26.1"
+                 length="15455800"
+                 type="application/octet-stream"
+                 sparkle:edSignature="FQuwdcU7GXcywFWFzCuTfrrfSksRMA12ywTb/vB79RCTNgzvxyV/+J8iYMlyAhGBEi5vzGYIR+60YvwoK9ZkAQ==" />
+    </item>
+    <item>
       <title>Cabin 1.12.26</title>
       <pubDate>Sun, 13 Dec 2026 17:05:44 GMT</pubDate>
       <sparkle:version>54</sparkle:version>
