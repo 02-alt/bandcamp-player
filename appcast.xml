@@ -6,6 +6,26 @@
     <description>Yoin auto-update feed.</description>
     <language>en</language>
     <item>
+      <title>Cabin 1.12.26</title>
+      <pubDate>Sun, 13 Dec 2026 17:05:44 GMT</pubDate>
+      <sparkle:version>54</sparkle:version>
+      <sparkle:shortVersionString>1.12.26</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[
+        <h2>Cabin 1.12.26 &mdash; Track times</h2>
+        <ul>
+          <li><b>Track times</b> &mdash; every track on an album page shows its length, and the album&rsquo;s total running time sits next to how many times you&rsquo;ve played it.</li>
+          <li><b>Every track plays</b> &mdash; albums whose artist only streams a couple of singles publicly now play in full for you, since you own them.</li>
+        </ul>
+      ]]></description>
+      <enclosure url="https://github.com/02-alt/bandcamp-player/releases/download/v1.12.26/Cabin.dmg"
+                 sparkle:version="54"
+                 sparkle:shortVersionString="1.12.26"
+                 length="15240191"
+                 type="application/octet-stream"
+                 sparkle:edSignature="EWsFiEL0HLIXDUYYiKvtNWYre4yNPxafqg9xt3U4izBZmfpFGaM6B/AUI/lPXQWQc8BnnfytS8O9SXyPo1UgCw==" />
+    </item>
+    <item>
       <title>Cabin 1.09.26.45</title>
       <pubDate>Sat, 05 Dec 2026 10:00:00 GMT</pubDate>
       <sparkle:version>53</sparkle:version>
