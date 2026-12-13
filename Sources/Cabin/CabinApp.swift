@@ -41,6 +41,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Links opened while the UI isn't up yet (a cold launch from a link) — drained on appear.
+    @MainActor static var pendingURLs: [URL] = []
+
+    /// `cabin://recap#c<id>` (from the recap web page's "Open in Cabin") opens a recap someone
+    /// sent you. Handled as a raw Get URL Apple Event: under the SwiftUI lifecycle
+    /// `application(_:open:)` never fires for custom schemes, and this also keeps SwiftUI from
+    /// opening a fresh window per link.
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        NSAppleEventManager.shared().setEventHandler(
+            self, andSelector: #selector(handleGetURL(_:reply:)),
+            forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+    }
+
+    @objc private func handleGetURL(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
+        guard let raw = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue,
+              let url = URL(string: raw), url.scheme == "cabin" else { return }
+        MainActor.assumeIsolated {
+            if let state = ScriptingBridge.shared.state { state.openRecapLink(url) }
+            else { AppDelegate.pendingURLs.append(url) }
+        }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         // Playlists / liked songs save off-main; let a pending write land before the process exits.
         PlaylistStore.flush()
@@ -92,6 +114,8 @@ struct CabinApp: App {
                     // so external players like NotchGlass can read now-playing state.
                     ScriptingBridge.shared.player = player
                     ScriptingBridge.shared.state = state
+                    for url in AppDelegate.pendingURLs { state.openRecapLink(url) }
+                    AppDelegate.pendingURLs.removeAll()
                     // Wire up the floating mini-player panel.
                     MiniPlayerController.shared.configure(player: player, state: state)
                     // Wire up the menu-bar now-playing dropdown and show it if enabled.
@@ -141,9 +165,19 @@ struct CabinApp: App {
                                                ?? state.albums.first)?.id
                     case "artist": if let a = state.albums.first { state.openArtist(a.artist) }
                     case "map": state.mapOpen = true
-                    case "friends": state.friendsOpen = true
+                    case "friends": state.openFriends()
                     case "search": state.searchOpen = true; state.searchQuery = ProcessInfo.processInfo.environment["CABIN_QUERY"] ?? "carrot"
                     default: break
+                    }
+                    // QA hook: CABIN_RECAP_LINK=cabin://recap#… opens a received recap (arrival card);
+                    // add CABIN_RECAP_LINK_PAGE=1 to go straight to where it lives (friend page or page).
+                    if let link = ProcessInfo.processInfo.environment["CABIN_RECAP_LINK"], let url = URL(string: link) {
+                        state.openRecapLink(url)
+                        if ProcessInfo.processInfo.environment["CABIN_RECAP_LINK_PAGE"] != nil, let f = RecapShare.fragment(of: url) {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                                if let r = state.receivedRecap(id: f) { state.showReceivedRecap(r) }
+                            }
+                        }
                     }
                     QAScrollBench.startIfRequested()
                     // Fill in missing credits for the whole library, slowly, in the background.
@@ -2686,6 +2720,7 @@ final class AppState: ObservableObject {
         do {
             let client = BandcampClient(identity: identity)
             let summary = try await client.collectionSummary()
+            UserDefaults.standard.set(summary.fanID, forKey: RecapShare.ownFanIDKey)
             syncTotal = summary.total ?? 0
             let items = try await client.collection(fanID: summary.fanID) { loaded in
                 Task { @MainActor [weak self] in self?.syncLoaded = loaded }
@@ -2831,6 +2866,7 @@ final class AppState: ObservableObject {
         do {
             let client = BandcampClient(identity: identity)
             let fanID = try await client.fanID()
+            UserDefaults.standard.set(fanID, forKey: RecapShare.ownFanIDKey)
             let items = try await client.wishlist(fanID: fanID)
             // Reuse the id of any item that's still on the wishlist (matched by page URL) so a
             // refresh doesn't orphan the currently-playing wishlist track (which is tracked by id).
@@ -2868,8 +2904,14 @@ final class AppState: ObservableObject {
 
     /// Whether the friends browser overlay is showing.
     @Published var friendsOpen = false
+    /// A recap someone sent you, just opened from a link — shows the arrival card.
+    @Published var incomingRecap: ReceivedRecap?
+    /// Every recap you've been sent, newest first (Friends › Recaps).
+    @Published var receivedRecaps: [ReceivedRecap] = ReceivedRecapStore.load()
     /// The friend whose collection is currently open (nil = show the friends list).
     @Published var openedFriend: Friend? = nil
+    /// Set to open the next friend page on its Recap tab (from a recap's arrival card).
+    @Published var friendOpensOnRecap = false
 
     @Published var friends: [Friend] = []
     enum FriendsLoad: Equatable { case idle, loading, loaded, failed(String) }

@@ -12,6 +12,9 @@ struct RecapView: View {
     @Environment(\.palette) private var p
 
     @State private var savedPlaylist = false
+    /// The Send button is building the link (an iCloud save can take a moment).
+    @State private var sending = false
+    @StateObject private var sendAnchor = NSViewAnchor()
     @State private var loadingMix = false
     @State private var hovered: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -908,6 +911,19 @@ struct RecapView: View {
         var id: String { item.id }
     }
 
+    /// Build the share link (short iCloud id when available, else self-contained) and hand it
+    /// to the system share picker, anchored on the Send button.
+    private func send(_ recap: Recap) {
+        guard !sending else { return }
+        sending = true
+        Task {
+            let url = await RecapShare.link(for: recap, name: state.profile.name)
+            sending = false
+            guard let url, let anchor = sendAnchor.view, anchor.window != nil else { return }
+            NSSharingServicePicker(items: [url]).show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+        }
+    }
+
     private func topBar(recap: Recap) -> some View {
         VStack {
             ZStack {
@@ -916,6 +932,12 @@ struct RecapView: View {
                         withAnimation(.easeInOut(duration: 0.15)) { state.screen = .crate }
                     }
                     Spacer()
+                    if !recap.isEmpty {
+                        IconButton(system: "square.and.arrow.up",
+                                   tip: "Share your \(recap.shortPeriod) recap") { send(recap) }
+                            .background(NSViewAnchorRep(anchor: sendAnchor))
+                            .disabled(sending)
+                    }
                 }
                 // The scope switch sits in the bar, like a toolbar segmented control.
                 scopeSwitch

@@ -135,10 +135,10 @@ struct SettingsView: View {
                             pillButton("Open recap", subtle: true) {
                                 withAnimation(.easeInOut(duration: 0.15)) { state.screen = .recap }
                             }
-                            pillButton(shareCopied ? "Link copied" : "Share top 10") { shareTopTen() }
+                            pillButton(shareCopied ? "Link copied" : "Copy recap link") { shareTopTen() }
                         }
                     }
-                    note("Copies a private link — your listening data rides inside the URL, so nothing is uploaded. Each album links to Bandcamp so friends can support the artists.")
+                    note("Copies a link to a four-screen recap anyone can open, no app needed. Cabin runs no servers: the recap is kept in iCloud under a random link only you can hand out. Albums on Bandcamp link there so friends can support the artists.")
                 }
 
                 // Listening stats — always-on counterpart to the year-end recap.
@@ -760,11 +760,11 @@ struct SettingsView: View {
 
     private func shareTopTen() {
         let recap = RecapBuilder.build(year: year, albums: state.albums)
-        guard let url = RecapShare.url(for: recap, name: state.profile.name) else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(url.absoluteString, forType: .string)
-        withAnimation(.easeOut(duration: 0.15)) { shareCopied = true }
         Task {
+            guard let url = await RecapShare.link(for: recap, name: state.profile.name) else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(url.absoluteString, forType: .string)
+            withAnimation(.easeOut(duration: 0.15)) { shareCopied = true }
             try? await Task.sleep(nanoseconds: 1_800_000_000)
             withAnimation(.easeOut(duration: 0.2)) { shareCopied = false }
         }

@@ -10,14 +10,17 @@ enum DetailPage: Equatable, Sendable {
     case artist(String)
     case external(ExternalAlbum)
     case credit(String)
+    /// A recap someone sent you, by its link fragment (see ReceivedRecap).
+    case receivedRecap(String)
 
-    enum Kind: Sendable { case album, artist, external, credit }
+    enum Kind: Sendable { case album, artist, external, credit, receivedRecap }
     var kind: Kind {
         switch self {
         case .album: .album
         case .artist: .artist
         case .external: .external
         case .credit: .credit
+        case .receivedRecap: .receivedRecap
         }
     }
 }

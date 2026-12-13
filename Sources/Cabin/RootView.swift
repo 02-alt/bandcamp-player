@@ -181,6 +181,10 @@ struct RootView: View {
                 WhatsNewView { state.showWhatsNew = false }
                     .environment(\.palette, p)
             }
+            .sheet(item: $state.incomingRecap) { r in
+                RecapArrivalCard(recap: r)
+                    .environment(\.palette, p)
+            }
             .sheet(isPresented: $state.showSlowedReverbPanel) {
                 SlowedReverbPanel { state.showSlowedReverbPanel = false }
                     .environmentObject(player)

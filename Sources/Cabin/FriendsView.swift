@@ -64,6 +64,8 @@ struct FriendsView: View {
                 IconButton(system: "xmark", label: "Close friends", tip: "Close friends") { close() }
             }
 
+            if !state.recapsFromOthers.isEmpty { recapsSection }
+
             switch state.friendsLoad {
             case .loading where state.friends.isEmpty:
                 OrbLoadingRow(text: "Loading the fans you follow…", size: 56)
@@ -82,6 +84,36 @@ struct FriendsView: View {
                 }
                 .scrollIndicators(.never)
             }
+        }
+    }
+
+    /// Recaps from people you don't follow (newest first) — reopen one as a page. Friends' recaps
+    /// live on their own page, under the Recap tab.
+    private var recapsSection: some View {
+        VStack(alignment: .leading, spacing: Space.s2) {
+            Text("RECAPS").font(.uiSubheadline.weight(.bold)).kerning(1.5).foregroundStyle(p.muted2)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(state.recapsFromOthers.prefix(3)) { r in
+                Button { state.openReceivedRecap(r.id) } label: {
+                    HStack(spacing: Space.s3) {
+                        RecapMonogram(name: r.senderName, size: 40)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(r.senderName).font(.uiBody.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
+                            Text("\(r.period) recap · \(r.receivedAt.formatted(.relative(presentation: .named)))")
+                                .font(.uiCallout).foregroundStyle(p.muted).lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right").font(.uiCallout.weight(.semibold)).foregroundStyle(p.muted2)
+                    }
+                    .padding(Space.s2)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.soft(hover: 1.0, press: Press.medium, brighten: 0))
+                .contextMenu {
+                    Button("Remove Recap", role: .destructive) { state.deleteReceivedRecap(r.id) }
+                }
+            }
+            Divider().overlay(p.edgeSoft).padding(.top, Space.s1)
         }
     }
 
@@ -119,6 +151,10 @@ private struct FriendRow: View {
                     Text(friend.name).font(.uiBody.weight(.semibold)).lineLimit(1).foregroundStyle(p.text)
                     if newCount > 0 {
                         Text(newCount == 1 ? "1 new record" : "\(newCount) new records")
+                            .font(.uiSubheadline.weight(.semibold)).foregroundStyle(p.accent).lineLimit(1)
+                    } else if let r = state.recaps(from: friend).first,
+                              r.receivedAt > Date().addingTimeInterval(-7 * 86_400) {
+                        Text("Sent you their \(r.period) recap")
                             .font(.uiSubheadline.weight(.semibold)).foregroundStyle(p.accent).lineLimit(1)
                     } else if let loc = friend.location {
                         Text(loc).font(.uiSubheadline).foregroundStyle(p.muted).lineLimit(1)
@@ -214,7 +250,7 @@ private struct FriendDetail: View {
     @Environment(\.palette) private var p
     @State private var tab: Tab = .collection
 
-    private enum Tab { case collection, wishlist }
+    private enum Tab { case collection, wishlist, recap }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s4) {
@@ -223,6 +259,15 @@ private struct FriendDetail: View {
             content
         }
         .task(id: friend.id) { await state.startFriendList(friend, wishlist: false) }
+        .onAppear(perform: takeRecapRequest)
+        .onChange(of: state.friendOpensOnRecap) { _, _ in takeRecapRequest() }
+    }
+
+    /// Opened from a recap's arrival card → land on the Recap tab.
+    private func takeRecapRequest() {
+        guard state.friendOpensOnRecap else { return }
+        state.friendOpensOnRecap = false
+        if !state.recaps(from: friend).isEmpty { tab = .recap }
     }
 
     private var header: some View {
@@ -256,6 +301,7 @@ private struct FriendDetail: View {
         HStack(spacing: Space.s2) {
             tabButton("Collection", .collection)
             tabButton("Wishlist", .wishlist)
+            if !state.recaps(from: friend).isEmpty { tabButton("Recap", .recap) }
         }
     }
 
@@ -263,7 +309,7 @@ private struct FriendDetail: View {
         let on = tab == t
         return Button {
             withAnimation(Motion.glide) { tab = t }
-            Task { await state.startFriendList(friend, wishlist: t == .wishlist) }
+            if t != .recap { Task { await state.startFriendList(friend, wishlist: t == .wishlist) } }
         } label: {
             Text(label).font(.uiCallout.weight(.semibold))
                 .frame(maxWidth: .infinity)
@@ -273,6 +319,15 @@ private struct FriendDetail: View {
     }
 
     @ViewBuilder private var content: some View {
+        let recaps = state.recaps(from: friend)
+        if tab == .recap, !recaps.isEmpty {
+            FriendRecapTab(friend: friend, recaps: recaps)
+        } else {
+            listContent
+        }
+    }
+
+    @ViewBuilder private var listContent: some View {
         let wishlist = tab == .wishlist
         let items = state.friendItems(friend.id, wishlist: wishlist)
 
@@ -371,6 +426,10 @@ private struct FriendAlbumRow: View {
     let album: Album
     var isNew: Bool = false
     var note: String = "In their library"
+    /// Your copy when it was matched some other way than its Bandcamp URL (e.g. title + artist).
+    var ownedOverride: Album? = nil
+    /// Replaces the artist line (e.g. "Artist · 42 plays").
+    var subtitle: String? = nil
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
@@ -378,7 +437,7 @@ private struct FriendAlbumRow: View {
     @State private var noteExpanded = false
 
     /// The user's own copy of this album, if they own it too.
-    private var owned: Album? { state.libraryAlbum(forBandcampURL: album.bandcampItemURL) }
+    private var owned: Album? { ownedOverride ?? state.libraryAlbum(forBandcampURL: album.bandcampItemURL) }
 
     private var newBadge: some View {
         Text("NEW")
@@ -412,7 +471,7 @@ private struct FriendAlbumRow: View {
                         Text(album.title).font(.uiBody.weight(.semibold)).lineLimit(1).foregroundStyle(p.text)
                         if owned != nil { ownedBadge }
                     }
-                    Text(album.artist).font(.uiCallout).foregroundStyle(p.muted).lineLimit(1)
+                    Text(subtitle ?? album.artist).font(.uiCallout).foregroundStyle(p.muted).lineLimit(1)
                     if let why = album.friendReview, !why.isEmpty {
                         Text("“\(why)”")
                             .font(.uiSubheadline.italic()).foregroundStyle(p.muted)
@@ -480,5 +539,153 @@ private struct FriendAlbumRow: View {
     private func buy() {
         guard let s = album.bandcampItemURL, let url = URL(string: s) else { return }
         NSWorkspace.shared.open(url)
+    }
+}
+
+/// A friend's recap, on their page: what you share, their numbers, their top 5 (each one opens
+/// like any album of theirs), and what kind of listener they were.
+private struct FriendRecapTab: View {
+    let friend: Friend
+    let recaps: [ReceivedRecap]
+    @EnvironmentObject var state: AppState
+    @Environment(\.palette) private var p
+    @State private var selectedID: String?
+    @State private var sharing = false
+    @StateObject private var replyAnchor = NSViewAnchor()
+
+    private var recap: ReceivedRecap { recaps.first { $0.id == selectedID } ?? recaps[0] }
+
+    var body: some View {
+        let r = recap
+        let match = TasteMatch(card: r.card, albums: state.albums)
+        ScrollView {
+            VStack(alignment: .leading, spacing: Space.s4) {
+                header(r)
+                matchCard(r, match)
+                stats(r)
+                VStack(spacing: Space.s1) {
+                    sectionHeader("Their top \(r.card.it.count)")
+                    ForEach(Array(r.card.it.enumerated()), id: \.offset) { i, item in
+                        row(item, owned: i < match.owned.count ? match.owned[i] : nil)
+                    }
+                }
+                if let persona = r.persona { listener(persona) }
+            }
+            .padding(.bottom, Space.s4)
+        }
+        .scrollIndicators(.never)
+    }
+
+    // MARK: Pieces
+
+    private func header(_ r: ReceivedRecap) -> some View {
+        HStack(spacing: Space.s2) {
+            if recaps.count > 1 {
+                Menu {
+                    ForEach(recaps) { x in
+                        Button(x.period) { selectedID = x.id }
+                    }
+                } label: {
+                    Text("\(r.period) recap").font(.uiBody.weight(.semibold))
+                }
+                .menuStyle(.button).buttonStyle(.borderless).fixedSize()
+                .foregroundStyle(p.text)
+            } else {
+                Text("\(r.period) recap").font(.uiBody.weight(.semibold)).foregroundStyle(p.text)
+            }
+            Text(r.receivedAt.formatted(.relative(presentation: .named)))
+                .font(.uiCallout).foregroundStyle(p.muted2).lineLimit(1)
+            Spacer(minLength: 0)
+            IconButton(system: "arrowshape.turn.up.left", tip: "Send your \(r.shortPeriod) back") {
+                guard !sharing else { return }
+                sharing = true
+                Task { await state.shareRecapBack(r, from: replyAnchor.view); sharing = false }
+            }
+            .background(NSViewAnchorRep(anchor: replyAnchor))
+            .disabled(sharing)
+        }
+        .contextMenu {
+            Button("Remove Recap", role: .destructive) { state.deleteReceivedRecap(r.id) }
+        }
+    }
+
+    private func matchCard(_ r: ReceivedRecap, _ m: TasteMatch) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: Space.s2) {
+                Text("\(m.percent)%").font(.system(size: 24, weight: .heavy)).monospacedDigit().foregroundStyle(p.text)
+                Text("TASTE MATCH").font(.uiSubheadline.weight(.bold)).kerning(1.5).foregroundStyle(p.accent)
+            }
+            Text(m.summary(for: r)).font(.uiCallout).foregroundStyle(p.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(Space.s4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(p.accent.opacity(0.12)))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(p.accent.opacity(0.5), lineWidth: 1))
+        .accessibilityElement(children: .combine)
+    }
+
+    private func stats(_ r: ReceivedRecap) -> some View {
+        let long = r.card.mn >= 60
+        return HStack(spacing: 0) {
+            stat(long ? "\(Int((Double(r.card.mn) / 60).rounded()))" : "\(r.card.mn)", long ? "hours" : "min")
+            stat(r.card.n.formatted(), "albums")
+            stat(r.card.ar.formatted(), "artists")
+            stat(r.card.tp.formatted(), "plays")
+        }
+        .padding(.vertical, Space.s3)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(p.glassFill))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
+    }
+
+    private func stat(_ value: String, _ label: String) -> some View {
+        VStack(spacing: 2) {
+            Text(value).font(.uiTitle3.weight(.heavy)).monospacedDigit().foregroundStyle(p.text)
+                .lineLimit(1).minimumScaleFactor(0.7)
+            Text(label).font(.uiSubheadline).foregroundStyle(p.muted)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private func row(_ item: RecapShare.Card.Item, owned: Album?) -> some View {
+        let sub = "\(item.a) · \(item.p) play\(item.p == 1 ? "" : "s")"
+        let note = "In \(friend.name)'s top 5"
+        if let ext = state.externalAlbum(from: item) {
+            FriendAlbumRow(album: ext, note: note, ownedOverride: owned, subtitle: sub)
+        } else if let owned {
+            FriendAlbumRow(album: owned, note: note, ownedOverride: owned, subtitle: sub)
+        } else {
+            HStack(spacing: Space.s3) {
+                RecapItemCover(item: item, size: 52, corner: 8)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.t).font(.uiBody.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
+                    Text(sub).font(.uiCallout).foregroundStyle(p.muted).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(Space.s2)
+        }
+    }
+
+    private func listener(_ persona: (title: String, line: String)) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(persona.title).font(.uiTitle3.weight(.bold)).foregroundStyle(p.text)
+            Text(persona.line).font(.uiCallout).foregroundStyle(p.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(Space.s4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(p.glassFill))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
+        .accessibilityElement(children: .combine)
+    }
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title.uppercased())
+            .font(.uiCallout.weight(.bold)).kerning(1).foregroundStyle(p.muted2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, Space.s2).padding(.bottom, 2)
+            .accessibilityAddTraits(.isHeader)
     }
 }

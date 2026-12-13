@@ -71,6 +71,8 @@ struct MainPanel: View {
             ExternalAlbumDetailView(album: x.album, note: x.note)
         case .credit(let key):
             CreditProfileView(key: key).id(key)
+        case .receivedRecap(let id):
+            ReceivedRecapView(id: id).id(id)
         }
     }
 
