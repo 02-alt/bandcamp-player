@@ -50,6 +50,12 @@
   .from .who { font-size: 15px; font-weight: 600; letter-spacing: -.01em; line-height: 1.15; }
   .from .what { font-size: 13px; color: var(--label2); }
   .from .brand { margin-left: auto; font-size: 13px; font-weight: 600; color: var(--label2); letter-spacing: .01em; }
+  .from .open { margin-left: auto; pointer-events: auto; height: 30px; padding: 0 14px; border-radius: 15px; display: flex; align-items: center;
+    font: 600 13px/1 var(--font); letter-spacing: -.005em; color: #fff; background: rgba(255,255,255,.16);
+    -webkit-backdrop-filter: blur(20px) saturate(160%); backdrop-filter: blur(20px) saturate(160%); box-shadow: inset 0 .5px 0 rgba(255,255,255,.3);
+    transition: transform .12s ease-out, background .12s; }
+  .from .open:hover { background: rgba(255,255,255,.24); }
+  .from .open:active { transform: scale(.96); }
 
   /* Screens */
   .screen { position: absolute; inset: 0; display: flex; flex-direction: column; padding: calc(88px + env(safe-area-inset-top)) 24px calc(32px + env(safe-area-inset-bottom)); visibility: hidden; }
@@ -137,7 +143,7 @@
     .fan .cv { transition: none; }
   }
   @media (prefers-reduced-transparency: reduce) {
-    .group, .btn.glass, .nav { background: #1c1c1e; -webkit-backdrop-filter: none; backdrop-filter: none; }
+    .group, .btn.glass, .nav, .from .open { background: #1c1c1e; -webkit-backdrop-filter: none; backdrop-filter: none; }
   }
 </style>
 </head>
@@ -181,7 +187,10 @@
              it: (o.items || []).slice(0, 5).map(x => ({ t: x.t, a: x.a, p: x.p, i: x.i, b: x.b })) };
   }
 
-  const hash = decodeURIComponent(location.hash.slice(1));
+  const rawHash = location.hash.slice(1);
+  const hash = decodeURIComponent(rawHash);
+  // Cabin for Mac registers cabin:// links; elsewhere there's nothing to open.
+  const onMac = /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints < 2;
   if (!hash) return fail('No recap here', 'This link is missing its recap.');
   let d;
   try { d = await load(hash); } catch (e) { return fail('This recap couldn’t be opened', 'The link may be incomplete or expired.'); }
@@ -277,7 +286,7 @@
     <div class="chrome"><div class="bars">${'<i><b></b></i>'.repeat(N)}</div>
       <div class="from"><span class="mono">${esc((name[0] || 'C').toUpperCase())}</span>
         <span><div class="who">${esc(name || 'A friend')}</div><div class="what">${esc(period)} recap</div></span>
-        <span class="brand">Cabin</span></div></div>
+        ${onMac ? `<a class="open" href="cabin://recap#${esc(rawHash)}" title="Opens in the Cabin app: their recap next to your library">Open in Cabin</a>` : '<span class="brand">Cabin</span>'}</div></div>
     ${screens.map(s => s.html).join('')}`;
   const els = [...story.querySelectorAll('.screen')], washes = [...story.querySelectorAll('.wash')];
   const fills = [...story.querySelectorAll('.bars b')];
