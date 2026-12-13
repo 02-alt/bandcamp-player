@@ -208,9 +208,9 @@
     <ol>${it.slice(0, 5).map((x, k) => `<li><span class="n">${k + 1}</span>${art(x.i, x.t)}
       <span class="tx"><b>${esc(x.t)}</b><span>${esc(x.a)}</span></span>
       ${bcURL(x.b) ? `<a class="go" href="${esc(bcURL(x.b))}" target="_blank" rel="noopener">Listen</a>` : ''}</li>`).join('')}</ol>
-    <div class="card turn"><p>Your turn: make yours with Cabin, a player for the music you own.</p>
+    <div class="card turn"><p>Your turn: make your own recap with Cabin.</p>
       <a class="btn pri" href="../" style="height:40px;font-size:14px">Get Cabin</a></div>
-    <div class="foot">Made with <b>Cabin</b> · nothing here was sent to a server</div>
+    <div class="foot">Made with <b>Cabin</b> · a player for the music you own</div>
   </section>`);
 
   const N = screens.length;
