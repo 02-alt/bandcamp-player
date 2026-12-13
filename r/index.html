@@ -1,44 +1,237 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>A year in records — Cabin</title><link rel="stylesheet" href="../style.css">
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0c0c0c">
+<title>A year in records — Cabin</title>
+<meta property="og:title" content="A year in records">
+<meta property="og:description" content="Someone sent you their year in music, made with Cabin.">
 <style>
- .stats { display:flex; gap:28px; flex-wrap:wrap; margin: 20px 0 8px; }
- .stat b { display:block; font: 600 28px/1.1 -apple-system, "SF Pro Display", sans-serif; }
- .stat span { color: var(--muted); font-size: 14px; }
- ol { list-style:none; padding:0; margin: 32px 0 0; }
- li { display:flex; align-items:center; gap:16px; padding:10px 0; border-bottom:1px solid var(--line); }
- li .n { width: 24px; color: var(--muted); font-variant-numeric: tabular-nums; }
- li img, li .ph { width: 64px; height: 64px; border-radius: 8px; object-fit: cover; background: var(--line); flex: none; }
- li .t { font-weight: 600; } li .a { color: var(--muted); font-size: 15px; } li .p { margin-left:auto; color: var(--muted); font-size: 14px; white-space: nowrap; }
- li a { color: inherit; text-decoration: none; }
-</style></head><body>
-<div class="stripes" aria-hidden="true"><span class="s1"></span><span class="s2"></span><span class="s3"></span><span class="s4"></span><span class="s5"></span></div>
-<main id="app"><h1>A year in records</h1><p class="muted">This link doesn't contain a recap.</p></main>
+  :root { --text:#f5f5f5; --muted:#bdbdbd; --muted2:#b3b3b3; --glass:rgba(255,255,255,.07); --edge:rgba(255,255,255,.1); --page:#0c0c0c; }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; background: #000; color: var(--text); font: 15px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+  body { display: flex; justify-content: center; overflow: hidden; }
+  a { color: inherit; text-decoration: none; }
+  .story { position: relative; width: 100%; max-width: 440px; height: 100%; max-height: 940px; align-self: center; background: var(--page); overflow: hidden; user-select: none; -webkit-user-select: none; cursor: pointer; }
+  @media (min-width: 500px) { .story { border-radius: 28px; height: calc(100% - 40px); box-shadow: 0 30px 80px rgba(0,0,0,.6); } }
+  .bars { position: absolute; top: calc(12px + env(safe-area-inset-top)); left: 12px; right: 12px; display: flex; gap: 4px; z-index: 5; }
+  .bars i { flex: 1; height: 3px; border-radius: 3px; background: rgba(255,255,255,.28); }
+  .bars i.on { background: #fff; }
+  .who { position: absolute; top: calc(26px + env(safe-area-inset-top)); left: 16px; right: 16px; display: flex; align-items: center; gap: 8px; z-index: 5; font-size: 13px; font-weight: 600; }
+  .who .dot { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: #fff; color: #000; font-weight: 800; font-size: 12px; }
+  .who .y { color: var(--muted); font-weight: 500; }
+  .screen { position: absolute; inset: 0; display: none; flex-direction: column; padding: calc(76px + env(safe-area-inset-top)) 24px calc(28px + env(safe-area-inset-bottom)); }
+  .screen.on { display: flex; animation: in .35s ease-out; }
+  @keyframes in { from { opacity: 0; transform: translateY(8px); } }
+  @media (prefers-reduced-motion: reduce) { .screen.on { animation: none; } }
+  .cap { font-size: 11px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--muted2); }
+  .heavy { font-weight: 800; letter-spacing: -.03em; }
+  .art { background: #222 center/cover; position: relative; overflow: hidden; }
+  .art.ph { display: grid; place-items: center; background: linear-gradient(135deg, #3a3a3a, #161616); color: rgba(255,255,255,.55); font-weight: 800; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 46px; padding: 0 20px; border-radius: 999px; font-weight: 700; font-size: 15px; }
+  .btn.pri { background: #fff; color: #000; }
+  .btn.sec { background: var(--glass); border: 1px solid var(--edge); }
+  .card { background: var(--glass); border: 1px solid var(--edge); border-radius: 18px; padding: 16px; }
+  .foot { margin-top: auto; padding-top: 14px; text-align: center; font-size: 12px; color: var(--muted2); }
+  .foot b { color: var(--text); }
+
+  /* 1 — the year */
+  .s-year .wall { position: absolute; inset: -40px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; transform: rotate(-8deg) scale(1.1); opacity: .6; }
+  .s-year .wall .art { aspect-ratio: 1; border-radius: 10px; font-size: 28px; }
+  .s-year .shade { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(12,12,12,.2) 0%, rgba(12,12,12,.55) 40%, #0c0c0c 78%); }
+  .s-year .body { position: relative; margin-top: auto; }
+  .s-year .num { font-size: 120px; line-height: .9; margin-top: 8px; }
+  .s-year .lbl { font-size: 22px; font-weight: 700; margin-top: 6px; }
+  .row3 { display: flex; gap: 22px; margin-top: 26px; }
+  .row3 b { display: block; font-size: 26px; font-weight: 800; letter-spacing: -.02em; }
+  .row3 span { font-size: 13px; color: var(--muted); }
+
+  /* 2 — number one */
+  .s-one { justify-content: center; }
+  .s-one .bg { position: absolute; inset: 0; background: center/cover; filter: blur(60px) saturate(1.4); opacity: .55; transform: scale(1.3); }
+  .s-one .shade { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(12,12,12,.1), rgba(12,12,12,.85) 70%); }
+  .s-one > :not(.bg):not(.shade) { position: relative; }
+  .s-one .cover { width: 100%; aspect-ratio: 1; border-radius: 14px; margin: 18px 0 22px; box-shadow: 0 20px 50px -12px rgba(0,0,0,.8); font-size: 96px; }
+  .s-one h2 { font-size: 30px; line-height: 1.05; }
+  .s-one .ar { font-size: 17px; color: var(--muted); margin-top: 4px; }
+  .s-one .row3 { margin: 18px 0 22px; }
+
+  /* 3 — what kind of listener */
+  .s-me .persona { margin-top: 14px; font-size: 44px; line-height: 1; }
+  .s-me .blurb { font-size: 17px; color: var(--muted); margin-top: 10px; }
+  .s-me .artist { display: flex; align-items: center; gap: 14px; margin-top: 26px; }
+  .s-me .artist .art { width: 64px; height: 64px; border-radius: 50%; flex: none; font-size: 24px; }
+  .s-me .artist b { display: block; font-size: 22px; font-weight: 800; }
+  .s-me .artist span { font-size: 13px; color: var(--muted); }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+  .grid2 b { display: block; font-size: 24px; font-weight: 800; letter-spacing: -.02em; }
+  .grid2 span { font-size: 12px; color: var(--muted); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .chips span { font-size: 13px; font-weight: 600; padding: 6px 12px; border-radius: 999px; background: var(--glass); border: 1px solid var(--edge); text-transform: capitalize; }
+  .months { margin-top: 10px; } .mrow { display: flex; gap: 10px; margin-top: 10px; }
+  .mrow > div { flex: 1; max-width: 25%; text-align: center; }
+  .mrow .art { width: 100%; aspect-ratio: 1; border-radius: 8px; font-size: 20px; }
+  .mrow span { font-size: 12px; color: var(--muted); display: block; margin-top: 5px; }
+
+  /* 4 — top 5 */
+  .s-top h2 { font-size: 28px; margin-top: 8px; }
+  .s-top ol { list-style: none; padding: 0; margin: 14px 0 0; }
+  .s-top li { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--edge); }
+  .s-top li .n { width: 14px; font-size: 13px; font-weight: 700; color: var(--muted2); }
+  .s-top li .art { width: 48px; height: 48px; border-radius: 8px; flex: none; font-size: 18px; }
+  .s-top li .tx { min-width: 0; flex: 1; }
+  .s-top li .tx b, .s-top li .tx span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .s-top li .tx span { font-size: 13px; color: var(--muted); }
+  .s-top li .go { font-size: 13px; font-weight: 700; padding: 7px 12px; border-radius: 999px; border: 1px solid rgba(255,255,255,.3); flex: none; }
+  .s-top .turn { margin-top: 16px; display: flex; align-items: center; gap: 12px; }
+  .s-top .turn p { flex: 1; font-size: 14px; color: var(--muted); }
+  .msg { margin: auto; padding: 40px; text-align: center; color: var(--muted); }
+  .msg b { display: block; color: var(--text); font-size: 20px; margin-bottom: 8px; }
+</style>
+</head>
+<body>
+<div class="story" id="story">
+  <div class="msg" id="msg"><b>Loading…</b></div>
+</div>
 <script>
-(function () {
-  // The recap travels in the URL fragment (never sent to a server); decode it here.
-  var tok = location.hash.slice(1); if (!tok) return;
-  var data;
-  try {
-    var b = tok.replace(/-/g, '+').replace(/_/g, '/'); while (b.length % 4) b += '=';
-    data = JSON.parse(decodeURIComponent(escape(atob(b))));
-  } catch (e) { return; }
-  var esc = function (s) { var d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; };
-  var safeURL = function (u) { return /^https:\/\//.test(u || '') ? u : null; };
-  var who = data.nm ? esc(data.nm) + "'s " : '';
-  var html = '<h1>' + who + esc(data.y) + ' in records</h1>' +
-    '<div class="stats"><div class="stat"><b>' + esc(data.tm) + '</b><span>listening</span></div>' +
-    '<div class="stat"><b>' + esc(data.n) + '</b><span>albums</span></div>' +
-    (data.ta ? '<div class="stat"><b>' + esc(data.ta) + '</b><span>top artist</span></div>' : '') + '</div><ol>';
-  (data.items || []).forEach(function (it, i) {
-    var img = safeURL(it.i) ? '<img src="' + esc(it.i) + '" alt="" loading="lazy">' : '<div class="ph"></div>';
-    var body = '<div><div class="t">' + esc(it.t) + '</div><div class="a">' + esc(it.a) + '</div></div>';
-    var link = safeURL(it.b);
-    html += '<li><span class="n">' + (i + 1) + '</span>' + img +
-      (link ? '<a href="' + esc(link) + '" rel="noopener">' + body + '</a>' : body) +
-      '<span class="p">' + esc(it.p) + ' plays</span></li>';
+(async function () {
+  // A recap link carries its data in the URL fragment (never sent to any server):
+  //   #c<id>   short link — the recap is stored in the sender's iCloud (CloudKit public DB)
+  //   #z<data> self-contained — raw-DEFLATE JSON, base64url
+  //   #<data>  older links — plain base64url JSON
+  const CK = { container: 'iCloud.com.yoin.shared', env: 'production', token: 'eb606e4e144ca9cdb7524f35a2f31d10dff1cf401ff0cae19d780341e6c7d4cc' };
+
+  const story = document.getElementById('story');
+  const fail = (t, s) => { story.innerHTML = `<div class="msg"><b>${t}</b>${s || ''}</div>`; };
+  const esc = s => { const d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; };
+  const fmt = n => Number(n || 0).toLocaleString('en-US');
+  const b64 = t => { let b = t.replace(/-/g, '+').replace(/_/g, '/'); while (b.length % 4) b += '='; return Uint8Array.from(atob(b), c => c.charCodeAt(0)); };
+  const utf8 = bytes => new TextDecoder().decode(bytes);
+
+  async function load(h) {
+    if (h[0] === 'c') {
+      if (!CK.token) throw new Error('short links not enabled yet');
+      const id = h.slice(1).replace(/[^A-Za-z0-9]/g, '');
+      const r = await fetch(`https://api.apple-cloudkit.com/database/1/${CK.container}/${CK.env}/public/records/lookup?ckAPIToken=${CK.token}`,
+        { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ records: [{ recordName: id }] }) });
+      const j = await r.json();
+      const f = j.records && j.records[0] && j.records[0].fields;
+      if (!f || !f.payload) throw new Error('not found');
+      return JSON.parse(f.payload.value);
+    }
+    if (h[0] === 'z') {
+      const ds = new Blob([b64(h.slice(1))]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+      return JSON.parse(await new Response(ds).text());
+    }
+    // Older links: { nm, y, tm, n, ta, items: [{ t, a, p, b, i }] }
+    const o = JSON.parse(utf8(b64(h)));
+    return { nm: o.nm, y: o.y, tm: o.tm, n: o.n, ta: o.ta, g: [], am: [],
+             it: (o.items || []).slice(0, 5).map(x => ({ t: x.t, a: x.a, p: x.p, i: x.i, b: x.b })) };
+  }
+
+  const hash = decodeURIComponent(location.hash.slice(1));
+  if (!hash) return fail('No recap here', 'This link is missing its recap.');
+  let d;
+  try { d = await load(hash); } catch (e) { return fail('This recap couldn\'t be opened', 'The link may be incomplete or expired.'); }
+
+  // Covers: Bandcamp art ids ("a123") or full https URLs. Bandcamp: "sub/slug" or a full URL.
+  const artURL = i => !i ? '' : /^a?\d+$/.test(i) ? `https://f4.bcbits.com/img/${i[0] === 'a' ? i : 'a' + i}_16.jpg` : (/^https:\/\//.test(i) ? i : '');
+  const bcURL = b => !b ? '' : /^https:\/\//.test(b) ? b : /^[a-z0-9-]+\/[^\s]+$/i.test(b) ? `https://${b.split('/')[0]}.bandcamp.com/album/${b.split('/').slice(1).join('/')}` : '';
+  const art = (i, label, cls = '') => {
+    const u = artURL(i);
+    return u ? `<div class="art ${cls}" style="background-image:url('${esc(u)}')"></div>`
+             : `<div class="art ph ${cls}">${esc((label || '♪').trim()[0] || '♪').toUpperCase()}</div>`;
+  };
+  const MONTHS = ['', 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const it = d.it || [], one = it[0];
+  const first = (d.nm || '').trim();
+  const period = d.mo ? `${MONTHS[d.mo]} ${d.y}` : String(d.y);
+  const hours = d.mn != null ? (d.mn >= 60 ? Math.round(d.mn / 60) : d.mn) : null;
+  const hourUnit = d.mn != null && d.mn < 60 ? 'minutes' : 'hours';
+  const hourTxt = h => h == null || h < 0 ? '' : (h % 12 || 12) + (h < 12 ? ' AM' : ' PM');
+  const PERSONA = {
+    explorer: ['The Explorer', `I chased down ${fmt(d.px)} records I'd never heard before.`],
+    devotee:  ['One-Artist Devotee', `My ${d.mo ? 'month' : 'year'} belonged to ${esc(d.ta)}.`],
+    nomad:    ['Genre Nomad', `I roamed across ${fmt(d.px)} different genres.`],
+    early:    ['Early Bird', 'Mornings were my soundtrack.'],
+    day:      ['Daylight Spinner', 'I kept the day moving to music.'],
+    evening:  ['Evening Listener', 'The night drew in with a record on.'],
+    night:    ['Night Owl', 'The small hours were mine.'],
+  };
+  document.title = `${first ? first + "'s " : ''}${period} in records — Cabin`;
+
+  const screens = [];
+  // 1 — the period in one number
+  const wall = it.length ? Array.from({ length: 28 }, (_, k) => it[k % it.length]) : [];
+  screens.push(`<section class="screen s-year">
+    <div class="wall">${wall.map(x => art(x.i, x.t)).join('')}</div><div class="shade"></div>
+    <div class="body">
+      <div class="cap">${esc(first ? first + "'s" : 'My')} ${esc(period)} in records</div>
+      ${hours != null ? `<div class="num heavy">${fmt(hours)}</div><div class="lbl">${hourUnit} of music I own</div>`
+                      : `<div class="num heavy" style="font-size:72px">${esc(d.tm || '')}</div><div class="lbl">of music I own</div>`}
+      <div class="row3">
+        <div><b>${fmt(d.n)}</b><span>albums</span></div>
+        ${d.ar ? `<div><b>${fmt(d.ar)}</b><span>artists</span></div>` : ''}
+        ${d.tp ? `<div><b>${fmt(d.tp)}</b><span>plays</span></div>` : ''}
+      </div>
+    </div></section>`);
+  // 2 — number one
+  if (one) screens.push(`<section class="screen s-one">
+    ${artURL(one.i) ? `<div class="bg" style="background-image:url('${esc(artURL(one.i))}')"></div>` : ''}<div class="shade"></div>
+    <div class="cap">My number one</div>
+    ${art(one.i, one.t, 'cover')}
+    <h2 class="heavy">${esc(one.t)}</h2><div class="ar">${esc(one.a)}</div>
+    <div class="row3"><div><b>${fmt(one.p)}</b><span>plays</span></div>
+      ${one.m ? `<div><b>${one.m >= 60 ? Math.round(one.m / 60) + ' h' : one.m + ' min'}</b><span>listened</span></div>` : ''}</div>
+    ${bcURL(one.b) ? `<a class="btn pri" href="${esc(bcURL(one.b))}" target="_blank" rel="noopener">Listen on Bandcamp</a>` : ''}
+  </section>`);
+  // 3 — what kind of listener (skipped for older links, which don't carry it)
+  if (d.pk && PERSONA[d.pk]) {
+    const ta = it.find(x => x.a === d.ta);
+    screens.push(`<section class="screen s-me">
+      <div class="cap">What kind of listener</div>
+      <div class="persona heavy">${PERSONA[d.pk][0]}</div>
+      <div class="blurb">${PERSONA[d.pk][1]}</div>
+      ${d.ta ? `<div class="card artist">${art(ta && ta.i, d.ta)}<div><span class="cap">Top artist</span><b>${esc(d.ta)}</b>${d.tap ? `<span>${fmt(d.tap)} plays</span>` : ''}</div></div>` : ''}
+      ${d.st || d.hr != null ? `<div class="grid2">
+        ${d.st ? `<div class="card"><b>${d.st} day${d.st === 1 ? '' : 's'}</b><span>longest streak</span></div>` : ''}
+        ${d.hr != null ? `<div class="card"><b>${hourTxt(d.hr)}</b><span>favourite hour</span></div>` : ''}</div>` : ''}
+      ${(d.g || []).length ? `<div class="chips">${d.g.map(g => `<span>${esc(g)}</span>`).join('')}</div>` : ''}
+      ${(d.am || []).length > 1 ? `<div class="card months"><div class="cap">Album of the month</div><div class="mrow">${d.am.map(m =>
+        `<div>${art(m.i, MONTHS[m.m])}<span>${MONTHS[m.m].slice(0, 3)}</span></div>`).join('')}</div></div>` : ''}
+    </section>`);
+  }
+  // 4 — start here
+  screens.push(`<section class="screen s-top">
+    <div class="cap">Start here</div><h2 class="heavy">My top ${Math.min(5, it.length)}</h2>
+    <ol>${it.slice(0, 5).map((x, k) => `<li><span class="n">${k + 1}</span>${art(x.i, x.t)}
+      <span class="tx"><b>${esc(x.t)}</b><span>${esc(x.a)}</span></span>
+      ${bcURL(x.b) ? `<a class="go" href="${esc(bcURL(x.b))}" target="_blank" rel="noopener">Listen</a>` : ''}</li>`).join('')}</ol>
+    <div class="card turn"><p>Your turn: make yours with Cabin, a player for the music you own.</p>
+      <a class="btn pri" href="../" style="height:40px;font-size:14px">Get Cabin</a></div>
+    <div class="foot">Made with <b>Cabin</b> · nothing here was sent to a server</div>
+  </section>`);
+
+  const N = screens.length;
+  story.innerHTML = `<div class="bars">${'<i></i>'.repeat(N)}</div>
+    <div class="who"><span class="dot">${esc((first[0] || 'C').toUpperCase())}</span><span>${esc(first || 'Cabin')}</span><span class="y">${esc(period)}</span></div>
+    ${screens.join('')}`;
+  const els = story.querySelectorAll('.screen'), bars = story.querySelectorAll('.bars i');
+  let cur = Math.min(N - 1, Math.max(0, (+new URLSearchParams(location.search).get('s') || 1) - 1));
+  const show = () => { els.forEach((e, k) => e.classList.toggle('on', k === cur)); bars.forEach((b, k) => b.classList.toggle('on', k <= cur)); };
+  const go = k => { cur = Math.min(N - 1, Math.max(0, cur + k)); show(); };
+  story.addEventListener('click', e => {
+    if (e.target.closest('a')) return;
+    const r = story.getBoundingClientRect();
+    go(e.clientX - r.left < r.width * 0.33 ? -1 : 1);
   });
-  html += '</ol><p class="muted" style="margin-top:40px">Made with <a href="../">Cabin</a>, a record player for the music you own.</p>';
-  document.getElementById('app').innerHTML = html;
-  document.title = (data.nm ? data.nm + "'s " : '') + data.y + ' in records — Cabin';
+  addEventListener('keydown', e => {
+    if (e.key === 'ArrowRight' || e.key === ' ') go(1);
+    if (e.key === 'ArrowLeft') go(-1);
+  });
+  show();
 })();
-</script></body></html>
+</script>
+</body>
+</html>
