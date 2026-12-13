@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 import CabinCore
 
 /// Full album screen — cover, info, actions, and the tracklist.
@@ -12,6 +13,9 @@ struct AlbumDetailView: View {
     @Environment(\.palette) private var p
 
     @State private var tracks: [Track] = []
+    /// Lengths of local/downloaded files, read from the files themselves — Bandcamp tracks carry
+    /// their own `duration`, imported files don't.
+    @State private var fileDurations: [URL: TimeInterval] = [:]
     @State private var loading = true
     @State private var artistBio: ArtistBio? = nil
     @State private var artistBioLoaded = false
@@ -159,6 +163,7 @@ struct AlbumDetailView: View {
                 .onChange(of: g.size.height) { _, h in panelHeight = h }
         })
         .task(id: album.id) { await load() }
+        .task(id: tracks.map(\.streamURL)) { await loadFileDurations() }
         .toolbar { titleBarActions }
         .sheet(isPresented: $creditsShown) {
             CreditsSheet(albumID: album.id, readOnly: true)
@@ -332,6 +337,7 @@ struct AlbumDetailView: View {
                     ForEach(Array(tracks.enumerated()), id: \.element.id) { i, track in
                         AlbumTrackRow(index: i,
                                       track: track,
+                                      duration: duration(of: track),
                                       playing: rowPlaying(i, track),
                                       liked: state.isLiked(track),
                                       menuItems: { trackMenuItems(i, track) },
@@ -584,6 +590,7 @@ struct AlbumDetailView: View {
                     let track = tracks[i]
                     AlbumTrackRow(index: i, number: row.number,
                                   track: track,
+                                  duration: duration(of: track),
                                   playing: rowPlaying(i, track),
                                   liked: state.isLiked(track),
                                   menuItems: { trackMenuItems(i, track) },
@@ -645,6 +652,44 @@ struct AlbumDetailView: View {
             let playable = await state.resolveTracks(for: live)
             player.play(playable.count == tracks.count ? playable : tracks, startAt: i)
         }
+    }
+
+    /// A track's length: Bandcamp's own value, else the one read from its file.
+    private func duration(of track: Track) -> TimeInterval? {
+        track.duration ?? fileDurations[track.streamURL]
+    }
+
+    /// Reads the length of each local file that doesn't carry one (imports, downloads).
+    private func loadFileDurations() async {
+        for t in tracks where t.duration == nil && t.streamURL.isFileURL && fileDurations[t.streamURL] == nil {
+            guard let d = try? await AVURLAsset(url: t.streamURL).load(.duration) else { continue }
+            if Task.isCancelled { return }
+            if d.seconds.isFinite, d.seconds > 0 { fileDurations[t.streamURL] = d.seconds }
+        }
+    }
+
+    /// Whole-album running time, only once every track's length is known (a partial sum would
+    /// read misleadingly short). A pre-order counts every listed track, out or not.
+    private var totalDuration: TimeInterval? {
+        if let pre = live.preorder, pre.releasedCount < pre.tracks.count {
+            let d = pre.tracks.compactMap(\.duration)
+            return d.count == pre.tracks.count && !d.isEmpty ? d.reduce(0, +) : nil
+        }
+        guard !loading, !tracks.isEmpty else { return nil }
+        let d = tracks.compactMap { duration(of: $0) }
+        return d.count == tracks.count ? d.reduce(0, +) : nil
+    }
+
+    /// Songs in the album, counting a pre-order's unreleased tracks.
+    private var songCount: Int {
+        if let pre = live.preorder, pre.releasedCount < pre.tracks.count { return pre.tracks.count }
+        return tracks.count
+    }
+
+    /// "42 min" / "1 hr 5 min", like Apple Music's album footer.
+    private func albumLength(_ t: TimeInterval) -> String {
+        let m = Int((t / 60).rounded())
+        return m >= 60 ? "\(m / 60) hr\(m % 60 == 0 ? "" : " \(m % 60) min")" : "\(max(m, 1)) min"
     }
 
     private func load() async {
@@ -838,6 +883,12 @@ struct AlbumDetailView: View {
                      ? "Not played yet"
                      : "Played \(plays) time\(plays == 1 ? "" : "s") · \(condition(VinylPatina.wear(forCount: plays)))")
                     .font(.uiCallout).foregroundStyle(p.muted)
+                if let total = totalDuration {
+                    Text("·").font(.uiCallout).foregroundStyle(p.muted2)
+                    Image(systemName: "clock").font(.uiCallout).foregroundStyle(p.muted2)
+                    Text("\(songCount) song\(songCount == 1 ? "" : "s"), \(albumLength(total))")
+                        .font(.uiCallout).foregroundStyle(p.muted)
+                }
             }
         }
         .padding(.top, Space.s5)
@@ -901,6 +952,8 @@ private struct AlbumTrackRow: View {
     /// Number shown in the row; defaults to `index + 1` (differs in a pre-order's full list).
     var number: Int? = nil
     let track: Track
+    /// Length in seconds, when known (shown as m:ss before the like button).
+    var duration: TimeInterval? = nil
     let playing: Bool
     let liked: Bool
     let menuItems: () -> [AppMenuItem]
@@ -934,6 +987,12 @@ private struct AlbumTrackRow: View {
                 Text(track.title).font(.system(size: 14, weight: playing ? .semibold : .regular)).help(track.title)
                     .foregroundStyle(playing ? p.accent : p.text.opacity(0.85)).lineLimit(1)
                 Spacer(minLength: Space.s3)
+
+                if let duration {
+                    Text(Self.mmss(duration))
+                        .font(.uiSubheadline.monospacedDigit())
+                        .foregroundStyle(playing ? p.accent : p.muted2)
+                }
 
                 // Like this song.
                 Button(action: onLike) {
@@ -970,6 +1029,13 @@ private struct AlbumTrackRow: View {
         .buttonStyle(.soft(hover: 1.0, press: Press.surface, brighten: 0))
         .onHover { hovering = $0 }
         .appContextMenu(menuItems)
+    }
+
+    /// "3:07", or "1:02:45" past an hour.
+    static func mmss(_ t: TimeInterval) -> String {
+        let s = Int(t.rounded())
+        return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
+                         : String(format: "%d:%02d", s / 60, s % 60)
     }
 }
 
