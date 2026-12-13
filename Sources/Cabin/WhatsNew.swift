@@ -31,12 +31,15 @@ enum WhatsNew {
 
     /// The highlights of the latest update. Keep it short — three or four lines.
     static let items: [Feature] = [
-        Feature(symbol: "clock",
-                title: "Track times",
-                detail: "Every track on an album page shows its length, and the album's total running time sits next to how many times you've played it — imported albums included."),
-        Feature(symbol: "play.circle",
-                title: "Every track plays",
-                detail: "Albums whose artist only streams a couple of singles publicly now play in full for you, since you own them — no more skipping to the next playable song."),
+        Feature(symbol: "square.and.arrow.up",
+                title: "Share your recap",
+                detail: "The share button on your recap makes a short link to a four-screen story anyone can open in a browser, no app needed. It's kept in iCloud; Cabin runs no servers."),
+        Feature(symbol: "person.2",
+                title: "Recaps from friends",
+                detail: "When a friend with Cabin sends you theirs, open it in Cabin: see your taste match, which of their favourites you own, and listen to the rest. It's kept under a Recap tab on their page in Friends."),
+        Feature(symbol: "arrowshape.turn.up.left",
+                title: "Send yours back",
+                detail: "Reply to a friend's recap with your own for the same year or month in one click."),
     ]
 
     /// True when these notes haven't been seen on this build yet — and advances the marker so
