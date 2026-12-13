@@ -290,7 +290,7 @@
     cvs.forEach((c, k) => {
       const off = k - mid, depth = Math.abs(off);
       c.style.zIndex = String(10 - Math.round(depth * 2));
-      const end = `translateX(${off * 52}%) translateZ(${-depth * 60}px) rotateY(${-off * 14}deg) scale(${1 - depth * .08})`;
+      const end = `translateX(${off * (n > 3 ? 36 : 52)}%) translateZ(${-depth * 70}px) rotateY(${-off * 16}deg) scale(${1 - depth * .1})`;
       if (reduce) { c.style.transform = end; c.style.filter = `brightness(${1 - depth * .18})`; return; }
       c.style.transition = 'none'; c.style.transform = 'scale(.9)';
       requestAnimationFrame(() => requestAnimationFrame(() => {
