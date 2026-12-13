@@ -55,10 +55,12 @@
 
   /* ---------- Sections: one idea per screen ---------- */
   .sec { position: relative; min-height: 100svh; display: flex; flex-direction: column; align-items: center; justify-content: center;
-    padding: calc(var(--head) + 24px) 24px 72px; text-align: center; isolation: isolate; overflow: hidden; }
-  .glow { position: absolute; left: 50%; top: 50%; width: 90vmin; height: 90vmin; transform: translate(-50%,-50%); z-index: -2;
-    background: center/cover; filter: blur(90px) saturate(1.6); opacity: 0; transition: opacity 1.2s var(--ease); border-radius: 50%; }
-  .sec.in .glow { opacity: .32; }
+    padding: calc(var(--head) + 24px) 24px 72px; text-align: center; isolation: isolate; overflow-x: clip; overflow-y: visible; }
+  /* One fixed colour wash behind the whole page, cross-fading to the section in view — no seams. */
+  .backdrop { position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; }
+  .backdrop i { position: absolute; left: 50%; top: 50%; width: 95vmin; height: 95vmin; transform: translate(-50%,-50%); border-radius: 50%;
+    background: center/cover; filter: blur(100px) saturate(1.6); opacity: 0; transition: opacity 1.4s var(--ease); }
+  .backdrop i.on { opacity: .3; }
   .scatter { position: absolute; inset: 0; z-index: -1; pointer-events: none; }
   .scatter .cv { pointer-events: auto; cursor: default; }
   .scatter a.cv { cursor: pointer; }
@@ -292,7 +294,7 @@
   const shareBtn = (id, big) => `<button class="pill glass${big ? ' big' : ' share'}" data-share="${id}">${ICON.share}Share</button>`;
   const sections = [];
   const add = (id, glow, inner, layout) =>
-    sections.push(`<section class="sec" id="${id}"><div class="glow"${bg(glow)}></div>${layout == null ? '' : scatter(layout, sections.length * 2)}<div class="center">${inner}</div></section>`);
+    sections.push(`<section class="sec" id="${id}" data-glow="${esc(glow || '')}">${layout == null ? '' : scatter(layout, sections.length * 2)}<div class="center">${inner}</div></section>`);
 
   // 0 — what they bought (their Bandcamp page one tap away)
   const profile = d.bu && /^[a-z0-9_-]+$/i.test(d.bu) ? `https://bandcamp.com/${d.bu}` : '';
@@ -388,7 +390,7 @@
   }
 
   // 9 — the end
-  sections.push(`<section class="sec end-sec" id="end"><div class="glow"${bg((pool[0] || {}).u || '')}></div>${scatter(2, 3)}<div class="center">
+  sections.push(`<section class="sec end-sec" id="end" data-glow="${esc((pool[0] || {}).u || '')}">${scatter(2, 3)}<div class="center">
     <div class="eyebrow">Made with</div><div class="brand">Cabin</div>
     <div class="line">A player for the music you own on Bandcamp, with a recap of your own every month.</div>
     <div class="row-btns"><a class="pill primary big" href="../">Make your own</a>${onMac ? `<a class="pill glass big" href="cabin://recap#${esc(rawHash)}">Open in Cabin</a>` : ''}</div>
@@ -401,11 +403,25 @@
       <div class="mid">CABIN · ${esc(period.toUpperCase())}</div>
       <div class="end">${onMac ? `<a class="pill glass" href="cabin://recap#${esc(rawHash)}" title="Opens in the Cabin app: their recap next to your library">Open in Cabin</a>` : ''}
         ${listenHref ? `<a class="pill primary" id="listen" href="${esc(listenHref)}"${listenHref[0] === '#' ? '' : ' target="_blank" rel="noopener"'}>Listen ${ICON.play}</a>` : ''}</div>
-    </header><main>${sections.join('')}</main>`;
+    </header><div class="backdrop" aria-hidden="true"><i></i><i></i></div><main>${sections.join('')}</main>`;
 
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const secs = [...document.querySelectorAll('.sec')];
   const go = el => el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth' });
+
+  // Backdrop follows the section crossing the middle of the screen.
+  const layers = [...document.querySelectorAll('.backdrop i')];
+  let front = 0, current = '';
+  const setGlow = u => {
+    if (!u || u === current) return;
+    current = u; front = 1 - front;
+    layers[front].style.backgroundImage = `url('${u.replace(/'/g, '%27')}')`;
+    layers[front].classList.add('on'); layers[1 - front].classList.remove('on');
+  };
+  const mid = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) setGlow(e.target.dataset.glow); }),
+    { rootMargin: '-50% 0px -50% 0px' });
+  secs.forEach(s => mid.observe(s));
+  setGlow((secs[0] || {}).dataset?.glow);
 
   // "Listen" jumps to the top 5 without touching the fragment (it carries the recap).
   const listen = document.getElementById('listen');
