@@ -116,7 +116,7 @@ struct BandcampClient {
 
     /// The account's fan_id plus, when Bandcamp reports it, the total number of owned items —
     /// used to drive a real launch progress bar. `total` is nil if the summary omits it.
-    func collectionSummary() async throws -> (fanID: Int, total: Int?) {
+    func collectionSummary() async throws -> (fanID: Int, total: Int?, username: String?) {
         let url = URL(string: "https://bandcamp.com/api/fan/2/collection_summary")!
         let (data, resp) = try await http.data(for: request(url))
         try Self.check(resp)
@@ -130,7 +130,7 @@ struct BandcampClient {
         }
         // `tralbum_lookup` is a map of every owned tralbum → the count is the collection size.
         let total = (summary?["tralbum_lookup"] as? [String: Any])?.count
-        return (fid, (total ?? 0) > 0 ? total : nil)
+        return (fid, (total ?? 0) > 0 ? total : nil, summary?["username"] as? String)
     }
 
     /// Pages through the entire purchased collection. `onProgress` reports the running number

@@ -32,6 +32,9 @@ enum RecapShare {
         var v = 1
         var nm: String?        // sender's display name
         var fid: Int?          // sender's Bandcamp fan_id — files the recap under them in Friends
+        var bu: String?        // sender's Bandcamp username (their page: bandcamp.com/<bu>)
+        var bo: Int?           // albums bought on Bandcamp in the period
+        var bt: [Item]?        // those albums, newest first (≤ 30; dropped from #z links)
         var y: Int             // year
         var mo: Int?           // month 1…12 for a month recap
         var mn: Int            // total minutes listened
@@ -59,11 +62,13 @@ enum RecapShare {
         struct Month: Codable, Equatable {
             var m: Int
             var i: String?
+            var t: [Item]? = nil   // that month's top 5 (dropped from #z links)
         }
     }
 
     /// The account's own Bandcamp fan_id, remembered at sync so a recap can say who sent it.
     static let ownFanIDKey = "cabin.ownFanID"
+    static let ownUsernameKey = "cabin.ownBandcampUsername"
 
     static func card(for r: Recap, name: String) -> Card {
         let persona: (String, Int?) = {
@@ -81,6 +86,12 @@ enum RecapShare {
         return Card(
             nm: trimmed.isEmpty ? nil : trimmed,
             fid: UserDefaults.standard.object(forKey: ownFanIDKey) as? Int,
+            bu: UserDefaults.standard.string(forKey: ownUsernameKey),
+            bo: r.bought.isEmpty ? nil : r.bought.count,
+            bt: r.bought.isEmpty ? nil : r.bought.prefix(30).map {
+                Card.Item(t: $0.item.title, a: $0.item.artist, p: $0.item.plays, m: Int(($0.item.seconds / 60).rounded()),
+                          i: compactArt($0.item.artworkURL), b: compactAlbum($0.item.bandcampURL))
+            },
             y: r.year, mo: r.month,
             mn: Int((r.totalSeconds / 60).rounded()),
             n: r.albumCount, ar: r.distinctArtists, tp: r.totalPlays,
@@ -88,7 +99,13 @@ enum RecapShare {
             st: r.longestStreak > 0 ? r.longestStreak : nil, hr: r.peakHour,
             pk: persona.0, px: persona.1,
             g: Array(r.topGenres.prefix(3).map(\.name)),
-            am: r.months.suffix(4).map { Card.Month(m: $0.month, i: compactArt($0.item.artworkURL)) },
+            am: (r.month == nil ? r.months : Array(r.months.suffix(4))).map { mt in
+                Card.Month(m: mt.month, i: compactArt(mt.item.artworkURL),
+                           t: r.month == nil ? mt.top.map {
+                               Card.Item(t: $0.title, a: $0.artist, p: $0.plays, m: 0,
+                                         i: compactArt($0.artworkURL), b: compactAlbum($0.bandcampURL))
+                           } : nil)
+            },
             it: r.top(5).map {
                 Card.Item(t: $0.title, a: $0.artist, p: $0.plays, m: Int(($0.seconds / 60).rounded()),
                           i: compactArt($0.artworkURL), b: compactAlbum($0.bandcampURL))
@@ -133,7 +150,8 @@ enum RecapShare {
         // Long non-Bandcamp cover URLs (Apple, Cover Art Archive…) would double the link, so
         // only the #1 keeps its cover (it fills a whole screen); the rest get a lettered tile.
         c.it = c.it.enumerated().map { k, x in var x = x; if k > 0, x.i?.hasPrefix("https://") == true { x.i = nil }; return x }
-        c.am = c.am.map { var x = $0; if x.i?.hasPrefix("https://") == true { x.i = nil }; return x }
+        c.am = c.am.map { var x = $0; x.t = nil; if x.i?.hasPrefix("https://") == true { x.i = nil }; return x }
+        c.bt = nil   // the count stays; the list would make the link several times longer
         guard let json = try? JSONEncoder().encode(c), let z = deflate(json) else { return nil }
         return URL(string: "\(base)#z\(base64url(z))")
     }

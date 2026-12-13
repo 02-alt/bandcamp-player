@@ -31,15 +31,15 @@ enum WhatsNew {
 
     /// The highlights of the latest update. Keep it short — three or four lines.
     static let items: [Feature] = [
-        Feature(symbol: "square.and.arrow.up",
-                title: "Share your recap",
-                detail: "The share button on your recap makes a short link to a four-screen story anyone can open in a browser, no app needed. It's kept in iCloud; Cabin runs no servers."),
-        Feature(symbol: "person.2",
-                title: "Recaps from friends",
-                detail: "When a friend with Cabin sends you theirs, open it in Cabin: see your taste match, which of their favourites you own, and listen to the rest. It's kept under a Recap tab on their page in Friends."),
-        Feature(symbol: "arrowshape.turn.up.left",
-                title: "Send yours back",
-                detail: "Reply to a friend's recap with your own for the same year or month in one click."),
+        Feature(symbol: "bag",
+                title: "What you bought, in your recap",
+                detail: "Shared recaps now open on the albums you bought on Bandcamp that year: a shelf to browse, each one a tap from its Bandcamp page, plus a button to your Bandcamp profile."),
+        Feature(symbol: "calendar",
+                title: "Every month's top 5",
+                detail: "A shared year recap shows all twelve months; hover or tap one to see the five albums you played most that month."),
+        Feature(symbol: "rectangle.stack",
+                title: "A recap page that scrolls",
+                detail: "The page your friends open is now one long scroll, a section per idea, with covers to hover for their play counts and a share button on every section."),
     ]
 
     /// True when these notes haven't been seen on this build yet — and advances the marker so

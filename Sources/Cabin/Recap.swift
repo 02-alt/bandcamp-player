@@ -26,6 +26,8 @@ struct RecapItem: Identifiable {
 struct MonthTop: Identifiable {
     var month: Int          // 1…12
     var item: RecapItem
+    /// That month's most-played albums (≤ 5), `plays` counted within the month.
+    var top: [RecapItem] = []
     var id: Int { month }
 }
 
@@ -317,7 +319,14 @@ enum RecapBuilder {
             guard let counts = perMonth[m],
                   let best = counts.max(by: { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key }),
                   let item = merged[best.key] else { continue }
-            months.append(MonthTop(month: m, item: item))
+            let top = counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+                .prefix(5).compactMap { kv -> RecapItem? in
+                    guard var x = merged[kv.key] else { return nil }
+                    x.plays = kv.value
+                    x.seconds = 0
+                    return x
+                }
+            months.append(MonthTop(month: m, item: item, top: top))
         }
 
         // Support angle — owned (Bandcamp) music you actually played this year.

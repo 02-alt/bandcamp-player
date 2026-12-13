@@ -2721,6 +2721,7 @@ final class AppState: ObservableObject {
             let client = BandcampClient(identity: identity)
             let summary = try await client.collectionSummary()
             UserDefaults.standard.set(summary.fanID, forKey: RecapShare.ownFanIDKey)
+            if let u = summary.username, !u.isEmpty { UserDefaults.standard.set(u, forKey: RecapShare.ownUsernameKey) }
             syncTotal = summary.total ?? 0
             let items = try await client.collection(fanID: summary.fanID) { loaded in
                 Task { @MainActor [weak self] in self?.syncLoaded = loaded }
