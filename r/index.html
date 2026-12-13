@@ -60,6 +60,9 @@
     background: center/cover; filter: blur(90px) saturate(1.6); opacity: 0; transition: opacity 1.2s var(--ease); border-radius: 50%; }
   .sec.in .glow { opacity: .32; }
   .scatter { position: absolute; inset: 0; z-index: -1; pointer-events: none; }
+  .scatter .cv { pointer-events: auto; cursor: default; }
+  .scatter a.cv { cursor: pointer; }
+  .scatter .cv:hover, .scatter .cv.tipped { z-index: 2; box-shadow: 0 16px 44px rgba(0,0,0,.7), 0 0 0 1.5px rgba(255,255,255,.55); }
   .scatter .cv { position: absolute; border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,.55), 0 0 0 .5px rgba(255,255,255,.1);
     opacity: 0; transform: translate3d(0, var(--py, 0px), 0) scale(.86); transition: opacity .9s var(--ease), transform .9s var(--ease); will-change: transform; }
   .sec.in .scatter .cv { opacity: 1; transform: translate3d(0, var(--py, 0px), 0) scale(1); }
@@ -125,6 +128,39 @@
   .end-sec .note { font-size: 14px; color: var(--label3); margin-top: 16px; max-width: 34ch; }
   .brand { font: 800 56px/1 var(--display); letter-spacing: -.045em; margin: 14px 0 6px; }
 
+  /* Bought: a shelf you can scroll through, full-bleed */
+  .shelf { display: flex; gap: 14px; width: 100vw; margin: 26px calc(50% - 50vw) 0; padding: 4px 24px 10px; overflow-x: auto;
+    scroll-snap-type: x mandatory; scroll-padding-inline: 24px; scrollbar-width: none; justify-content: safe center; text-align: left; }
+  .shelf::-webkit-scrollbar { display: none; }
+  .shelf-wrap { position: relative; width: 100%; }
+  .sh { position: absolute; top: calc(26px + 4px + 64px); z-index: 3; width: 38px; height: 38px; margin-top: -19px; border-radius: 50%; display: none; place-items: center;
+    background: rgba(44,44,46,.82); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); box-shadow: 0 6px 20px rgba(0,0,0,.5), inset 0 .5px 0 rgba(255,255,255,.25);
+    transition: opacity .2s, transform .12s ease-out; }
+  .sh:active { transform: scale(.92); }
+  .sh.prev { left: calc(50% - 50vw + 12px); } .sh.next { right: calc(50% - 50vw + 12px); }
+  .sh[disabled] { opacity: 0; pointer-events: none; }
+  @media (hover: hover) { .shelf-wrap.overflow .sh { display: grid; } }
+  .shelf a, .shelf div.it { flex: none; width: 128px; scroll-snap-align: start; }
+  .shelf .cv { width: 128px; height: 128px; border-radius: 8px; box-shadow: 0 10px 28px rgba(0,0,0,.5), 0 0 0 .5px rgba(255,255,255,.1);
+    transition: transform .2s var(--ease); }
+  .shelf a:hover .cv { transform: translateY(-3px); }
+  .shelf a:active .cv { transform: scale(.97); }
+  .shelf b { display: block; margin-top: 9px; font-size: 14px; font-weight: 600; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .shelf span { display: block; font-size: 13px; color: var(--label2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* Hover card for a cover */
+  .tip { position: fixed; z-index: 40; left: 0; top: 0; width: max-content; min-width: 220px; max-width: 300px; display: flex; gap: 12px; align-items: center; padding: 10px 14px 10px 10px;
+    border-radius: 14px; background: rgba(36,36,38,.86); -webkit-backdrop-filter: blur(24px) saturate(170%); backdrop-filter: blur(24px) saturate(170%);
+    box-shadow: 0 18px 50px rgba(0,0,0,.6), inset 0 .5px 0 rgba(255,255,255,.18); text-align: left; pointer-events: none;
+    opacity: 0; transform: translateY(6px) scale(.97); transition: opacity .16s ease, transform .22s var(--ease); }
+  .tip.on { opacity: 1; transform: none; }
+  .tip .cv { width: 48px; height: 48px; border-radius: 6px; flex: none; }
+  .tip .tx { min-width: 0; }
+  .tip b { display: block; font-size: 15px; font-weight: 600; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tip .ar { display: block; font-size: 13px; color: var(--label2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tip .st { display: block; margin-top: 5px; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--label); white-space: nowrap; }
+  .tip .st + .st { margin-top: 1px; font-weight: 500; letter-spacing: 0; text-transform: none; font-size: 13px; color: var(--label2); }
+
   .msg { min-height: 100svh; display: grid; place-content: center; text-align: center; gap: 6px; padding: 24px; color: var(--label2); font-size: 15px; }
   .msg b { color: var(--label); font-size: 20px; }
 
@@ -138,13 +174,14 @@
   }
   @media (prefers-reduced-transparency: reduce) {
     .head::before { background: #000; -webkit-backdrop-filter: none; backdrop-filter: none; -webkit-mask: none; mask: none; }
-    .pill.glass, .list, .toast { background: #2c2c2e; -webkit-backdrop-filter: none; backdrop-filter: none; }
+    .pill.glass, .list, .toast, .tip { background: #2c2c2e; -webkit-backdrop-filter: none; backdrop-filter: none; }
   }
 </style>
 </head>
 <body>
 <div id="app"><div class="msg"><b>Loading</b>Opening the recap…</div></div>
 <div class="toast" id="toast" role="status">Link copied</div>
+<div class="tip" id="tip" aria-hidden="true"></div>
 <script>
 (async function () {
   // The recap travels in the URL fragment (after #), which browsers never send to a server:
@@ -212,9 +249,26 @@
   };
   document.title = `${name ? name + '’s ' : ''}${period} in records — Cabin`;
 
-  // Every distinct cover the recap carries (top 5 + albums of the month), for the scattered layouts.
-  const pool = [...new Set([...it.map(x => artURL(x.i)), ...(d.am || []).map(m => artURL(m.i))].filter(Boolean))];
-  const glowOf = x => artURL((x || {}).i) || pool[0] || '';
+  // Every distinct cover the recap carries (top 5, purchases, albums of the month), with what to
+  // say about it when you hover it.
+  const playsTxt = p => !p ? 'Not played yet' : `${fmt(p)} play${p === 1 ? '' : 's'}`;
+  const timeTxt = m => !m ? '' : m >= 60 ? `${fmt(Math.round(m / 6) / 10)} hours` : `${m} min`;
+  const byURL = new Map();
+  const note = (x, line, first) => {
+    const u = artURL(x.i); if (!u) return;
+    let o = byURL.get(u);
+    if (!o) { o = { u, t: x.t, a: x.a, href: bcURL(x.b), lines: [] }; byURL.set(u, o); }
+    if (!o.t && x.t) { o.t = x.t; o.a = x.a; }
+    if (!o.href && x.b) o.href = bcURL(x.b);
+    first ? o.lines.unshift(line) : o.lines.push(line);
+  };
+  const stats = x => [playsTxt(x.p), timeTxt(x.m)].filter(Boolean).join(' · ');
+  it.forEach((x, k) => { note(x, stats(x), true); note(x, `#${k + 1} of ${period}`, true); });
+  (d.bt || []).forEach(x => { const seen = byURL.has(artURL(x.i)); note(x, `Bought in ${period}`); if (!seen) note(x, stats(x)); });
+  (d.am || []).forEach(m => note({ i: m.i }, `Album of ${MONTHS[m.m] || 'the month'}`));
+  const pool = [...byURL.values()];
+  const info = new Map(pool.map((o, k) => [o.u, k]));
+  const glowOf = x => artURL((x || {}).i) || (pool[0] || {}).u || '';
 
   // Scatter layouts: [centre x %, centre y %, size, parallax]. Covers sit in bands above and below
   // the centred text, never behind it; each section takes a different layout.
@@ -227,16 +281,34 @@
     if (!pool.length) return '';
     const L = LAYOUTS[k % LAYOUTS.length];
     const n = Math.min(L.length, pool.length);   // never the same cover twice on one screen
-    return `<div class="scatter" aria-hidden="true">${L.slice(0, n).map(([x, y, s, sp], j) => {
-      const u = pool[(j + offset) % pool.length];
+    return `<div class="scatter" aria-hidden="true" tabindex="-1">${L.slice(0, n).map(([x, y, s, sp], j) => {
+      const o = pool[(j + offset) % pool.length];
       const size = `calc(${s} * min(1vmin, 7px) + ${Math.round(s * 1.6)}px)`;
-      return `<div class="cv" data-sp="${sp}" style="left:${x}%;top:${y}%;width:${size};height:${size};margin:calc(${size} / -2) 0 0 calc(${size} / -2);transition-delay:${(j * 0.05).toFixed(2)}s;background-image:url('${esc(u)}')"></div>`;
+      const tag = o.href ? 'a' : 'div';
+      const link = o.href ? ` href="${esc(o.href)}" target="_blank" rel="noopener"` : '';
+      return `<${tag} class="cv" data-tip="${info.get(o.u)}" data-sp="${sp}"${link} style="left:${x}%;top:${y}%;width:${size};height:${size};margin:calc(${size} / -2) 0 0 calc(${size} / -2);transition-delay:${(j * 0.05).toFixed(2)}s;background-image:url('${esc(o.u)}')"></${tag}>`;
     }).join('')}</div>`;
   }
   const shareBtn = (id, big) => `<button class="pill glass${big ? ' big' : ' share'}" data-share="${id}">${ICON.share}Share</button>`;
   const sections = [];
   const add = (id, glow, inner, layout) =>
     sections.push(`<section class="sec" id="${id}"><div class="glow"${bg(glow)}></div>${layout == null ? '' : scatter(layout, sections.length * 2)}<div class="center">${inner}</div></section>`);
+
+  // 0 — what they bought (their Bandcamp page one tap away)
+  const profile = d.bu && /^[a-z0-9_-]+$/i.test(d.bu) ? `https://bandcamp.com/${d.bu}` : '';
+  if (d.bo) {
+    const bt = (d.bt || []).filter(x => x.t);
+    const more = d.bo > bt.length ? d.bo - bt.length : 0;
+    add('bought', glowOf(bt[0] || one), `<div class="eyebrow">${esc(period)} on Bandcamp</div>
+      <div class="big" data-count="${d.bo}">${fmt(d.bo)}</div><div class="unit">album${d.bo === 1 ? '' : 's'} I bought</div>
+      <div class="sub">Straight to the artists</div>
+      ${bt.length ? `<div class="shelf-wrap"><button class="sh prev" aria-label="Previous albums" disabled><svg width="9" height="14" viewBox="0 0 9 14"><path d="M7.5 1.5 2 7l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="shelf">${bt.map(x => {
+        const u = bcURL(x.b), k = info.get(artURL(x.i));
+        const inner = `<div class="cv ${artURL(x.i) ? '' : 'none'}"${bg(artURL(x.i))}></div><b>${esc(x.t)}</b><span>${esc(x.a)}</span>`;
+        return u ? `<a href="${esc(u)}" target="_blank" rel="noopener"${k == null ? '' : ` data-tip="${k}"`}>${inner}</a>` : `<div class="it"${k == null ? '' : ` data-tip="${k}"`}>${inner}</div>`;
+      }).join('')}</div><button class="sh next" aria-label="More albums"><svg width="9" height="14" viewBox="0 0 9 14"><path d="M1.5 1.5 7 7l-5.5 5.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>` : ''}
+      <div class="row-btns">${profile ? `<a class="pill primary big" href="${esc(profile)}" target="_blank" rel="noopener">${more ? `All ${fmt(d.bo)} on` : 'See'} ${esc(name || 'their')}${name ? '’s' : ''} Bandcamp</a>` : ''}${shareBtn('bought', true)}</div>`, null);
+  }
 
   // 1 — time
   if (d.mn != null) {
@@ -316,7 +388,7 @@
   }
 
   // 9 — the end
-  sections.push(`<section class="sec end-sec" id="end"><div class="glow"${bg(pool[0] || '')}></div>${scatter(2, 3)}<div class="center">
+  sections.push(`<section class="sec end-sec" id="end"><div class="glow"${bg((pool[0] || {}).u || '')}></div>${scatter(2, 3)}<div class="center">
     <div class="eyebrow">Made with</div><div class="brand">Cabin</div>
     <div class="line">A player for the music you own on Bandcamp, with a recap of your own every month.</div>
     <div class="row-btns"><a class="pill primary big" href="../">Make your own</a>${onMac ? `<a class="pill glass big" href="cabin://recap#${esc(rawHash)}">Open in Cabin</a>` : ''}</div>
@@ -373,6 +445,46 @@
     addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(frame); } }, { passive: true });
     addEventListener('resize', frame);
     frame();
+  }
+
+  // Hover (or first tap) on a cover: what it is and how much it was played.
+  const tip = document.getElementById('tip');
+  let tipFor = null;
+  const hideTip = () => { tip.classList.remove('on'); if (tipFor) tipFor.classList.remove('tipped'); tipFor = null; };
+  function showTip(el) {
+    const o = pool[+el.dataset.tip]; if (!o) return;
+    if (tipFor && tipFor !== el) tipFor.classList.remove('tipped');
+    tipFor = el; el.classList.add('tipped');
+    tip.innerHTML = `<div class="cv"${bg(o.u)}></div><div class="tx">${o.t ? `<b>${esc(o.t)}</b><span class="ar">${esc(o.a)}</span>` : ''}${o.lines.map(l => `<span class="st">${esc(l)}</span>`).join('')}</div>`;
+    const r = el.getBoundingClientRect(), w = tip.offsetWidth || 260, h = tip.offsetHeight || 80, m = 12;
+    let x = r.left + r.width / 2 - w / 2, y = r.bottom + 10;
+    if (y + h > innerHeight - m) y = r.top - h - 10;
+    tip.style.left = `${Math.max(m, Math.min(innerWidth - w - m, x))}px`;
+    tip.style.top = `${Math.max(m, y)}px`;
+    tip.classList.add('on');
+  }
+  document.addEventListener('pointerover', e => { if (e.pointerType === 'touch') return; const el = e.target.closest('[data-tip]'); if (el) showTip(el); });
+  document.addEventListener('pointerout', e => { if (e.pointerType === 'touch') return; const el = e.target.closest('[data-tip]'); if (el && !el.contains(e.relatedTarget)) hideTip(); });
+  // Touch: the first tap shows the card, a second tap opens the album.
+  document.addEventListener('click', e => {
+    const el = e.target.closest('[data-tip]');
+    if (!el) { hideTip(); return; }
+    if (matchMedia('(hover: none)').matches && tipFor !== el) { e.preventDefault(); showTip(el); }
+  }, true);
+  addEventListener('scroll', hideTip, { passive: true });
+  // Shelf arrows (pointer devices), hidden at either end.
+  const shelf = document.querySelector('.shelf');
+  if (shelf) {
+    const wrap = shelf.parentElement, prev = wrap.querySelector('.prev'), next = wrap.querySelector('.next');
+    const sync = () => {
+      wrap.classList.toggle('overflow', shelf.scrollWidth > shelf.clientWidth + 2);
+      prev.disabled = shelf.scrollLeft < 4;
+      next.disabled = shelf.scrollLeft + shelf.clientWidth > shelf.scrollWidth - 4;
+    };
+    const by = dir => shelf.scrollBy({ left: dir * shelf.clientWidth * 0.8, behavior: reduce ? 'auto' : 'smooth' });
+    prev.addEventListener('click', () => by(-1)); next.addEventListener('click', () => by(1));
+    shelf.addEventListener('scroll', () => { hideTip(); sync(); }, { passive: true });
+    addEventListener('resize', sync); sync();
   }
 
   // Share: the same link, opening at that section.
