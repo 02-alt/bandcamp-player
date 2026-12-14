@@ -315,7 +315,7 @@ struct AlbumDetailView: View {
 
     @ViewBuilder private var tracksHeader: some View {
         HStack {
-            Text("TRACKS").font(.uiSubheadline.weight(.bold)).kerning(1).foregroundStyle(p.muted2)
+            SectionTitle("Tracks")
             Spacer()
             Text("Right-click a track for its credits")
                 .font(.uiSubheadline).foregroundStyle(p.muted2)

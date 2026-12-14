@@ -40,14 +40,14 @@ struct IPodDiffSheet: View {
                 IconButton(system: "xmark", tip: "Close", action: onClose)
             }
             HStack(alignment: .top, spacing: Space.s4) {
-                column(title: "ONLY ON THE IPOD", subtitle: "\(diff.onlyOnIPod.count) — not in Cabin") {
+                column(title: "Only on the iPod", subtitle: "\(diff.onlyOnIPod.count) — not in Cabin") {
                     ForEach(diff.onlyOnIPod) { a in
                         row(title: a.title, artist: a.artist, action: "Import") {
                             state.downloadFromIPod([(a.title, a.artist, a.tracks)], device: device)
                         }
                     }
                 }
-                column(title: "ONLY IN YOUR LIBRARY", subtitle: "\(diff.onlyInLibrary.count) — not on the iPod") {
+                column(title: "Only in Your Library", subtitle: "\(diff.onlyInLibrary.count) — not on the iPod") {
                     ForEach(diff.onlyInLibrary) { a in
                         row(title: a.title, artist: a.artist,
                             action: (a.hasLocalFiles || a.url != nil) ? "Add" : nil) {
@@ -64,7 +64,7 @@ struct IPodDiffSheet: View {
 
     @ViewBuilder private func column<C: View>(title: String, subtitle: String, @ViewBuilder content: () -> C) -> some View {
         VStack(alignment: .leading, spacing: Space.s2) {
-            Text(title).font(.uiSubheadline.weight(.bold)).kerning(1).foregroundStyle(p.muted2)
+            GroupTitle(title)
             Text(subtitle).font(.uiCaption).foregroundStyle(p.muted2)
             ScrollView { LazyVStack(alignment: .leading, spacing: 0) { content() } }
                 .scrollIndicators(.never)
@@ -143,7 +143,7 @@ struct IPodRecapSheet: View {
                     }
 
                     if !stats.topArtists.isEmpty {
-                        section("TOP ARTISTS") {
+                        section("Top Artists") {
                             ForEach(Array(stats.topArtists.enumerated()), id: \.offset) { _, a in
                                 HStack {
                                     Text(a.name).font(.uiCallout.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
@@ -157,7 +157,7 @@ struct IPodRecapSheet: View {
                     if stats.mostPlayed.isEmpty {
                         Text("No play counts on this iPod yet.").font(.uiSubheadline).foregroundStyle(p.muted2)
                     } else {
-                        section("MOST PLAYED") {
+                        section("Most Played") {
                             ForEach(stats.mostPlayed) { t in
                                 HStack {
                                     VStack(alignment: .leading, spacing: 1) {
@@ -199,7 +199,7 @@ struct IPodRecapSheet: View {
 
     @ViewBuilder private func section<C: View>(_ title: String, @ViewBuilder content: () -> C) -> some View {
         VStack(alignment: .leading, spacing: Space.s2) {
-            Text(title).font(.uiSubheadline.weight(.bold)).kerning(1).foregroundStyle(p.muted2)
+            GroupTitle(title)
             content()
         }
     }

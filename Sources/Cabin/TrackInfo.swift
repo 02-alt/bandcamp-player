@@ -94,7 +94,7 @@ struct TrackInfoSheet: View {
 
     private func section(_ heading: String, _ body: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(heading.uppercased()).font(.uiSubheadline.weight(.bold)).kerning(1).foregroundStyle(p.muted2)
+            GroupTitle(heading)
             Text(body).font(.uiBody).foregroundStyle(p.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }

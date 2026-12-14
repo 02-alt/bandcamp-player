@@ -188,8 +188,7 @@ struct TourDatesView: View {
                             .accessibilityAddTraits(.isHeader)
                     } else {
                         HStack(spacing: 7) {
-                            Image(systemName: "music.note.house").font(.uiCallout).foregroundStyle(p.muted2)
-                            Text("UPCOMING SHOWS").font(.uiSubheadline.weight(.bold)).kerning(1).foregroundStyle(p.muted2)
+                            SectionTitle("Upcoming Shows")
                         }
                     }
                     VStack(spacing: Space.s2) {

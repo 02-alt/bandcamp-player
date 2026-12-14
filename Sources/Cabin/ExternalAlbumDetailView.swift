@@ -125,7 +125,7 @@ struct ExternalAlbumDetailView: View {
 
     @ViewBuilder private var trackSection: some View {
         VStack(alignment: .leading, spacing: Space.s3) {
-            Text("TRACKS").font(.uiSubheadline.weight(.bold)).kerning(1).foregroundStyle(p.muted2)
+            SectionTitle("Tracks")
             if loadingTracks {
                 OrbLoadingRow(text: "Loading tracks…", size: 48)
             } else if tracks.isEmpty {
@@ -163,7 +163,7 @@ struct ExternalAlbumDetailView: View {
 
     private func bioSection(_ bio: ArtistBio) -> some View {
         VStack(alignment: .leading, spacing: Space.s2) {
-            Text(album.artist.uppercased()).font(.uiSubheadline.weight(.bold)).kerning(1).foregroundStyle(p.muted2)
+            SectionTitle("About \(album.artist)")
             Text(bio.text).font(.uiBody).foregroundStyle(p.text)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -172,8 +172,7 @@ struct ExternalAlbumDetailView: View {
 
     private var moreSection: some View {
         VStack(alignment: .leading, spacing: Space.s3) {
-            Text("MORE BY \(album.artist.uppercased())")
-                .font(.uiSubheadline.weight(.bold)).kerning(1).foregroundStyle(p.muted2).lineLimit(1)
+            SectionTitle("More by \(album.artist)")
             ScrollView(.horizontal) {
                 HStack(spacing: Space.s4) {
                     ForEach(moreByArtist) { a in

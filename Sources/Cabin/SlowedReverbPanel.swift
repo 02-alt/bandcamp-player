@@ -12,8 +12,7 @@ struct SlowedReverbPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s5) {
             HStack {
-                Text("SLOWED + REVERB").font(.uiSubheadline.weight(.bold)).kerning(1.2)
-                    .foregroundStyle(p.muted2)
+                GroupTitle("Slowed + Reverb")
                 Spacer()
                 Button { onClose() } label: {
                     Image(systemName: "xmark").font(.uiSubheadline.weight(.bold)).foregroundStyle(p.muted)

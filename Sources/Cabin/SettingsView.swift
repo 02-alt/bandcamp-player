@@ -30,6 +30,7 @@ struct SettingsView: View {
     @AppStorage("offlineMode") private var offlineMode = false
     @AppStorage("menuBarPlayer") private var menuBarPlayer = true
     @AppStorage("vinylCrackle") private var vinylCrackle = true
+    @AppStorage("listeningMarks") private var listeningMarks = true
     @AppStorage("lyricsEnabled") private var lyricsEnabled = true
     @AppStorage("animatedCover") private var animatedCover = false
     @AppStorage("crateArrows") private var crateArrows = false
@@ -206,6 +207,11 @@ struct SettingsView: View {
                                 withAnimation(.easeInOut(duration: 0.2)) { state.crateStyle = style }
                             }
                         }
+                    }
+                    if state.crateStyle == .ring {
+                        Divider().overlay(p.edgeSoft)
+                        toggleRow("Listening marks", isOn: $listeningMarks)
+                        note("Sleeves you play a lot slowly wear a ring where the record presses against them: a few scuffs along the bottom at first, a full worn ring after many plays.")
                     }
                 }
 
@@ -1063,8 +1069,7 @@ struct SettingsView: View {
             HStack(spacing: Space.s2) {
                 Image(systemName: icon).font(.uiCallout.weight(.semibold))
                     .foregroundStyle(p.muted2).frame(width: 16)
-                Text(title.uppercased()).font(.uiSubheadline.weight(.bold)).kerning(1)
-                    .foregroundStyle(p.muted2)
+                Text(title).font(.uiTitle3.weight(.semibold)).foregroundStyle(p.text)
             }
             .accessibilityElement()
             .accessibilityLabel(title)
@@ -1254,6 +1259,18 @@ struct SettingsView: View {
                         .rotation3DEffect(.degrees(-22), axis: (x: 0, y: 1, z: 0))
                         .offset(x: CGFloat(i) * 12 - 24)
                         .zIndex(Double(5 - i))
+                }
+            }
+        case .ring:
+            // Five covers on a concave arc: the middle one furthest away, the ends turned in.
+            ZStack {
+                ForEach(-2...2, id: \.self) { i in
+                    RoundedRectangle(cornerRadius: 1, style: .continuous)
+                        .fill(p.text.opacity(i == 0 ? 0.9 : 0.6))
+                        .frame(width: 16, height: 16)
+                        .scaleEffect(1 + 0.12 * CGFloat(abs(i)))
+                        .rotation3DEffect(.degrees(Double(-i) * 24), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
+                        .offset(x: CGFloat(i) * 15)
                 }
             }
         }

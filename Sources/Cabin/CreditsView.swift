@@ -22,8 +22,7 @@ struct AlbumCreditsView: View {
         if let album {
             VStack(alignment: .leading, spacing: Space.s3) {
                 HStack {
-                    Text("CREDITS").font(.uiSubheadline.weight(.bold)).kerning(1)
-                        .foregroundStyle(p.muted2)
+                    GroupTitle("Credits")
                     Spacer()
                     if !readOnly {
                         if album.canResetToOriginal {
@@ -111,8 +110,7 @@ struct AlbumCreditsView: View {
     private func historySection(_ history: [AlbumEdit]) -> some View {
         VStack(alignment: .leading, spacing: Space.s3) {
             Divider().overlay(p.edgeSoft).padding(.vertical, Space.s2)
-            Text("HISTORY").font(.uiSubheadline.weight(.bold)).kerning(1)
-                .foregroundStyle(p.muted2)
+            GroupTitle("History")
             Text("Restore an earlier version if a match or edit went wrong.")
                 .font(.uiSubheadline).foregroundStyle(p.muted2)
             VStack(spacing: 0) {

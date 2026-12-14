@@ -19,8 +19,7 @@ struct ListeningStatsCard: View {
                 HStack(spacing: Space.s2) {
                     Image(systemName: "chart.bar.fill").font(.uiCallout.weight(.semibold))
                         .foregroundStyle(p.muted2).frame(width: 16)
-                    Text("LISTENING STATS").font(.uiSubheadline.weight(.bold)).kerning(1)
-                        .foregroundStyle(p.muted2)
+                    GroupTitle("Listening Stats")
                     Spacer()
                     Image(systemName: "chevron.down").font(.uiSubheadline.weight(.bold))
                         .foregroundStyle(p.muted2)

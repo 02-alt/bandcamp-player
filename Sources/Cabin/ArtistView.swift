@@ -118,7 +118,7 @@ struct ArtistView: View {
 
     private var aboutSection: some View {
         VStack(alignment: .leading, spacing: Space.s3) {
-            sectionHeading("ABOUT")
+            SectionTitle("About")
             Text(bio?.text ?? "")
                 .font(.system(size: 14)).foregroundStyle(p.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -165,7 +165,7 @@ struct ArtistView: View {
 
     private var librarySection: some View {
         VStack(alignment: .leading, spacing: Space.s3) {
-            sectionHeading("IN YOUR LIBRARY")
+            SectionTitle("In Your Library")
             LazyVGrid(columns: columns, alignment: .leading, spacing: Space.s6) {
                 ForEach(library) { AlbumCard(album: $0) }
             }
@@ -174,7 +174,7 @@ struct ArtistView: View {
 
     private var wishlistSection: some View {
         VStack(alignment: .leading, spacing: Space.s3) {
-            sectionHeading("ON YOUR WISHLIST")
+            SectionTitle("On Your Wishlist")
             LazyVGrid(columns: columns, alignment: .leading, spacing: Space.s6) {
                 ForEach(wished) { WishlistCard(album: $0) }
             }
@@ -186,7 +186,7 @@ struct ArtistView: View {
     @ViewBuilder private var moreSection: some View {
         if discoLoading || !moreAlbums.isEmpty {
             VStack(alignment: .leading, spacing: Space.s3) {
-                sectionHeading("MORE ON BANDCAMP")
+                SectionTitle("More on Bandcamp")
                 if moreAlbums.isEmpty && discoLoading {
                     HStack(spacing: Space.s3) {
                         ProgressView().controlSize(.small)
@@ -203,10 +203,6 @@ struct ArtistView: View {
                 }
             }
         }
-    }
-
-    private func sectionHeading(_ text: String) -> some View {
-        Text(text).font(.uiSubheadline.weight(.bold)).kerning(1).foregroundStyle(p.muted2)
     }
 
     /// Only reachable if the artist's albums were removed after opening the page.

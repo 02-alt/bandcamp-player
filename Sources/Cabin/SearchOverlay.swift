@@ -38,11 +38,10 @@ struct SearchOverlay: View {
     }
 
     /// Credited people matching the query — a monogram + name chip each, opening their credit
-    /// profile. In the overlay's own monospace style.
+    /// profile.
     private var peopleRow: some View {
         VStack(alignment: .leading, spacing: Space.s3) {
-            Text("PEOPLE IN YOUR CREDITS").font(.system(size: 11, design: .monospaced)).kerning(1.8)
-                .foregroundStyle(p.muted).accessibilityAddTraits(.isHeader)
+            SectionTitle("People in Your Credits")
             WrapLayout(spacing: Space.s3, lineSpacing: Space.s3) {
                 ForEach(people) { person in
                     Button { state.openCreditProfile(person.key, player: player) } label: {
@@ -54,11 +53,11 @@ struct SearchOverlay: View {
                                 .overlay(Circle().strokeBorder(p.edgeSoft, lineWidth: 1))
                                 .accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 0) {
-                                Text(person.name).font(.system(size: 12, design: .monospaced)).foregroundStyle(p.text)
+                                Text(person.name).font(.uiCallout.weight(.semibold)).foregroundStyle(p.text)
                                     .lineLimit(1)
                                 let count = CreditNames.count(person.guestSongCount, "song")
                                 Text(person.guestRoles.first.map { "\($0) · \(count)" } ?? count)
-                                    .font(.system(size: 10, design: .monospaced)).foregroundStyle(p.muted2).lineLimit(1)
+                                    .font(.uiSubheadline).foregroundStyle(p.muted2).lineLimit(1)
                             }
                         }
                         .padding(.vertical, Space.s1).padding(.leading, Space.s1).padding(.trailing, Space.s3)
@@ -105,24 +104,24 @@ struct SearchOverlay: View {
                 // Results: matching people first, then the album count heading the album grid.
                 ScrollView {
                     if !people.isEmpty { peopleRow.padding(.top, Space.s5) }
-                    Text("\(results.count) \(results.count == 1 ? "ALBUM" : "ALBUMS")")
-                        .font(.system(size: 11, design: .monospaced)).kerning(1.8)
-                        .foregroundStyle(p.muted)
+                    SectionTitle(results.count == 1 ? "1 Album" : "\(results.count) Albums")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, Space.s3)
                         .padding(.vertical, Space.s5)
-                        .accessibilityAddTraits(.isHeader)
                     LazyVGrid(columns: columns, spacing: Space.s6) {
                         ForEach(results) { album in
                             Button { open(album) } label: {
-                                VStack(spacing: Space.s3) {
+                                VStack(alignment: .leading, spacing: Space.s3) {
                                     AlbumArt(album: album, corner: 12)
                                         .aspectRatio(1, contentMode: .fit)
                                         .shadow(color: .black.opacity(0.35), radius: 10, y: 8)
-                                    Text(album.title)
-                                        .font(.system(size: 12, design: .monospaced)).lineLimit(1)
-                                        .foregroundStyle(p.text)
-                                    Text(album.artist.uppercased())
-                                        .font(.system(size: 10, design: .monospaced)).kerning(0.5)
-                                        .foregroundStyle(p.muted2).lineLimit(1)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(album.title)
+                                            .font(.uiCallout.weight(.semibold)).lineLimit(1)
+                                            .foregroundStyle(p.text)
+                                        Text(album.artist)
+                                            .font(.uiSubheadline).foregroundStyle(p.muted2).lineLimit(1)
+                                    }
                                 }
                                 .padding(Space.s3)
                                 .contentShape(Rectangle())

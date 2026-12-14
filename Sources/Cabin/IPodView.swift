@@ -267,7 +267,7 @@ struct IPodView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             HStack {
-                Text("ALBUMS ON THIS IPOD").font(.uiSubheadline.weight(.bold)).kerning(1).foregroundStyle(p.muted2)
+                SectionTitle("Albums on This iPod")
                 Spacer()
                 Text("Tap Sync to drag albums on & off").font(.uiSubheadline).foregroundStyle(p.muted2)
             }
@@ -314,7 +314,7 @@ struct IPodView: View {
     }
 
     @ViewBuilder private func libraryPane(_ device: IPodDevice) -> some View {
-        syncPane(title: "YOUR LIBRARY", subtitle: "Drag an album onto the iPod", targeted: libTargeted) {
+        syncPane(title: "Your Library", subtitle: "Drag an album onto the iPod", targeted: libTargeted) {
             libraryGrid(device)
         }
         .dropDestination(for: String.self) { items, _ in dropToLibrary(items, device: device) }
@@ -322,7 +322,7 @@ struct IPodView: View {
     }
 
     @ViewBuilder private func ipodPane(_ device: IPodDevice) -> some View {
-        syncPane(title: "ON THIS IPOD", subtitle: "Drag an album to your library", targeted: podTargeted) {
+        syncPane(title: "On This iPod", subtitle: "Drag an album to your library", targeted: podTargeted) {
             ipodGrid(device)
         }
         .dropDestination(for: String.self) { items, _ in dropToIPod(items, device: device) }
@@ -340,7 +340,7 @@ struct IPodView: View {
                                                       @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: Space.s3) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.uiSubheadline.weight(.bold)).kerning(1).foregroundStyle(p.muted2)
+                GroupTitle(title)
                 Text(subtitle).font(.uiCaption).foregroundStyle(p.muted2)
             }
             ScrollView { content().padding(.bottom, Space.s4) }

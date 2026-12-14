@@ -23,7 +23,9 @@ struct WishlistView: View {
             if BandcampFriday.isToday() { bandcampFridayBanner }
             content
         }
-        .task { await state.syncWishlist() }
+        // Unstructured so a view churn mid-load can't cancel it — a cancelled load fell back to
+        // .idle with nothing on screen and nothing retrying (the "blank Wishlist" bug).
+        .task { Task { await state.syncWishlist() } }
     }
 
     /// Shown only on Bandcamp Friday — a nudge to buy today, when the artist keeps ~100%.
@@ -45,35 +47,45 @@ struct WishlistView: View {
         .accessibilityLabel("It's Bandcamp Friday. Buy today and the artist keeps about 100 percent.")
     }
 
+    /// Page title like Playlists'. Refresh lives in View ▸ Refresh Wishlist (⌘R), not on the page.
     private var header: some View {
-        HStack(spacing: Space.s3) {
-            Text("WISHLIST").font(.uiSubheadline.weight(.bold)).kerning(1).foregroundStyle(p.muted2)
+        HStack(alignment: .firstTextBaseline, spacing: Space.s3) {
+            Text("Wishlist").font(.system(size: 34, weight: .bold)).kerning(-0.6).foregroundStyle(p.text)
+                .accessibilityAddTraits(.isHeader)
             if case .loaded = state.wishlistLoad, !state.wishlist.isEmpty {
-                Text("\(state.wishlist.count)").font(.uiSubheadline.weight(.bold)).foregroundStyle(p.muted2)
+                Text("\(state.wishlist.count) albums").font(.uiTitle3).foregroundStyle(p.muted2)
             }
-            // Loading feedback that survives a refresh: the full-screen orb only shows on the very
-            // first (empty) load, so without this a refresh over an existing list showed nothing.
-            if case .loading = state.wishlistLoad { OrbLoader(size: 16) }
+            // Loading feedback that survives a refresh: the full-screen loader only shows on the
+            // very first (empty) load, so without this a refresh over an existing list showed nothing.
+            if case .loading = state.wishlistLoad, !state.wishlist.isEmpty { OrbLoader(size: 16) }
             Spacer()
-            Button { Task { await state.syncWishlist(force: true) } } label: {
-                Image(systemName: "arrow.clockwise").font(.uiCallout.weight(.semibold))
-                    .frame(width: 20, height: 20)
-            }
-            .glassIconButton(side: 30)
-            .tip("Refresh wishlist")
         }
     }
 
     @ViewBuilder private var content: some View {
         switch state.wishlistLoad {
-        case .loading where state.wishlist.isEmpty:
+        // Not loaded yet counts as loading: the load starts as the page appears.
+        case .idle where state.wishlist.isEmpty, .loading where state.wishlist.isEmpty:
             OrbLoadingRow(text: "Loading your wishlist…", size: 64)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        case .failed(let msg):
-            centeredNote(msg, systemImage: "exclamationmark.triangle")
+        case .failed(let msg) where state.wishlist.isEmpty:
+            ContentUnavailableView {
+                Label("Couldn't Load Your Wishlist", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(msg)
+            } actions: {
+                Button("Try Again") { Task { await state.syncWishlist(force: true) } }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .loaded where state.wishlist.isEmpty:
-            centeredNote("Your Bandcamp wishlist is empty.\nSave albums on Bandcamp and they'll show up here.",
-                         systemImage: "heart")
+            ContentUnavailableView {
+                Label("No Wishlist Albums", systemImage: "heart")
+            } description: {
+                Text("Albums you save on Bandcamp appear here.")
+            } actions: {
+                Button("Open Bandcamp") { NSWorkspace.shared.open(URL(string: "https://bandcamp.com")!) }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         default:
             grid
         }
@@ -106,16 +118,6 @@ struct WishlistView: View {
         .measureWidth { gridWidth = $0 }
         // A refresh (or first load) resets paging back to the first page.
         .onChange(of: state.wishlist.count) { _, _ in shown = pageSize }
-    }
-
-    private func centeredNote(_ text: String, systemImage: String) -> some View {
-        VStack(spacing: Space.s3) {
-            Image(systemName: systemImage).font(.uiLargeTitle).foregroundStyle(p.muted2)
-                .accessibilityHidden(true)
-            Text(text).font(.system(size: 14)).foregroundStyle(p.muted)
-                .multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

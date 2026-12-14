@@ -91,8 +91,7 @@ struct FriendsView: View {
     /// live on their own page, under the Recap tab.
     private var recapsSection: some View {
         VStack(alignment: .leading, spacing: Space.s2) {
-            Text("RECAPS").font(.uiSubheadline.weight(.bold)).kerning(1.5).foregroundStyle(p.muted2)
-                .accessibilityAddTraits(.isHeader)
+            GroupTitle("Recaps")
             ForEach(state.recapsFromOthers.prefix(3)) { r in
                 Button { state.openReceivedRecap(r.id) } label: {
                     HStack(spacing: Space.s3) {
@@ -358,7 +357,7 @@ private struct FriendDetail: View {
                         sectionHeader("Recently Added")
                         ForEach(recent) { albumRow($0, wishlist: wishlist) }
                         if !rest.isEmpty {
-                            sectionHeader("Rest of the collection")
+                            sectionHeader("Rest of the Collection")
                             ForEach(rest) { albumRow($0, wishlist: wishlist) }
                         }
                     } else {
@@ -405,11 +404,9 @@ private struct FriendDetail: View {
     }
 
     private func sectionHeader(_ title: String) -> some View {
-        Text(title.uppercased())
-            .font(.uiCallout.weight(.bold)).kerning(1).foregroundStyle(p.muted2)
+        GroupTitle(title)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, Space.s3).padding(.bottom, 2)
-            .accessibilityAddTraits(.isHeader)
     }
 
     private func centered(_ text: String, systemImage: String) -> some View {
@@ -682,10 +679,8 @@ private struct FriendRecapTab: View {
     }
 
     private func sectionHeader(_ title: String) -> some View {
-        Text(title.uppercased())
-            .font(.uiCallout.weight(.bold)).kerning(1).foregroundStyle(p.muted2)
+        GroupTitle(title)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, Space.s2).padding(.bottom, 2)
-            .accessibilityAddTraits(.isHeader)
     }
 }

@@ -525,7 +525,8 @@ struct HeaderTrailing: View {
     /// Filter (small Crate) / Add / iPod / Friends / Settings, grouped on one glass capsule.
     private var libraryButtons: some View {
         HStack(spacing: 0) {
-            if state.screen == .crate && state.sizeBand == .small {
+            // Small windows and the Ring (centred caption, no side panel) keep the filters here.
+            if state.screen == .crate && (state.sizeBand == .small || state.crateStyle == .ring) {
                 CrateFilterMenu()
             }
             Menu {

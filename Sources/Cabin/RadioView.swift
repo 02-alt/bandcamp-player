@@ -364,7 +364,7 @@ struct RadioQueueView: View {
         VStack(alignment: .leading, spacing: Space.s5) {
             if let cur = player.current {
                 VStack(alignment: .leading, spacing: Space.s3) {
-                    Text("NOW PLAYING").font(.uiSubheadline.weight(.bold)).kerning(1).foregroundStyle(p.muted2)
+                    SectionTitle("Now Playing")
                     HStack(spacing: Space.s4) {
                         TrackCover(track: cur, side: 84)
                             .shadow(color: .black.opacity(0.4), radius: 14, y: 8)
@@ -379,7 +379,7 @@ struct RadioQueueView: View {
             }
             VStack(alignment: .leading, spacing: Space.s3) {
                 HStack {
-                    Text("UP NEXT").font(.uiSubheadline.weight(.bold)).kerning(1).foregroundStyle(p.muted2)
+                    SectionTitle("Up Next")
                     Spacer()
                     Text("The station keeps adding as you listen").font(.uiSubheadline).foregroundStyle(p.muted2)
                 }

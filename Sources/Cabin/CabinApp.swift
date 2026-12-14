@@ -266,6 +266,10 @@ struct CabinApp: App {
                 Button("Playlists") { state.goTo(.playlists) }.keyboardShortcut("3", modifiers: .command)
                 Button("Wishlist") { state.goTo(.wishlist) }.keyboardShortcut("4", modifiers: .command)
                 Divider()
+                Button("Refresh Wishlist") { Task { await state.syncWishlist(force: true) } }
+                    .keyboardShortcut("r", modifiers: .command)
+                    .disabled(state.screen != .wishlist || state.wishlistLoad == .loading)
+                Divider()
                 Button("Command Palette…") { state.paletteOpen = true }
                     .keyboardShortcut("k", modifiers: .command)
                 Divider()
@@ -635,7 +639,9 @@ final class AppState: ObservableObject {
 
     /// Which cover carousel to show on the Crate screen. Persisted.
     @Published var crateStyle: CrateStyle =
-        CrateStyle(rawValue: UserDefaults.standard.string(forKey: "cabin.crateStyle") ?? "") ?? .coverflow {
+        // CABIN_CRATE=<style> (QA hook) previews a style without touching the saved choice.
+        CrateStyle(rawValue: ProcessInfo.processInfo.environment["CABIN_CRATE"]
+                   ?? UserDefaults.standard.string(forKey: "cabin.crateStyle") ?? "") ?? .coverflow {
         didSet { UserDefaults.standard.set(crateStyle.rawValue, forKey: "cabin.crateStyle") }
     }
 

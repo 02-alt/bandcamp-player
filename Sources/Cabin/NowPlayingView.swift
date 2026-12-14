@@ -258,8 +258,7 @@ struct NowPlayingView: View {
         HStack(spacing: 6) {
             Image(systemName: systemImage).font(.uiSubheadline.weight(.semibold)).foregroundStyle(p.muted)
                 .accessibilityHidden(true)
-            Text(title.uppercased()).font(.uiSubheadline.weight(.bold)).kerning(0.8)
-                .foregroundStyle(p.muted)
+            Text(title).font(.uiBody.weight(.semibold)).foregroundStyle(p.text)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(title)

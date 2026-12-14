@@ -341,7 +341,7 @@ struct CreditProfileView: View {
 
     private func recordsSection(_ guest: [PersonCredit]) -> some View {
         VStack(alignment: .leading, spacing: Space.s3) {
-            sectionHeading("ON YOUR RECORDS")
+            SectionTitle("On Your Records")
             VStack(spacing: 0) {
                 ForEach(orderedAlbums(guest), id: \.id) { album in
                     albumRow(album, credits: guest.filter { $0.albumID == album.id })
@@ -427,7 +427,7 @@ struct CreditProfileView: View {
         let years = byYear.keys.compactMap { $0 }.sorted()
         if years.count >= 2 {
             VStack(alignment: .leading, spacing: Space.s3) {
-                sectionHeading("OVER THE YEARS")
+                SectionTitle("Over the Years")
                 VStack(spacing: 0) {
                     ForEach(years, id: \.self) { year in
                         let credits = byYear[year] ?? []
@@ -466,7 +466,7 @@ struct CreditProfileView: View {
         let team = person.collaborators.compactMap { c in index.people[c.key].map { (person: $0, shared: c.shared) } }
         if !team.isEmpty {
             VStack(alignment: .leading, spacing: Space.s3) {
-                sectionHeading("WORKED WITH")
+                SectionTitle("Worked With")
                 WrapLayout(spacing: Space.s5, lineSpacing: Space.s3) {
                     ForEach(team, id: \.person.key) { t in
                         HStack(spacing: Space.s1) {
@@ -514,11 +514,6 @@ struct CreditProfileView: View {
             let a = counts[$0.id] ?? 0, b = counts[$1.id] ?? 0
             return a != b ? a > b : $0.title < $1.title
         }
-    }
-
-    private func sectionHeading(_ text: String) -> some View {
-        Text(text).font(.uiSubheadline.weight(.bold)).kerning(1).foregroundStyle(p.muted2)
-            .accessibilityAddTraits(.isHeader)
     }
 
     private func initials(_ name: String) -> String {

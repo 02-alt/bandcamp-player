@@ -31,15 +31,18 @@ enum WhatsNew {
 
     /// The highlights of the latest update. Keep it short — three or four lines.
     static let items: [Feature] = [
-        Feature(symbol: "bag",
-                title: "What you bought, in your recap",
-                detail: "Shared recaps now open on the albums you bought on Bandcamp that year: a shelf to browse, each one a tap from its Bandcamp page, plus a button to your Bandcamp profile."),
-        Feature(symbol: "calendar",
-                title: "Every month's top 5",
-                detail: "A shared year recap shows all twelve months; hover or tap one to see the five albums you played most that month."),
-        Feature(symbol: "rectangle.stack",
-                title: "A recap page that scrolls",
-                detail: "The page your friends open is now one long scroll, a section per idea, with covers to hover for their play counts and a share button on every section."),
+        Feature(symbol: "circle.dashed",
+                title: "The Ring",
+                detail: "A new way to flip through your crate: your covers stand as cardboard record sleeves on one curved row. Drag, swipe or scroll to spin it; click a sleeve to bring it round. Pick it in Settings ▸ Cover carousel."),
+        Feature(symbol: "record.circle",
+                title: "Listening marks",
+                detail: "In the Ring, sleeves you play a lot slowly wear a ring where the record presses against them. Turn it off in Settings if you like your sleeves mint."),
+        Feature(symbol: "textformat",
+                title: "Easier to read",
+                detail: "Section headings are now plain titles instead of small capitals, and Search uses the same type as the rest of the app."),
+        Feature(symbol: "heart",
+                title: "Wishlist fixes",
+                detail: "The Wishlist no longer opens on a blank page: you'll see it loading, or a message saying what went wrong. Refresh it with ⌘R."),
     ]
 
     /// True when these notes haven't been seen on this build yet — and advances the marker so

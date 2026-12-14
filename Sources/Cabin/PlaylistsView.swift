@@ -140,7 +140,7 @@ struct PlaylistsView: View {
 
     private func railHeader<Trailing: View>(_ title: String, @ViewBuilder trailing: () -> Trailing) -> some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(title).font(.system(size: 18, weight: .bold)).kerning(-0.3).foregroundStyle(p.text)
+            SectionTitle(title)
             Spacer()
             trailing()
         }
@@ -792,7 +792,7 @@ private struct PlaylistDetail: View {
                 header.padding(.top, PageUnderTitlebar.top)
                 VStack(alignment: .leading, spacing: Space.s3) {
                     HStack {
-                        Text("TRACKS").font(.uiSubheadline.weight(.bold)).kerning(1).foregroundStyle(p.muted2)
+                        SectionTitle("Tracks")
                         Spacer()
                         Text(isReadOnly ? "Right-click a track for more" : "Drag ≡ to reorder · right-click for more")
                             .font(.uiSubheadline).foregroundStyle(p.muted2)

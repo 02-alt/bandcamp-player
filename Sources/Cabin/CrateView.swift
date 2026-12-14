@@ -106,7 +106,9 @@ struct CrateView: View {
                 ? min(min(max(geo.size.width * 0.62, 220), geo.size.height * flatHeightFactor), 480)
                 : min(min(max(geo.size.width * 0.5, 240), geo.size.height * 0.82), 640)
 
-            if state.sizeBand == .small && !solo {
+            if state.crateStyle == .ring && !solo && state.sizeBand > .small {
+                ringLayout(size: geo.size)
+            } else if state.sizeBand == .small && !solo {
                 // Small window: just the pile, centred and filling the area. The album details
                 // (title, artist, Play, favourite) appear over it on hover; filters live in the
                 // header's "All ▾" menu.
@@ -179,6 +181,128 @@ struct CrateView: View {
         }
     }
 
+    // MARK: Ring layout
+
+    /// The Ring is a centred, full-width row, so its details sit centred beneath it as a caption
+    /// (no side panel; the filters live in the header's "All ▾" menu, as on small windows).
+    private func ringLayout(size: CGSize) -> some View {
+        // The row only needs the height its covers use (the outer, nearer covers stand ~1.25× the
+        // card, plus room for the pointer tilt) — not a fixed share of the window, which left a
+        // wide gap above the caption. The block (row + caption) is centred vertically.
+        let maxH = size.height * 0.56
+        let w = RingDeck.cardWidth(for: CGSize(width: size.width, height: maxH))
+        let deckH = min(maxH, w * 1.45)
+        let detail = Self.ringCaptionDetail(forHeight: size.height - deckH - Space.s6 - Space.s4)
+        return VStack(spacing: Space.s4) {
+            if detail != .hidden { Spacer(minLength: 0) }
+            deck(cardSize: 0, fanned: false, width: size.width)
+                .frame(maxWidth: .infinity)
+                .frame(height: detail == .hidden ? nil : deckH)
+                .frame(maxHeight: detail == .hidden ? .infinity : nil)
+                .padding(.top, Space.s6)
+                .layoutPriority(1)
+            if detail != .hidden {
+                if !state.visibleAlbums.isEmpty {
+                    ringCaption(detail: detail)
+                        .frame(maxWidth: 640)
+                        .frame(maxWidth: .infinity)
+                }
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    /// How much of the caption fits under the Ring: tags/owners go first, then the buttons.
+    static func ringCaptionDetail(forHeight h: CGFloat) -> FeatureDetail {
+        switch h {
+        case ..<96:  return .hidden
+        case ..<160: return .title
+        case ..<224: return .controls
+        default:     return .tags
+        }
+    }
+
+    @State private var ringMoreFrame: CGRect = .zero
+
+    /// Caption under the Ring's front cover: NOW SPINNING, title, artist · year, tags + owners,
+    /// then Play / favourite / more — all on the row's centre line. The title block always
+    /// reserves two lines so the buttons don't jump as you flip between short and long titles.
+    private func ringCaption(detail: FeatureDetail) -> some View {
+        let a = state.current
+        let owners = state.owners(of: a)
+        return VStack(spacing: 0) {
+            Text("NOW SPINNING").font(.uiSubheadline).kerning(1).foregroundStyle(p.muted2)
+                .padding(.bottom, Space.s3)
+            ZStack(alignment: .top) {
+                // Two-line placeholder keeps the height fixed.
+                Text("X\nX").font(.uiLargeTitle.weight(.bold)).hidden().accessibilityHidden(true)
+                VStack(spacing: Space.s2) {
+                    titleView(a)
+                        .font(.uiLargeTitle.weight(.bold)).kerning(-0.5)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2).truncationMode(.tail)
+                        .help(a.title)
+                    Text(a.year.isEmpty ? a.artist : "\(a.artist) · \(a.year)")
+                        .font(.system(size: 14)).foregroundStyle(p.muted)
+                        .lineLimit(1).truncationMode(.tail)
+                }
+                .id(a.id)
+                .transition(.blurReplace)
+            }
+            .padding(.bottom, Space.s2)
+            .frame(maxWidth: .infinity)
+
+            if detail >= .tags {
+                // Tags + owners on one line; the owners note fades in/out in a fixed slot.
+                HStack(spacing: Space.s2) {
+                    if a.lossless && a.source != .bandcamp { Pill(text: "LOSSLESS", filled: true) }
+                    Pill(text: a.format)
+                    if let pre = a.preorder { Pill(text: "Out \(pre.shortDate)", filled: true).help("Pre-order — out \(pre.countdown)") }
+                    if !owners.isEmpty {
+                        OwnersMacaron(owners: owners, size: 22).padding(.leading, Space.s2)
+                        Text(owners.count == 1 ? "Someone you follow owns this"
+                                                : "\(owners.count) people you follow own this")
+                            .font(.uiCallout).foregroundStyle(p.muted).lineLimit(1)
+                    }
+                }
+                .frame(height: 24)
+                .padding(.top, Space.s3)
+            }
+
+            if detail >= .controls {
+                let firstListen = state.filter == .new && a.isPlayable && state.isNewArrival(a)
+                // Favourite and More flank Play, so the row stays centred on the Play button.
+                HStack(spacing: Space.s3) {
+                    if crateArrows { flipButton("chevron.left", tip: "Previous album") { state.flip(-1) } }
+                    flipButton(a.isFavourite ? "heart.fill" : "heart", tip: a.isFavourite ? "Remove favourite" : "Favourite", bounce: a.isFavourite) { state.toggleFavourite(a.id) }
+                    Button { firstListen ? (state.firstListenAlbum = a) : state.play(a, on: player) } label: {
+                        Label(firstListen ? "First Listen" : "Play", systemImage: firstListen ? "record.circle" : "play.fill")
+                            .font(.uiBody.weight(.bold)).lineLimit(1)
+                            .frame(minWidth: 100)
+                    }
+                    .modifier(GlassButton(prominent: true)).controlSize(.extraLarge)
+                    .onHover { if $0 { state.prewarmStreams(for: a) } }
+                    .opacity(a.isPlayable ? 1 : 0.4)
+                    .disabled(!a.isPlayable)
+                    .tip(firstListen ? "Listen start to finish" : "Play")
+                    flipButton("ellipsis", tip: "More") {
+                        state.showMenu(albumMenuItems(for: a, state: state, player: player),
+                                       at: CGPoint(x: ringMoreFrame.minX, y: ringMoreFrame.maxY + 4))
+                    }
+                    .background(GeometryReader { g in
+                        Color.clear
+                            .onAppear { ringMoreFrame = g.frame(in: .global) }
+                            .onChange(of: g.frame(in: .global)) { _, f in ringMoreFrame = f }
+                    })
+                    if crateArrows { flipButton("chevron.right", tip: "Next album") { state.flip(1) } }
+                }
+                .padding(.top, Space.s5)
+            }
+        }
+        .animation(.easeInOut(duration: 0.35), value: a.id)
+        .animation(.easeInOut(duration: 0.2), value: detail)
+    }
+
     /// Progressive disclosure of the feature panel as the window height shrinks. Items drop from
     /// the bottom up (least essential first: filter list → tags/owners → controls → title), and
     /// below `.title` the panel disappears entirely, leaving just the cover carousel + player bar
@@ -209,7 +333,18 @@ struct CrateView: View {
 
     // MARK: Deck
 
+    /// The Ring style draws its own carousel (one shared 3D camera); every other style uses the
+    /// classic per-card deck below. The solo layouts keep the classic deck.
+    @ViewBuilder
     private func deck(cardSize: CGFloat, fanned: Bool, width: CGFloat, flat: Bool = false, flatTitles: Bool = false, solo: Bool = false, portrait: Bool = false, height: CGFloat = 0) -> some View {
+        if state.crateStyle == .ring && !solo {
+            RingDeck()
+        } else {
+            classicDeck(cardSize: cardSize, fanned: fanned, width: width, flat: flat, flatTitles: flatTitles, solo: solo, portrait: portrait, height: height)
+        }
+    }
+
+    private func classicDeck(cardSize: CGFloat, fanned: Bool, width: CGFloat, flat: Bool = false, flatTitles: Bool = false, solo: Bool = false, portrait: Bool = false, height: CGFloat = 0) -> some View {
         let albums = state.visibleAlbums
         // Flat mode fills the width with an even row, so show as many as fit (not the fan's fixed cap).
         let vis = flat ? min(albums.count, Int(width / (cardSize + flatGap(cardSize))) + 2) : visible
@@ -669,13 +804,14 @@ struct FilterList: View {
 
 /// The two cover-carousel looks the user can pick in Settings.
 enum CrateStyle: String, CaseIterable, Identifiable {
-    case coverflow, vinyl, spread
+    case coverflow, vinyl, spread, ring
     var id: String { rawValue }
     var label: String {
         switch self {
         case .coverflow: "Coverflow"
         case .vinyl:     "Vinyl"
         case .spread:    "Wall"
+        case .ring:      "Ring"
         }
     }
     var blurb: String {
@@ -683,6 +819,7 @@ enum CrateStyle: String, CaseIterable, Identifiable {
         case .coverflow: "Covers fanned in a shelf"
         case .vinyl:     "Front album pulled from its sleeve"
         case .spread:    "More covers, spread wide"
+        case .ring:      "Record sleeves on a curved row"
         }
     }
 }

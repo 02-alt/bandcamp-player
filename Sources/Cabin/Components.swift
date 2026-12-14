@@ -165,3 +165,32 @@ private struct IconButtonHint: ViewModifier {
     }
 }
 
+
+/// A section heading on a page, Apple Music style: title case, bold, primary text (the Playlists
+/// rails' look). Use instead of tiny letter-spaced caps labels, which made pages hard to scan.
+struct SectionTitle: View {
+    let text: String
+    @Environment(\.palette) private var p
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text).font(.system(size: 18, weight: .bold)).kerning(-0.3)
+            .foregroundStyle(p.text).lineLimit(1)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A group heading inside a panel, sheet or settings card — smaller than `SectionTitle`, like a
+/// grouped form's section header.
+struct GroupTitle: View {
+    let text: String
+    @Environment(\.palette) private var p
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text).font(.uiBody.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
