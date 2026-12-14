@@ -43,6 +43,9 @@ enum WhatsNew {
         Feature(symbol: "person.crop.circle.badge.checkmark",
                 title: "Reconnect without losing anything",
                 detail: "When your Bandcamp sign-in expires, Cabin now says so and offers Reconnect in the Wishlist and Settings ▸ Library. Your library and playlists stay exactly as they are. The Wishlist also no longer opens blank; refresh it with ⌘R."),
+        Feature(symbol: "clock",
+                title: "Every song shows its length",
+                detail: "Playlists and Liked Songs now show the time of imported songs and of albums you haven't opened yet. Songs whose album was re-added to your library find it again on their own."),
     ]
 
     /// True when these notes haven't been seen on this build yet — and advances the marker so

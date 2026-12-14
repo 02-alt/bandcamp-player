@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import AVFoundation
 import UniformTypeIdentifiers
 import CabinCore
 
@@ -531,6 +532,10 @@ private struct PlaylistDetail: View {
     @State private var coverCrop: CoverCropRequest?
     @State private var addAlbumsShown = false
     @State private var moreFrame: CGRect = .zero
+    /// Lengths read from local files (imports, downloads) that no tracklist cache knows.
+    @State private var fileDurations: [URL: TimeInterval] = [:]
+    /// Bumped after a background Bandcamp resolve fills `TracklistCache` (it isn't observable).
+    @State private var cacheTick = 0
 
     private var isRenaming: Bool { state.renamingPlaylistID == playlist.id }
     private var isLikedList: Bool { playlist.id == AppState.likedSongsID }
@@ -639,12 +644,44 @@ private struct PlaylistDetail: View {
         else { state.playPlaylist(playlist, on: player, shuffled: shuffled) }
     }
 
-    /// Length of one playlist song, from the album's cached tracklist (nil when not known yet).
+    /// Length of one playlist song: the album's cached Bandcamp tracklist, else the local file's
+    /// own length (nil until `loadMissingDurations` has found it).
     private func duration(_ t: PlaylistTrack) -> TimeInterval? {
-        guard let album = state.album(id: t.albumID),
-              let tracks = TracklistCache.shared.displayTracks(for: album),
-              tracks.indices.contains(t.trackIndex) else { return nil }
-        return tracks[t.trackIndex].duration
+        _ = cacheTick
+        guard let album = state.album(id: t.albumID) else { return nil }
+        if let tracks = TracklistCache.shared.displayTracks(for: album),
+           tracks.indices.contains(t.trackIndex), let d = tracks[t.trackIndex].duration { return d }
+        return localFile(t, in: album).flatMap { fileDurations[$0] }
+    }
+
+    /// The file a song plays from when its album lives on disk (same mapping as `resolveTracks`).
+    private func localFile(_ t: PlaylistTrack, in album: Album) -> URL? {
+        if let locals = album.localTracks, !locals.isEmpty {
+            return locals.indices.contains(t.trackIndex) ? locals[t.trackIndex] : nil
+        }
+        if let url = album.url, url.isFileURL { return url }
+        return nil
+    }
+
+    /// Fills in lengths the rows can't show yet: reads local files' durations, and resolves (once
+    /// per album, quietly) Bandcamp albums whose tracklist was never cached.
+    private func loadMissingDurations() async {
+        var resolved = Set<UUID>()
+        for t in playlist.tracks where duration(t) == nil {
+            if Task.isCancelled { return }
+            guard let album = state.album(id: t.albumID) else { continue }
+            if let file = localFile(t, in: album) {
+                guard fileDurations[file] == nil,
+                      let d = try? await AVURLAsset(url: file).load(.duration),
+                      d.seconds.isFinite, d.seconds > 0 else { continue }
+                fileDurations[file] = d.seconds
+            } else if album.source == .bandcamp, album.bandcampItemURL != nil,
+                      TracklistCache.shared.displayTracks(for: album) == nil,
+                      resolved.insert(album.id).inserted {
+                _ = await state.resolveTracks(for: album, announce: false)
+                cacheTick += 1
+            }
+        }
     }
 
     /// "6 tracks · 24 min" (sets: "5 albums"); smart lists add their blurb.
@@ -821,6 +858,7 @@ private struct PlaylistDetail: View {
             .padding(.bottom, Space.s7)
         }
         .scrollIndicators(.never)
+        .task(id: playlist.tracks.map(\.id)) { await loadMissingDurations() }
     }
 
     private func trackMenu(_ track: PlaylistTrack, at i: Int) -> [AppMenuItem] {

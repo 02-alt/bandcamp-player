@@ -203,6 +203,8 @@ struct CabinApp: App {
                     // Fill missing genres on imported/local albums from their file tags so mood
                     // radio works without a Bandcamp sync.
                     Task { await state.backfillLocalGenres() }
+                    // Liked / playlist songs whose album came back under a new id find it again.
+                    state.relinkOrphanedSongs()
                     // Also scrape Bandcamp tags for genre-less Bandcamp albums at launch (not just
                     // after a sync), so existing libraries unlock moods without a manual re-sync.
                     if !AppState.isScreenshotRun { Task { await state.backfillGenresFromBandcamp() } }
@@ -1611,6 +1613,63 @@ final class AppState: ObservableObject {
         if changed { persistPlaylists() }
     }
 
+    /// Re-points liked songs and playlist songs whose album is no longer in the library (it came
+    /// back under a new id, or a single was replaced by its EP) at the album that now holds the
+    /// song: same artist, a track with the same title. Only unique matches move; the rest wait
+    /// for a later pass (the cache warm-up fills tracklists) or stay as they are.
+    func relinkOrphanedSongs() {
+        func norm(_ s: String) -> String {
+            s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+                .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+        func titles(_ a: Album) -> [String]? {
+            if let locals = a.localTracks, !locals.isEmpty {
+                return locals.map { FilenameCleaner.trackTitle($0.deletingPathExtension().lastPathComponent,
+                                                               artist: a.artist, album: a.title) }
+            }
+            return TracklistCache.shared.displayTracks(for: a)?.map(\.title)
+        }
+        var byArtist: [String: [Album]] = [:]
+        for a in albums { byArtist[norm(a.artist), default: []].append(a) }
+        var memo: [UUID: (UUID, Int)?] = [:]
+        func target(for e: PlaylistTrack) -> (UUID, Int)? {
+            if let hit = memo[e.id] { return hit }
+            let artist = norm(e.artist)
+            let full = norm(e.title)
+            let prefix = artist + " - "
+            let bare = full.hasPrefix(prefix) ? String(full.dropFirst(prefix.count)) : full
+            var hits: [(album: Album, index: Int)] = []
+            for a in byArtist[artist] ?? [] {
+                guard let names = titles(a) else { continue }
+                for (i, n) in names.enumerated() {
+                    let t = norm(n)
+                    if t == full || t == bare || (t.hasPrefix(prefix) && String(t.dropFirst(prefix.count)) == bare) {
+                        hits.append((a, i))
+                    }
+                }
+            }
+            if hits.count > 1 { hits = hits.filter { norm($0.album.title) == norm(e.albumTitle) } }
+            let result = hits.count == 1 ? (hits[0].album.id, hits[0].index) : nil
+            memo[e.id] = result
+            return result
+        }
+        func relink(_ list: inout [PlaylistTrack]) -> Bool {
+            var changed = false
+            for i in list.indices where albumIndex[list[i].albumID] == nil {
+                guard let (id, idx) = target(for: list[i]) else { continue }
+                list[i].albumID = id; list[i].trackIndex = idx
+                changed = true
+            }
+            return changed
+        }
+        var liked = likedTracks
+        if relink(&liked) { likedTracks = liked; LikedSongsStore.save(likedTracks) }
+        var lists = playlists
+        var listsChanged = false
+        for p in lists.indices where relink(&lists[p].tracks) { listsChanged = true }
+        if listsChanged { playlists = lists; persistPlaylists() }
+    }
+
     /// Runs at most once per launch.
     private var genreBackfillDone = false
     private var cacheWarmupRunning = false
@@ -1697,6 +1756,7 @@ final class AppState: ObservableObject {
             UserDefaults.standard.set(true, forKey: Self.yearScanKey)
         }
         persist()
+        relinkOrphanedSongs()   // freshly cached tracklists may hold songs that lost their album
     }
 
     /// Fetch fresh stream links ahead of a likely Play (pointer on the Play button), so pressing it
@@ -2813,6 +2873,7 @@ final class AppState: ObservableObject {
             sync = .done(bandcampAlbums.count)
             persist()
             celebrateNewArrivals(in: bandcampAlbums, previousURLs: previousURLs)
+            relinkOrphanedSongs()
             Task { await rebuildSmartPlaylists() }   // new plays / albums may shift the rankings
             Task { await backfillGenresFromBandcamp() }   // fill genres for mood radio
             Task { await warmAlbumCaches() }              // tracklists + notes for instant album pages
