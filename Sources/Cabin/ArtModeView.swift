@@ -9,7 +9,6 @@ struct ArtModeView: View {
     // The playhead clock is NOT observed here — art mode is a "leave it running" screensaver, and
     // reading it would re-build the heavy blurred/animated backdrop ~10×/s. `ArtProgressBar` owns it.
     @Environment(\.palette) private var p
-    @AppStorage("animatedCover") private var animatedCover = false
 
     @State private var controlsShown = true
     @State private var hideTask: Task<Void, Never>?
@@ -103,18 +102,9 @@ struct ArtModeView: View {
 
     // MARK: Pieces
 
-    @ViewBuilder private var background: some View {
-        if animatedCover {
-            ZStack {
-                Color.black
-                FlowingArtBackground(image: coverImage, tint: state.ambient ?? .black)
-                // Darken so the title/controls and the crisp cover stay legible over the gradient.
-                Color.black.opacity(0.28)
-            }
-        } else {
-            // The shared ambient background — the same one as the main window and Now Playing.
-            AmbientBackground(album: album, palette: p)
-        }
+    /// The shared ambient background — the same one as the main window and Now Playing.
+    private var background: some View {
+        AmbientBackground(album: album, palette: p)
     }
 
     @ViewBuilder private var cover: some View {

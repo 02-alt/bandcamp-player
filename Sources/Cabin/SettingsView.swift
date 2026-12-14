@@ -32,7 +32,6 @@ struct SettingsView: View {
     @AppStorage("vinylCrackle") private var vinylCrackle = true
     @AppStorage("listeningMarks") private var listeningMarks = true
     @AppStorage("lyricsEnabled") private var lyricsEnabled = true
-    @AppStorage("animatedCover") private var animatedCover = false
     @AppStorage("crateArrows") private var crateArrows = false
     @AppStorage("ipodSkin") private var ipodSkin = IPodSkin.black.rawValue
     @AppStorage("tripBudget") private var tripBudget = 40
@@ -631,12 +630,8 @@ struct SettingsView: View {
                     note("Shows ◀ ▶ buttons next to Play in the crate for stepping through albums. Off by default — the cover deck is also swipeable, scrollable, clickable, and the ← / → keys always flip it.")
                 }
 
-                // Motion — the one continuously-animating decoration, plus a pointer to the system
-                // controls the whole app already honours.
+                // Motion — a pointer to the system controls the whole app already honours.
                 card("Motion", icon: "figure.walk.motion") {
-                    toggleRow("Flowing art backdrop (art mode)", isOn: $animatedCover)
-                    note("Behind the fullscreen cover, a slow flowing colour gradient built from the artwork itself (Apple-Music style) — the cover stays crisp. Cabin's only always-on animation, so it lives here: turn it off for a still backdrop without disabling motion everywhere. Generated on-device.")
-                    Divider().overlay(p.edgeSoft)
                     row("Reduce Motion") {
                         Text("Follows System Settings").font(.uiCallout).foregroundStyle(p.muted)
                     }
