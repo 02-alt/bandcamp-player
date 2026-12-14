@@ -6,6 +6,26 @@
     <description>Yoin auto-update feed.</description>
     <language>en</language>
     <item>
+      <title>Cabin 1.12.26.4</title>
+      <pubDate>Mon, 14 Dec 2026 10:34:37 GMT</pubDate>
+      <sparkle:version>58</sparkle:version>
+      <sparkle:shortVersionString>1.12.26.4</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[
+        <h2>Cabin 1.12.26.4 &mdash; Reconnect to Bandcamp</h2>
+        <ul>
+          <li><b>Expired Bandcamp sign-in, handled</b> &mdash; Cabin now tells you when Bandcamp stops accepting your saved sign-in and offers <b>Reconnect&hellip;</b> in the Wishlist and Settings &rsaquo; Library. Your library, play history and playlists stay exactly as they are.</li>
+          <li>If your Wishlist or new purchases stopped showing up, open Settings &rsaquo; Library and press Reconnect.</li>
+        </ul>
+      ]]></description>
+      <enclosure url="https://github.com/02-alt/bandcamp-player/releases/download/v1.12.26.4/Cabin.dmg"
+                 sparkle:version="58"
+                 sparkle:shortVersionString="1.12.26.4"
+                 length="15624144"
+                 type="application/octet-stream"
+                 sparkle:edSignature="DnA7OTJsiclB4w1pJ3BFT0eAk7+4Uz2U7VERLhuNevsWkkZou5gx9YCjGZqwBQ4iAcof3u0eZ2dm8mcPpHooAQ==" />
+    </item>
+    <item>
       <title>Cabin 1.12.26.3</title>
       <pubDate>Mon, 14 Dec 2026 10:25:25 GMT</pubDate>
       <sparkle:version>57</sparkle:version>
