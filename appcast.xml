@@ -6,6 +6,25 @@
     <description>Yoin auto-update feed.</description>
     <language>en</language>
     <item>
+      <title>Cabin 1.12.26.6</title>
+      <pubDate>Mon, 14 Dec 2026 15:14:37 GMT</pubDate>
+      <sparkle:version>60</sparkle:version>
+      <sparkle:shortVersionString>1.12.26.6</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[
+        <h2>Cabin 1.12.26.6 &mdash; See which friends own it</h2>
+        <ul>
+          <li><b>Who owns this?</b> &mdash; hover &ldquo;Someone you follow owns this&rdquo; under an album (in the Crate or on the album page) to see a small card listing each friend who owns it, with their city. Click one to open their page.</li>
+        </ul>
+      ]]></description>
+      <enclosure url="https://github.com/02-alt/bandcamp-player/releases/download/v1.12.26.6/Cabin.dmg"
+                 sparkle:version="60"
+                 sparkle:shortVersionString="1.12.26.6"
+                 length="15641386"
+                 type="application/octet-stream"
+                 sparkle:edSignature="S+crbxjLduE8dQYhsMcamRm1a5m309TNPf6yViRVDdGg1eD1RUGssHEAgTAHZnecCuqEUgxt9BmPy8auS8TiBQ==" />
+    </item>
+    <item>
       <title>Cabin 1.12.26.5</title>
       <pubDate>Mon, 14 Dec 2026 14:43:27 GMT</pubDate>
       <sparkle:version>59</sparkle:version>
