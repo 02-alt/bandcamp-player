@@ -6,6 +6,25 @@
     <description>Yoin auto-update feed.</description>
     <language>en</language>
     <item>
+      <title>Cabin 1.12.26.7</title>
+      <pubDate>Mon, 14 Dec 2026 17:51:47 GMT</pubDate>
+      <sparkle:version>61</sparkle:version>
+      <sparkle:shortVersionString>1.12.26.7</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[
+        <h2>Cabin 1.12.26.7 &mdash; One look for Art mode</h2>
+        <ul>
+          <li><b>Art mode matches Now Playing</b> &mdash; the fullscreen cover now always sits on the same cover-tinted background as Now Playing. The flowing-gradient backdrop and its setting are gone.</li>
+        </ul>
+      ]]></description>
+      <enclosure url="https://github.com/02-alt/bandcamp-player/releases/download/v1.12.26.7/Cabin.dmg"
+                 sparkle:version="61"
+                 sparkle:shortVersionString="1.12.26.7"
+                 length="15636045"
+                 type="application/octet-stream"
+                 sparkle:edSignature="1eJC21yJ/uTI4jwXfHbu2yH+RfUthrcmZBqYqbUiIpciOA+UcaKwkmPgbeAAwvjdlfxkC07iB0i1JLLYwfCxAg==" />
+    </item>
+    <item>
       <title>Cabin 1.12.26.6</title>
       <pubDate>Mon, 14 Dec 2026 15:14:37 GMT</pubDate>
       <sparkle:version>60</sparkle:version>
