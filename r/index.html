@@ -179,6 +179,17 @@
   .tip .mr .ar { font-size: 12px; }
   .tip .mr .p { font-size: 12px; font-weight: 600; color: var(--label2); flex: none; font-variant-numeric: tabular-nums; }
 
+  /* "Cabin didn't open" note — a floating card, never blocking the page */
+  .nocabin { position: fixed; z-index: 45; right: 16px; top: calc(var(--head) + 6px); width: min(340px, calc(100vw - 32px)); padding: 16px 18px;
+    border-radius: 18px; background: rgba(36,36,38,.9); -webkit-backdrop-filter: blur(24px) saturate(170%); backdrop-filter: blur(24px) saturate(170%);
+    box-shadow: 0 24px 60px rgba(0,0,0,.6), inset 0 .5px 0 rgba(255,255,255,.18); text-align: left;
+    opacity: 0; transform: translateY(-8px) scale(.98); transition: opacity .2s ease, transform .3s var(--ease); }
+  .nocabin.on { opacity: 1; transform: none; }
+  .nocabin b { display: block; font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
+  .nocabin p { margin-top: 6px; font-size: 14px; line-height: 1.4; color: var(--label2); }
+  .nocabin i { font-style: normal; color: var(--label); }
+  .nocabin .row-btns { justify-content: flex-start; margin-top: 14px; }
+
   .msg { min-height: 100svh; display: grid; place-content: center; text-align: center; gap: 6px; padding: 24px; color: var(--label2); font-size: 15px; }
   .msg b { color: var(--label); font-size: 20px; }
 
@@ -200,6 +211,11 @@
 <div id="app"><div class="msg"><b>Loading</b>Opening the recap…</div></div>
 <div class="toast" id="toast" role="status">Link copied</div>
 <div class="tip" id="tip" aria-hidden="true"></div>
+<div class="nocabin" id="nocabin" role="dialog" aria-labelledby="nocabin-t" hidden>
+  <b id="nocabin-t">Cabin didn’t open?</b>
+  <p>Opening a recap in Cabin needs Cabin 1.12.26.1 or later on this Mac. If you have Cabin, choose <i>Cabin › Check for Updates…</i> and try again.</p>
+  <div class="row-btns"><a class="pill primary" href="../">Get Cabin</a><button class="pill glass" id="nocabin-ok">OK</button></div>
+</div>
 <script>
 (async function () {
   // The recap travels in the URL fragment (after #), which browsers never send to a server:
@@ -410,7 +426,7 @@
   sections.push(`<section class="sec end-sec" id="end" data-glow="${esc((pool[0] || {}).u || '')}">${scatter(2, 3)}<div class="center">
     <div class="eyebrow">Made with</div><div class="brand">Cabin</div>
     <div class="line">A player for the music you own on Bandcamp, with a recap of your own every month.</div>
-    <div class="row-btns"><a class="pill primary big" href="../">Make your own</a>${onMac ? `<a class="pill glass big" href="cabin://recap#${esc(rawHash)}">Open in Cabin</a>` : ''}</div>
+    <div class="row-btns"><a class="pill primary big" href="../">Make your own</a>${onMac ? `<a class="pill glass big open-cabin" href="cabin://recap#${esc(rawHash)}">Open in Cabin</a>` : ''}</div>
     <p class="note">Albums link to Bandcamp, where your money goes to the artist.</p></div></section>`);
 
   // ---------- Render ----------
@@ -418,7 +434,7 @@
   app.innerHTML = `<header class="head">
       <div class="who"><span class="mono" aria-hidden="true">${esc((name[0] || 'C').toUpperCase())}</span><span><b>${esc(name || 'A friend')}</b><span>${esc(period)} recap</span></span></div>
       <div class="mid">CABIN · ${esc(period.toUpperCase())}</div>
-      <div class="end">${onMac ? `<a class="pill glass" href="cabin://recap#${esc(rawHash)}" title="Opens in the Cabin app: their recap next to your library">Open in Cabin</a>` : ''}
+      <div class="end">${onMac ? `<a class="pill glass open-cabin" href="cabin://recap#${esc(rawHash)}" title="Opens in the Cabin app: their recap next to your library">Open in Cabin</a>` : ''}
         ${listenHref ? `<a class="pill primary" id="listen" href="${esc(listenHref)}"${listenHref[0] === '#' ? '' : ' target="_blank" rel="noopener"'}>Listen ${ICON.play}</a>` : ''}</div>
     </header><div class="backdrop" aria-hidden="true"><i></i><i></i></div><main>${sections.join('')}</main>`;
 
@@ -535,6 +551,29 @@
     shelf.addEventListener('scroll', () => { hideTip(); sync(); }, { passive: true });
     addEventListener('resize', sync); sync();
   }
+
+  // Open in Cabin. A plain cabin:// link makes Safari show "the address is invalid" when Cabin
+  // (or a version that knows these links) isn't installed — so launch it from a hidden frame,
+  // which fails silently, and if the page never loses focus, explain what's needed.
+  const cabinNote = document.getElementById('nocabin');
+  const hideNote = () => { cabinNote.classList.remove('on'); setTimeout(() => { if (!cabinNote.classList.contains('on')) cabinNote.hidden = true; }, 300); };
+  document.getElementById('nocabin-ok').addEventListener('click', hideNote);
+  document.addEventListener('click', e => {
+    const a = e.target.closest('.open-cabin'); if (!a) return;
+    e.preventDefault();
+    hideNote();
+    let left = false;
+    const away = () => { left = true; };
+    addEventListener('blur', away, { once: true });
+    document.addEventListener('visibilitychange', away, { once: true });
+    const f = document.createElement('iframe');
+    f.style.display = 'none'; f.src = a.getAttribute('href');
+    document.body.appendChild(f);
+    setTimeout(() => {
+      f.remove(); removeEventListener('blur', away); document.removeEventListener('visibilitychange', away);
+      if (!left && document.hasFocus()) { cabinNote.hidden = false; requestAnimationFrame(() => cabinNote.classList.add('on')); }
+    }, 2200);
+  });
 
   // Share: the same link, opening at that section.
   const toast = document.getElementById('toast');
