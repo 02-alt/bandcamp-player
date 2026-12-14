@@ -1685,6 +1685,8 @@ final class AppState: ObservableObject {
                 try? await Task.sleep(for: .seconds(60))    // retry the same album after a pause
             } catch BandcampError.notAuthenticated {
                 break
+            } catch BandcampError.sessionExpired {
+                break
             } catch {
                 index += 1                                  // gone / odd page: skip it
                 try? await Task.sleep(for: .seconds(2))
@@ -2818,12 +2820,12 @@ final class AppState: ObservableObject {
                 showNotice("Synced \(bandcampAlbums.count) album\(bandcampAlbums.count == 1 ? "" : "s") from Bandcamp")
             }
         } catch {
-            if case BandcampError.sessionExpired = error { bandcampSessionExpired = true }
             let msg = (error as? BandcampError)?.errorDescription ?? error.localizedDescription
             sync = .failed(msg)
             showNotice(msg)
-            // A stale cookie means we're effectively logged out.
-            if case BandcampError.notAuthenticated = error { disconnect() }
+            // A stale cookie: keep the library and ask to reconnect (never disconnect() here —
+            // that drops every Bandcamp album, and a later resync would mint new ids).
+            if Self.isSessionError(error) { bandcampSessionExpired = true }
         }
     }
 
@@ -2901,10 +2903,19 @@ final class AppState: ObservableObject {
             // A cancelled request (view torn down, or this load superseded by a newer one) isn't a
             // real error — don't show it. Drop back to idle so the next appearance reloads.
             if Self.isCancellation(error) { if case .loading = wishlistLoad { wishlistLoad = .idle }; return }
-            if case BandcampError.sessionExpired = error { bandcampSessionExpired = true }
             let msg = (error as? BandcampError)?.errorDescription ?? error.localizedDescription
             wishlistLoad = .failed(msg)
-            if case BandcampError.notAuthenticated = error { disconnect() }
+            if Self.isSessionError(error) { bandcampSessionExpired = true }
+        }
+    }
+
+    /// Bandcamp refused the saved session (login page, 401/403, or in-band "must be logged in").
+    /// Callers mark `bandcampSessionExpired` and offer Reconnect; only the user's own Disconnect
+    /// button calls `disconnect()`, so an expired cookie never empties the library.
+    static func isSessionError(_ error: Error) -> Bool {
+        switch error as? BandcampError {
+        case .notAuthenticated?, .sessionExpired?: return true
+        default: return false
         }
     }
 
@@ -3048,7 +3059,7 @@ final class AppState: ObservableObject {
             // A cached list is better than an error — keep showing it if we have one.
             if !friends.isEmpty { friendsLoad = .loaded; return }
             friendsLoad = .failed((error as? BandcampError)?.errorDescription ?? error.localizedDescription)
-            if case BandcampError.notAuthenticated = error { disconnect() }
+            if Self.isSessionError(error) { bandcampSessionExpired = true }
         }
     }
 
@@ -3134,7 +3145,7 @@ final class AppState: ObservableObject {
                 t.failed = (error as? BandcampError)?.errorDescription ?? error.localizedDescription
             }
             store(t, friend.id, wishlist)
-            if case BandcampError.notAuthenticated = error { disconnect() }
+            if Self.isSessionError(error) { bandcampSessionExpired = true }
         }
     }
 
@@ -3338,9 +3349,9 @@ final class AppState: ObservableObject {
                 if Task.isCancelled || error is CancellationError
                     || (error as? URLError)?.code == .cancelled { return [] }
                 NSLog("Bandcamp track resolve failed: \(error)")
-                if case BandcampError.notAuthenticated = error {
-                    showNotice("Your Bandcamp session expired — reconnect to keep playing.")
-                    disconnect()
+                if Self.isSessionError(error) {
+                    showNotice("Your Bandcamp session expired — reconnect in Settings ▸ Library to keep playing.")
+                    bandcampSessionExpired = true
                 } else if announce {
                     if case BandcampError.rateLimited = error {
                         showNotice("Bandcamp is busy — give it a few seconds and try again.")
@@ -3511,9 +3522,9 @@ final class AppState: ObservableObject {
         } catch {
             NSLog("Bandcamp download failed: \(error)")
             downloads[album.id] = .failed(error.localizedDescription)
-            if case BandcampError.notAuthenticated = error {
-                showNotice("Your Bandcamp session expired — reconnect to download.")
-                disconnect()
+            if Self.isSessionError(error) {
+                showNotice("Your Bandcamp session expired — reconnect in Settings ▸ Library to download.")
+                bandcampSessionExpired = true
             } else {
                 showNotice("Couldn't download “\(album.title)”.")
             }

@@ -65,9 +65,9 @@ struct BCDiscographyItem: Sendable, Identifiable, Hashable {
 
 enum BandcampError: LocalizedError {
     case notAuthenticated
-    /// Bandcamp's API answered "must be logged in": the saved session is stale. Unlike
-    /// `notAuthenticated` this never triggers `disconnect()` (which drops every Bandcamp album) —
-    /// the library stays and the user is asked to reconnect, which replaces the cookie in place.
+    /// Bandcamp's API answered "must be logged in" in-band (HTTP 200 JSON). Like
+    /// `notAuthenticated` (login page / 401 / 403), the library stays and the user is asked to
+    /// reconnect (`AppState.isSessionError`), which replaces the cookie in place.
     case sessionExpired
     case rateLimited
     case badResponse(Int)
@@ -75,7 +75,7 @@ enum BandcampError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .notAuthenticated: return "Not connected to Bandcamp. Please connect your account."
+        case .notAuthenticated: return "Your Bandcamp session has expired. Reconnect to keep syncing."
         case .sessionExpired: return "Your Bandcamp session has expired. Reconnect to keep syncing."
         // 429 is rate limiting (too many requests), not a session problem — don't tell the user to
         // reconnect; it clears on its own after a short wait.
