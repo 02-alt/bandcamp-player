@@ -6,6 +6,28 @@
     <description>Yoin auto-update feed.</description>
     <language>en</language>
     <item>
+      <title>Cabin 1.12.26.3</title>
+      <pubDate>Mon, 14 Dec 2026 10:25:25 GMT</pubDate>
+      <sparkle:version>57</sparkle:version>
+      <sparkle:shortVersionString>1.12.26.3</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[
+        <h2>Cabin 1.12.26.3 &mdash; The Ring</h2>
+        <ul>
+          <li><b>The Ring</b> &mdash; a new way to flip through your crate: your covers stand as cardboard record sleeves on one curved row. Drag, swipe or scroll to spin it; click a sleeve to bring it round. Pick it in Settings &rsaquo; Cover carousel.</li>
+          <li><b>Listening marks</b> &mdash; in the Ring, sleeves you play a lot slowly wear a ring where the record presses against them. You can turn it off in Settings.</li>
+          <li><b>Easier to read</b> &mdash; section headings are now plain titles instead of small capitals, and Search uses the same type as the rest of the app.</li>
+          <li><b>Wishlist fixes</b> &mdash; no more blank page: you&rsquo;ll see it loading, or a message saying what went wrong. Refresh it with &#8984;R.</li>
+        </ul>
+      ]]></description>
+      <enclosure url="https://github.com/02-alt/bandcamp-player/releases/download/v1.12.26.3/Cabin.dmg"
+                 sparkle:version="57"
+                 sparkle:shortVersionString="1.12.26.3"
+                 length="15618107"
+                 type="application/octet-stream"
+                 sparkle:edSignature="liTenMoPhFMKKDEJTTncsDWNY3h1nmizh7I/9gzQqzbrxLYCwVIcc1DwiehTQtf34Fv1+DU5H6A11tbTACnJBw==" />
+    </item>
+    <item>
       <title>Cabin 1.12.26.2</title>
       <pubDate>Sun, 13 Dec 2026 22:33:16 GMT</pubDate>
       <sparkle:version>56</sparkle:version>
