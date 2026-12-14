@@ -6,6 +6,26 @@
     <description>Yoin auto-update feed.</description>
     <language>en</language>
     <item>
+      <title>Cabin 1.12.26.8</title>
+      <pubDate>Mon, 14 Dec 2026 18:22:56 GMT</pubDate>
+      <sparkle:version>62</sparkle:version>
+      <sparkle:shortVersionString>1.12.26.8</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[
+        <h2>Cabin 1.12.26.8 &mdash; Every song shows its length</h2>
+        <ul>
+          <li><b>Song lengths everywhere</b> &mdash; playlists and Liked Songs now show the time of imported songs and of Bandcamp albums you haven't opened yet, and the playlist's total time counts them.</li>
+          <li><b>Songs find their album again</b> &mdash; liked and playlist songs whose album was re-added to your library (or replaced by its EP) are linked back to it automatically, so they show their length and play again.</li>
+        </ul>
+      ]]></description>
+      <enclosure url="https://github.com/02-alt/bandcamp-player/releases/download/v1.12.26.8/Cabin.dmg"
+                 sparkle:version="62"
+                 sparkle:shortVersionString="1.12.26.8"
+                 length="15656160"
+                 type="application/octet-stream"
+                 sparkle:edSignature="WnCEuBRFpAUo8BHnIBZXvu+CHhfbdBEabVX4pB/umXcbFwE5RMYi3xvjz17dbtYH+yM6ct8n2W78fwrYigHxBA==" />
+    </item>
+    <item>
       <title>Cabin 1.12.26.7</title>
       <pubDate>Mon, 14 Dec 2026 17:51:47 GMT</pubDate>
       <sparkle:version>61</sparkle:version>
