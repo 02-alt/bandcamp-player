@@ -379,12 +379,24 @@ struct SettingsView: View {
                 card("Bandcamp", icon: "link") {
                     if state.isConnected {
                         row("Account") {
-                            HStack(spacing: 7) {
-                                Circle().fill(p.text).frame(width: 7, height: 7)
-                                Text("Connected").font(.uiBody).foregroundStyle(p.muted)
+                            if state.bandcampSessionExpired {
+                                HStack(spacing: Space.s3) {
+                                    HStack(spacing: 7) {
+                                        Circle().fill(Color.orange).frame(width: 7, height: 7)
+                                        Text("Session expired").font(.uiBody).foregroundStyle(p.muted)
+                                    }
+                                    .accessibilityElement()
+                                    .accessibilityLabel("Bandcamp session expired")
+                                    pillButton("Reconnect…") { state.connect() }
+                                }
+                            } else {
+                                HStack(spacing: 7) {
+                                    Circle().fill(p.text).frame(width: 7, height: 7)
+                                    Text("Connected").font(.uiBody).foregroundStyle(p.muted)
+                                }
+                                .accessibilityElement()
+                                .accessibilityLabel("Account connected")
                             }
-                            .accessibilityElement()
-                            .accessibilityLabel("Account connected")
                         }
                         Divider().overlay(p.edgeSoft)
                         row("\(state.albums.filter { $0.source == .bandcamp }.count) albums synced") {

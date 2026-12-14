@@ -68,6 +68,15 @@ struct WishlistView: View {
         case .idle where state.wishlist.isEmpty, .loading where state.wishlist.isEmpty:
             OrbLoadingRow(text: "Loading your wishlist…", size: 64)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .failed where state.wishlist.isEmpty && state.bandcampSessionExpired:
+            ContentUnavailableView {
+                Label("Bandcamp Session Expired", systemImage: "person.crop.circle.badge.exclamationmark")
+            } description: {
+                Text("Sign in to Bandcamp again to see your wishlist. Your library stays as it is.")
+            } actions: {
+                Button("Reconnect…") { state.connect() }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .failed(let msg) where state.wishlist.isEmpty:
             ContentUnavailableView {
                 Label("Couldn't Load Your Wishlist", systemImage: "exclamationmark.triangle")

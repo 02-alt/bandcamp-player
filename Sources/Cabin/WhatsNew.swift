@@ -40,9 +40,9 @@ enum WhatsNew {
         Feature(symbol: "textformat",
                 title: "Easier to read",
                 detail: "Section headings are now plain titles instead of small capitals, and Search uses the same type as the rest of the app."),
-        Feature(symbol: "heart",
-                title: "Wishlist fixes",
-                detail: "The Wishlist no longer opens on a blank page: you'll see it loading, or a message saying what went wrong. Refresh it with ⌘R."),
+        Feature(symbol: "person.crop.circle.badge.checkmark",
+                title: "Reconnect without losing anything",
+                detail: "When your Bandcamp sign-in expires, Cabin now says so and offers Reconnect in the Wishlist and Settings ▸ Library. Your library and playlists stay exactly as they are. The Wishlist also no longer opens blank; refresh it with ⌘R."),
     ]
 
     /// True when these notes haven't been seen on this build yet — and advances the marker so

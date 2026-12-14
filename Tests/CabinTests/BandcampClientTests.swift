@@ -46,6 +46,35 @@ final class BandcampClientTests: XCTestCase {
         } catch { XCTFail("unexpected: \(error)") }
     }
 
+    // MARK: - In-band JSON "must be logged in" → sessionExpired (never notAuthenticated, which wipes)
+
+    func testCollectionSummaryThrowsSessionExpiredOnInBandLoginError() async {
+        let body: [String: Any] = ["error": true, "error_message": "must be logged in"]
+        let c = BandcampClient(identity: "stale", http: HTTPFake(queue: [.json(body)]))
+        do {
+            _ = try await c.collectionSummary()
+            XCTFail("expected sessionExpired")
+        } catch let e as BandcampError {
+            guard case .sessionExpired = e else { return XCTFail("wrong error: \(e)") }
+        } catch { XCTFail("unexpected: \(error)") }
+    }
+
+    func testWishlistThrowsSessionExpiredOnInBandLoginError() async {
+        let body: [String: Any] = ["error": true, "error_message": "must be logged in"]
+        let c = BandcampClient(identity: "stale", http: HTTPFake(queue: [.json(body)]))
+        do {
+            _ = try await c.wishlist(fanID: 1)
+            XCTFail("expected sessionExpired")
+        } catch let e as BandcampError {
+            guard case .sessionExpired = e else { return XCTFail("wrong error: \(e)") }
+        } catch { XCTFail("unexpected: \(error)") }
+    }
+
+    func testAPIErrorIgnoresOtherInBandErrors() {
+        XCTAssertNil(BandcampClient.apiError(["error": true, "error_message": "no such fan"]))
+        XCTAssertNil(BandcampClient.apiError(["fan_id": 1]))
+    }
+
     func testCollectionSummaryParsesFanIDAndTotal() async throws {
         let body: [String: Any] = [
             "fan_id": 99,

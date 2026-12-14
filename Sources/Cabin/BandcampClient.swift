@@ -65,6 +65,10 @@ struct BCDiscographyItem: Sendable, Identifiable, Hashable {
 
 enum BandcampError: LocalizedError {
     case notAuthenticated
+    /// Bandcamp's API answered "must be logged in": the saved session is stale. Unlike
+    /// `notAuthenticated` this never triggers `disconnect()` (which drops every Bandcamp album) —
+    /// the library stays and the user is asked to reconnect, which replaces the cookie in place.
+    case sessionExpired
     case rateLimited
     case badResponse(Int)
     case decode
@@ -72,6 +76,7 @@ enum BandcampError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .notAuthenticated: return "Not connected to Bandcamp. Please connect your account."
+        case .sessionExpired: return "Your Bandcamp session has expired. Reconnect to keep syncing."
         // 429 is rate limiting (too many requests), not a session problem — don't tell the user to
         // reconnect; it clears on its own after a short wait.
         case .rateLimited: return "Bandcamp is busy (too many requests). Give it a moment and try again."
@@ -124,6 +129,7 @@ struct BandcampClient {
             if Self.looksLikeLoginPage(data) { throw BandcampError.notAuthenticated }
             throw BandcampError.decode
         }
+        if let e = Self.apiError(obj) { throw e }
         let summary = obj["collection_summary"] as? [String: Any]
         guard let fid = (obj["fan_id"] as? Int) ?? (summary?["fan_id"] as? Int) else {
             throw BandcampError.decode
@@ -166,6 +172,7 @@ struct BandcampClient {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let items = obj["items"] as? [[String: Any]] else {
             if Self.looksLikeLoginPage(data) { throw BandcampError.notAuthenticated }
+            if let e = Self.apiError(data) { throw e }
             throw BandcampError.decode
         }
         let redownload = obj["redownload_urls"] as? [String: String] ?? [:]
@@ -185,6 +192,7 @@ struct BandcampClient {
               let summary = obj["collection_summary"] as? [String: Any],
               let name = summary["username"] as? String, !name.isEmpty else {
             if Self.looksLikeLoginPage(data) { throw BandcampError.notAuthenticated }
+            if let e = Self.apiError(data) { throw e }
             throw BandcampError.decode
         }
         return name
@@ -242,6 +250,7 @@ struct BandcampClient {
             guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let items = obj["items"] as? [[String: Any]] else {
                 if Self.looksLikeLoginPage(data) { throw BandcampError.notAuthenticated }
+                if let e = Self.apiError(data) { throw e }
                 NSLog("Bandcamp collection_items decode failed (\(data.count) bytes)")
                 throw BandcampError.decode
             }
@@ -729,9 +738,24 @@ struct BandcampClient {
     /// Bandcamp answers an expired `identity` cookie with HTTP 200 + a login/redirect page
     /// rather than a 401. Detect that so callers can clear the dead session instead of
     /// surfacing a generic "couldn't read your collection" decode error.
+    /// Bandcamp's JSON APIs report failures in-band with HTTP 200:
+    /// `{"error":true,"error_message":"must be logged in"}`. Maps the stale-session one to
+    /// `.sessionExpired`; other in-band errors are left to the caller (nil).
+    static func apiError(_ obj: [String: Any]) -> BandcampError? {
+        guard (obj["error"] as? Bool) == true else { return nil }
+        let msg = (obj["error_message"] as? String ?? "").lowercased()
+        return msg.contains("logged in") || msg.contains("log in") ? .sessionExpired : nil
+    }
+
+    static func apiError(_ data: Data) -> BandcampError? {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return apiError(obj)
+    }
+
     static func looksLikeLoginPage(_ data: Data) -> Bool {
         guard let s = String(data: data.prefix(4000), encoding: .utf8)?.lowercased() else { return false }
         guard s.contains("<html") || s.contains("<!doctype") else { return false }
         return s.contains("/login") || s.contains("name=\"password\"") || s.contains("log in to bandcamp")
     }
 }
+

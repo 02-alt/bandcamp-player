@@ -2693,6 +2693,8 @@ final class AppState: ObservableObject {
     func finishConnect(identity: String) {
         Keychain.set(identity, account: "identity")
         self.identity = identity
+        bandcampSessionExpired = false
+        wishlistLoad = .idle                       // reload with the new session
         showLogin = false
         Task { await syncBandcamp() }
     }
@@ -2816,6 +2818,7 @@ final class AppState: ObservableObject {
                 showNotice("Synced \(bandcampAlbums.count) album\(bandcampAlbums.count == 1 ? "" : "s") from Bandcamp")
             }
         } catch {
+            if case BandcampError.sessionExpired = error { bandcampSessionExpired = true }
             let msg = (error as? BandcampError)?.errorDescription ?? error.localizedDescription
             sync = .failed(msg)
             showNotice(msg)
@@ -2862,6 +2865,9 @@ final class AppState: ObservableObject {
 
     enum WishlistLoad: Equatable { case idle, loading, loaded, failed(String) }
     @Published var wishlistLoad: WishlistLoad = .idle
+    /// The saved Bandcamp cookie was refused ("must be logged in"). The library is kept; the UI
+    /// offers Reconnect (Settings, Wishlist), and `finishConnect` clears this.
+    @Published var bandcampSessionExpired = false
 
     /// Fetch the account's Bandcamp wishlist. Cheap enough to call whenever the tab opens; it
     /// replaces the in-memory list (not persisted — always fresh from Bandcamp).
@@ -2895,6 +2901,7 @@ final class AppState: ObservableObject {
             // A cancelled request (view torn down, or this load superseded by a newer one) isn't a
             // real error — don't show it. Drop back to idle so the next appearance reloads.
             if Self.isCancellation(error) { if case .loading = wishlistLoad { wishlistLoad = .idle }; return }
+            if case BandcampError.sessionExpired = error { bandcampSessionExpired = true }
             let msg = (error as? BandcampError)?.errorDescription ?? error.localizedDescription
             wishlistLoad = .failed(msg)
             if case BandcampError.notAuthenticated = error { disconnect() }
