@@ -6,6 +6,26 @@
     <description>Yoin auto-update feed.</description>
     <language>en</language>
     <item>
+      <title>Cabin 1.12.26.5</title>
+      <pubDate>Mon, 14 Dec 2026 14:43:27 GMT</pubDate>
+      <sparkle:version>59</sparkle:version>
+      <sparkle:shortVersionString>1.12.26.5</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[
+        <h2>Cabin 1.12.26.5 &mdash; Your library stays put</h2>
+        <ul>
+          <li><b>An expired Bandcamp sign-in never empties your library</b> &mdash; if Bandcamp refuses your saved sign-in during a sync, while playing, downloading or loading Friends, Cabin now keeps everything and shows <b>Reconnect&hellip;</b> in Settings &rsaquo; Library and on the Wishlist.</li>
+          <li>Only the <b>Disconnect</b> button in Settings signs you out.</li>
+        </ul>
+      ]]></description>
+      <enclosure url="https://github.com/02-alt/bandcamp-player/releases/download/v1.12.26.5/Cabin.dmg"
+                 sparkle:version="59"
+                 sparkle:shortVersionString="1.12.26.5"
+                 length="15624224"
+                 type="application/octet-stream"
+                 sparkle:edSignature="szM10X4E2VPhw6QuBV5Ewyoeyapm+vn89XvBXMYsWiuaru61AdiHjvFV5oJ9hb4lrfaywuEAD2aWa7y4DuyKDw==" />
+    </item>
+    <item>
       <title>Cabin 1.12.26.4</title>
       <pubDate>Mon, 14 Dec 2026 10:34:37 GMT</pubDate>
       <sparkle:version>58</sparkle:version>
