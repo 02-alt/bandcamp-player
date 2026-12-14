@@ -259,10 +259,7 @@ struct CrateView: View {
                     Pill(text: a.format)
                     if let pre = a.preorder { Pill(text: "Out \(pre.shortDate)", filled: true).help("Pre-order — out \(pre.countdown)") }
                     if !owners.isEmpty {
-                        OwnersMacaron(owners: owners, size: 22).padding(.leading, Space.s2)
-                        Text(owners.count == 1 ? "Someone you follow owns this"
-                                                : "\(owners.count) people you follow own this")
-                            .font(.uiCallout).foregroundStyle(p.muted).lineLimit(1)
+                        FriendOwnersNote(owners: owners, size: 22).padding(.leading, Space.s2)
                     }
                 }
                 .frame(height: 24)
@@ -673,10 +670,7 @@ struct CrateView: View {
                         // between albums a friend owns and ones they don't.
                         HStack(spacing: Space.s2) {
                             if !owners.isEmpty {
-                                OwnersMacaron(owners: owners, size: 24)
-                                Text(owners.count == 1 ? "Someone you follow owns this"
-                                                        : "\(owners.count) people you follow own this")
-                                    .font(.uiCallout).foregroundStyle(p.muted).lineLimit(1)
+                                FriendOwnersNote(owners: owners, size: 24)
                             }
                         }
                         .frame(height: 24)

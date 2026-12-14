@@ -205,6 +205,8 @@ struct Avatar: View {
 struct OwnersMacaron: View {
     let owners: [Friend]
     var size: CGFloat = 24
+    /// Off where a richer hover (FriendOwnersNote's card) already names them.
+    var tooltip = true
 
     var body: some View {
         let shown = Array(owners.prefix(3))
@@ -224,11 +226,11 @@ struct OwnersMacaron: View {
             }
         }
         .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
-        .help(helpText)
+        .help(tooltip ? helpText : "")
         .accessibilityLabel(helpText)
     }
 
-    private var helpText: String {
+    var helpText: String {
         let names = owners.map(\.name)
         let list: String
         switch names.count {
@@ -238,6 +240,109 @@ struct OwnersMacaron: View {
         default: list = names.dropLast().joined(separator: ", ") + ", and \(names.last!)"
         }
         return "People you follow own this: \(list)"
+    }
+}
+
+/// "Someone you follow owns this" with the avatar stack. Hovering it (or the card itself) opens a
+/// small card above listing each friend — avatar, name, city — and clicking one opens their page.
+/// A native popover, so Esc and clicking elsewhere close it too.
+struct FriendOwnersNote: View {
+    let owners: [Friend]
+    var size: CGFloat = 24
+    @EnvironmentObject var state: AppState
+    @Environment(\.palette) private var p
+    @State private var overSource = false
+    @State private var overCard = false
+    @State private var shown = false
+    @State private var pending: Task<Void, Never>?
+
+    var body: some View {
+        HStack(spacing: Space.s2) {
+            OwnersMacaron(owners: owners, size: size, tooltip: false)
+            Text(owners.count == 1 ? "Someone you follow owns this"
+                                   : "\(owners.count) people you follow own this")
+                .font(.uiCallout).foregroundStyle(p.muted).lineLimit(1)
+        }
+        .contentShape(Rectangle())
+        .onHover { overSource = $0; settle() }
+        .popover(isPresented: $shown, arrowEdge: .top) {
+            card.onHover { overCard = $0; settle() }
+                // Solid, not the default clear glass: over the big title the glass let the
+                // letters show through the names.
+                .presentationBackground(p.scheme == .dark ? Color(white: 0.14) : Color(white: 0.98))
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(OwnersMacaron(owners: owners).helpText)
+        .accessibilityHint("Shows who they are")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { shown = true }
+        // QA hook: CABIN_OWNERS_CARD=1 opens the card a few seconds after launch (screenshots
+        // without pointer input).
+        .task {
+            guard ProcessInfo.processInfo.environment["CABIN_OWNERS_CARD"] == "1" else { return }
+            try? await Task.sleep(for: .seconds(4))
+            shown = true
+        }
+    }
+
+    /// Open after a short dwell (so sweeping past doesn't pop it), close a beat after the pointer
+    /// leaves both the note and the card (so it survives the trip from one to the other).
+    private func settle() {
+        pending?.cancel()
+        let want = overSource || overCard
+        guard want != shown else { return }
+        pending = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(want ? 300 : 250))
+            guard !Task.isCancelled else { return }
+            shown = want
+        }
+    }
+
+    private var card: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("In their collections").font(.uiSubheadline).foregroundStyle(p.muted2)
+                .padding(.horizontal, Space.s2).padding(.bottom, 2)
+                .accessibilityAddTraits(.isHeader)
+            ScrollView {
+                VStack(spacing: 2) {
+                    ForEach(owners) { f in
+                        Button { open(f) } label: { row(f) }
+                            .buttonStyle(.plain)
+                            .hoverHighlight(cornerRadius: 8)
+                            .help("Open \(f.name)")
+                    }
+                }
+            }
+            .scrollIndicators(.never)
+            .frame(maxHeight: 6 * 42)
+            .fixedSize(horizontal: false, vertical: owners.count <= 6)
+        }
+        .padding(Space.s2)
+        .frame(width: 240)
+    }
+
+    private func row(_ f: Friend) -> some View {
+        HStack(spacing: Space.s3) {
+            Avatar(friend: f, size: 28)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(f.name).font(.uiBody.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
+                if let loc = f.location, !loc.isEmpty {
+                    Text(loc).font(.uiSubheadline).foregroundStyle(p.muted2).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.uiSubheadline.weight(.semibold))
+                .foregroundStyle(p.muted2).accessibilityHidden(true)
+        }
+        .padding(.horizontal, Space.s2).padding(.vertical, 5)
+        .contentShape(Rectangle())
+    }
+
+    private func open(_ f: Friend) {
+        pending?.cancel()
+        shown = false
+        state.openFriends()
+        state.openFriend(f)
     }
 }
 

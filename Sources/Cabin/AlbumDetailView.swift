@@ -275,12 +275,7 @@ struct AlbumDetailView: View {
 
                 let owners = state.owners(of: live)
                 if !owners.isEmpty {
-                    HStack(spacing: Space.s2) {
-                        OwnersMacaron(owners: owners, size: 26)
-                        Text(owners.count == 1 ? "Someone you follow owns this"
-                                                : "\(owners.count) people you follow own this")
-                            .font(.uiCallout).foregroundStyle(p.muted)
-                    }.padding(.top, 2)
+                    FriendOwnersNote(owners: owners, size: 26).padding(.top, 2)
                 }
 
                 GlassGroup { HStack(spacing: Space.s3) {
