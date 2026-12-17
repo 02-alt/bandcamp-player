@@ -32,8 +32,10 @@ struct CrateView: View {
                     .font(.uiCallout).foregroundStyle(p.muted).lineLimit(1)
             }
             .frame(maxWidth: 320, alignment: .leading)
-            Button { state.play(a, on: player) } label: {
-                Label("Play", systemImage: "play.fill").font(.uiBody.weight(.semibold))
+            let action = primaryAction(for: a, firstListen: false)
+            Button(action: action.run) {
+                Label(action.title, systemImage: action.icon).font(.uiBody.weight(.semibold))
+                    .contentTransition(.symbolEffect(.replace))
             }
             .modifier(GlassButton(prominent: true))
             .disabled(!a.isPlayable)
@@ -48,6 +50,24 @@ struct CrateView: View {
         .glass(in: Capsule())
         .padding(.bottom, Space.s5)
         .id(a.id)
+    }
+
+    /// The album whose track is loaded in the player (nil when nothing is) — marked in the deck.
+    private var playingID: UUID? { player.playingAlbumID(fallback: state.nowPlayingAlbumID) }
+
+    /// The primary button under the front album: Pause/Play (resume) when it's the playing record,
+    /// otherwise First Listen in the "new" shelf or Play.
+    private struct PrimaryAction { let title: String; let icon: String; let tip: String; let run: () -> Void }
+    private func primaryAction(for a: Album, firstListen: Bool) -> PrimaryAction {
+        if playingID == a.id {
+            return player.isPlaying
+                ? PrimaryAction(title: "Pause", icon: "pause.fill", tip: "Pause") { player.toggle() }
+                : PrimaryAction(title: "Play", icon: "play.fill", tip: "Resume") { player.toggle() }
+        }
+        if firstListen {
+            return PrimaryAction(title: "First Listen", icon: "record.circle", tip: "Listen start to finish") { state.firstListenAlbum = a }
+        }
+        return PrimaryAction(title: "Play", icon: "play.fill", tip: "Play") { state.play(a, on: player) }
     }
 
     private var visible: Int { state.crateStyle == .spread ? 14 : (state.sizeBand == .desktop ? 16 : 9) }
@@ -224,14 +244,14 @@ struct CrateView: View {
 
     @State private var ringMoreFrame: CGRect = .zero
 
-    /// Caption under the Ring's front cover: NOW SPINNING, title, artist · year, tags + owners,
+    /// Caption under the Ring's front cover: NOW PLAYING (only when it is), title, artist · year, tags + owners,
     /// then Play / favourite / more — all on the row's centre line. The title block always
     /// reserves two lines so the buttons don't jump as you flip between short and long titles.
     private func ringCaption(detail: FeatureDetail) -> some View {
         let a = state.current
         let owners = state.owners(of: a)
         return VStack(spacing: 0) {
-            Text("NOW SPINNING").font(.uiSubheadline).kerning(1).foregroundStyle(p.muted2)
+            NowPlayingLabel(on: playingID == a.id)
                 .padding(.bottom, Space.s3)
             ZStack(alignment: .top) {
                 // Two-line placeholder keeps the height fixed.
@@ -272,16 +292,7 @@ struct CrateView: View {
                 HStack(spacing: Space.s3) {
                     if crateArrows { flipButton("chevron.left", tip: "Previous album") { state.flip(-1) } }
                     flipButton(a.isFavourite ? "heart.fill" : "heart", tip: a.isFavourite ? "Remove favourite" : "Favourite", bounce: a.isFavourite) { state.toggleFavourite(a.id) }
-                    Button { firstListen ? (state.firstListenAlbum = a) : state.play(a, on: player) } label: {
-                        Label(firstListen ? "First Listen" : "Play", systemImage: firstListen ? "record.circle" : "play.fill")
-                            .font(.uiBody.weight(.bold)).lineLimit(1)
-                            .frame(minWidth: 100)
-                    }
-                    .modifier(GlassButton(prominent: true)).controlSize(.extraLarge)
-                    .onHover { if $0 { state.prewarmStreams(for: a) } }
-                    .opacity(a.isPlayable ? 1 : 0.4)
-                    .disabled(!a.isPlayable)
-                    .tip(firstListen ? "Listen start to finish" : "Play")
+                    primaryButton(for: a, firstListen: firstListen)
                     flipButton("ellipsis", tip: "More") {
                         state.showMenu(albumMenuItems(for: a, state: state, player: player),
                                        at: CGPoint(x: ringMoreFrame.minX, y: ringMoreFrame.maxY + 4))
@@ -306,7 +317,7 @@ struct CrateView: View {
     /// (the two non-negotiable elements at the minimum window size).
     enum FeatureDetail: Int, Comparable {
         case hidden = 0   // nothing — the carousel spans the whole content area
-        case title        // NOW SPINNING + title + artist
+        case title        // NOW PLAYING slot + title + artist
         case controls     // + Play / favourite / prev-next row
         case tags         // + LOSSLESS/format pills + "owns this" note
         case full         // + filter list (all / favourites / …)
@@ -386,6 +397,8 @@ struct CrateView: View {
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
                                 .fill(Color.black.opacity(flat ? 0 : min(0.6, max(0, Double(d) - 1) * 0.16)))
                         }
+                        // The playing record, wherever it sits in the pile.
+                        .modifier(PlayingCoverMark(active: album.id == playingID, side: cardSize))
                         .shadow(color: .black.opacity(0.45), radius: g.shadow, x: flat ? 0 : -14, y: flat ? 10 : 18)
 
                         // Flat carousel with room to spare: a title/artist label beneath each cover.
@@ -613,7 +626,7 @@ struct CrateView: View {
         let a = state.current
         let owners = state.owners(of: a)
         return VStack(alignment: .leading, spacing: 0) {
-            // NOW SPINNING + title + artist + tags form one tight block, top-anchored so NOW SPINNING
+            // NOW PLAYING + title + artist + tags form one tight block, top-anchored so NOW PLAYING
             // sits level with the top of the front cover. The block always takes the height of the
             // LONGEST allowed title (a hidden placeholder with `titleLines` lines), so Play and
             // Favourite below stay FIXED as you flip albums — a shorter title just leaves slack under
@@ -621,7 +634,7 @@ struct CrateView: View {
             let titleLines = state.sizeBand >= .laptop ? 3 : 2
             ZStack(alignment: .topLeading) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("NOW SPINNING").font(.uiSubheadline).kerning(1)
+                    NowPlayingLabel(on: false)
                         .padding(.bottom, Space.s3)
                     Text(Array(repeating: "X", count: titleLines).joined(separator: "\n"))
                         .font(.uiLargeTitle.weight(.bold)).kerning(-0.5)
@@ -635,7 +648,7 @@ struct CrateView: View {
                 .hidden()
                 .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("NOW SPINNING").font(.uiSubheadline).kerning(1).foregroundStyle(p.muted2)
+                    NowPlayingLabel(on: playingID == a.id)
                         .padding(.bottom, Space.s3)
                     // Title + artist blur-swap as you flip albums (keyed on the album id so SwiftUI
                     // treats each album's text as a fresh view and runs the transition).
@@ -689,16 +702,7 @@ struct CrateView: View {
                 // identical across the shelf — no reflow while flipping.
                 let firstListen = state.filter == .new && a.isPlayable && state.isNewArrival(a)
                 HStack(spacing: Space.s2) {
-                    Button { firstListen ? (state.firstListenAlbum = a) : state.play(a, on: player) } label: {
-                        Label(firstListen ? "First Listen" : "Play", systemImage: firstListen ? "record.circle" : "play.fill")
-                            .font(.uiBody.weight(.bold)).lineLimit(1)
-                            .frame(minWidth: 100)
-                    }
-                    .modifier(GlassButton(prominent: true)).controlSize(.extraLarge)
-                    .onHover { if $0 { state.prewarmStreams(for: a) } }
-                    .opacity(a.isPlayable ? 1 : 0.4)
-                    .disabled(!a.isPlayable)
-                    .tip(firstListen ? "Listen start to finish" : "Play")
+                    primaryButton(for: a, firstListen: firstListen)
 
                     flipButton(a.isFavourite ? "heart.fill" : "heart", tip: a.isFavourite ? "Remove favourite" : "Favourite", bounce: a.isFavourite) { state.toggleFavourite(a.id) }
                     if crateArrows {
@@ -729,6 +733,21 @@ struct CrateView: View {
         } else {
             Text(a.title).foregroundStyle(p.text)
         }
+    }
+
+    private func primaryButton(for a: Album, firstListen: Bool) -> some View {
+        let action = primaryAction(for: a, firstListen: firstListen)
+        return Button(action: action.run) {
+            Label(action.title, systemImage: action.icon)
+                .font(.uiBody.weight(.bold)).lineLimit(1)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(minWidth: 100)
+        }
+        .modifier(GlassButton(prominent: true)).controlSize(.extraLarge)
+        .onHover { if $0 { state.prewarmStreams(for: a) } }
+        .opacity(a.isPlayable ? 1 : 0.4)
+        .disabled(!a.isPlayable)
+        .tip(action.tip)
     }
 
     private func flipButton(_ system: String, tip: String, bounce: Bool = false, _ action: @escaping () -> Void) -> some View {
@@ -841,7 +860,7 @@ struct VinylFront: View {
             .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
         }
         .accessibilityElement()
-        .accessibilityLabel("Now spinning: \(album.title) by \(album.artist)")
+        .accessibilityLabel("\(album.title) by \(album.artist)")
     }
 
     private func disc(_ diameter: CGFloat) -> some View {
@@ -869,5 +888,81 @@ struct VinylFront: View {
         }
         .frame(width: diameter, height: diameter)
         .shadow(color: .black.opacity(0.5), radius: 22, x: -10, y: 14)
+    }
+}
+
+// MARK: - Now-playing mark
+
+/// The record that's actually playing is marked wherever it sits in the crate (a Dock-style light
+/// under its cover), and the caption only says NOW PLAYING when that record
+/// is the one in front — never just because a cover happens to be focused.
+enum NowPlayingMark {
+    /// The label's red in dark mode.
+    static let red = Color(red: 1.0, green: 0.353, blue: 0.306)
+    /// Caption text: the bright red is ~2.9:1 on the light page, so light mode uses a deeper red
+    /// (≈5:1) to stay above WCAG AA.
+    static func ink(_ p: Palette) -> Color {
+        p.scheme == .dark ? red : Color(red: 0.74, green: 0.12, blue: 0.10)
+    }
+}
+
+extension PlayerEngine {
+    /// The library album the current track belongs to. Playlist, set and radio queues mix albums
+    /// (they clear `nowPlayingAlbumID`), so the track's own album wins; nil when nothing's loaded.
+    func playingAlbumID(fallback: UUID?) -> UUID? {
+        guard let t = current else { return nil }
+        return t.albumID ?? fallback
+    }
+}
+
+/// A small light under the playing cover, like a running app's dot in the Dock: the artwork itself
+/// is left untouched. It rides the card's own 3D transform, so it sits under the cover in every style.
+struct PlayingCoverMark: ViewModifier {
+    var active: Bool
+    var side: CGFloat
+    @Environment(\.palette) private var p
+
+    func body(content: Content) -> some View {
+        let dot = max(6, side * 0.02)
+        content
+            .overlay(alignment: .bottom) {
+                if active {
+                    Circle().fill(p.text.opacity(0.9))
+                        .frame(width: dot, height: dot)
+                        // A soft halo reads as a light in dark mode; in light mode the dot is dark ink.
+                        .shadow(color: p.scheme == .dark ? .white.opacity(0.6) : .clear, radius: 5)
+                        .offset(y: max(14, side * 0.06))
+                        .transition(.opacity)
+                        .accessibilityHidden(true)
+                }
+            }
+            .animation(.easeInOut(duration: 0.25), value: active)
+            .accessibilityValue(active ? "Now playing" : "")
+    }
+}
+
+/// "▮▮▮ NOW PLAYING" over the caption — only when the front album is the one playing. Always
+/// reserves its line so the title and buttons never jump as you flip on and off the playing record.
+struct NowPlayingLabel: View {
+    var on: Bool
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            Text("NOW PLAYING").font(.uiSubheadline.weight(.semibold)).kerning(1)
+                .hidden().accessibilityHidden(true)
+            if on {
+                HStack(spacing: 6) {
+                    NowPlayingBars(color: NowPlayingMark.ink(p))
+                        .scaleEffect(0.85)
+                    Text("NOW PLAYING").font(.uiSubheadline.weight(.semibold)).kerning(1)
+                        .foregroundStyle(NowPlayingMark.ink(p))
+                }
+                .transition(.opacity)
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .frame(height: 14)
+        .animation(.easeInOut(duration: 0.25), value: on)
     }
 }

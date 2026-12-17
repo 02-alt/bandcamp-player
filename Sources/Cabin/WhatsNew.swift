@@ -31,21 +31,15 @@ enum WhatsNew {
 
     /// The highlights of the latest update. Keep it short — three or four lines.
     static let items: [Feature] = [
-        Feature(symbol: "circle.dashed",
-                title: "The Ring",
-                detail: "A new way to flip through your crate: your covers stand as cardboard record sleeves on one curved row. Drag, swipe or scroll to spin it; click a sleeve to bring it round. Pick it in Settings ▸ Cover carousel."),
-        Feature(symbol: "record.circle",
-                title: "Listening marks",
-                detail: "In the Ring, sleeves you play a lot slowly wear a ring where the record presses against them. Turn it off in Settings if you like your sleeves mint."),
+        Feature(symbol: "person.crop.circle",
+                title: "You and your friends, in one place",
+                detail: "Your photo, top right, opens Profile and Friends. Profile shows your month so far, your most-played albums, the full Recap, the Music Map and your recap link; edit your name and photo right there. Settings is simpler for it."),
         Feature(symbol: "person.2",
-                title: "See which friends own it",
-                detail: "Hover \"Someone you follow owns this\" under an album to see who: each friend with their city, one click from their page."),
-        Feature(symbol: "person.crop.circle.badge.checkmark",
-                title: "Reconnect without losing anything",
-                detail: "When your Bandcamp sign-in expires, Cabin now says so and offers Reconnect in the Wishlist and Settings ▸ Library. Your library and playlists stay exactly as they are. The Wishlist also no longer opens blank; refresh it with ⌘R."),
-        Feature(symbol: "clock",
-                title: "Every song shows its length",
-                detail: "Playlists and Liked Songs now show the time of imported songs and of albums you haven't opened yet. Songs whose album was re-added to your library find it again on their own."),
+                title: "Friends with new music first",
+                detail: "Friends who bought something since you last looked are listed first, and a dot on your photo tells you when there's news."),
+        Feature(symbol: "waveform",
+                title: "Now Playing means now playing",
+                detail: "In the crate, NOW PLAYING only shows on the album that's actually playing, a small light sits under its cover wherever it is, and Play turns into Pause on it."),
     ]
 
     /// True when these notes haven't been seen on this build yet — and advances the marker so

@@ -37,6 +37,8 @@ struct RingDeck: View {
     @State private var appeared = false
     private static var didIntro = false
 
+    private var playingID: UUID? { player.playingAlbumID(fallback: state.nowPlayingAlbumID) }
+
     /// QA hook: CABIN_RING_WEAR=0…1 gives every sleeve that much ring wear (screenshots).
     static let qaWear = ProcessInfo.processInfo.environment["CABIN_RING_WEAR"].flatMap(Double.init)
 
@@ -61,6 +63,8 @@ struct RingDeck: View {
                                        wear: listeningMarks ? Self.qaWear ?? VinylPatina.wear(forCount: state.playCount(forAlbum: c.album.id)) : 0)
                                 .frame(width: w, height: w)
                                 .shadow(color: .black.opacity(0.22), radius: w * 0.045, y: w * 0.025)
+                                // The playing record, wherever it sits on the row.
+                                .modifier(PlayingCoverMark(active: c.album.id == playingID, side: w))
                                 .projectionEffect(c.projection)
                                 .zIndex(c.z)
                                 .allowsHitTesting(false)

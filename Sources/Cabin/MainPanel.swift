@@ -310,6 +310,7 @@ private struct HeaderOverflowButton: View {
             items.append(AppMenuItem(title: "Connect Bandcamp…", systemImage: "link") { state.connect() })
         }
         items.append(.divider())
+        items.append(AppMenuItem(title: "Profile", systemImage: "person.crop.circle") { state.openProfile() })
         if state.isConnected {
             items.append(AppMenuItem(title: "Friends", systemImage: "person.2") { state.openFriends() })
         }
@@ -557,9 +558,11 @@ struct HeaderTrailing: View {
                     }
                 }
             }
-            if state.isConnected {
-                headerIconButton("person.2", help: "Friends") { state.openFriends() }
-            }
+            // Your photo: opens the drawer with your profile and the fans you follow.
+            Button { state.openPeople() } label: { HeaderProfileIcon() }
+                .buttonStyle(.plain)
+                .help("Profile & Friends")
+                .accessibilityLabel(state.friendsWithNews > 0 ? "Profile and Friends, new music from friends" : "Profile and Friends")
             headerIconButton("gearshape", help: "Settings") {
                 withAnimation(.easeInOut(duration: 0.15)) { state.goTo(.settings) }
             }
@@ -662,6 +665,41 @@ struct HeaderIcon: View {
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
             .animation(.easeOut(duration: 0.12), value: hovering)
+    }
+}
+
+/// The header's profile button: your photo in a circle (a person glyph until you set one), with
+/// the friends' "new music" dot. Same 40×36 hit area and hover wash as `HeaderIcon`.
+struct HeaderProfileIcon: View {
+    @EnvironmentObject var state: AppState
+    @Environment(\.palette) private var p
+    @State private var hovering = false
+
+    var body: some View {
+        ZStack {
+            if let img = state.profile.avatarImage {
+                Image(nsImage: img).resizable().scaledToFill()
+                    .frame(width: 24, height: 24)
+                    .clipShape(Circle())
+                    .overlay(Circle().strokeBorder(p.edgeSoft, lineWidth: 1))
+            } else {
+                Image(systemName: "person.crop.circle").font(.uiTitle2.weight(.regular))
+                    .foregroundStyle(p.text)
+            }
+        }
+        .frame(width: 24, height: 24)
+        .overlay(alignment: .topTrailing) {
+            if state.isConnected && state.friendsWithNews > 0 {
+                Circle().fill(p.accent).frame(width: 8, height: 8)
+                    .overlay(Circle().strokeBorder(p.page, lineWidth: 1.5))
+                    .offset(x: 2, y: -2)
+            }
+        }
+        .frame(width: 40, height: 36)
+        .background(Capsule().fill(p.text.opacity(hovering ? 0.10 : 0)))
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
     }
 }
 

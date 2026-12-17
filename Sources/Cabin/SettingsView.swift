@@ -38,10 +38,6 @@ struct SettingsView: View {
     @AppStorage("cloudSyncImports") private var cloudSyncImports = false
     @AppStorage("cabin.statsSync") private var statsSync = true
 
-    // Profile
-    @State private var cropTarget: CropTarget?
-    @State private var shareCopied = false
-
     // Restore-removed picker
     @State private var showRestoreSheet = false
 
@@ -78,7 +74,6 @@ struct SettingsView: View {
         }
     }
 
-    private var year: Int { Calendar.current.component(.year, from: Date()) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -101,49 +96,7 @@ struct SettingsView: View {
                 // Stack rhythm: cards are distinct sections → the large step (s6) between them.
                 VStack(alignment: .leading, spacing: Space.s6) {
                     if tab == .general {
-                    // Profile
-                card("Profile", icon: "person.crop.circle") {
-                    HStack(spacing: Space.s4) {
-                        avatar
-                        VStack(alignment: .leading, spacing: Space.s2) {
-                            TextField("Your name", text: Binding(
-                                get: { state.profile.name },
-                                set: { state.profile.name = $0 }
-                            ))
-                            .textFieldStyle(.plain)
-                            .font(.uiTitle3.weight(.semibold))
-                            .foregroundStyle(p.text)
-                            .onSubmit { state.saveProfile() }
-                            .frame(maxWidth: 220, alignment: .leading)
-                            .accessibilityLabel("Your display name")
-
-                            HStack(spacing: Space.s3) {
-                                pillButton(state.profile.avatar == nil ? "Add photo" : "Change photo",
-                                           subtle: true) { pickPhoto() }
-                                if state.profile.avatar != nil {
-                                    pillButton("Remove", subtle: true) {
-                                        state.profile.avatar = nil; state.saveProfile()
-                                    }
-                                }
-                            }
-                        }
-                        Spacer()
-                    }
-                    Divider().overlay(p.edgeSoft)
-                    row("Your \(String(year)) recap") {
-                        HStack(spacing: Space.s3) {
-                            pillButton("Open recap", subtle: true) {
-                                withAnimation(.easeInOut(duration: 0.15)) { state.screen = .recap }
-                            }
-                            pillButton(shareCopied ? "Link copied" : "Copy recap link") { shareTopTen() }
-                        }
-                    }
-                    note("Copies a link to a four-screen recap anyone can open, no app needed. Cabin runs no servers: the recap is kept in iCloud under a random link only you can hand out. Albums on Bandcamp link there so friends can support the artists.")
-                }
-
-                // Listening stats — always-on counterpart to the year-end recap.
-                ListeningStatsCard()
-
+                    // Profile, recap link and Listening Stats live in the header's profile drawer now.
                 // Appearance — visual theme picker.
                 card("Appearance", icon: "paintbrush") {
                     HStack(spacing: Space.s3) {
@@ -692,15 +645,6 @@ struct SettingsView: View {
             }
             .scrollIndicators(.never)
         }
-        .sheet(item: $cropTarget) { target in
-            ProfileCropSheet(image: target.image,
-                             onCancel: { cropTarget = nil },
-                             onCrop: { data in
-                state.profile.avatar = data
-                state.saveProfile()
-                cropTarget = nil
-            })
-        }
         .sheet(isPresented: $showRestoreSheet) {
             RestoreRemovedSheet(onDone: { showRestoreSheet = false })
                 .environmentObject(state)
@@ -746,40 +690,6 @@ struct SettingsView: View {
             IconButton(system: "xmark", tip: "Close settings") {
                 withAnimation(.easeInOut(duration: 0.15)) { state.screen = .crate }
             }
-        }
-    }
-
-    // MARK: Profile helpers
-
-    private var avatar: some View {
-        ZStack {
-            Circle().fill(p.glassFill)
-            if let img = state.profile.avatarImage {
-                Image(nsImage: img).resizable().scaledToFill()
-                    .clipShape(Circle())
-            } else {
-                Image(systemName: "person.fill")
-                    .font(.uiLargeTitle).foregroundStyle(p.muted2)
-            }
-            Circle().strokeBorder(p.edgeSoft, lineWidth: 1)
-        }
-        .frame(width: 72, height: 72)
-        .accessibilityHidden(true)
-    }
-
-    private func pickPhoto() {
-        pickImageFile { img in cropTarget = CropTarget(image: img) }
-    }
-
-    private func shareTopTen() {
-        let recap = RecapBuilder.build(year: year, albums: state.albums)
-        Task {
-            guard let url = await RecapShare.link(for: recap, name: state.profile.name) else { return }
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(url.absoluteString, forType: .string)
-            withAnimation(.easeOut(duration: 0.15)) { shareCopied = true }
-            try? await Task.sleep(nanoseconds: 1_800_000_000)
-            withAnimation(.easeOut(duration: 0.2)) { shareCopied = false }
         }
     }
 

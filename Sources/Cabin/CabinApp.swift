@@ -166,6 +166,7 @@ struct CabinApp: App {
                     case "artist": if let a = state.albums.first { state.openArtist(a.artist) }
                     case "map": state.mapOpen = true
                     case "friends": state.openFriends()
+                    case "profile": state.openProfile()
                     case "search": state.searchOpen = true; state.searchQuery = ProcessInfo.processInfo.environment["CABIN_QUERY"] ?? "carrot"
                     default: break
                     }
@@ -3093,13 +3094,40 @@ final class AppState: ObservableObject {
         if wishlist { friendWish[id] = s } else { friendColl[id] = s }
     }
 
+    /// Which half of the people drawer shows: your profile or the fans you follow. Remembered, so
+    /// your photo in the header reopens the drawer where you left it.
+    @Published var peopleTab: PeopleTab = PeopleTab(rawValue: UserDefaults.standard.string(forKey: "peopleTab") ?? "") ?? .profile {
+        didSet { UserDefaults.standard.set(peopleTab.rawValue, forKey: "peopleTab") }
+    }
+
+    /// Open the people drawer on the tab you used last (the header's profile photo).
+    func openPeople() {
+        friendsOpen = true
+        openedFriend = nil
+        if isConnected {
+            loadFriendsCacheIfNeeded()
+            Task { await syncFriends() }
+        }
+    }
+
+    /// Open the people drawer on your profile.
+    func openProfile() {
+        peopleTab = .profile
+        openPeople()
+    }
+
     /// Open the friends browser (showing the cached list instantly, then refreshing).
     func openFriends() {
+        peopleTab = .friends
         friendsOpen = true
         openedFriend = nil
         loadFriendsCacheIfNeeded()
         Task { await syncFriends() }
     }
+
+    /// How many followed fans added music since you last looked — the header photo's dot and the
+    /// Friends tab's count.
+    var friendsWithNews: Int { friends.reduce(0) { $0 + (friendHasNew($1.id) ? 1 : 0) } }
 
     /// Fetch the list of fans this account follows. Shows the disk cache first; only hits the
     /// network when the cache is missing, empty, or older than the TTL (or forced).

@@ -36,9 +36,15 @@ struct FriendsView: View {
     @ViewBuilder private var panel: some View {
         VStack(alignment: .leading, spacing: Space.s4) {
             if let friend = state.openedFriend {
+                // A friend's page has its own tabs and a back button, so the Profile | Friends
+                // switch steps aside — only ever one row of tabs on screen.
                 FriendDetail(friend: friend)
             } else {
-                friendsList
+                topBar
+                switch state.peopleTab {
+                case .profile: ProfileTab()
+                case .friends: friendsList
+                }
             }
         }
         .padding(Space.s5)
@@ -51,22 +57,46 @@ struct FriendsView: View {
         state.friendsOpen = false
     }
 
+    // MARK: Profile | Friends
+
+    private var topBar: some View {
+        HStack(spacing: Space.s2) {
+            tabButton("Profile", .profile)
+            tabButton("Friends", .friends, news: state.isConnected ? state.friendsWithNews : 0)
+            IconButton(system: "xmark", label: "Close", tip: "Close") { close() }
+        }
+    }
+
+    private func tabButton(_ label: String, _ t: PeopleTab, news: Int = 0) -> some View {
+        let on = state.peopleTab == t
+        return Button {
+            withAnimation(Motion.glide) { state.peopleTab = t }
+            if t == .friends, state.isConnected { state.openFriends() }
+        } label: {
+            HStack(spacing: Space.s2) {
+                Text(label).font(.uiCallout.weight(.semibold))
+                if news > 0 {
+                    // Same "new" dot as on a friend's photo: someone added music.
+                    Circle().fill(on ? p.accentInk : p.accent).frame(width: 7, height: 7)
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .modifier(GlassButton(prominent: on)).controlSize(.large)
+        .accessibilityLabel(news > 0 ? "\(label), \(news) with new music" : label)
+        .accessibilityAddTraits(on ? [.isSelected] : [])
+    }
+
     // MARK: Friends list
 
     private var friendsList: some View {
         VStack(alignment: .leading, spacing: Space.s4) {
-            HStack {
-                Text("Friends").font(.uiTitle2.weight(.bold)).kerning(-0.3)
-                if case .loaded = state.friendsLoad, !state.friends.isEmpty {
-                    Text("\(state.friends.count)").font(.uiBody.weight(.semibold)).foregroundStyle(p.muted2)
-                }
-                Spacer()
-                IconButton(system: "xmark", label: "Close friends", tip: "Close friends") { close() }
-            }
-
             if !state.recapsFromOthers.isEmpty { recapsSection }
 
             switch state.friendsLoad {
+            case _ where !state.isConnected:
+                note("Connect your Bandcamp account to see the fans you follow.", systemImage: "person.2")
             case .loading where state.friends.isEmpty:
                 OrbLoadingRow(text: "Loading the fans you follow…", size: 56)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -75,9 +105,17 @@ struct FriendsView: View {
             case .loaded where state.friends.isEmpty:
                 note("You're not following any Bandcamp fans yet.", systemImage: "person.2")
             default:
+                // Fans with something new first, under their own heading; the rest below.
+                let fresh = state.friends.filter { state.friendHasNew($0.id) }
+                let rest = state.friends.filter { !state.friendHasNew($0.id) }
                 ScrollView {
-                    VStack(spacing: Space.s2) {
-                        ForEach(state.friends) { friend in
+                    VStack(alignment: .leading, spacing: Space.s2) {
+                        if !fresh.isEmpty && !rest.isEmpty { listHeader("With New Music") }
+                        ForEach(fresh) { friend in
+                            FriendRow(friend: friend) { state.openFriend(friend) }
+                        }
+                        if !fresh.isEmpty && !rest.isEmpty { listHeader("Up to Date").padding(.top, Space.s2) }
+                        ForEach(rest) { friend in
                             FriendRow(friend: friend) { state.openFriend(friend) }
                         }
                     }
@@ -114,6 +152,12 @@ struct FriendsView: View {
             }
             Divider().overlay(p.edgeSoft).padding(.top, Space.s1)
         }
+    }
+
+    private func listHeader(_ title: String) -> some View {
+        Text(title).font(.uiSubheadline.weight(.semibold)).foregroundStyle(p.muted2)
+            .padding(.horizontal, Space.s3)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private func note(_ text: String, systemImage: String) -> some View {
