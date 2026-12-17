@@ -79,6 +79,15 @@ struct CrateView: View {
     @State private var didDrag = false
     /// Accumulated trackpad swipe distance, so a smooth two-finger flick steps card-by-card.
     @State private var scrollAccum: CGFloat = 0
+    /// Root-space frame + last layout of the classic deck, for the activity overlay's cover
+    /// hand-off (CoverActivity.swift).
+    @State private var deckFrame = DeckFrameBox()
+    @State private var deckLayoutBox = ClassicDeckLayout()
+    @State private var coverOwner = UUID()
+    /// Launch intro for the classic decks: once per launch the covers rise into place from below,
+    /// the back one first. False until the deck first appears (then animates to true).
+    @State private var introDone = CrateView.didIntro && ProcessInfo.processInfo.environment["CABIN_INTRO"] != "1"
+    private static var didIntro = false
 
     var body: some View {
         Group {
@@ -128,6 +137,8 @@ struct CrateView: View {
 
             if state.crateStyle == .ring && !solo && state.sizeBand > .small {
                 ringLayout(size: geo.size)
+            } else if state.crateStyle == .stack && !solo && state.sizeBand > .small && geo.size.height >= 380 {
+                stackLayout(size: geo.size)
             } else if state.sizeBand == .small && !solo {
                 // Small window: just the pile, centred and filling the area. The album details
                 // (title, artist, Play, favourite) appear over it on hover; filters live in the
@@ -229,6 +240,60 @@ struct CrateView: View {
                 }
                 Spacer(minLength: 0)
             }
+        }
+    }
+
+    // MARK: Stack layout
+
+    /// Stack: editorial — a big title above the stack (artist in serif italic underneath), the
+    /// buttons floating on a glass capsule over the bottom of the front sleeve. Filters live in
+    /// the header menu, as for the Ring.
+    private func stackLayout(size: CGSize) -> some View {
+        let a = state.current
+        let titleH: CGFloat = 112
+        let deck = CGSize(width: size.width, height: size.height - titleH - Space.s4)
+        let front = StackDeck.restingFaces(in: deck).first ?? .zero
+        return VStack(spacing: Space.s4) {
+            VStack(spacing: Space.s2) {
+                NowPlayingLabel(on: playingID == a.id)
+                titleView(a)
+                    .font(.system(size: 34, weight: .bold)).kerning(-0.8)
+                    .multilineTextAlignment(.center).lineLimit(1).truncationMode(.tail)
+                Text(a.year.isEmpty ? a.artist : "\(a.artist), \(a.year)")
+                    .font(.system(size: 17, design: .serif).italic())
+                    .foregroundStyle(p.muted).lineLimit(1)
+            }
+            .frame(maxWidth: min(720, size.width - 2 * Space.s6))
+            .frame(height: titleH, alignment: .bottom)
+            .id(a.id)
+            .transition(.blurReplace)
+            ZStack(alignment: .topLeading) {
+                StackDeck().frame(width: deck.width, height: deck.height)
+                stackButtons(for: a)
+                    .padding(.horizontal, Space.s3).padding(.vertical, Space.s2)
+                    .glass(in: Capsule())
+                    .frame(width: deck.width)
+                    .offset(y: front.maxY - 64)
+            }
+            .frame(width: deck.width, height: deck.height)
+        }
+        .animation(.easeInOut(duration: 0.35), value: a.id)
+    }
+
+    private func stackButtons(for a: Album) -> some View {
+        let firstListen = state.filter == .new && a.isPlayable && state.isNewArrival(a)
+        return HStack(spacing: Space.s3) {
+            primaryButton(for: a, firstListen: firstListen)
+            flipButton(a.isFavourite ? "heart.fill" : "heart", tip: a.isFavourite ? "Remove favourite" : "Favourite", bounce: a.isFavourite) { state.toggleFavourite(a.id) }
+            flipButton("ellipsis", tip: "More") {
+                state.showMenu(albumMenuItems(for: a, state: state, player: player),
+                               at: CGPoint(x: ringMoreFrame.minX, y: ringMoreFrame.maxY + 4))
+            }
+            .background(GeometryReader { g in
+                Color.clear
+                    .onAppear { ringMoreFrame = g.frame(in: .global) }
+                    .onChange(of: g.frame(in: .global)) { _, f in ringMoreFrame = f }
+            })
         }
     }
 
@@ -347,6 +412,8 @@ struct CrateView: View {
     private func deck(cardSize: CGFloat, fanned: Bool, width: CGFloat, flat: Bool = false, flatTitles: Bool = false, solo: Bool = false, portrait: Bool = false, height: CGFloat = 0) -> some View {
         if state.crateStyle == .ring && !solo {
             RingDeck()
+        } else if state.crateStyle == .stack && !solo && !flat {
+            StackDeck()
         } else {
             classicDeck(cardSize: cardSize, fanned: fanned, width: width, flat: flat, flatTitles: flatTitles, solo: solo, portrait: portrait, height: height)
         }
@@ -360,6 +427,8 @@ struct CrateView: View {
         let flatHalf = flat ? Int(width / (2 * (cardSize + flatGap(cardSize)))) + 1 : 0
         // Portrait coverflow stacks covers vertically; how many fit above/below the focused one.
         let vHalf = portrait ? max(1, Int(height / (2 * coverflowVStep(cardSize))) + 1) : 0
+        deckLayoutBox.params = .init(cardSize: cardSize, fanned: fanned, width: width, flat: flat,
+                                     flatTitles: flatTitles, solo: solo, portrait: portrait, height: height)
         return ZStack {
             if albums.isEmpty {
                 Text("Nothing here yet").font(.uiTitle3).foregroundStyle(p.muted)
@@ -421,6 +490,12 @@ struct CrateView: View {
                         .rotation3DEffect(.degrees(reduceMotion ? 0 : g.rotX), axis: (x: 1, y: 0, z: 0))
                         .offset(x: g.x, y: g.y)
                         .opacity(g.op)
+                        // Launch intro: rise from below the deck, back covers first.
+                        .offset(y: introDone ? 0 : cardSize * 2.4)
+                        .opacity(introDone ? 1 : 0)
+                        .animation(.spring(response: 0.62, dampingFraction: 0.78)
+                                       .delay(0.12 + Double(max(0, min(vis, 9) - 1 - d)) * 0.06),
+                                   value: introDone)
                         // Portrait coverflow stacks overlap, so draw nearest-to-focus on top.
                         .zIndex(portrait ? Double(1000 - abs(off)) : Double(vis - d))
                         .animation(reduceMotion ? .easeOut(duration: 0.15) : Motion.flip, value: state.front)
@@ -440,6 +515,18 @@ struct CrateView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // The orbiting-covers overlay is flying these covers: hide the originals meanwhile, and
+        // swap instantly (the overlay draws the same covers in the same places).
+        .opacity(state.coverActivity?.hidesCrate == true ? 0 : 1)
+        .animation(nil, value: state.coverActivity?.hidesCrate)
+        .background {
+            Color.clear.onGeometryChange(for: CGRect.self) { $0.frame(in: .named(CrateCoverSource.space)) } action: { [deckFrame] in
+                deckFrame.frame = $0
+            }
+        }
+        .onAppear { CrateCoverSource.shared.register(coverOwner) { classicQuads() } }
+        .onDisappear { CrateCoverSource.shared.unregister(coverOwner) }
+        .onAppear(perform: startIntro)
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 6)
@@ -487,6 +574,75 @@ struct CrateView: View {
                 withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { state.front = target }
             }
         }
+    }
+
+    /// Every cover the classic deck shows, as root-space corners: the same window and transforms
+    /// as the deck (scale → Y swing → X tilt → offset), each rotation projected the way
+    /// `rotation3DEffect` does (around its anchor, eye at size / perspective).
+    private func classicQuads() -> [CoverQuad] {
+        guard let f = deckFrame.frame, let P = deckLayoutBox.params, f.width > 1 else { return [] }
+        let albums = state.visibleAlbums
+        let n = albums.count
+        guard n > 0 else { return [] }
+        let s = P.cardSize
+        let vis = P.flat ? min(n, Int(P.width / (s + flatGap(s))) + 2) : visible
+        let flatHalf = P.flat ? Int(P.width / (2 * (s + flatGap(s)))) + 1 : 0
+        let vHalf = P.portrait ? max(1, Int(P.height / (2 * coverflowVStep(s))) + 1) : 0
+        // The card stack is centred in the deck; a title row under the cover pushes it up.
+        let label: CGFloat = P.flatTitles ? 38 : 0
+        let tl = CGPoint(x: f.midX - s / 2, y: f.midY - (s + label) / 2)
+        var out: [CoverQuad] = []
+        for index in cardWindow(count: n, vis: vis, reach: P.solo ? (P.portrait ? vHalf : 1) : (P.flat ? flatHalf : nil)) {
+            let d = depth(of: index, count: n)
+            let off = d <= n / 2 ? d : d - n
+            let shown = P.solo ? (P.portrait ? abs(off) <= vHalf : abs(off) <= 1) : (P.flat ? abs(off) <= flatHalf : d < vis)
+            guard shown else { continue }
+            let g = P.portrait ? coverflowVTransform(off: off, cardSize: s)
+                : P.solo ? soloTransform(off: off, cardSize: s, width: P.width)
+                : P.flat ? flatTransform(off: off, cardSize: s)
+                : (P.fanned ? fanTransform(d, cardSize: s, width: P.width) : stackTransform(d, cardSize: s))
+            guard g.op > 0.05 else { continue }
+            let box = CGSize(width: s, height: s + label)
+            var pts = [CGPoint(x: 0, y: 0), CGPoint(x: s, y: 0), CGPoint(x: s, y: s), CGPoint(x: 0, y: s)]
+            let sa = CGPoint(x: g.scaleAnchor.x * box.width, y: g.scaleAnchor.y * box.height)
+            pts = pts.map { CGPoint(x: sa.x + ($0.x - sa.x) * g.scale, y: sa.y + ($0.y - sa.y) * g.scale) }
+            if !reduceMotion {
+                let ra = CGPoint(x: g.rotAnchor.x * box.width, y: g.rotAnchor.y * box.height)
+                pts = Self.swing(pts, degrees: g.rotY, aboutY: true, anchor: ra, eye: max(box.width, box.height) / 0.6)
+                pts = Self.swing(pts, degrees: g.rotX, aboutY: false,
+                                 anchor: CGPoint(x: box.width / 2, y: box.height / 2), eye: max(box.width, box.height))
+            }
+            out.append(CoverQuad(album: albums[index],
+                                 corners: pts.map { CGPoint(x: $0.x + tl.x + g.x, y: $0.y + tl.y + g.y) },
+                                 depth: P.portrait ? Double(1000 - abs(off)) : Double(vis - d),
+                                 rank: Double(P.flat || P.solo || P.portrait ? abs(off) : d)))
+        }
+        return out
+    }
+
+    /// A flat point set turned about the Y (or X) axis through `anchor`, seen from `eye` away.
+    private static func swing(_ pts: [CGPoint], degrees: Double, aboutY: Bool, anchor a: CGPoint, eye: CGFloat) -> [CGPoint] {
+        guard degrees != 0 else { return pts }
+        let t = degrees * .pi / 180, c = CGFloat(cos(t)), sn = CGFloat(sin(t))
+        return pts.map { p in
+            let x = p.x - a.x, y = p.y - a.y
+            if aboutY {
+                let z = -x * sn
+                let w = 1 - z / eye
+                return CGPoint(x: a.x + x * c / w, y: a.y + y / w)
+            } else {
+                let z = y * sn
+                let w = 1 - z / eye
+                return CGPoint(x: a.x + x / w, y: a.y + y * c / w)
+            }
+        }
+    }
+
+    private func startIntro() {
+        guard !introDone else { return }
+        CrateView.didIntro = true
+        if reduceMotion || state.visibleAlbums.isEmpty { introDone = true; return }
+        Task { @MainActor in withAnimation { introDone = true } }
     }
 
     /// Library indices of the cards that can be visible around `state.front`: the first `vis` in
@@ -815,9 +971,9 @@ struct FilterList: View {
     }
 }
 
-/// The two cover-carousel looks the user can pick in Settings.
+/// The cover-carousel looks the user can pick in Settings.
 enum CrateStyle: String, CaseIterable, Identifiable {
-    case coverflow, vinyl, spread, ring
+    case coverflow, vinyl, spread, ring, stack
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -825,6 +981,7 @@ enum CrateStyle: String, CaseIterable, Identifiable {
         case .vinyl:     "Vinyl"
         case .spread:    "Wall"
         case .ring:      "Ring"
+        case .stack:     "Stack"
         }
     }
     var blurb: String {
@@ -833,6 +990,7 @@ enum CrateStyle: String, CaseIterable, Identifiable {
         case .vinyl:     "Front album pulled from its sleeve"
         case .spread:    "More covers, spread wide"
         case .ring:      "Record sleeves on a curved row"
+        case .stack:     "Flip through a crate, front to back"
         }
     }
 }
@@ -965,4 +1123,12 @@ struct NowPlayingLabel: View {
         .frame(height: 14)
         .animation(.easeInOut(duration: 0.25), value: on)
     }
+}
+
+
+/// The classic deck's last layout inputs (a reference, so recording them doesn't re-render).
+final class ClassicDeckLayout {
+    struct Params { let cardSize: CGFloat; let fanned: Bool; let width: CGFloat; let flat: Bool
+                    let flatTitles: Bool; let solo: Bool; let portrait: Bool; let height: CGFloat }
+    var params: Params?
 }

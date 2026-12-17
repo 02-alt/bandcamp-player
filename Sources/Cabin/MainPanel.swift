@@ -527,7 +527,7 @@ struct HeaderTrailing: View {
     private var libraryButtons: some View {
         HStack(spacing: 0) {
             // Small windows and the Ring (centred caption, no side panel) keep the filters here.
-            if state.screen == .crate && (state.sizeBand == .small || state.crateStyle == .ring) {
+            if state.screen == .crate && (state.sizeBand == .small || state.crateStyle == .ring || state.crateStyle == .stack) {
                 CrateFilterMenu()
             }
             Menu {

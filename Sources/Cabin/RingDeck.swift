@@ -35,7 +35,12 @@ struct RingDeck: View {
     @State private var tiltSettled = true
     @State private var cam = RingCamera()
     @State private var appeared = false
+    /// When the launch intro started (nil once it's over).
+    @State private var introStart: Date?
     private static var didIntro = false
+    /// Root-space frame + owner id for the activity overlay's cover hand-off (CoverActivity.swift).
+    @State private var deckFrame = DeckFrameBox()
+    @State private var coverOwner = UUID()
 
     private var playingID: UUID? { player.playingAlbumID(fallback: state.nowPlayingAlbumID) }
 
@@ -53,10 +58,10 @@ struct RingDeck: View {
                 if state.visibleAlbums.isEmpty {
                     Text("Nothing here yet").font(.uiTitle3).foregroundStyle(.secondary)
                 }
-                TimelineView(.animation(paused: tween == nil && tiltSettled)) { tl in
+                TimelineView(.animation(paused: tween == nil && tiltSettled && introStart == nil)) { tl in
                     let pos = position(at: tl.date)
                     let tilt = reduceMotion ? 0 : cam.step(toward: tiltTarget, now: tl.date)
-                    let cards = layout(pos: pos, tilt: tilt, w: w, size: size)
+                    let cards = layout(pos: pos, tilt: tilt, w: w, size: size, now: tl.date)
                     ZStack {
                         ForEach(cards) { c in
                             SleeveFace(album: c.album, extrude: c.extrude,
@@ -66,6 +71,7 @@ struct RingDeck: View {
                                 // The playing record, wherever it sits on the row.
                                 .modifier(PlayingCoverMark(active: c.album.id == playingID, side: w))
                                 .projectionEffect(c.projection)
+                                .opacity(c.opacity)
                                 .zIndex(c.z)
                                 .allowsHitTesting(false)
                         }
@@ -73,6 +79,9 @@ struct RingDeck: View {
                     .frame(width: size.width, height: size.height)
                     .onChange(of: abs(tilt - tiltTarget) < 0.002) { _, settled in
                         if settled { tiltSettled = true }
+                    }
+                    .onChange(of: introStart != nil && tl.date.timeIntervalSince(introStart ?? tl.date) > CrateIntro.length(slots: 6)) { _, done in
+                        if done { introStart = nil }
                     }
                 }
             }
@@ -97,10 +106,21 @@ struct RingDeck: View {
             }
             .onScrollWheel { dx, dy, precise, _ in scroll(dx: dx, dy: dy, precise: precise, w: w) }
             .offset(x: -bleed)
+            // The orbiting-covers overlay is flying these sleeves: hide the originals meanwhile.
+            .opacity(state.coverActivity?.hidesCrate == true ? 0 : 1)
+            // Swap instantly: the overlay draws the same covers in the same places.
+            .animation(nil, value: state.coverActivity?.hidesCrate)
+        }
+        .background {
+            Color.clear.onGeometryChange(for: CGRect.self) { $0.frame(in: .named(CrateCoverSource.space)) } action: { [deckFrame] in
+                deckFrame.frame = $0
+            }
         }
         // Right-click acts on the sleeve under the pointer, not always the centre one.
         .appContextMenu { albumMenuItems(for: albumUnderPointer() ?? state.current, state: state, player: player) }
         .onAppear(perform: appear)
+        .onAppear { CrateCoverSource.shared.register(coverOwner) { coverQuads() } }
+        .onDisappear { CrateCoverSource.shared.unregister(coverOwner) }
         .onChange(of: state.front) { _, new in follow(front: new) }
         .onChange(of: ListKey(state.visibleAlbums)) { _, _ in jump() }
         .accessibilityElement()
@@ -122,6 +142,21 @@ struct RingDeck: View {
 
     // MARK: Geometry
 
+    /// Every sleeve on screen, as root-space corners, for the activity overlay to lift off.
+    private func coverQuads() -> [CoverQuad] {
+        guard let f = deckFrame.frame, f.width > 1, f.height > 1 else { return [] }
+        let w = Self.cardWidth(for: f.size)
+        let bleed = max(0, f.minX)
+        let size = CGSize(width: f.width + 2 * bleed, height: f.height)
+        // Cards are laid out centred in the bled row, which is shifted back by the bleed.
+        let tl = CGPoint(x: f.minX + (f.width - w) / 2, y: f.minY + (f.height - w) / 2)
+        let pos = position(at: Date())
+        return layout(pos: pos, tilt: cam.tilt, w: w, size: size).map { c in
+            CoverQuad(album: c.album, corners: c.corners.map { CGPoint(x: $0.x + tl.x, y: $0.y + tl.y) },
+                      depth: c.z, rank: abs(Double(c.id) - pos))
+        }
+    }
+
     // Pointer tilt: the camera rises/falls a little and the row shifts the other way.
     private func cameraY(tilt: Double, size: CGSize) -> Double { tilt * 0.07 * Double(size.height) }
     private func rowY(tilt: Double, w: CGFloat) -> Double { -tilt * 0.2 * Double(w) }
@@ -134,6 +169,7 @@ struct RingDeck: View {
         let extrude: CGFloat
         let z: Double
         let corners: [CGPoint] // projected, in card-local coords (for hit testing)
+        var opacity: Double = 1
     }
 
     /// Sleeve thickness — a real 12" sleeve is ~1% of its width; a touch more reads as cardboard.
@@ -156,7 +192,7 @@ struct RingDeck: View {
         return w * x * Self.camera / (Self.camera - z)
     }
 
-    private func layout(pos: Double, tilt: Double, w: CGFloat, size: CGSize) -> [Card] {
+    private func layout(pos: Double, tilt: Double, w: CGFloat, size: CGSize, now: Date = Date()) -> [Card] {
         let albums = state.visibleAlbums
         let n = albums.count
         guard n > 0 else { return [] }
@@ -180,7 +216,16 @@ struct RingDeck: View {
             // The sleeve's own axes on the ring: across the face, down, and out of the face.
             let sinA = sin(a), cosA = cos(a)
             let ex = V3(cosA, 0, sinA), ey = V3(0, 1, 0)
-            let c = V3(x0, y0, z0)                                  // face centre
+            // Launch: each sleeve rises into the row from below, the middle one (furthest
+            // back on the curve) first, then outward.
+            var rise = 0.0, opacity = 1.0
+            if let start = introStart {
+                let u = CrateIntro.progress(slot: Double(abs(k - center)), since: start, now: now)
+                rise = (1 - CrateIntro.ease(u)) * Double(size.height) * 0.9
+                // Invisible while still down over the caption; fades in as it nears the row.
+                opacity = max(0, min(1, 1 - rise / (Double(size.height) * 0.45)))
+            }
+            let c = V3(x0, y0 + rise, z0)                           // face centre
             let cam = Cam(d: d, cy: cy)
             let front = cam.project(origin: c - ex * h - ey * h, e1: ex, e2: ey,
                                     viewW: Double(w), viewH: Double(w))
@@ -193,7 +238,7 @@ struct RingDeck: View {
             let corners = [CGPoint(x: 0, y: 0), CGPoint(x: w, y: 0), CGPoint(x: w, y: w), CGPoint(x: 0, y: w)]
                 .map { $0.applying(front) }
             out.append(Card(id: k, album: albums[((k % n) + n) % n], projection: front,
-                            extrude: extrude, z: z0, corners: corners))
+                            extrude: extrude, z: z0, corners: corners, opacity: opacity))
         }
         return out
     }
@@ -276,15 +321,10 @@ struct RingDeck: View {
         if let t = ProcessInfo.processInfo.environment["CABIN_RING_TILT"].flatMap(Double.init) {
             tiltTarget = max(-1, min(1, t)); tiltSettled = false
         }
-        // Roll in once per launch: the row sweeps in from the left and lands on the current album.
-        if !Self.didIntro && !reduceMotion && state.visibleAlbums.count > 1 {
+        // Once per launch the sleeves rise into the row one after another (CABIN_INTRO=1 replays).
+        if (CrateIntro.forced || !Self.didIntro) && !reduceMotion && !state.visibleAlbums.isEmpty {
             Self.didIntro = true
-            let t = RingTween(from: live - 5, to: live, start: Date(), duration: 1.5, curve: .out)
-            tween = t
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(1.55))
-                if tween?.id == t.id { tween = nil }
-            }
+            introStart = Date().addingTimeInterval(0.15)
         }
     }
 
@@ -374,6 +414,28 @@ struct RingDeck: View {
     }
 }
 
+/// The launch intro shared by the Ring and Stack decks: sleeves rise into place one after
+/// another with a small overshoot, like records dropped into a crate.
+enum CrateIntro {
+    static let duration = 0.8, stagger = 0.07
+    /// QA hook: CABIN_INTRO=1 replays the intro every time a deck appears.
+    static let forced = ProcessInfo.processInfo.environment["CABIN_INTRO"] == "1"
+
+    /// 0…1 progress of the sleeve that starts `slot` staggers after `start`.
+    static func progress(slot: Double, since start: Date, now: Date) -> Double {
+        max(0, min(1, (now.timeIntervalSince(start) - slot * stagger) / duration))
+    }
+
+    /// Ease-out with a slight overshoot.
+    static func ease(_ u: Double) -> Double {
+        let c1 = 1.1, c3 = c1 + 1
+        return 1 + c3 * pow(u - 1, 3) + c1 * pow(u - 1, 2)
+    }
+
+    /// Total time until the last of `slots` sleeves lands.
+    static func length(slots: Int) -> Double { duration + stagger * Double(slots) + 0.05 }
+}
+
 /// One eased move of the row.
 struct RingTween {
     enum Curve { case inOut, out }
@@ -411,7 +473,7 @@ final class RingCamera {
 
 // MARK: - Projection
 
-private struct V3 {
+struct V3 {
     var x, y, z: Double
     init(_ x: Double, _ y: Double, _ z: Double) { self.x = x; self.y = y; self.z = z }
     static func + (a: V3, b: V3) -> V3 { V3(a.x + b.x, a.y + b.y, a.z + b.z) }
@@ -421,7 +483,7 @@ private struct V3 {
 
 /// The deck's one camera: perspective distance `d`, origin at the deck centre shifted down `cy`.
 /// Space is centred on the deck: x right, y down, z toward the viewer.
-private struct Cam {
+struct Cam {
     let d: Double, cy: Double
 
     /// The 3×3 projective transform that draws a flat view (`viewW`×`viewH`, laid out centred in

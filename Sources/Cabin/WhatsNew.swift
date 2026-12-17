@@ -31,15 +31,15 @@ enum WhatsNew {
 
     /// The highlights of the latest update. Keep it short — three or four lines.
     static let items: [Feature] = [
-        Feature(symbol: "person.crop.circle",
-                title: "You and your friends, in one place",
-                detail: "Your photo, top right, opens Profile and Friends. Profile shows your month so far, your most-played albums, the full Recap, the Music Map and your recap link; edit your name and photo right there. Settings is simpler for it."),
-        Feature(symbol: "person.2",
-                title: "Friends with new music first",
-                detail: "Friends who bought something since you last looked are listed first, and a dot on your photo tells you when there's news."),
-        Feature(symbol: "waveform",
-                title: "Now Playing means now playing",
-                detail: "In the crate, NOW PLAYING only shows on the album that's actually playing, a small light sits under its cover wherever it is, and Play turns into Pause on it."),
+        Feature(symbol: "square.stack",
+                title: "Stack: flip through a crate",
+                detail: "A new crate style in Settings: sleeves stand one behind the other, spines showing, and scrolling flips through them front to back. The album's name sits big above the crate."),
+        Feature(symbol: "sparkles",
+                title: "Covers that arrive",
+                detail: "Once per launch the crate fills itself: the covers rise into place, whichever style you use."),
+        Feature(symbol: "arrow.triangle.2.circlepath",
+                title: "Watch it happen",
+                detail: "Syncing Bandcamp, importing music or sending albums to iPhone lifts the crate's covers into an orbit around the progress, then flies them back into place. Click anywhere to keep working while it runs."),
     ]
 
     /// True when these notes haven't been seen on this build yet — and advances the marker so

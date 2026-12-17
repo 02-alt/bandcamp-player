@@ -116,6 +116,7 @@ struct RootView: View {
             && !player.artMode && !state.paletteOpen && state.playlistDraft == nil
             && state.receiptMonth == nil && !state.queueOpen && !state.friendsOpen
             && !state.mapOpen && !state.radioQueueOpen
+            && (state.coverActivity?.hidden ?? true)   // the activity overlay owns Esc while up
     }
     private func closeTopOverlay() {
         if state.firstListenAlbum != nil {
@@ -308,6 +309,18 @@ struct RootView: View {
                 .zIndex(300)
             }
 
+            // Orbiting covers while a sync / import / send the user started runs.
+            if let activity = state.coverActivity, !activity.hidden {
+                CoverActivityOverlay(activity: activity)
+                    .environment(\.palette, p)
+                    .environmentObject(state.syncProgress)
+                    .environment(\.colorScheme, .dark)
+                    // Launched from the crate it fades its own backdrop and lands its covers back
+                    // on the crate's, so it comes and goes without a cross-fade.
+                    .transition(activity.fromCrate ? .identity : .opacity)
+                    .zIndex(450)
+            }
+
             // Monthly listening receipt (full-window reveal).
             if let month = state.receiptMonth {
                 ReceiptView(month: month)
@@ -373,6 +386,7 @@ struct RootView: View {
                     .zIndex(400)
             }
         }
+        .coordinateSpace(name: CrateCoverSource.space)
         // (No root-level implicit animations: they animated every unrelated change landing in the
         // same update — e.g. the library's first layout. Each layer carries its own transition
         // animation instead.)

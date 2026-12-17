@@ -1190,6 +1190,18 @@ struct SettingsView: View {
                         .offset(x: CGFloat(i) * 15)
                 }
             }
+        case .stack:
+            // Sleeves standing one behind the other, each further one higher and smaller.
+            ZStack {
+                ForEach(0..<4, id: \.self) { i in
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(p.text.opacity(0.9 - Double(i) * 0.18))
+                        .frame(width: 30, height: 30)
+                        .scaleEffect(1 - CGFloat(i) * 0.12, anchor: .bottom)
+                        .offset(y: 10 - CGFloat(i) * 7)
+                        .zIndex(Double(4 - i))
+                }
+            }
         }
     }
 

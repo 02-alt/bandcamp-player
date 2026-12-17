@@ -181,6 +181,7 @@ struct CabinApp: App {
                         }
                     }
                     QAScrollBench.startIfRequested()
+                    state.runActivityDemoIfRequested()
                     // Fill in missing credits for the whole library, slowly, in the background.
                     CreditBackfill.start(state: state)
                     #if DEBUG
@@ -699,6 +700,8 @@ final class AppState: ObservableObject {
     @Published var connectedIPod: IPodDevice?
 
     @Published var notice: String?
+    /// The orbiting-covers overlay for a sync / import / send the user started (CoverActivity.swift).
+    @Published var coverActivity: CoverActivity?
     func showNotice(_ message: String) {
         notice = message
         let token = message
@@ -2788,6 +2791,9 @@ final class AppState: ObservableObject {
         sync = .syncing
         syncLoaded = 0
         syncTotal = 0
+        // A sync the user asked for gets the orbiting covers (not the silent launch sync, and not
+        // an empty library, which has the full loading screen instead).
+        let orbit = announce && !albums.isEmpty && beginActivity(.bandcampSync)
         do {
             let client = BandcampClient(identity: identity)
             let summary = try await client.collectionSummary()
@@ -2878,13 +2884,12 @@ final class AppState: ObservableObject {
             Task { await rebuildSmartPlaylists() }   // new plays / albums may shift the rankings
             Task { await backfillGenresFromBandcamp() }   // fill genres for mood radio
             Task { await warmAlbumCaches() }              // tracklists + notes for instant album pages
-            if announce {
-                showNotice("Synced \(bandcampAlbums.count) album\(bandcampAlbums.count == 1 ? "" : "s") from Bandcamp")
-            }
+            let synced = "Synced \(bandcampAlbums.count) album\(bandcampAlbums.count == 1 ? "" : "s") from Bandcamp"
+            if orbit { finishActivity(synced) } else if announce { showNotice(synced) }
         } catch {
             let msg = (error as? BandcampError)?.errorDescription ?? error.localizedDescription
             sync = .failed(msg)
-            showNotice(msg)
+            if orbit { finishActivity(msg, failed: true) } else { showNotice(msg) }
             // A stale cookie: keep the library and ask to reconnect (never disconnect() here —
             // that drops every Bandcamp album, and a later resync would mint new ids).
             if Self.isSessionError(error) { bandcampSessionExpired = true }
@@ -3847,9 +3852,13 @@ final class AppState: ObservableObject {
 
     @MainActor
     private func importFile(_ url: URL) {
+        let orbit = beginActivity(.importing)
         Task { @MainActor in
             // Copy into the app's library so the entry doesn't depend on the source file.
-            guard let local = await Self.copyFileIntoLibrary(url) else { return }
+            guard let local = await Self.copyFileIntoLibrary(url) else {
+                if orbit { self.activityItemDone(success: false) }
+                return
+            }
             let ext = local.pathExtension.uppercased()
             // Clean up messy download filenames (track numbers, underscores, junk).
             let parsed = FilenameCleaner.parse(local.deletingPathExtension().lastPathComponent)
@@ -3864,8 +3873,10 @@ final class AppState: ObservableObject {
             )
             self.albums.insert(album, at: 0)
             self.front = 0
-            self.screen = .grid
+            // Started from the crate, the new album flies into the crate's front instead.
+            if !(orbit && self.coverActivity?.fromCrate == true) { self.screen = .grid }
             self.persist()
+            if orbit { self.activityAdd(album.id) }
 
             // Enrich from embedded metadata, then from the web (cover + name + credits).
             let meta = await Self.loadMetadata(url: local)
@@ -3876,6 +3887,8 @@ final class AppState: ObservableObject {
                 if let g = meta.genre { self.albums[idx].genre = g }
                 self.persist()
             }
+            // Done as far as the overlay goes once the cover's in; web enrichment carries on.
+            if orbit { self.activityItemDone(success: true) }
             await self.enrich(albumID: album.id)
         }
     }
@@ -3883,8 +3896,12 @@ final class AppState: ObservableObject {
     /// Import a folder as a single multi-track album (its audio files, copied into the library).
     @MainActor
     private func importFolder(_ folder: URL) {
+        let orbit = beginActivity(.importing)
         Task { @MainActor in
-            guard let tracks = await Self.copyFolderIntoLibrary(folder) else { return }
+            guard let tracks = await Self.copyFolderIntoLibrary(folder) else {
+                if orbit { self.activityItemDone(success: false) }
+                return
+            }
             let exts = tracks.map { $0.pathExtension.uppercased() }
             var album = Album(
                 title: folder.lastPathComponent,
@@ -3898,8 +3915,10 @@ final class AppState: ObservableObject {
             album.localTracks = tracks
             self.albums.insert(album, at: 0)
             self.front = 0
-            self.screen = .grid
+            // Started from the crate, the new album flies into the crate's front instead.
+            if !(orbit && self.coverActivity?.fromCrate == true) { self.screen = .grid }
             self.persist()
+            if orbit { self.activityAdd(album.id) }
 
             // Pull artist/cover from the tracks, then enrich from the web. Apple Music's
             // first file often lacks embedded art, so if track 1 has none, scan a few more
@@ -3919,6 +3938,7 @@ final class AppState: ObservableObject {
                     self.persist()
                 }
             }
+            if orbit { self.activityItemDone(success: true) }
             await self.enrich(albumID: album.id)
         }
     }
@@ -3955,15 +3975,19 @@ final class AppState: ObservableObject {
     func cloudSend(_ album: Album) {
         guard CloudUploader.isEnabled, !cloudUploadingIDs.contains(album.id) else { return }
         cloudUploadingIDs.insert(album.id)
+        let orbit = beginActivity(.sending)
+        if orbit { activityAdd(album.id) }
         Task { @MainActor in
             let failure = await CloudUploader.shared.upload(album)
             self.cloudUploadingIDs.remove(album.id)
-            if CloudUploader.isUploaded(album.id) {
+            let sent = CloudUploader.isUploaded(album.id)
+            if sent {
                 self.cloudUploadedIDs.insert(album.id)
-                self.showNotice("Sent “\(album.title)” to iPhone")
+                if !orbit { self.showNotice("Sent “\(album.title)” to iPhone") }
             } else {
                 self.showNotice("Couldn't send “\(album.title)”. \(failure ?? "")")
             }
+            if orbit { self.activityItemDone(success: sent) }
         }
     }
 
