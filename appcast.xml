@@ -6,6 +6,27 @@
     <description>Yoin auto-update feed.</description>
     <language>en</language>
     <item>
+      <title>Cabin 1.12.26.10</title>
+      <pubDate>Thu, 17 Dec 2026 20:01:01 GMT</pubDate>
+      <sparkle:version>64</sparkle:version>
+      <sparkle:shortVersionString>1.12.26.10</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[
+        <h2>Cabin 1.12.26.10 &mdash; Stack, and covers that move</h2>
+        <ul>
+          <li><b>Stack crate style</b> &mdash; sleeves stand one behind the other, spines showing; scrolling flips through them front to back. Pick it in Settings.</li>
+          <li><b>Launch intro</b> &mdash; once per launch the crate's covers rise into place, in every style.</li>
+          <li><b>Orbiting covers</b> &mdash; syncing Bandcamp, importing music or sending to iPhone lifts the crate's covers into an orbit around the progress, then flies them back. Click anywhere to keep working.</li>
+        </ul>
+      ]]></description>
+      <enclosure url="https://github.com/02-alt/bandcamp-player/releases/download/v1.12.26.10/Cabin.dmg"
+                 sparkle:version="64"
+                 sparkle:shortVersionString="1.12.26.10"
+                 length="15917375"
+                 type="application/octet-stream"
+                 sparkle:edSignature="ryIHUyKj2LKDM3NNB77bfOG2DT/eeiQFX0j3q+BGA5Ohpu3KOrxAlyuixkc/joXysiuXmM6NnXLMuffnmZgVDA==" />
+    </item>
+    <item>
       <title>Cabin 1.12.26.9</title>
       <pubDate>Thu, 17 Dec 2026 14:21:27 GMT</pubDate>
       <sparkle:version>63</sparkle:version>
