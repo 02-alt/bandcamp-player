@@ -6,6 +6,28 @@
     <description>Yoin auto-update feed.</description>
     <language>en</language>
     <item>
+      <title>Cabin 1.12.26.9</title>
+      <pubDate>Thu, 17 Dec 2026 14:21:27 GMT</pubDate>
+      <sparkle:version>63</sparkle:version>
+      <sparkle:shortVersionString>1.12.26.9</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[
+        <h2>Cabin 1.12.26.9 &mdash; You and your friends, in one place</h2>
+        <ul>
+          <li><b>Profile &amp; Friends behind your photo</b> &mdash; your photo, top right, opens Profile (your month so far, most-played albums, Full Recap, Music Map, recap link, Edit Profile) and Friends.</li>
+          <li><b>Friends with new music first</b> &mdash; and a dot on your photo when there's news.</li>
+          <li><b>Now Playing means now playing</b> &mdash; the crate only says NOW PLAYING over the album that's playing, a small light marks its cover wherever it is, and Play turns into Pause on it.</li>
+          <li><b>Simpler Settings</b> &mdash; Profile, the recap link and Listening Stats moved out.</li>
+        </ul>
+      ]]></description>
+      <enclosure url="https://github.com/02-alt/bandcamp-player/releases/download/v1.12.26.9/Cabin.dmg"
+                 sparkle:version="63"
+                 sparkle:shortVersionString="1.12.26.9"
+                 length="15687476"
+                 type="application/octet-stream"
+                 sparkle:edSignature="F6dDQWL2fWxrVJLZXEa4vTVDaTdDAWN7qHCqMQqXd0e69dyQfNmaPgvgMIf/I9i9DInDJzpQjZc+E3LZfc4KBg==" />
+    </item>
+    <item>
       <title>Cabin 1.12.26.8</title>
       <pubDate>Mon, 14 Dec 2026 18:22:56 GMT</pubDate>
       <sparkle:version>62</sparkle:version>
