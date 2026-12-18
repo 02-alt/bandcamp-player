@@ -6,6 +6,30 @@
     <description>Yoin auto-update feed.</description>
     <language>en</language>
     <item>
+      <title>Cabin 1.12.26.11</title>
+      <pubDate>Fri, 18 Dec 2026 10:10:56 GMT</pubDate>
+      <sparkle:version>65</sparkle:version>
+      <sparkle:shortVersionString>1.12.26.11</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[
+        <h2>Cabin 1.12.26.11 &mdash; A bigger Stack, and top artists &amp; songs in recaps</h2>
+        <ul>
+          <li><b>A bigger Stack</b> &mdash; the crate fills the full height, with the album title and buttons in a column beside it. The playing light is no longer cut off.</li>
+          <li><b>Recaps: top 5 artists &amp; songs</b> &mdash; shared recap links get their own top-artists and top-songs screens, and short links now survive chat previews.</li>
+          <li><b>Listening marks that travel</b> &mdash; Ring sleeves keep their wear while they orbit during a sync, import or send.</li>
+          <li><b>What&rsquo;s New, redone</b> &mdash; a cleaner sheet in the style of Apple&rsquo;s own.</li>
+          <li><b>Tidier pages</b> &mdash; Grid, Wishlist and Playlists scroll right up to the player; Bandcamp album pages no longer say &ldquo;Bandcamp&rdquo; twice.</li>
+          <li><b>Retired</b> &mdash; the Wall and Vinyl crate styles (Cabin switches to Coverflow).</li>
+        </ul>
+      ]]></description>
+      <enclosure url="https://github.com/02-alt/bandcamp-player/releases/download/v1.12.26.11/Cabin.dmg"
+                 sparkle:version="65"
+                 sparkle:shortVersionString="1.12.26.11"
+                 length="15967155"
+                 type="application/octet-stream"
+                 sparkle:edSignature="72zsKL4zunlIZqVp7LYz6oxv7HVyGhCSZjZ7WdUhOqxt9WF1Pfz0E7pPKgWbLIwSAKle2g/6dR3I+aZlrr3VCw==" />
+    </item>
+    <item>
       <title>Cabin 1.12.26.10</title>
       <pubDate>Thu, 17 Dec 2026 20:01:01 GMT</pubDate>
       <sparkle:version>64</sparkle:version>
