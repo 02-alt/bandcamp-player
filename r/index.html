@@ -114,6 +114,8 @@
   .list .tx span { display: block; font-size: 14px; color: var(--label2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .list .chev { width: 8px; height: 13px; opacity: .3; flex: none; }
 
+  .list .cv.round { border-radius: 50%; }
+
   /* Genres: stacked words fading down */
   .genres { margin-top: 18px; display: flex; flex-direction: column; align-items: center; }
   .genres div { font: 800 clamp(40px, 12vw, 96px)/1 var(--display); letter-spacing: -.045em; text-transform: capitalize; }
@@ -225,6 +227,7 @@
   //   #c<id>   short link — the recap was saved to iCloud (CloudKit public database)
   //   #z<data> self-contained — raw-DEFLATE JSON, base64url
   //   #<data>  older links — plain base64url JSON
+  //   ?c=<id>  short link, current form (same iCloud record as #c)
   // ?at=<section> opens at one section (what each Share button links to).
   const CK = { container: 'iCloud.com.yoin.shared', env: 'production', token: 'eb606e4e144ca9cdb7524f35a2f31d10dff1cf401ff0cae19d780341e6c7d4cc' };
 
@@ -253,7 +256,11 @@
              it: (o.items || []).slice(0, 5).map(x => ({ t: x.t, a: x.a, p: x.p, i: x.i, b: x.b })) };
   }
 
-  const rawHash = location.hash.slice(1);
+  // ?c=<id> is the current short form: chat apps (Discord's preview title, Instagram/Facebook
+  // wrappers) drop everything after # but keep the query. #c<id> links still work.
+  const qs = new URLSearchParams(location.search);
+  const qc = (qs.get('c') || '').replace(/[^A-Za-z0-9]/g, '');
+  const rawHash = qc ? 'c' + qc : location.hash.slice(1);
   const hash = decodeURIComponent(rawHash);
   const onMac = /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints < 2;   // Cabin for Mac takes cabin:// links
   if (!hash) return fail('No recap here', 'This link is missing its recap.');
@@ -384,16 +391,25 @@
       ${d.tap ? `<div class="sub">${fmt(d.tap)} plays this ${span}</div>` : ''}${shareBtn('artist')}`, 2);
   }
 
-  // 5 — top 5
-  if (it.length > 1) {
-    add('top', glowOf(it[1]), `<div class="eyebrow">Start here</div>
-      <div class="word" style="font-size:clamp(40px,11vw,72px)">My top ${Math.min(5, it.length)}</div>
-      <div class="list">${it.slice(0, 5).map((x, k) => {
-        const u = bcURL(x.b);
-        const inner = `<span class="n">${k + 1}</span><span class="cv ${artURL(x.i) ? '' : 'none'}"${bg(artURL(x.i))}></span><span class="tx"><b>${esc(x.t)}</b><span>${esc(x.a)} · ${fmt(x.p)} plays</span></span>${u ? ICON.chev : ''}`;
-        return u ? `<a class="r" href="${esc(u)}" target="_blank" rel="noopener">${inner}</a>` : `<div class="r">${inner}</div>`;
-      }).join('')}</div>${shareBtn('top')}`, null);
-  }
+  // 5 — top 5s, one screen each: artists, albums, songs (older recaps carry albums only)
+  const tr = (d.tr || []).filter(x => x.n), ts = (d.ts || []).filter(x => x.t);
+  const row = (k, i, title, line, href, round) => {
+    const inner = `<span class="n">${k + 1}</span><span class="cv${round ? ' round' : ''} ${artURL(i) ? '' : 'none'}"${bg(artURL(i))}></span><span class="tx"><b>${esc(title)}</b><span>${line}</span></span>${href ? ICON.chev : ''}`;
+    return href ? `<a class="r" href="${esc(href)}" target="_blank" rel="noopener">${inner}</a>` : `<div class="r">${inner}</div>`;
+  };
+  const pl = p => `${fmt(p)} play${p === 1 ? '' : 's'}`;
+  const topSec = (id, eyebrow, title, rows, glow) => add(id, glow, `<div class="eyebrow">${eyebrow}</div>
+      <div class="word" style="font-size:clamp(40px,11vw,72px)">${title}</div>
+      <div class="list">${rows.join('')}</div>${shareBtn(id)}`, null);
+  if (tr.length > 1)
+    topSec('top-artists', 'Who I played most', `My top ${Math.min(5, tr.length)} artists`,
+      tr.slice(0, 5).map((x, k) => row(k, x.i, x.n, pl(x.p), bcURL(x.b), true)), glowOf(tr[1] || one));
+  if (it.length > 1)
+    topSec('top', 'Start here', `My top ${Math.min(5, it.length)}${tr.length || ts.length ? ' albums' : ''}`,
+      it.slice(0, 5).map((x, k) => row(k, x.i, x.t, `${esc(x.a)} · ${pl(x.p)}`, bcURL(x.b))), glowOf(it[1]));
+  if (ts.length > 1)
+    topSec('top-songs', 'On repeat', `My top ${Math.min(5, ts.length)} songs`,
+      ts.slice(0, 5).map((x, k) => row(k, x.i, x.t, `${esc(x.a)} · ${pl(x.p)}`, bcURL(x.b))), glowOf(ts[0] || one));
 
   // 6 — listener type
   if (d.pk && PERSONA[d.pk]) {
@@ -433,7 +449,7 @@
     <p class="note">Albums link to Bandcamp, where your money goes to the artist.</p></div></section>`);
 
   // ---------- Render ----------
-  const listenHref = it.length > 1 ? '#top' : bcURL((one || {}).b);
+  const listenHref = sections.some(x => x.includes('id="top"')) ? '#top' : bcURL((one || {}).b);
   app.innerHTML = `<header class="head">
       <div class="who"><span class="mono" aria-hidden="true">${esc((name[0] || 'C').toUpperCase())}</span><span><b>${esc(name || 'A friend')}</b><span>${esc(period)} recap</span></span></div>
       <div class="mid">CABIN · ${esc(period.toUpperCase())}</div>
@@ -582,7 +598,9 @@
   const toast = document.getElementById('toast');
   document.addEventListener('click', async e => {
     const b = e.target.closest('[data-share]'); if (!b) return;
-    const url = `${location.origin}${location.pathname}?at=${b.dataset.share}#${rawHash}`;
+    const url = rawHash[0] === 'c'
+      ? `${location.origin}${location.pathname}?c=${encodeURIComponent(rawHash.slice(1))}&at=${b.dataset.share}`
+      : `${location.origin}${location.pathname}?at=${b.dataset.share}#${rawHash}`;
     const title = `${name ? name + '’s ' : ''}${period} in records`;
     if (navigator.share && navigator.maxTouchPoints > 0) { try { await navigator.share({ title, url }); } catch (_) {} return; }
     try { await navigator.clipboard.writeText(url); toast.textContent = 'Link copied'; }
