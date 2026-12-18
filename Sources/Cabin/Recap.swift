@@ -31,6 +31,24 @@ struct MonthTop: Identifiable {
     var id: Int { month }
 }
 
+/// An artist's standing in a recap — `item` is their most-played album (for the cover / link).
+struct RecapArtist: Identifiable {
+    var name: String
+    var plays: Int
+    var item: RecapItem
+    var id: String { name }
+}
+
+/// A song's standing in a recap — `album` is the album it was played from.
+struct RecapTrack: Identifiable {
+    var title: String
+    var artist: String
+    var plays: Int
+    var seconds: Double
+    var album: RecapItem
+    var id: String { "\(album.id)|\(title)" }
+}
+
 /// One album's share of a single day — the calendar's day detail.
 struct DayAlbum: Identifiable {
     var item: RecapItem
@@ -85,6 +103,10 @@ struct Recap {
     var totalSeconds: Double
     var albumCount: Int
     var topArtist: String?
+    /// Most-played artists (≤ 5), plays summed over their albums.
+    var topArtists: [RecapArtist] = []
+    /// Most-played songs (≤ 5), real listens only.
+    var topTracks: [RecapTrack] = []
 
     // MARK: Year-in-review stats (all default to empty so partial builds/older call sites work)
     var totalPlays: Int = 0
@@ -263,6 +285,37 @@ enum RecapBuilder {
         var byArtist: [String: Int] = [:]
         for it in items where !it.artist.isEmpty { byArtist[it.artist, default: 0] += it.plays }
         let topArtist = byArtist.max { $0.value < $1.value }?.key
+        // Items are sorted by plays, so the first item per artist is their most-played album.
+        var artistTopItem: [String: RecapItem] = [:]
+        for it in items where !it.artist.isEmpty && artistTopItem[it.artist] == nil { artistTopItem[it.artist] = it }
+        let topArtists: [RecapArtist] = byArtist
+            .sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+            .prefix(5).compactMap { kv in
+                artistTopItem[kv.key].map { RecapArtist(name: kv.key, plays: kv.value, item: $0) }
+            }
+
+        // Songs: real listens per (album, track title), joined to the albums that made the recap.
+        struct TrackAgg { var title: String; var artist: String; var plays = 0; var seconds = 0.0 }
+        var byTrack: [String: TrackAgg] = [:]
+        for e in inYear where e.isRealListen && !e.trackTitle.isEmpty {
+            let l = resolve(e.albumTitle, e.artist)
+            let albumKey = norm(l?.title ?? e.albumTitle, l?.artist ?? e.artist)
+            guard merged[albumKey] != nil else { continue }
+            let key = albumKey + "|" + normT(e.trackTitle)
+            var t = byTrack[key] ?? TrackAgg(title: e.trackTitle, artist: e.artist.isEmpty ? (l?.artist ?? "") : e.artist)
+            t.plays += 1
+            t.seconds += e.seconds
+            byTrack[key] = t
+        }
+        let topTracks: [RecapTrack] = byTrack
+            .sorted { $0.value.plays != $1.value.plays ? $0.value.plays > $1.value.plays
+                      : $0.value.seconds != $1.value.seconds ? $0.value.seconds > $1.value.seconds : $0.key < $1.key }
+            .prefix(5).compactMap { key, t in
+                let albumKey = String(key[..<key.lastIndex(of: "|")!])
+                return merged[albumKey].map {
+                    RecapTrack(title: t.title, artist: t.artist, plays: t.plays, seconds: t.seconds, album: $0)
+                }
+            }
 
         // Live album for an item, for source/genre lookups.
         func live(_ it: RecapItem) -> Album? { it.albumID.flatMap { byID[$0] } ?? resolve(it.title, it.artist) }
@@ -399,6 +452,7 @@ enum RecapBuilder {
 
         return Recap(year: year, month: month, items: items, totalSeconds: totalSeconds,
                      albumCount: items.count, topArtist: topArtist,
+                     topArtists: topArtists, topTracks: topTracks,
                      totalPlays: totalPlays,
                      topArtistPlays: topArtist.flatMap { byArtist[$0] } ?? 0,
                      distinctArtists: byArtist.count,

@@ -7,7 +7,7 @@ import CabinCore
 /// (GitHub Pages, gh-pages branch: r/index.html) renders it as four story screens. There's no
 /// server of ours anywhere:
 ///
-/// - **Short link** `…/r/#c<id>`: the recap is saved in iCloud (CloudKit *public* database,
+/// - **Short link** `…/r/?c=<id>` (older links: `#c<id>`): the recap is saved in iCloud (CloudKit *public* database,
 ///   record type `SharedRecap`, random unguessable id). The page reads it with CloudKit's web
 ///   API; Cabin reads it natively. Needs an iCloud account and `cloudReady`.
 /// - **Fallback** `…/r/#z<data>`: the recap is compressed into the URL *fragment* (after `#`,
@@ -50,6 +50,8 @@ enum RecapShare {
         var g: [String]        // top genres (≤ 3)
         var am: [Month]        // album of the month (last ≤ 4)
         var it: [Item]         // top albums (≤ 5)
+        var tr: [Artist]?      // top artists (≤ 5)
+        var ts: [Item]?        // top songs (≤ 5): t = song, a = artist, al = album
 
         struct Item: Codable, Equatable {
             var t: String      // title
@@ -58,6 +60,13 @@ enum RecapShare {
             var m: Int         // minutes
             var i: String?     // cover: Bandcamp art id ("a123…") or a full https URL
             var b: String?     // Bandcamp album: "sub/slug" or a full https URL
+            var al: String? = nil  // album title (songs only)
+        }
+        struct Artist: Codable, Equatable {
+            var n: String      // name
+            var p: Int         // plays
+            var i: String?     // cover of their most-played album
+            var b: String?     // that album on Bandcamp
         }
         struct Month: Codable, Equatable {
             var m: Int
@@ -109,6 +118,13 @@ enum RecapShare {
             it: r.top(5).map {
                 Card.Item(t: $0.title, a: $0.artist, p: $0.plays, m: Int(($0.seconds / 60).rounded()),
                           i: compactArt($0.artworkURL), b: compactAlbum($0.bandcampURL))
+            },
+            tr: r.topArtists.isEmpty ? nil : r.topArtists.map {
+                Card.Artist(n: $0.name, p: $0.plays, i: compactArt($0.item.artworkURL), b: compactAlbum($0.item.bandcampURL))
+            },
+            ts: r.topTracks.isEmpty ? nil : r.topTracks.map {
+                Card.Item(t: $0.title, a: $0.artist, p: $0.plays, m: Int(($0.seconds / 60).rounded()),
+                          i: compactArt($0.album.artworkURL), b: compactAlbum($0.album.bandcampURL), al: $0.album.title)
             })
     }
 
@@ -139,7 +155,8 @@ enum RecapShare {
     static func link(for r: Recap, name: String) async -> URL? {
         let card = card(for: r, name: name)
         if cloudReady, CloudSync.isAvailable, let id = try? await publish(card) {
-            return URL(string: "\(base)#c\(id)")
+            // Query, not fragment: chat previews (Discord's title link) drop the `#…` part.
+            return URL(string: "\(base)?c=\(id)")
         }
         return fragmentURL(card)
     }
@@ -151,6 +168,9 @@ enum RecapShare {
         // only the #1 keeps its cover (it fills a whole screen); the rest get a lettered tile.
         c.it = c.it.enumerated().map { k, x in var x = x; if k > 0, x.i?.hasPrefix("https://") == true { x.i = nil }; return x }
         c.am = c.am.map { var x = $0; x.t = nil; if x.i?.hasPrefix("https://") == true { x.i = nil }; return x }
+        // Artists and songs keep Bandcamp covers only (short ids); album titles on songs go.
+        c.tr = c.tr?.map { var x = $0; if x.i?.hasPrefix("https://") == true { x.i = nil }; return x }
+        c.ts = c.ts?.map { var x = $0; x.al = nil; if x.i?.hasPrefix("https://") == true { x.i = nil }; return x }
         c.bt = nil   // the count stays; the list would make the link several times longer
         guard let json = try? JSONEncoder().encode(c), let z = deflate(json) else { return nil }
         return URL(string: "\(base)#z\(base64url(z))")
@@ -185,9 +205,13 @@ enum RecapShare {
 
     // MARK: Reading a link back (Cabin opening a recap someone sent)
 
-    /// The part after `#` in a recap link — `c<id>` or `z<data>` — from either the web URL or
-    /// `cabin://recap#…`.
+    /// A recap link's key — `c<id>` or `z<data>` — from `?c=<id>`, the part after `#` in the web
+    /// URL, or `cabin://recap#…`.
     static func fragment(of url: URL) -> String? {
+        if let c = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+            .first(where: { $0.name == "c" })?.value?.filter({ $0.isLetter || $0.isNumber }), !c.isEmpty {
+            return "c" + c
+        }
         guard let f = url.fragment, let first = f.first, first == "c" || first == "z", f.count > 1 else { return nil }
         return f
     }

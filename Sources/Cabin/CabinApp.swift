@@ -144,6 +144,8 @@ struct CabinApp: App {
                        let a = env["CABIN_ALBUM"].flatMap({ w in state.albums.first { $0.title.lowercased().contains(w.lowercased()) } })
                             ?? state.albums.first {
                         state.play(a, on: player)
+                        // …and brings it to the front of the crate, so the playing mark shows.
+                        if let i = state.visibleAlbums.firstIndex(where: { $0.id == a.id }) { state.front = i }
                         if np == "art" { player.artMode = true } else if np != "bar" { player.expanded = true }
                         // Paused, so screenshots stay silent (volume would persist to the real app).
                         for delay in [0.4, 1.5, 3.0] {
@@ -199,7 +201,9 @@ struct CabinApp: App {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { MiniPlayerController.shared.show() }
                     }
                     // Show the "What's New" card once on the first launch after an update.
-                    if WhatsNew.shouldAutoShow() { state.showWhatsNew = true }
+                    // QA hook: CABIN_WHATSNEW=1 shows it without touching the seen-version marker.
+                    if ProcessInfo.processInfo.environment["CABIN_WHATSNEW"] == "1" { state.showWhatsNew = true }
+                    else if WhatsNew.shouldAutoShow() { state.showWhatsNew = true }
                     // Show last month's listening receipt once, at the start of a new month.
                     else if let m = MonthlyReceipt.shouldAutoShow() { state.receiptMonth = m }
                     // Fill missing genres on imported/local albums from their file tags so mood

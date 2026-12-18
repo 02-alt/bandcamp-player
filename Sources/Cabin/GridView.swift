@@ -60,6 +60,7 @@ struct GridView: View {
                 }
             }
             .scrollIndicators(.never)
+            .contentMargins(.bottom, Space.s5, for: .scrollContent)
             .modifier(TracksScrolling())
             .measureWidth { gridWidth = $0 }
         }

@@ -17,7 +17,6 @@ struct CrateView: View {
     /// large focused cover with just a sliver of each neighbour. Set by MainPanel from the panel size.
     var solo: Bool = false
 
-    // "Wall" style shows a deeper, wider spread of covers.
     /// How many covers the deck draws. The desktop-size pile shows a deeper stack behind the front one.
     /// Small window: the pointer is over the pile, so its details show.
     @State private var hoveringDeck = ProcessInfo.processInfo.environment["CABIN_HOVER"] == "1"   // QA hook
@@ -70,7 +69,7 @@ struct CrateView: View {
         return PrimaryAction(title: "Play", icon: "play.fill", tip: "Play") { state.play(a, on: player) }
     }
 
-    private var visible: Int { state.crateStyle == .spread ? 14 : (state.sizeBand == .desktop ? 16 : 9) }
+    private var visible: Int { state.sizeBand == .desktop ? 16 : 9 }
     private let dragPerCard: CGFloat = 55   // px of horizontal drag per album step
 
     @State private var dragBaseFront: Int? = nil
@@ -121,8 +120,8 @@ struct CrateView: View {
             let detail = Self.featureDetail(forHeight: geo.size.height)
 
             // Small height (feature panel gone) → a plain flat carousel: upright, evenly spaced,
-            // filling the width. "Wall" keeps its signature spread even then.
-            let flat = detail == .hidden && state.crateStyle != .spread
+            // filling the width.
+            let flat = detail == .hidden
             // While there's still a little vertical room, tuck a title/artist label under each cover;
             // shrink further and the labels drop away, leaving just the covers.
             let flatTitles = flat && geo.size.height >= 250
@@ -181,7 +180,7 @@ struct CrateView: View {
                 }
             } else if detail == .hidden {
                 // No room for the side panel — the carousel spans the full width.
-                deck(cardSize: cardSize, fanned: state.crateStyle == .spread, width: geo.size.width, flat: flat, flatTitles: flatTitles)
+                deck(cardSize: cardSize, fanned: false, width: geo.size.width, flat: flat, flatTitles: flatTitles)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 // Sized to the content, not the deck: the panel is right-anchored and its column is
@@ -192,12 +191,11 @@ struct CrateView: View {
                 let featureWidth = min(224, geo.size.width * 0.26)
                 let deckWidth = geo.size.width - featureWidth - Space.s6
                 // The feature panel is up (medium/large window): keep the tight pile — a big hero
-                // cover with the rest peeking behind. Only "Wall" fans its covers wide. (Short
-                // windows drop the panel entirely and switch to the flat carousel above.)
-                let fanned = state.crateStyle == .spread
+                // cover with the rest peeking behind. (Short windows drop the panel entirely and
+                // switch to the flat carousel above.)
                 HStack(spacing: Space.s6) {
                     // The deck occupies the space left of the feature panel.
-                    deck(cardSize: cardSize, fanned: fanned, width: deckWidth)
+                    deck(cardSize: cardSize, fanned: false, width: deckWidth)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     // Top-aligned with the front cover: the cover is centred in the deck, so its top
                     // edge sits (height − side) / 2 down; the tilt lifts its near (right) edge a bit
@@ -245,38 +243,34 @@ struct CrateView: View {
 
     // MARK: Stack layout
 
-    /// Stack: editorial — a big title above the stack (artist in serif italic underneath), the
-    /// buttons floating on a glass capsule over the bottom of the front sleeve. Filters live in
-    /// the header menu, as for the Ring.
+    /// Stack: the crate takes the whole height; the title, artist (serif italic) and buttons sit in
+    /// the empty band to its left, bottom-aligned with the front sleeve, like a magazine cover line.
+    /// Filters live in the header menu, as for the Ring.
     private func stackLayout(size: CGSize) -> some View {
         let a = state.current
-        let titleH: CGFloat = 112
-        let deck = CGSize(width: size.width, height: size.height - titleH - Space.s4)
+        let deck = CGSize(width: size.width, height: size.height - Space.s4)
         let front = StackDeck.restingFaces(in: deck).first ?? .zero
-        return VStack(spacing: Space.s4) {
-            VStack(spacing: Space.s2) {
+        let colW = max(160, min(380, front.minX - 2 * Space.s6))
+        return ZStack(alignment: .topLeading) {
+            StackDeck().frame(width: deck.width, height: deck.height)
+            VStack(alignment: .leading, spacing: Space.s2) {
                 NowPlayingLabel(on: playingID == a.id)
                 titleView(a)
                     .font(.system(size: 34, weight: .bold)).kerning(-0.8)
-                    .multilineTextAlignment(.center).lineLimit(1).truncationMode(.tail)
+                    .multilineTextAlignment(.leading).lineLimit(3)
                 Text(a.year.isEmpty ? a.artist : "\(a.artist), \(a.year)")
                     .font(.system(size: 17, design: .serif).italic())
-                    .foregroundStyle(p.muted).lineLimit(1)
+                    .foregroundStyle(p.muted).lineLimit(2)
+                stackButtons(for: a).padding(.top, Space.s3)
             }
-            .frame(maxWidth: min(720, size.width - 2 * Space.s6))
-            .frame(height: titleH, alignment: .bottom)
+            .frame(width: colW, alignment: .leading)
             .id(a.id)
             .transition(.blurReplace)
-            ZStack(alignment: .topLeading) {
-                StackDeck().frame(width: deck.width, height: deck.height)
-                stackButtons(for: a)
-                    .padding(.horizontal, Space.s3).padding(.vertical, Space.s2)
-                    .glass(in: Capsule())
-                    .frame(width: deck.width)
-                    .offset(y: front.maxY - 64)
-            }
-            .frame(width: deck.width, height: deck.height)
+            .alignmentGuide(.top) { $0[.bottom] - front.maxY }
+            .alignmentGuide(.leading) { _ in -(front.minX - Space.s6 - colW) }
         }
+        .frame(width: deck.width, height: deck.height)
+        .padding(.top, Space.s4)
         .animation(.easeInOut(duration: 0.35), value: a.id)
     }
 
@@ -340,6 +334,7 @@ struct CrateView: View {
             if detail >= .tags {
                 // Tags + owners on one line; the owners note fades in/out in a fixed slot.
                 HStack(spacing: Space.s2) {
+                    if NowPlayingLabel.variant == "pill" && playingID == a.id { Pill(text: player.isPlaying ? "Playing" : "Paused", filled: true) }
                     if a.lossless && a.source != .bandcamp { Pill(text: "LOSSLESS", filled: true) }
                     Pill(text: a.format)
                     if let pre = a.preorder { Pill(text: "Out \(pre.shortDate)", filled: true).help("Pre-order — out \(pre.countdown)") }
@@ -449,15 +444,7 @@ struct CrateView: View {
                                  : (fanned ? fanTransform(d, cardSize: cardSize, width: width)
                                            : stackTransform(d, cardSize: cardSize))
                     VStack(spacing: 6) {
-                        Group {
-                            // Vinyl style: the front album is a record pulled from its sleeve.
-                            if state.crateStyle == .vinyl && d == 0 {
-                                VinylFront(album: album, corner: 14,
-                                           wear: VinylPatina.wear(forCount: state.playCount(forAlbum: album.id)))
-                            } else {
-                                AlbumArt(album: album, corner: 14)
-                            }
-                        }
+                        AlbumArt(album: album, corner: 14)
                         .frame(width: cardSize, height: cardSize)
                         // Sink the receding tail into shadow so it doesn't show through the
                         // feature-panel text on the right (esp. bright covers). Front two stay clear.
@@ -754,22 +741,17 @@ struct CrateView: View {
     /// so they read as records standing in a crate rather than a jagged pile.
     private func fanTransform(_ d: Int, cardSize: CGFloat, width: CGFloat) -> CardGeometry {
         let t = visible > 1 ? Double(d) / Double(visible - 1) : 0   // 0 (front) … 1 (deepest)
-        let spread = state.crateStyle == .spread
-        // Wall spaces covers evenly (linear) and keeps them large/visible; the others bunch
-        // toward a vanishing point and dissolve the tail.
-        let ease = spread ? t : 1 - pow(1 - t, 1.6)
-        // Vinyl style pulls a record out to the left of the front sleeve — shift the whole
-        // fan right so the disc has room and isn't clipped by the panel edge.
-        let vinylInset: CGFloat = state.crateStyle == .vinyl ? cardSize * 0.42 : 0
-        let leftPad = cardSize * 0.46 + vinylInset                  // front card hugs the left edge
+        // Covers bunch toward a vanishing point and dissolve the tail.
+        let ease = 1 - pow(1 - t, 1.6)
+        let leftPad = cardSize * 0.46                               // front card hugs the left edge
         let reach = max(0, width - leftPad - cardSize * 0.2)        // travel to the right edge
         return (
             x: -width / 2 + leftPad + CGFloat(ease) * reach,
             y: -CGFloat(t) * cardSize * 0.03,                       // subtle rise toward the vanishing point
-            scale: 1 - t * (spread ? 0.28 : 0.42),                  // Wall shrinks less → more visible
-            rotY: (spread ? -24 : -34) - t * (spread ? 3 : 6),
+            scale: 1 - t * 0.42,
+            rotY: -34 - t * 6,
             rotX: 0,
-            op: max(spread ? 0.3 : 0, 1 - pow(t, spread ? 1.0 : 0.85) * (spread ? 0.8 : 1.2)),
+            op: max(0, 1 - pow(t, 0.85) * 1.2),
             shadow: d == 0 ? 26 : max(3, 14 * (1 - CGFloat(t))),
             scaleAnchor: .bottom,                                   // common baseline → clean shelf line
             rotAnchor: .leading                                     // pivot the left edge → curls into depth
@@ -829,6 +811,7 @@ struct CrateView: View {
                         HStack(spacing: Space.s2) {
                             // Every Bandcamp album is lossless — the tag only says something for
                             // imports, and in this narrow column it crowds the others.
+                            if NowPlayingLabel.variant == "pill" && playingID == a.id { Pill(text: player.isPlaying ? "Playing" : "Paused", filled: true) }
                             if a.lossless && a.source != .bandcamp { Pill(text: "LOSSLESS", filled: true) }
                             Pill(text: a.format)
                             if let pre = a.preorder { Pill(text: "Out \(pre.shortDate)", filled: true).help("Pre-order — out \(pre.countdown)") }
@@ -893,11 +876,22 @@ struct CrateView: View {
 
     private func primaryButton(for a: Album, firstListen: Bool) -> some View {
         let action = primaryAction(for: a, firstListen: firstListen)
+        let carries = NowPlayingLabel.variant == "button" && playingID == a.id
         return Button(action: action.run) {
-            Label(action.title, systemImage: action.icon)
+            if carries {
+                HStack(spacing: 7) {
+                    if player.isPlaying { NowPlayingBars(color: p.accentInk) }
+                    else { Image(systemName: "play.fill") }
+                    Text(player.isPlaying ? "Pause" : "Resume")
+                }
                 .font(.uiBody.weight(.bold)).lineLimit(1)
-                .contentTransition(.symbolEffect(.replace))
                 .frame(minWidth: 100)
+            } else {
+                Label(action.title, systemImage: action.icon)
+                    .font(.uiBody.weight(.bold)).lineLimit(1)
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(minWidth: 100)
+            }
         }
         .modifier(GlassButton(prominent: true)).controlSize(.extraLarge)
         .onHover { if $0 { state.prewarmStreams(for: a) } }
@@ -973,13 +967,11 @@ struct FilterList: View {
 
 /// The cover-carousel looks the user can pick in Settings.
 enum CrateStyle: String, CaseIterable, Identifiable {
-    case coverflow, vinyl, spread, ring, stack
+    case coverflow, ring, stack
     var id: String { rawValue }
     var label: String {
         switch self {
         case .coverflow: "Coverflow"
-        case .vinyl:     "Vinyl"
-        case .spread:    "Wall"
         case .ring:      "Ring"
         case .stack:     "Stack"
         }
@@ -987,67 +979,12 @@ enum CrateStyle: String, CaseIterable, Identifiable {
     var blurb: String {
         switch self {
         case .coverflow: "Covers fanned in a shelf"
-        case .vinyl:     "Front album pulled from its sleeve"
-        case .spread:    "More covers, spread wide"
         case .ring:      "Record sleeves on a curved row"
         case .stack:     "Flip through a crate, front to back"
         }
     }
 }
 
-/// The front album rendered as a vinyl record slipped halfway out of its sleeve —
-/// the sleeve is the cover art; the disc's centre label reuses the cover.
-struct VinylFront: View {
-    let album: Album
-    var corner: CGFloat = 14
-    /// Play-count wear on the pulled-out record (0 = mint).
-    var wear: Double = 0
-    @Environment(\.palette) private var p
-
-    var body: some View {
-        GeometryReader { geo in
-            let s = min(geo.size.width, geo.size.height)
-            ZStack(alignment: .leading) {
-                // The record, pulled out to the left (drawn behind the sleeve).
-                disc(s * 0.98).offset(x: -s * 0.5)
-                // The sleeve = the album cover.
-                AlbumArt(album: album, corner: corner)
-                    .frame(width: s, height: s)
-                    .shadow(color: .black.opacity(0.4), radius: 12, x: 6, y: 8)
-            }
-            .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
-        }
-        .accessibilityElement()
-        .accessibilityLabel("\(album.title) by \(album.artist)")
-    }
-
-    private func disc(_ diameter: CGFloat) -> some View {
-        ZStack {
-            Circle().fill(Color.black)
-            // Grooves.
-            ForEach(0..<6, id: \.self) { i in
-                Circle().strokeBorder(Color.white.opacity(0.06), lineWidth: 1)
-                    .padding(diameter * (0.07 + Double(i) * 0.058))
-            }
-            // Soft sheen sweeping across the vinyl.
-            Circle().fill(AngularGradient(
-                colors: [.white.opacity(0.12), .clear, .white.opacity(0.06), .clear, .white.opacity(0.10)],
-                center: .center))
-                .blendMode(.plusLighter)
-            // Play-count patina.
-            VinylPatina(wear: wear).clipShape(Circle())
-            // Centre label = the cover art, clipped round.
-            AlbumArt(album: album, corner: 0)
-                .frame(width: diameter * 0.4, height: diameter * 0.4)
-                .clipShape(Circle())
-                .overlay(Circle().strokeBorder(.black.opacity(0.55), lineWidth: 1))
-            // Spindle hole.
-            Circle().fill(p.page).frame(width: diameter * 0.035)
-        }
-        .frame(width: diameter, height: diameter)
-        .shadow(color: .black.opacity(0.5), radius: 22, x: -10, y: 14)
-    }
-}
 
 // MARK: - Now-playing mark
 
@@ -1104,8 +1041,32 @@ struct PlayingCoverMark: ViewModifier {
 struct NowPlayingLabel: View {
     var on: Bool
     @Environment(\.palette) private var p
+    @EnvironmentObject private var player: PlayerEngine
+
+    /// TEMP design exploration: CABIN_NPLABEL=track|pill|button (default: red label).
+    static let variant = ProcessInfo.processInfo.environment["CABIN_NPLABEL"] ?? "label"
 
     var body: some View {
+        switch Self.variant {
+        case "track": trackLine
+        case "pill", "button": Color.clear.frame(height: 0)
+        default: redLabel
+        }
+    }
+
+    private var trackLine: some View {
+        ZStack {
+            Text("X").font(.uiCallout).hidden().accessibilityHidden(true)
+            if on, let t = player.current?.title {
+                Text(player.isPlaying ? "Playing \u{201C}\(t)\u{201D}" : "Paused on \u{201C}\(t)\u{201D}")
+                    .font(.uiCallout).foregroundStyle(p.muted).lineLimit(1)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: on)
+    }
+
+    private var redLabel: some View {
         ZStack(alignment: .leading) {
             Text("NOW PLAYING").font(.uiSubheadline.weight(.semibold)).kerning(1)
                 .hidden().accessibilityHidden(true)

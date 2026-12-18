@@ -266,7 +266,8 @@ struct AlbumDetailView: View {
 
                 HStack(spacing: Space.s2) {
                     if live.lossless { Pill(text: live.isDownloaded ? "FLAC · OFFLINE" : "LOSSLESS", filled: true) }
-                    Pill(text: live.format)
+                    // The eyebrow already says "BANDCAMP ALBUM" — don't repeat it as a tag.
+                    if live.source != .bandcamp { Pill(text: live.format) }
                     if let pre = live.preorder {
                         Pill(text: "Pre-order · Out \(pre.shortDate)", filled: true)
                             .help("Out \(pre.countdown) — \(pre.releasedCount) of \(pre.tracks.count) tracks are available now")

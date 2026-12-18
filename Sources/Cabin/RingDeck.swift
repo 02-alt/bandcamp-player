@@ -47,6 +47,11 @@ struct RingDeck: View {
     /// QA hook: CABIN_RING_WEAR=0…1 gives every sleeve that much ring wear (screenshots).
     static let qaWear = ProcessInfo.processInfo.environment["CABIN_RING_WEAR"].flatMap(Double.init)
 
+    /// A sleeve's ring wear (0…1) from its play count, ignoring the Listening marks setting.
+    static func wear(_ album: Album, _ state: AppState) -> Double {
+        qaWear ?? VinylPatina.wear(forCount: state.playCount(forAlbum: album.id))
+    }
+
     var body: some View {
         GeometryReader { geo in
             // The row runs to the window's edges, past the screen's side padding (assumed
@@ -65,7 +70,7 @@ struct RingDeck: View {
                     ZStack {
                         ForEach(cards) { c in
                             SleeveFace(album: c.album, extrude: c.extrude,
-                                       wear: listeningMarks ? Self.qaWear ?? VinylPatina.wear(forCount: state.playCount(forAlbum: c.album.id)) : 0)
+                                       wear: listeningMarks ? Self.wear(c.album, state) : 0)
                                 .frame(width: w, height: w)
                                 .shadow(color: .black.opacity(0.22), radius: w * 0.045, y: w * 0.025)
                                 // The playing record, wherever it sits on the row.
@@ -119,7 +124,13 @@ struct RingDeck: View {
         // Right-click acts on the sleeve under the pointer, not always the centre one.
         .appContextMenu { albumMenuItems(for: albumUnderPointer() ?? state.current, state: state, player: player) }
         .onAppear(perform: appear)
-        .onAppear { CrateCoverSource.shared.register(coverOwner) { coverQuads() } }
+        .onAppear {
+            // The orbit overlay keeps the sleeves' ring wear while it flies them (read live, so a
+            // Settings change made while the Ring is up still applies).
+            CrateCoverSource.shared.register(coverOwner, wear: { [state] album in
+                UserDefaults.standard.object(forKey: "listeningMarks") as? Bool ?? true ? Self.wear(album, state) : 0
+            }) { coverQuads() }
+        }
         .onDisappear { CrateCoverSource.shared.unregister(coverOwner) }
         .onChange(of: state.front) { _, new in follow(front: new) }
         .onChange(of: ListKey(state.visibleAlbums)) { _, _ in jump() }
@@ -570,14 +581,27 @@ private struct SleeveFace: View {
             .clipShape(RoundedRectangle(cornerRadius: 2.5))
     }
 
-    /// Ring wear: the disc inside slowly marks the board — only on albums you've actually played
-    /// a lot (none below ~8 plays). Records stand upright, so it starts as scuffs along the bottom
-    /// and works its way round with plays: the print rubs off there (paler, greyer artwork, in
-    /// the cover's own colours) and the disc pushes the board into a low plateau, catching the
-    /// top-left light on its rim, its label and the spindle.
-    @ViewBuilder
     private func ringWear(_ w: CGFloat) -> some View {
+        SleeveWearMarks(album: album, wear: wear, side: w)
+    }
+}
+
+/// Ring wear: the disc inside slowly marks the board — only on albums you've actually played
+/// a lot (none below ~8 plays). Records stand upright, so it starts as scuffs along the bottom
+/// and works its way round with plays: the print rubs off there (paler, greyer artwork, in
+/// the cover's own colours) and the disc pushes the board into a low plateau, catching the
+/// top-left light on its rim, its label and the spindle. Shared by the Ring's sleeves and the
+/// activity overlay's flying copies of them (CoverActivity.swift).
+struct SleeveWearMarks: View {
+    let album: Album
+    /// Play-count wear 0…1 (VinylPatina.wear).
+    let wear: Double
+    /// The sleeve's width.
+    let side: CGFloat
+
+    var body: some View {
         let k = SleeveWear.strength(wear)
+        let w = side
         if k > 0 {
             let marks = SleeveWear.marks(strength: k, seed: Int(album.id.uuid.0))
             ZStack {

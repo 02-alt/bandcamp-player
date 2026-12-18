@@ -98,7 +98,9 @@ struct MainPanel: View {
                             // Pages over the Playlists hub are full-bleed like album pages (no tab header).
                             .padding(.horizontal, state.playlistPageOpen ? 0 : (solo || compactHeader) ? Space.s4 : Space.s7)
                             .padding(.top, state.playlistPageOpen ? 0 : solo ? Space.s4 : Space.s5)
-                            .padding(.bottom, solo ? Space.s4 : Space.s5)
+                            // Scrolling screens run to the player bar so their content scrolls up
+                            // behind it; a bottom margin here clipped the covers short of the bar.
+                            .padding(.bottom, scrollsToBar ? 0 : solo ? Space.s4 : Space.s5)
                         }
                     }
                     .opacity(state.libraryCovered ? 0 : 1)
@@ -156,6 +158,14 @@ struct MainPanel: View {
         .animation(.spring(response: 0.5, dampingFraction: 0.62), value: ipod.device != nil)
     }
 
+
+    /// Library screens that are one tall scroll view (no fixed bottom chrome of their own).
+    private var scrollsToBar: Bool {
+        switch state.screen {
+        case .grid, .wishlist, .playlists: true
+        default: false
+        }
+    }
 
     @ViewBuilder
     private func content(solo: Bool) -> some View {

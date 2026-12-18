@@ -29,17 +29,21 @@ enum WhatsNew {
         let detail: String
     }
 
-    /// The highlights of the latest update. Keep it short — three or four lines.
+    /// The highlights of the latest update. Keep it short — three or four rows, each detail a
+    /// sentence that fits on two lines (Apple's What's New sheets never run longer).
     static let items: [Feature] = [
-        Feature(symbol: "square.stack",
-                title: "Stack: flip through a crate",
-                detail: "A new crate style in Settings: sleeves stand one behind the other, spines showing, and scrolling flips through them front to back. The album's name sits big above the crate."),
-        Feature(symbol: "sparkles",
-                title: "Covers that arrive",
-                detail: "Once per launch the crate fills itself: the covers rise into place, whichever style you use."),
-        Feature(symbol: "arrow.triangle.2.circlepath",
-                title: "Watch it happen",
-                detail: "Syncing Bandcamp, importing music or sending albums to iPhone lifts the crate's covers into an orbit around the progress, then flies them back into place. Click anywhere to keep working while it runs."),
+        Feature(symbol: "square.stack.fill",
+                title: "A Bigger Stack",
+                detail: "The crate now fills the full height, with the album\u{2019}s name and buttons beside it."),
+        Feature(symbol: "list.number",
+                title: "Top Artists and Songs in Recaps",
+                detail: "Shared recaps now show your top 5 artists and top 5 songs, and their links survive chat previews."),
+        Feature(symbol: "circle.dashed",
+                title: "Marks That Travel",
+                detail: "With Listening marks on, Ring sleeves keep their wear while they orbit during a sync or import."),
+        Feature(symbol: "sparkle",
+                title: "Tidier All Round",
+                detail: "Pages scroll right up to the player, and the Wall and Vinyl styles have been retired."),
     ]
 
     /// True when these notes haven't been seen on this build yet — and advances the marker so
@@ -55,62 +59,65 @@ enum WhatsNew {
     }
 }
 
-/// The card itself — release-note highlights for the running build, in Cabin's theme. Presented
-/// as a sheet on the first launch after an update and from the "Release notes" button in Settings.
+/// The sheet itself, laid out like Apple's own What's New sheets: a centred title, rows of a
+/// tinted symbol beside a short title and one-sentence detail, and a single Continue button.
+/// No close button — Continue is the only way on, and Esc / Return both dismiss.
 struct WhatsNewView: View {
     @Environment(\.palette) private var p
     let onClose: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.s5) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("What's New").font(.uiTitle.weight(.bold)).kerning(-0.3)
-                        .foregroundStyle(p.text)
-                        .accessibilityAddTraits(.isHeader)
-                    if let v = WhatsNew.version {
-                        Text("Version \(v)").font(.uiCallout.weight(.medium))
-                            .foregroundStyle(p.muted2)
-                    }
+        VStack(spacing: 0) {
+            VStack(spacing: Space.s1) {
+                Text("What\u{2019}s New in Cabin")
+                    .font(.system(size: 28, weight: .bold)).kerning(-0.4)
+                    .foregroundStyle(p.text)
+                    .multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.isHeader)
+                if let v = WhatsNew.version {
+                    Text("Version \(v)").font(.uiSubheadline).foregroundStyle(p.muted2)
                 }
-                Spacer()
-                IconButton(system: "xmark", tip: "Close what's new", action: onClose)
             }
+            .padding(.bottom, Space.s7)
 
-            VStack(alignment: .leading, spacing: Space.s4) {
+            VStack(alignment: .leading, spacing: Space.s5) {
                 ForEach(WhatsNew.items) { item in
                     HStack(alignment: .top, spacing: Space.s4) {
                         Image(systemName: item.symbol)
-                            .font(.uiTitle2.weight(.semibold))
+                            .font(.system(size: 28, weight: .regular))
+                            .symbolRenderingMode(.hierarchical)
                             .foregroundStyle(p.accent)
-                            .frame(width: 34, height: 34)
-                            .background(Circle().fill(p.glassFill))
-                            .overlay(Circle().strokeBorder(p.edgeSoft, lineWidth: 1))
+                            .frame(width: 44, alignment: .center)
                             .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(item.title).font(.system(size: 14, weight: .semibold))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.title).font(.uiBody.weight(.semibold))
                                 .foregroundStyle(p.text)
-                            Text(item.detail).font(.uiCallout)
+                            Text(item.detail).font(.uiBody)
                                 .foregroundStyle(p.muted)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        Spacer(minLength: 0)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .accessibilityElement(children: .combine)
                 }
             }
+            .padding(.bottom, Space.s7)
 
             Button(action: onClose) {
-                Text("Continue").font(.uiBody.weight(.bold))
-                    .frame(maxWidth: .infinity)
+                Text("Continue").font(.uiBody.weight(.semibold))
+                    .frame(width: 220)
             }
             .modifier(GlassButton(prominent: true)).controlSize(.large)
             .keyboardShortcut(.defaultAction)
-            .accessibilityLabel("Continue")
+            // Esc closes too (no visible close button, as in Apple's sheets).
+            .background { Button("", action: onClose).keyboardShortcut(.cancelAction).hidden() }
         }
-        .padding(Space.s6)
-        .frame(width: 430)
-        .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(p.page))
-        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
+        .padding(.horizontal, Space.s7 + Space.s2)
+        .padding(.top, Space.s7 + Space.s2)
+        .padding(.bottom, Space.s6)
+        .frame(width: 500)
+        // The sheet supplies its own rounded shape and edge; just tint it with the app's page colour
+        // (a second rounded card inside the sheet doubled the border).
+        .presentationBackground(p.page)
     }
 }

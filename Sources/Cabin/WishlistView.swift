@@ -124,6 +124,7 @@ struct WishlistView: View {
             }
         }
         .scrollIndicators(.never)
+        .contentMargins(.bottom, Space.s5, for: .scrollContent)
         .measureWidth { gridWidth = $0 }
         // A refresh (or first load) resets paging back to the first page.
         .onChange(of: state.wishlist.count) { _, _ in shown = pageSize }

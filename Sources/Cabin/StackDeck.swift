@@ -19,10 +19,13 @@ struct StackDeck: View {
     // Geometry, in units of the sleeve width W.
     private static let camera = 3.6       // perspective distance
     private static let gap = 0.42         // depth between neighbouring sleeves
-    private static let above = 1.9        // camera height over the front sleeve's top edge
+    private static let above = 1.2        // camera height over the front sleeve's top edge (low → shallow crate, large front sleeve)
     private static let lean = 7.0         // degrees each sleeve leans back in the crate
     private static let board = 0.035      // spine thickness (exaggerated a touch so the edge reads; its print is texture, not text)
-    private static let behind = 6         // sleeves drawn behind the front one
+    private static let behind = 4         // sleeves drawn (front included): three peek out behind the front one
+    /// Room kept under the front sleeve for the playing dot (`PlayingCoverMark` hangs ~0.06 W below
+    /// the cover); the deck clips everything below its frame, so without it the dot was cut off.
+    private static let markRoom = 0.1
 
     @State private var live: Double = 0
     @State private var tween: RingTween?
@@ -168,8 +171,12 @@ struct StackDeck: View {
     }
 
     static func cardWidth(for size: CGSize) -> CGFloat {
-        max(60, min(size.width * 0.62, size.height * 0.94 / stackHeight, 520))
+        max(60, min(size.width * 0.62, size.height * 0.94 / (stackHeight + markRoom), 760))
     }
+
+    /// The front sleeve's bottom edge (deck-centred, y down): the stack plus the dot's room below
+    /// it is centred in the deck.
+    private static func floorY(_ W: Double) -> Double { (stackHeight - markRoom) * W / 2 }
 
     /// Where each sleeve's face sits at rest (front first), in a deck of `size` — for laying the
     /// album caption out against the stack (beside the front sleeve, next to each strip…).
@@ -178,7 +185,7 @@ struct StackDeck: View {
         let W = Double(w)
         let d = camera * W
         let lean = Self.lean * .pi / 180
-        let floorY = stackHeight * W / 2
+        let floorY = Self.floorY(W)
         let cam = Cam(d: d, cy: floorY - W * cos(lean) - above * W)
         let ex = V3(1, 0, 0), ey = V3(0, cos(lean), sin(lean))
         let shift = CGPoint(x: (size.width - w) / 2, y: (size.height - w) / 2)
@@ -203,7 +210,7 @@ struct StackDeck: View {
         let d = Self.camera * W
         let lean = Self.lean * .pi / 180
         // Centre the resting stack in the deck (deck-centred space, y down, z toward the viewer).
-        let floorY = Self.stackHeight * W / 2
+        let floorY = Self.floorY(W)
         let cy = floorY - W * cos(lean) - Self.above * W
         let cam = Cam(d: d, cy: cy)
         let ex = V3(1, 0, 0), ey = V3(0, cos(lean), sin(lean))

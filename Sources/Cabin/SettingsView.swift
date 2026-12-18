@@ -1154,30 +1154,6 @@ struct SettingsView: View {
                         .zIndex(Double(3 - i))
                 }
             }
-        case .vinyl:
-            // A disc slipped out to the left of a sleeve.
-            ZStack {
-                Circle().fill(Color.black)
-                    .overlay(Circle().fill(p.text).frame(width: 10, height: 10))
-                    .overlay(Circle().strokeBorder(p.text.opacity(0.15), lineWidth: 1).padding(4))
-                    .frame(width: 34, height: 34)
-                    .offset(x: -14)
-                RoundedRectangle(cornerRadius: 3, style: .continuous).fill(p.text.opacity(0.9))
-                    .frame(width: 30, height: 30)
-                    .offset(x: 8)
-            }
-        case .spread:
-            // Many covers spread evenly, shrinking little.
-            ZStack {
-                ForEach(0..<5, id: \.self) { i in
-                    RoundedRectangle(cornerRadius: 3, style: .continuous)
-                        .fill(p.text.opacity(0.9 - Double(i) * 0.15))
-                        .frame(width: 24, height: 24)
-                        .rotation3DEffect(.degrees(-22), axis: (x: 0, y: 1, z: 0))
-                        .offset(x: CGFloat(i) * 12 - 24)
-                        .zIndex(Double(5 - i))
-                }
-            }
         case .ring:
             // Five covers on a concave arc: the middle one furthest away, the ends turned in.
             ZStack {

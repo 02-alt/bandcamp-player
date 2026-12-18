@@ -219,11 +219,15 @@ final class CrateCoverSource {
 
     private var owner: UUID?
     private var provider: (() -> [CoverQuad])?
+    /// The deck's sleeve ring wear per album (Ring with Listening marks on); nil = plain covers.
+    private(set) var wear: ((Album) -> Double)?
     var launch: [UUID: [CoverQuad]] = [:]
     var landing: [UUID: [CoverQuad]] = [:]
 
-    func register(_ id: UUID, _ p: @escaping () -> [CoverQuad]) { owner = id; provider = p }
-    func unregister(_ id: UUID) { if owner == id { owner = nil; provider = nil } }
+    func register(_ id: UUID, wear: ((Album) -> Double)? = nil, _ p: @escaping () -> [CoverQuad]) {
+        owner = id; provider = p; self.wear = wear
+    }
+    func unregister(_ id: UUID) { if owner == id { owner = nil; provider = nil; wear = nil } }
     func snapshot() -> [CoverQuad] { provider?() ?? [] }
     func clear(_ activity: UUID) { launch[activity] = nil; landing[activity] = nil }
 }
@@ -247,6 +251,7 @@ struct CoverActivityOverlay: View {
         let landing = activity.returnStart != nil ? CrateCoverSource.shared.landing[activity.id] ?? [] : []
         // Built once per update, not per frame: only its opacity follows the clock.
         let caption = self.caption
+        let wear = sleeveWear(pool + launch.map(\.album) + landing.map(\.album))
         GeometryReader { geo in
             let origin = geo.frame(in: .named(CrateCoverSource.space)).origin
             TimelineView(.animation) { tl in
@@ -257,7 +262,7 @@ struct CoverActivityOverlay: View {
                     CoverOrbit(albums: pool, launch: launch, landing: landing, origin: origin, size: geo.size,
                                startedAt: activity.startedAt, finishedAt: activity.finishedAt,
                                returnStart: activity.returnStart, fromCrate: activity.fromCrate,
-                               now: tl.date, reduceMotion: reduceMotion)
+                               wear: wear, now: tl.date, reduceMotion: reduceMotion)
                         .allowsHitTesting(false)
                     caption.opacity(captionLevel(at: tl.date))
                 }
@@ -356,6 +361,15 @@ struct CoverActivityOverlay: View {
         }
     }
 
+    /// Ring wear for every cover the orbit may draw, so sleeves keep their listening marks
+    /// in flight instead of gaining them as they land. Empty unless the crate shows marks.
+    private func sleeveWear(_ albums: [Album]) -> [UUID: Double] {
+        guard let wearOf = CrateCoverSource.shared.wear else { return [:] }
+        var out: [UUID: Double] = [:]
+        for a in albums where out[a.id] == nil { out[a.id] = wearOf(a) }
+        return out.filter { $0.value > 0 }
+    }
+
     private var ownAlbums: [Album] {
         activity.albumIDs.compactMap { id in state.albums.first { $0.id == id } }
     }
@@ -401,6 +415,8 @@ struct CoverOrbit: View {
     let finishedAt: Date?
     let returnStart: Date?
     let fromCrate: Bool
+    /// Ring wear per album (absent = none), matching the crate's sleeves.
+    let wear: [UUID: Double]
     let now: Date
     let reduceMotion: Bool
 
@@ -464,7 +480,7 @@ struct CoverOrbit: View {
                     ForEach(1..<4, id: \.self) { k in
                         let back = pose(i, t: t - Double(k) * 0.11, g, source: lift?.quad.album)
                         cover(album, Self.square(center: back.center, side: p.side * (1 - 0.06 * CGFloat(k)),
-                                                 tumble: back.tumble, axis: back.axis))
+                                                 tumble: back.tumble, axis: back.axis), marks: false)
                             .blur(radius: CGFloat(k) * 1.4)
                             .opacity(baseOpacity * trail * [0, 0.3, 0.16, 0.07][k])
                     }
@@ -476,8 +492,14 @@ struct CoverOrbit: View {
         }
     }
 
-    private func cover(_ album: Album, _ corners: [CGPoint]) -> some View {
+    private func cover(_ album: Album, _ corners: [CGPoint], marks: Bool = true) -> some View {
         AlbumArt(album: album, corner: 3)
+            .overlay {
+                if marks, let w = wear[album.id] {
+                    SleeveWearMarks(album: album, wear: w, side: Self.renderSide)
+                        .clipShape(RoundedRectangle(cornerRadius: 3))
+                }
+            }
             .frame(width: Self.renderSide, height: Self.renderSide)
             .projectionEffect(Self.squareToQuad(corners, side: Self.renderSide))
     }
