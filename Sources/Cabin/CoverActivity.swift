@@ -116,7 +116,7 @@ extension AppState {
         a.closing = true
         coverActivity = a
         let token = a.id
-        let wait = max(0, 1.8 - Date().timeIntervalSince(a.startedAt))
+        let wait = max(0, (a.fromCrate ? OrbitTiming.minimum : 1.8) - Date().timeIntervalSince(a.startedAt))
         Task { @MainActor in
             if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
             guard var cur = self.coverActivity, cur.id == token else { return }
@@ -133,7 +133,12 @@ extension AppState {
                 CrateCoverSource.shared.landing[token] = landing
                 back.returnStart = Date()
                 self.coverActivity = back
-                try? await Task.sleep(for: .seconds(OrbitTiming.returnLength))
+                try? await Task.sleep(for: .seconds(OrbitTiming.landed(covers: landing.count)))
+                // Landed: the crate shows its own covers again underneath, then the copies dissolve.
+                guard var home = self.coverActivity, home.id == token, !home.hidden else { return }
+                home.handedOff = false
+                self.coverActivity = home
+                try? await Task.sleep(for: .seconds(OrbitTiming.settle + 0.05))
             } else {
                 try? await Task.sleep(for: .seconds(failed ? 2.6 : 1.8))
             }
@@ -159,16 +164,21 @@ extension AppState {
         guard let k = ProcessInfo.processInfo.environment["CABIN_ACTIVITY"] else { return }
         let kind: CoverActivity.Kind = k == "import" ? .importing : k == "send" ? .sending : .bandcampSync
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds(1.5))
+            try? await Task.sleep(for: .seconds(Double(ProcessInfo.processInfo.environment["CABIN_ACTIVITY_DELAY"] ?? "") ?? 1.5))
             switch kind {
             case .bandcampSync:
                 guard self.beginActivity(.bandcampSync) else { return }
+                QAFrameMeter.start("sync")
                 self.syncTotal = self.albums.count
                 for i in stride(from: 0, through: self.albums.count, by: max(1, self.albums.count / 20)) {
                     self.syncLoaded = i
                     try? await Task.sleep(for: .milliseconds(220))
                 }
                 self.finishActivity("Synced \(self.albums.count) albums from Bandcamp")
+                if QAFrameMeter.enabled {
+                    try? await Task.sleep(for: .seconds(3))   // include the flight home
+                    QAFrameMeter.stop()
+                }
             case .importing, .sending:
                 let picks = Array(self.albums.shuffled().prefix(3))
                 for a in picks { self.beginActivity(kind); self.activityAdd(a.id) }
@@ -184,16 +194,23 @@ extension AppState {
 // MARK: - Timing
 
 enum OrbitTiming {
-    /// Copies of the crate covers fade in over the originals, then the crate hides.
-    static let handoff = 0.3
-    /// Lift-off from the crate into the ring (after the hand-off).
-    static let flight = 0.85, flightStagger = 0.035
+    /// Copies of the crate covers fade in over the untouched originals, then the crate hides.
+    /// Nothing else changes on screen until this is over.
+    static let handoff = 0.2
+    /// Lift-off from the crate into the ring (after the hand-off), the focused cover first.
+    static let flight = 1.15, flightStagger = 0.045
+    /// The rest of the ring joins once the crate's covers are well on their way.
+    static let joinDelay = 0.6, joinStagger = 0.04
     /// The flight home.
-    static let homeward = 0.95, homeStagger = 0.03
+    static let homeward = 1.1, homeStagger = 0.03
+    /// The copies dissolve into the crate's own covers once they've landed on them.
+    static let settle = 0.22
+    /// A crate-launched ring stays at least this long, so lift-off always completes.
+    static let minimum = 2.6
     /// How long the result reads before the covers head home.
     static func returnBeat(failed: Bool) -> Double { failed ? 1.7 : 0.9 }
-    /// From the start of the flight home until the overlay can go.
-    static let returnLength = homeward + homeStagger * 16 + 0.15
+    /// From the start of the flight home until the last of `covers` has landed.
+    static func landed(covers: Int) -> Double { homeward + homeStagger * Double(max(0, min(16, covers) - 1)) }
 }
 
 // MARK: - Crate cover positions
@@ -207,6 +224,17 @@ struct CoverQuad {
     let depth: Double
     /// 0 = the focused cover, growing outward.
     let rank: Double
+    /// Stack only: the spine along the sleeve's top edge (same corner order).
+    var spine: [CGPoint]? = nil
+    /// How much the crate darkens this sleeve, so the overlay's copy matches the original.
+    var shade: Double = 0
+    /// The sleeve exactly as its deck draws it (finish, ring wear, light, shadow, playing mark),
+    /// `sleeveSide` points square before projection: a zoom's flying cover turns into it.
+    var sleeve: AnyView? = nil
+    var sleeveSide: CGFloat = 1
+    /// Its corner radius, as a fraction of its side.
+    var corner: CGFloat = 0.01
+    var opacity: Double = 1
 }
 
 /// Where the crate's covers are on screen. The visible deck (Ring or Stack) registers a closure
@@ -217,18 +245,32 @@ final class CrateCoverSource {
     /// Named coordinate space on RootView's root stack, shared by the decks and the overlay.
     static let space = "cabin.root"
 
-    private var owner: UUID?
-    private var provider: (() -> [CoverQuad])?
+    private struct Deck {
+        let id: UUID
+        let wear: ((Album) -> Double)?
+        let quads: () -> [CoverQuad]
+    }
+    /// Every deck on screen, newest last. While the window's layout changes, the old and the new
+    /// deck overlap (and their appear / disappear can arrive in either order), so one leaving must
+    /// never take the other's registration with it.
+    private var decks: [Deck] = []
     /// The deck's sleeve ring wear per album (Ring with Listening marks on); nil = plain covers.
-    private(set) var wear: ((Album) -> Double)?
+    var wear: ((Album) -> Double)? { decks.last?.wear }
     var launch: [UUID: [CoverQuad]] = [:]
     var landing: [UUID: [CoverQuad]] = [:]
 
     func register(_ id: UUID, wear: ((Album) -> Double)? = nil, _ p: @escaping () -> [CoverQuad]) {
-        owner = id; provider = p; self.wear = wear
+        decks.removeAll { $0.id == id }
+        decks.append(Deck(id: id, wear: wear, quads: p))
     }
-    func unregister(_ id: UUID) { if owner == id { owner = nil; provider = nil; wear = nil } }
-    func snapshot() -> [CoverQuad] { provider?() ?? [] }
+    func unregister(_ id: UUID) { decks.removeAll { $0.id == id } }
+    func snapshot() -> [CoverQuad] {
+        for d in decks.reversed() {
+            let q = d.quads()
+            if !q.isEmpty { return q }
+        }
+        return []
+    }
     func clear(_ activity: UUID) { launch[activity] = nil; landing[activity] = nil }
 }
 
@@ -256,15 +298,25 @@ struct CoverActivityOverlay: View {
             let origin = geo.frame(in: .named(CrateCoverSource.space)).origin
             TimelineView(.animation) { tl in
                 let level = backdrop(at: tl.date)
+                let words = captionLevel(at: tl.date)
                 ZStack {
-                    Rectangle().fill(.ultraThinMaterial).opacity(level)
-                    Color.black.opacity(0.72 * level)
+                    // Plain black, not a material: a live full-window blur under moving covers
+                    // halved the frame rate, and barely showed through this much black.
+                    Color.black.opacity(0.94 * level)
                     CoverOrbit(albums: pool, launch: launch, landing: landing, origin: origin, size: geo.size,
                                startedAt: activity.startedAt, finishedAt: activity.finishedAt,
                                returnStart: activity.returnStart, fromCrate: activity.fromCrate,
                                wear: wear, now: tl.date, reduceMotion: reduceMotion)
                         .allowsHitTesting(false)
-                    caption.opacity(captionLevel(at: tl.date))
+                    caption.opacity(words)
+                    if activity.result == nil {
+                        Text("Click anywhere to keep working — it carries on in the background")
+                            .font(.uiSubheadline).foregroundStyle(.white.opacity(0.35))
+                            .padding(.bottom, Space.s6)
+                            .frame(maxHeight: .infinity, alignment: .bottom)
+                            .opacity(words)
+                            .transition(.opacity)
+                    }
                 }
             }
         }
@@ -273,14 +325,6 @@ struct CoverActivityOverlay: View {
         .background {
             Button("") { state.hideActivity() }.keyboardShortcut(.cancelAction).hidden()
         }
-        .overlay(alignment: .bottom) {
-            if activity.result == nil {
-                Text("Click anywhere to keep working — it carries on in the background")
-                    .font(.uiSubheadline).foregroundStyle(.white.opacity(0.35))
-                    .padding(.bottom, Space.s6)
-                    .transition(.opacity)
-            }
-        }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(activity.result ?? activity.title)
         .accessibilityValue(activity.result == nil ? detail : "")
@@ -288,20 +332,22 @@ struct CoverActivityOverlay: View {
         .accessibilityAction(named: "Hide") { state.hideActivity() }
     }
 
-    /// The dark backdrop: a crate-launched ring dims the window in as the covers lift off and
-    /// lifts it again as they fly home. Otherwise the overlay's own transition fades it.
+    /// The dark backdrop. A crate-launched ring leaves the window alone until its copies sit on the
+    /// crate's covers, then dims it as they lift off and brightens it as they fly home. Otherwise
+    /// the overlay's own transition fades it.
     private func backdrop(at now: Date) -> Double {
         guard activity.fromCrate else { return 1 }
-        let t = now.timeIntervalSince(activity.startedAt)
-        let fadeIn = CoverOrbit.ease(min(1, t / 0.45))
-        let fadeOut = activity.returnStart.map { 1 - CoverOrbit.ease(max(0, min(1, now.timeIntervalSince($0) / 0.8))) } ?? 1
-        return fadeIn * fadeOut
+        let t = now.timeIntervalSince(activity.startedAt) - OrbitTiming.handoff
+        let back = activity.returnStart.map { CoverOrbit.smooth(now.timeIntervalSince($0) / (OrbitTiming.homeward * 0.9)) } ?? 0
+        return CoverOrbit.smooth(t / 0.75) * (1 - back)
     }
 
+    /// The status text: in once the covers have cleared the middle, out before they come back.
     private func captionLevel(at now: Date) -> Double {
         guard activity.fromCrate else { return 1 }
-        let t = now.timeIntervalSince(activity.startedAt)
-        return max(0, min(1, (t - 0.25) / 0.35)) * backdrop(at: now) / max(0.001, CoverOrbit.ease(min(1, t / 0.45)))
+        let t = now.timeIntervalSince(activity.startedAt) - OrbitTiming.handoff
+        let back = activity.returnStart.map { CoverOrbit.smooth(now.timeIntervalSince($0) / 0.3) } ?? 0
+        return CoverOrbit.smooth((t - 0.7) / 0.4) * (1 - back)
     }
 
     private var caption: some View {
@@ -434,6 +480,10 @@ struct CoverOrbit: View {
         let t = now.timeIntervalSince(startedAt)
         let lift = assign(launch, at: OrbitTiming.handoff + OrbitTiming.flight, g)
         let home = returnStart.map { assign(landing, at: $0.timeIntervalSince(startedAt), g) } ?? [:]
+        // Landed copies dissolve into the crate's own covers, shown again underneath.
+        let settled = returnStart.map {
+            Self.smooth((now.timeIntervalSince($0) - OrbitTiming.landed(covers: landing.count) - 0.04) / (OrbitTiming.settle - 0.04))
+        } ?? 0
         return ZStack(alignment: .topLeading) {
             ForEach(0..<g.slots, id: \.self) { i in
                 slot(i, t: t, g, lift: lift[i], home: home[i])
@@ -441,67 +491,134 @@ struct CoverOrbit: View {
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .drawingGroup()
+        // Copies arrive over, and dissolve into, the crate as one layer: faded one by one, the
+        // sleeves behind would ghost through the front one.
+        .opacity(launch.isEmpty ? 1 : Self.smooth((t - 0.03) / (OrbitTiming.handoff - 0.05)))
+        .opacity(landing.isEmpty ? 1 : 1 - settled)
     }
 
     // MARK: Slot
 
+    private typealias Seat = (quad: CoverQuad, order: Int)
+
+    /// Where slot `i`'s cover is at time `t`, anywhere along its life: in the crate, lifting off,
+    /// on the ring, or flying home. One function of time, so motion trails follow the real path.
+    private struct Place { var corners: [CGPoint]; var album: Album?; var fade: Double; var f: Double; var r: Double }
+
+    private func place(_ i: Int, t: Double, _ g: Geo, lift: Seat?, home: Seat?) -> Place {
+        let back = returnStart.map { $0.timeIntervalSince(startedAt) }
+        // Heading home, a slot keeps the album, size and fade it left the ring with.
+        let p = pose(i, t: t, life: min(t, back ?? t), g, source: lift?.quad.album)
+        let f = lift.map { liftProgress(t, order: $0.order) } ?? 1
+        var tumble = tumbleAngle(i, t: t, lift: lift)
+        var r = 0.0
+        if let home, let back {
+            r = Self.glide((t - back - Double(home.order) * OrbitTiming.homeStagger) / OrbitTiming.homeward)
+            // Come out of the spin flat: settle on the nearest whole turn, so the cover never
+            // folds over on itself on its way into the crate.
+            let flat = 360 * ((tumbleAngle(i, t: back, lift: lift) + 40) / 360).rounded()
+            tumble += (flat - tumble) * r
+        }
+        var corners = Self.square(center: p.center, side: p.side, tumble: tumble, axis: p.axis)
+        if let lift, f < 1 { corners = Self.morph(local(lift.quad.corners), corners, f) }
+        if let home, r > 0 { corners = Self.morph(corners, local(home.quad.corners), r) }
+        return Place(corners: corners, album: p.album, fade: p.fade, f: f, r: r)
+    }
+
+    private func liftProgress(_ t: Double, order: Int) -> Double {
+        Self.glide((t - OrbitTiming.handoff - Double(order) * OrbitTiming.flightStagger) / OrbitTiming.flight)
+    }
+
+    /// Tumble in degrees. A cover from the crate starts flat and eases into its spin as it lifts
+    /// off; the others are already turning when they fade in.
+    private func tumbleAngle(_ i: Int, t: Double, lift: Seat?) -> Double {
+        guard !reduceMotion else { return Double(i) * 37 }
+        let rate = 50 + 30 * Self.hash(i, 7)
+        guard let lift else { return t * rate + Double(i) * 37 }
+        let tau = t - OrbitTiming.handoff - Double(lift.order) * OrbitTiming.flightStagger
+        let ramp = OrbitTiming.flight
+        return tau <= 0 ? 0 : rate * (tau < ramp ? tau * tau / (2 * ramp) : tau - ramp / 2)
+    }
+
     @ViewBuilder
-    private func slot(_ i: Int, t: Double, _ g: Geo, lift: (quad: CoverQuad, order: Int)?, home: (quad: CoverQuad, order: Int)?) -> some View {
-        let p = pose(i, t: t, g, source: lift?.quad.album)
-        if let album = p.album {
-            let orbit = Self.square(center: p.center, side: p.side, tumble: p.tumble, axis: p.axis)
-            // Lift-off: from the cover's shape in the crate into the ring.
-            let f = lift.map { Self.ease(max(0, min(1, (t - OrbitTiming.handoff - Double($0.order) * OrbitTiming.flightStagger) / OrbitTiming.flight))) } ?? 1
-            // Hand-off: the copy fades in exactly over the crate's cover while its image loads.
-            let appear = lift != nil ? max(0, min(1, (t - 0.1) / 0.18)) : 1
-            let launched = lift.map { Self.lerp(local($0.quad.corners), orbit, f) } ?? orbit
-            // Homeward (or gather).
-            let rr: Double = returnStart.map { rs in
-                let order = Double(home?.order ?? i)
-                return max(0, min(1, (now.timeIntervalSince(rs) - order * OrbitTiming.homeStagger) / OrbitTiming.homeward))
-            } ?? 0
-            let r = Self.easeInOut(rr)
+    private func slot(_ i: Int, t: Double, _ g: Geo, lift: Seat?, home: Seat?) -> some View {
+        let now = place(i, t: t, g, lift: lift, home: home)
+        if let album = now.album {
+            let r = now.r
+            // Nothing to fly home to: gather into the centre and fade.
             let gatherFrom = fromCrate ? returnStart : finishedAt
-            let gather = home == nil ? gatherFrom.map { Self.ease(max(0, min(1, now.timeIntervalSince($0) / 0.7))) } ?? 0 : 0
-            let corners: [CGPoint] = {
-                if let h = home { return Self.lerp(launched, local(h.quad.corners), r) }
-                if gather > 0 { return Self.lerp(launched, Self.scaled(launched, about: g.center, by: 0.15), gather) }
-                return launched
+            let gather = home == nil ? gatherFrom.map { Self.smooth((self.now.timeIntervalSince($0)) / 0.7) } ?? 0 : 0
+            let corners = gather > 0 ? Self.scaled(now.corners, about: g.center, by: CGFloat(1 - 0.85 * gather)) : now.corners
+            let appear: Double = {
+                // The rest of the ring waits for the crate's covers to clear the way.
+                guard lift == nil, !launch.isEmpty else { return 1 }
+                return Self.smooth((t - OrbitTiming.handoff - OrbitTiming.joinDelay - Double(i) * OrbitTiming.joinStagger) / 0.5)
             }()
-            let baseOpacity = (home != nil ? p.fade + (1 - p.fade) * r : p.fade * (1 - gather)) * appear
+            let opacity = (home != nil ? now.fade + (1 - now.fade) * r : now.fade * (1 - gather)) * appear
             let swap = home.map { $0.quad.album.id != album.id } ?? false
-            let x = swap ? min(1, rr * 2.2) : 0
-            let trail = (lift != nil ? f : 1) * (1 - max(r, gather))
+            let x = swap ? Self.smooth(r * 1.6) : 0
+            // Trails only read at ring size; a full-size cover leaving the crate has none.
+            let trail = reduceMotion ? 0 : pow(now.f, 4) * pow(1 - r, 4) * (1 - gather)
             // Keep the crate's stacking order through both flights (front cover stays on top).
             let depth = home.map { $0.quad.depth } ?? lift.map { $0.quad.depth } ?? 0
+            // Drawn at the size it has in the crate, so it's as sharp there as the original.
+            let render = max(Self.renderSide, Self.width(lift?.quad.corners), Self.width(home?.quad.corners))
 
             ZStack(alignment: .topLeading) {
-                if !reduceMotion && trail > 0.02 {
+                if trail > 0.02 {
                     ForEach(1..<4, id: \.self) { k in
-                        let back = pose(i, t: t - Double(k) * 0.11, g, source: lift?.quad.album)
-                        cover(album, Self.square(center: back.center, side: p.side * (1 - 0.06 * CGFloat(k)),
-                                                 tumble: back.tumble, axis: back.axis), marks: false)
+                        let past = place(i, t: t - Double(k) * 0.11, g, lift: lift, home: home)
+                        cover(album, Self.shrunk(past.corners, by: 1 - 0.06 * CGFloat(k)), render: Self.renderSide, marks: false)
                             .blur(radius: CGFloat(k) * 1.4)
-                            .opacity(baseOpacity * trail * [0, 0.3, 0.16, 0.07][k])
+                            .opacity(opacity * trail * [0, 0.3, 0.16, 0.07][k])
                     }
                 }
-                cover(album, corners).opacity(baseOpacity * (1 - x))
-                if let h = home, x > 0 { cover(h.quad.album, corners).opacity(x) }
+                if let lift, now.f < 0.3 { spine(lift.quad, at: corners).opacity(opacity * (1 - now.f / 0.3)) }
+                cover(album, corners, render: render, crate: lift?.quad, crateLook: 1 - now.f).opacity(opacity * (1 - x))
+                if let home {
+                    if r > 0.7 { spine(home.quad, at: corners).opacity((r - 0.7) / 0.3) }
+                    if x > 0 || r > 0 { cover(home.quad.album, corners, render: render, crate: home.quad, crateLook: r).opacity(swap ? x : r) }
+                }
             }
             .zIndex(depth)
         }
     }
 
-    private func cover(_ album: Album, _ corners: [CGPoint], marks: Bool = true) -> some View {
+    /// `crateLook` (0…1) brings in the crate's own lighting.
+    private func cover(_ album: Album, _ corners: [CGPoint], render: CGFloat, marks: Bool = true,
+                       crate: CoverQuad? = nil, crateLook: Double = 0) -> some View {
         AlbumArt(album: album, corner: 3)
             .overlay {
                 if marks, let w = wear[album.id] {
-                    SleeveWearMarks(album: album, wear: w, side: Self.renderSide)
+                    SleeveWearMarks(album: album, wear: w, side: render)
                         .clipShape(RoundedRectangle(cornerRadius: 3))
                 }
             }
-            .frame(width: Self.renderSide, height: Self.renderSide)
-            .projectionEffect(Self.squareToQuad(corners, side: Self.renderSide))
+            .overlay {
+                if let crate, crateLook > 0.01, crate.spine != nil || crate.shade > 0 {
+                    Group {
+                        if crate.spine != nil { StackDeck.SleeveLight(shade: crate.shade) } else { Color.black.opacity(crate.shade) }
+                    }
+                    .opacity(crateLook)
+                    .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                }
+            }
+            .frame(width: render, height: render)
+            .projectionEffect(Self.squareToQuad(corners, side: render))
+    }
+
+    /// The sleeve's spine, riding along the cover's top edge as it leaves or lands.
+    @ViewBuilder
+    private func spine(_ q: CoverQuad, at corners: [CGPoint]) -> some View {
+        if let s = q.spine {
+            let k = Self.width(corners) / max(1, Self.width(q.corners))
+            let w = Self.width(q.corners), h = w * StackDeck.spineRatio
+            let tl = CGPoint(x: corners[0].x + (s[0].x - q.corners[0].x) * k, y: corners[0].y + (s[0].y - q.corners[0].y) * k)
+            let tr = CGPoint(x: corners[1].x + (s[1].x - q.corners[1].x) * k, y: corners[1].y + (s[1].y - q.corners[1].y) * k)
+            SleeveSpine(album: q.album)
+                .frame(width: w, height: h)
+                .projectionEffect(Self.rectToQuad([tl, tr, corners[1], corners[0]], width: w, height: h))
+        }
     }
 
     private func local(_ pts: [CGPoint]) -> [CGPoint] { pts.map { CGPoint(x: $0.x - origin.x, y: $0.y - origin.y) } }
@@ -509,7 +626,7 @@ struct CoverOrbit: View {
     // MARK: Pose on the ring
 
     private struct Pose {
-        let center: CGPoint, side: CGFloat, tumble: Double, axis: (Double, Double, Double)
+        let center: CGPoint, side: CGFloat, axis: (Double, Double, Double)
         let album: Album?, fade: Double
     }
 
@@ -519,12 +636,12 @@ struct CoverOrbit: View {
         return fi / Double(slots) * 2 * .pi + t * speed + 0.32 * sin(t * 0.7 + fi * 2.1)
     }
 
-    private func pose(_ i: Int, t: Double, _ g: Geo, source: Album?) -> Pose {
+    /// `t` places the slot on the ring; `life` picks its album, fade and size.
+    private func pose(_ i: Int, t ringTime: Double, life t: Double, _ g: Geo, source: Album?) -> Pose {
         let fi = Double(i)
-        let a = angle(i, t: t, slots: g.slots)
-        let r = g.radius * (1 + 0.07 * sin(t * 1.1 + fi * 1.3))
+        let a = angle(i, t: ringTime, slots: g.slots)
+        let r = g.radius * (1 + 0.07 * sin(ringTime * 1.1 + fi * 1.3))
         let center = CGPoint(x: g.center.x + CGFloat(cos(a) * r), y: g.center.y + CGFloat(sin(a) * r))
-        let tumble = reduceMotion ? 0 : t * (50 + 30 * Self.hash(i, 7)) + fi * 37
         let axis = (sin(fi * 1.9), cos(fi * 1.3), 0.35)
 
         var album: Album?
@@ -553,25 +670,30 @@ struct CoverOrbit: View {
             grow = 0.55 + 0.45 * Self.ease(min(1, u / 0.2))
             sizeK = 0.8 + 0.4 * Self.hash(i, cycle)
         }
-        return Pose(center: center, side: g.cover * CGFloat(sizeK * grow), tumble: tumble, axis: axis,
+        return Pose(center: center, side: g.cover * CGFloat(sizeK * grow), axis: axis,
                     album: album, fade: max(0, fade))
     }
 
-    /// Give each crate cover the ring slot nearest it (by angle round the centre), the focused
-    /// cover first, so the flights out and back don't cross.
-    private func assign(_ quads: [CoverQuad], at t: Double, _ g: Geo) -> [Int: (quad: CoverQuad, order: Int)] {
-        guard !quads.isEmpty else { return [:] }
+    /// Give each crate cover a ring slot: the focused cover takes the one nearest it (by angle
+    /// round the centre), and the rest take slots spaced evenly from there, nearest first — so the
+    /// crate opens out into the whole ring instead of landing in a bunch on one side.
+    private func assign(_ quads: [CoverQuad], at t: Double, _ g: Geo) -> [Int: Seat] {
+        let seated = quads.sorted { $0.rank < $1.rank }.prefix(g.slots)
+        guard let first = seated.first else { return [:] }
         let slotAngles = (0..<g.slots).map { angle($0, t: t, slots: g.slots) }
-        var free = Set(0..<g.slots)
-        var out: [Int: (quad: CoverQuad, order: Int)] = [:]
-        for (order, q) in quads.sorted(by: { $0.rank < $1.rank }).prefix(g.slots).enumerated() {
-            let c = local(q.corners)
-            let cx = c.map(\.x).reduce(0, +) / 4 - g.center.x, cy = c.map(\.y).reduce(0, +) / 4 - g.center.y
-            let qa = atan2(Double(cy), Double(cx))
-            let best = free.min { a, b in
-                Self.angularDistance(slotAngles[a], qa) < Self.angularDistance(slotAngles[b], qa)
-            }!
-            free.remove(best)
+        func bearing(_ q: CoverQuad) -> Double {
+            let c = Self.centre(local(q.corners))
+            return atan2(Double(c.y - g.center.y), Double(c.x - g.center.x))
+        }
+        func nearest(_ slots: [Int], to a: Double) -> Int {
+            slots.min { Self.angularDistance(slotAngles[$0], a) < Self.angularDistance(slotAngles[$1], a) }!
+        }
+        let anchor = nearest(Array(0..<g.slots), to: bearing(first))
+        var free = (0..<seated.count).map { (anchor + $0 * g.slots / seated.count) % g.slots }
+        var out: [Int: Seat] = [:]
+        for (order, q) in seated.enumerated() {
+            let best = nearest(free, to: bearing(q))
+            free.removeAll { $0 == best }
             out[best] = (q, order)
         }
         return out
@@ -618,8 +740,42 @@ struct CoverOrbit: View {
         return m
     }
 
-    static func lerp(_ a: [CGPoint], _ b: [CGPoint], _ t: Double) -> [CGPoint] {
-        zip(a, b).map { p, q in CGPoint(x: p.x + (q.x - p.x) * CGFloat(t), y: p.y + (q.y - p.y) * CGFloat(t)) }
+    /// `squareToQuad` for a `width`×`height` view.
+    static func rectToQuad(_ q: [CGPoint], width: CGFloat, height: CGFloat) -> ProjectionTransform {
+        var m = squareToQuad(q, side: 1)
+        m.m11 /= width; m.m12 /= width; m.m13 /= width
+        m.m21 /= height; m.m22 /= height; m.m23 /= height
+        return m
+    }
+
+    /// From quad `a` to quad `b`: the centre travels straight while the size changes by a constant
+    /// ratio (a steady zoom — a linear one drops most of a big cover's size at once), and the shape
+    /// blends between the two.
+    static func morph(_ a: [CGPoint], _ b: [CGPoint], _ t: Double) -> [CGPoint] {
+        let ca = centre(a), cb = centre(b), k = CGFloat(t)
+        let sa = max(1, width(a)), sb = max(1, width(b))
+        let s = CGFloat(Double(sa) * pow(Double(sb / sa), t))
+        let c = CGPoint(x: ca.x + (cb.x - ca.x) * k, y: ca.y + (cb.y - ca.y) * k)
+        return zip(a, b).map { p, q in
+            let ox = (p.x - ca.x) / sa * (1 - k) + (q.x - cb.x) / sb * k
+            let oy = (p.y - ca.y) / sa * (1 - k) + (q.y - cb.y) / sb * k
+            return CGPoint(x: c.x + ox * s, y: c.y + oy * s)
+        }
+    }
+
+    static func centre(_ q: [CGPoint]) -> CGPoint {
+        CGPoint(x: q.map(\.x).reduce(0, +) / 4, y: q.map(\.y).reduce(0, +) / 4)
+    }
+
+    /// A quad's size: its longest side (steady while the cover tumbles edge-on).
+    static func width(_ q: [CGPoint]?) -> CGFloat {
+        guard let q, q.count == 4 else { return 0 }
+        return (0..<4).map { hypot(q[($0 + 1) % 4].x - q[$0].x, q[($0 + 1) % 4].y - q[$0].y) }.max() ?? 0
+    }
+
+    static func shrunk(_ q: [CGPoint], by k: CGFloat) -> [CGPoint] {
+        let c = centre(q)
+        return q.map { CGPoint(x: c.x + ($0.x - c.x) * k, y: c.y + ($0.y - c.y) * k) }
     }
 
     static func scaled(_ pts: [CGPoint], about c: CGPoint, by k: CGFloat) -> [CGPoint] {
@@ -633,7 +789,10 @@ struct CoverOrbit: View {
     }
 
     static func ease(_ u: Double) -> Double { 1 - pow(1 - u, 3) }
-    static func easeInOut(_ u: Double) -> Double { u < 0.5 ? 4 * u * u * u : 1 - pow(2 - 2 * u, 3) / 2 }
+    /// Smoothstep, clamped: starts and ends at rest.
+    static func smooth(_ u: Double) -> Double { let v = max(0, min(1, u)); return v * v * (3 - 2 * v) }
+    /// The flights' curve: leaves from rest, gets going early, and settles long.
+    static func glide(_ u: Double) -> Double { smooth(1 - pow(1 - max(0, min(1, u)), 1.6)) }
 
     /// 0…1, stable per (slot, cycle).
     private static func hash(_ a: Int, _ b: Int) -> Double {

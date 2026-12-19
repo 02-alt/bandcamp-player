@@ -151,6 +151,10 @@ struct CabinApp: App {
                         for delay in [0.4, 1.5, 3.0] {
                             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { if player.isPlaying { player.toggle() } }
                         }
+                        // CABIN_LOADING=1: freeze the "still fetching" state, to screenshot the spinners.
+                        if env["CABIN_LOADING"] == "1" {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { player.loadingAlbumID = a.id }
+                        }
                     }
                     // Screenshot/QA hook: CABIN_SCREEN=grid|playlists|…|album|artist|map|friends opens a screen.
                     switch ProcessInfo.processInfo.environment["CABIN_SCREEN"] {
@@ -172,6 +176,7 @@ struct CabinApp: App {
                     case "search": state.searchOpen = true; state.searchQuery = ProcessInfo.processInfo.environment["CABIN_QUERY"] ?? "carrot"
                     default: break
                     }
+                    state.runZoomHook()
                     // QA hook: CABIN_RECAP_LINK=cabin://recap#… opens a received recap (arrival card);
                     // add CABIN_RECAP_LINK_PAGE=1 to go straight to where it lives (friend page or page).
                     if let link = ProcessInfo.processInfo.environment["CABIN_RECAP_LINK"], let url = URL(string: link) {
@@ -203,9 +208,9 @@ struct CabinApp: App {
                     // Show the "What's New" card once on the first launch after an update.
                     // QA hook: CABIN_WHATSNEW=1 shows it without touching the seen-version marker.
                     if ProcessInfo.processInfo.environment["CABIN_WHATSNEW"] == "1" { state.showWhatsNew = true }
-                    else if WhatsNew.shouldAutoShow() { state.showWhatsNew = true }
+                    else if WhatsNew.shouldAutoShow() { state.onceIntroIsOver { [weak state] in state?.showWhatsNew = true } }
                     // Show last month's listening receipt once, at the start of a new month.
-                    else if let m = MonthlyReceipt.shouldAutoShow() { state.receiptMonth = m }
+                    else if let m = MonthlyReceipt.shouldAutoShow() { state.onceIntroIsOver { [weak state] in state?.receiptMonth = m } }
                     // Fill missing genres on imported/local albums from their file tags so mood
                     // radio works without a Bandcamp sync.
                     Task { await state.backfillLocalGenres() }
@@ -264,15 +269,23 @@ struct CabinApp: App {
             }
             // Edit ▸ Find.
             CommandGroup(after: .textEditing) {
-                Button("Search Library…") { withAnimation(.easeInOut(duration: 0.2)) { state.searchOpen = true } }
+                Button("Search Library…") { state.openSearch() }
                     .keyboardShortcut("f", modifiers: .command)
             }
             // View: the four library tabs + the palette.
             CommandGroup(before: .toolbar) {
-                Button("Crate") { state.goTo(.crate) }.keyboardShortcut("1", modifiers: .command)
-                Button("Grid") { state.goTo(.grid) }.keyboardShortcut("2", modifiers: .command)
+                // Crate and Grid are the Library's two zoom levels (LibraryZoom.swift).
+                Button("Crate") { state.zoomLibrary(toGrid: false) }.keyboardShortcut("1", modifiers: .command)
+                Button("Grid") { state.zoomLibrary(toGrid: true) }.keyboardShortcut("2", modifiers: .command)
                 Button("Playlists") { state.goTo(.playlists) }.keyboardShortcut("3", modifiers: .command)
                 Button("Wishlist") { state.goTo(.wishlist) }.keyboardShortcut("4", modifiers: .command)
+                Divider()
+                Button("Zoom In") { state.zoomLibrary(toGrid: false) }
+                    .keyboardShortcut("+", modifiers: .command)
+                    .disabled(!state.inLibrary || state.libraryCovered || !state.zoomedOut)
+                Button("Zoom Out") { state.zoomLibrary(toGrid: true) }
+                    .keyboardShortcut("-", modifiers: .command)
+                    .disabled(!state.inLibrary || state.libraryCovered || state.zoomedOut)
                 Divider()
                 Button("Refresh Wishlist") { Task { await state.syncWishlist(force: true) } }
                     .keyboardShortcut("r", modifiers: .command)
@@ -385,7 +398,14 @@ final class AppState: ObservableObject {
         }
     }
 
-    @Published var screen: Screen = .crate
+    @Published var screen: Screen = .crate {
+        didSet { if inLibrary { lastLibraryScreen = screen } else { cancelZoom() } }
+    }
+    /// Crate or Grid — whichever zoom level the Library was last on (the Library tab returns there).
+    var lastLibraryScreen: Screen = .crate
+    /// A Crate ⇄ Grid zoom in progress (LibraryZoom.swift).
+    @Published var zoomFlight: ZoomFlight?
+    let zoom = LibraryZoomDriver()
     /// The live window size in points, published from the NSWindow (see WindowAccessor). Drives the
     /// narrow "solo" Crate layout + minimal player bar, and — at the very smallest size — hiding the
     /// player bar entirely (just the cover). A SwiftUI GeometryReader can't be trusted here because
@@ -473,8 +493,13 @@ final class AppState: ObservableObject {
     /// The detail pages stacked over the library (see Navigation.swift). The `opened…` properties
     /// below are views onto it, so existing call sites keep working: setting one opens that page on
     /// top, setting it to nil closes it.
-    @Published var detail = DetailStack()
-    @Published var searchOpen = false { didSet { if !searchOpen { searchQuery = "" } } }
+    @Published var detail = DetailStack() { didSet { if !detail.isEmpty { cancelZoom() } } }
+    @Published var searchOpen = false {
+        didSet {
+            if !searchOpen { searchQuery = "" }
+            searchChangedMidFlight()
+        }
+    }
     /// Text in the title-bar search field (the field replaces the Search button while search is open).
     @Published var searchQuery = ""
     /// The ⌘K command palette (actions + album search).
@@ -706,6 +731,10 @@ final class AppState: ObservableObject {
     @Published var notice: String?
     /// The orbiting-covers overlay for a sync / import / send the user started (CoverActivity.swift).
     @Published var coverActivity: CoverActivity?
+    /// The drawn-crate opening, while it plays (LaunchIntro.swift).
+    @Published var launchIntro: LaunchIntro?
+    /// What's waiting for the opening to finish (What's New, the monthly receipt).
+    var afterLaunchIntro: (() -> Void)?
     func showNotice(_ message: String) {
         notice = message
         let token = message
@@ -862,6 +891,7 @@ final class AppState: ObservableObject {
         let saved = Library.load()
         if !saved.isEmpty { albums = saved }
         rebuildVisible()   // seed the cache (didSet doesn't fire for the property initialiser)
+        startLaunchIntroIfDue()   // before the first frame, so the crate never flashes first
         CreditIndex.shared.rebuild(from: albums)   // same reason: albums.didSet doesn't run in init
         refreshCloudUploadedState()   // seed which imported albums are already on iCloud
         // If we already have a saved session, refresh the collection on launch.
@@ -1024,7 +1054,7 @@ final class AppState: ObservableObject {
         ]
     }
 
-    private func sortedForDisplay(_ list: [Album]) -> [Album] {
+    func sortedForDisplay(_ list: [Album]) -> [Album] {
         switch sort {
         case .added:
             return list   // natural (insertion) order
@@ -1375,8 +1405,13 @@ final class AppState: ObservableObject {
         let known = albums.contains { $0.id == album.id } || wishlist.contains { $0.id == album.id }
         nowPlayingExternalAlbum = known ? nil : album
         autoCacheIfNeeded(album)
+        // Already fetching this album (a second click while Bandcamp is slow): keep waiting.
+        guard player.loadingAlbumID != album.id else { return }
+        player.loadingAlbumID = album.id
         Task {
             let tracks = await resolveTracks(for: album)
+            guard player.loadingAlbumID == album.id else { return }   // something else was played meanwhile
+            player.loadingAlbumID = nil
             player.play(tracks)
         }
     }

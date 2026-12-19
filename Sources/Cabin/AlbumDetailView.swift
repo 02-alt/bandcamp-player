@@ -280,11 +280,26 @@ struct AlbumDetailView: View {
                 }
 
                 GlassGroup { HStack(spacing: Space.s3) {
-                    Button { state.play(live, on: player) } label: {
-                        // A pre-order only has its singles so far — say so on the button.
-                        Label(live.preorder.map { "Play \($0.releasedCount) available" } ?? "Play",
-                              systemImage: "play.fill").font(.uiBody.weight(.bold))
-                            .padding(.horizontal, Space.s2)
+                    // This album already in the player: the button pauses / resumes it rather
+                    // than restarting from track 1 (which looked like "nothing happens").
+                    let isCurrent = player.playingAlbumID(fallback: state.nowPlayingAlbumID) == live.id
+                    let loading = player.isLoading && (isCurrent || player.loadingAlbumID == live.id)
+                    Button {
+                        if isCurrent && player.loadingAlbumID == nil { player.toggle() } else { state.play(live, on: player) }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if loading {
+                                ButtonSpinner()
+                            } else {
+                                Image(systemName: isCurrent && player.isPlaying ? "pause.fill" : "play.fill")
+                            }
+                            // A pre-order only has its singles so far — say so on the button.
+                            Text(loading ? "Loading…"
+                                 : isCurrent && player.isPlaying ? "Pause"
+                                 : live.preorder.map { "Play \($0.releasedCount) available" } ?? "Play")
+                        }
+                        .font(.uiBody.weight(.bold))
+                        .padding(.horizontal, Space.s2)
                     }
                     .modifier(GlassButton(prominent: true)).controlSize(.extraLarge)
                     .onHover { if $0 { state.prewarmStreams(for: live) } }

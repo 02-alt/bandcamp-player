@@ -93,6 +93,9 @@ struct StackDeck: View {
             .opacity(state.coverActivity?.hidesCrate == true ? 0 : 1)
             // Swap instantly: the overlay draws the same covers in the same places.
             .animation(nil, value: state.coverActivity?.hidesCrate)
+            .opacity(state.launchIntro?.holdsDeck == true ? 0 : 1)
+            // During a Crate ⇄ Grid zoom the overlay draws the covers; the real ones come back as it lands.
+            .opacity(state.zoomFlight.map { !$0.landed } == true ? 0 : 1)
         }
         .background {
             Color.clear.onGeometryChange(for: CGRect.self) { $0.frame(in: .named(CrateCoverSource.space)) } action: { [deckFrame] in
@@ -127,12 +130,8 @@ struct StackDeck: View {
     private func face(_ c: Card) -> some View {
         AlbumArt(album: c.album, corner: 3)
             .overlay {
-                // Light from above: the top of each sleeve catches it, the bottom falls off a touch.
-                LinearGradient(colors: [.white.opacity(0.08), .clear, .black.opacity(0.12)],
-                               startPoint: .top, endPoint: .bottom)
+                SleeveLight(shade: c.shade)
             }
-            // Sleeves further back sit in the crate's shade.
-            .overlay { Color.black.opacity(c.shade) }
             .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 3, style: .continuous)
@@ -141,6 +140,22 @@ struct StackDeck: View {
             .shadow(color: .black.opacity(0.28), radius: 10, y: 6)
             .modifier(PlayingCoverMark(active: c.album.id == playingID, side: c.side))
     }
+
+    /// Light from above: the top of each sleeve catches it, the bottom falls off a touch, and
+    /// sleeves further back sit in the crate's shade. Shared with the activity overlay's copies.
+    struct SleeveLight: View {
+        let shade: Double
+        var body: some View {
+            ZStack {
+                LinearGradient(colors: [.white.opacity(0.08), .clear, .black.opacity(0.12)],
+                               startPoint: .top, endPoint: .bottom)
+                Color.black.opacity(shade)
+            }
+        }
+    }
+
+    /// Spine height : sleeve width.
+    static var spineRatio: CGFloat { CGFloat(board) }
 
     // MARK: Geometry
 
@@ -265,8 +280,15 @@ struct StackDeck: View {
         let tl = CGPoint(x: f.minX + (f.width - w) / 2, y: f.minY + (f.height - w) / 2)
         let pos = position(at: Date())
         return layout(pos: pos, w: w, size: f.size, now: Date()).filter { $0.opacity > 0.05 }.map { c in
-            CoverQuad(album: c.album, corners: c.corners.map { CGPoint(x: $0.x + tl.x, y: $0.y + tl.y) },
-                      depth: c.z, rank: abs(Double(c.id) - pos))
+            // The spine is laid out centred in the card, so its points shift to the card's origin.
+            let t = w * Self.spineRatio
+            let spine = [CGPoint(x: 0, y: 0), CGPoint(x: w, y: 0), CGPoint(x: w, y: t), CGPoint(x: 0, y: t)]
+                .map { $0.applying(c.top) }
+                .map { CGPoint(x: $0.x + tl.x, y: $0.y + (w - t) / 2 + tl.y) }
+            return CoverQuad(album: c.album, corners: c.corners.map { CGPoint(x: $0.x + tl.x, y: $0.y + tl.y) },
+                             depth: c.z, rank: abs(Double(c.id) - pos), spine: spine, shade: c.shade,
+                             sleeve: AnyView(face(c).frame(width: w, height: w)), sleeveSide: w,
+                             corner: 3 / w, opacity: c.opacity)
         }
     }
 
@@ -345,7 +367,8 @@ struct StackDeck: View {
             live += f; return
         }
         // Once per launch the crate fills itself: sleeves rise in from below, back to front.
-        if (CrateIntro.forced || !Self.didIntro) && !reduceMotion && !state.visibleAlbums.isEmpty {
+        if state.launchIntro != nil { Self.didIntro = true; return }   // the drawn opening brings them in
+        if (CrateIntro.forced || !Self.didIntro) && state.zoomFlight == nil && !reduceMotion && !state.visibleAlbums.isEmpty {
             Self.didIntro = true
             introStart = Date().addingTimeInterval(0.15)
         }
@@ -446,7 +469,7 @@ private final class StackPointer {
 
 /// A sleeve's spine (its top edge): a gradient carrying the cover's top-edge colour over the fold,
 /// with the artist and album printed along it, like the spines in a record crate.
-private struct SleeveSpine: View {
+struct SleeveSpine: View {
     let album: Album
     @State private var sampled: SleeveTone.Tone?
 
@@ -530,7 +553,7 @@ enum SleeveTone {
         return tone
     }
 
-    private static func image(for album: Album) -> CGImage? {
+    static func image(for album: Album) -> CGImage? {
         let ns: NSImage?
         if let data = album.artworkData {
             ns = ArtworkCache.cachedThumbnail(for: album.id, data: data, maxPixel: 600)

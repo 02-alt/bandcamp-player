@@ -51,6 +51,14 @@ final class PlayerEngine: ObservableObject {
     @Published var queue: [Track] = []
     @Published var index = 0
     @Published var isPlaying = false
+    /// The current stream is waiting on the network (AVPlayer `.waitingToPlayAtSpecifiedRate`).
+    @Published private(set) var isBuffering = false
+    /// An album whose tracks are still being fetched before playback can start (set by AppState).
+    @Published var loadingAlbumID: UUID?
+    /// Something was asked to play but no sound yet: tracks still resolving, or the stream still
+    /// buffering. Play buttons show a spinner meanwhile, so a slow Bandcamp doesn't look like a
+    /// dead button (and a second click doesn't restart the wait).
+    var isLoading: Bool { loadingAlbumID != nil || (isPlaying && isBuffering) }
     /// The playhead lives on a separate observable (see `PlaybackClock`). `currentTime`/`duration`
     /// proxy to it so all existing call sites are unchanged, but the engine itself no longer
     /// republishes at the position-update rate.
@@ -283,6 +291,7 @@ final class PlayerEngine: ObservableObject {
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
     private var statusObserver: NSKeyValueObservation?
+    private var bufferObserver: NSKeyValueObservation?
     private var stallWatchdog: Task<Void, Never>?
     /// The track we've already retried once, so a persistently-dead stream is skipped
     /// (rather than retried forever) on the second failure.
@@ -331,6 +340,7 @@ final class PlayerEngine: ObservableObject {
     // MARK: Transport
 
     func play(_ tracks: [Track], startAt i: Int = 0) {
+        loadingAlbumID = nil   // whatever plays now supersedes an album still being fetched
         guard !tracks.isEmpty else { return }
         queue = tracks
         index = min(max(0, i), tracks.count - 1)
@@ -689,6 +699,13 @@ final class PlayerEngine: ObservableObject {
         // explicit failure, and (for remote streams) a stall that never reaches ready.
         // `.initial` delivers an already-failed status set before we started observing — e.g. a
         // dead stream promoted from the crossfade deck (which had no observers during the fade).
+        bufferObserver = p.observe(\.timeControlStatus, options: [.new, .initial]) { [weak self] pl, _ in
+            let waiting = pl.timeControlStatus == .waitingToPlayAtSpecifiedRate
+            Task { @MainActor in
+                guard let self, self.player === pl, self.isBuffering != waiting else { return }
+                self.isBuffering = waiting
+            }
+        }
         statusObserver = item.observe(\.status, options: [.new, .initial]) { [weak self] it, _ in
             if it.status == .failed {
                 Task { @MainActor in self?.handlePlaybackFailure() }
@@ -939,6 +956,8 @@ final class PlayerEngine: ObservableObject {
 
     private func teardownAVObservers() {
         statusObserver?.invalidate(); statusObserver = nil
+        bufferObserver?.invalidate(); bufferObserver = nil
+        isBuffering = false
         stallWatchdog?.cancel(); stallWatchdog = nil
         if let o = timeObserver { player?.removeTimeObserver(o); timeObserver = nil }
         if let e = endObserver { NotificationCenter.default.removeObserver(e); endObserver = nil }

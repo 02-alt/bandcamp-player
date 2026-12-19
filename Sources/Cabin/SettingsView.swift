@@ -688,7 +688,7 @@ struct SettingsView: View {
                 .accessibilityAddTraits(.isHeader)
             Spacer()
             IconButton(system: "xmark", tip: "Close settings") {
-                withAnimation(.easeInOut(duration: 0.15)) { state.screen = .crate }
+                withAnimation(.easeInOut(duration: 0.15)) { state.screen = state.lastLibraryScreen }
             }
         }
     }

@@ -13,7 +13,9 @@ struct SearchOverlay: View {
 
     /// Computed off the render path: re-filtering the whole library twice per body, on every
     /// keystroke, made typing lag on big libraries. Debounced slightly while typing.
-    @State private var results: [Album] = []
+    @State private var computed: [Album]?
+    /// The covers fly in with the page, so its first frame needs its results.
+    private var results: [Album] { computed ?? Self.filter(state, query) }
     /// People from the credits (those with a profile) whose name matches.
     @State private var people: [CreditPerson] = []
 
@@ -27,8 +29,10 @@ struct SearchOverlay: View {
             .prefix(8).map { $0 }
     }
 
-    private static func filter(_ albums: [Album], _ query: String) -> [Album] {
+    private static func filter(_ state: AppState, _ query: String) -> [Album] {
         let q = query.trimmingCharacters(in: .whitespaces)
+        // In the Library's own order, so the covers around you stay around you.
+        let albums = state.sortedForDisplay(state.albums)
         let base = q.isEmpty ? albums : albums.filter {
             $0.title.localizedStandardContains(q) || $0.artist.localizedStandardContains(q)
         }
@@ -76,6 +80,7 @@ struct SearchOverlay: View {
 
     /// Open an album's detail page and dismiss the search overlay.
     private func open(_ album: Album) {
+        state.endSearchFlight()
         state.openedAlbumID = album.id
         withAnimation(.easeInOut(duration: 0.2)) { state.searchOpen = false }
     }
@@ -84,14 +89,22 @@ struct SearchOverlay: View {
         content
             .task(id: query) {
                 if !results.isEmpty, !query.isEmpty { try? await Task.sleep(for: .milliseconds(120)) }
-                guard !Task.isCancelled else { return }
-                results = Self.filter(state.albums, query)
+                // (Closing clears the query: the page leaves with the results it had.)
+                guard !Task.isCancelled, state.searchOpen else { return }
+                if !query.isEmpty { state.endSearchFlight() }
+                computed = Self.filter(state, query)
                 people = Self.matchPeople(query)
             }
-            .onChange(of: state.albums.count) { _, _ in results = Self.filter(state.albums, query) }
+            .onChange(of: state.albums.count) { _, _ in computed = Self.filter(state, query) }
+            // Reopened while it was still closing: the query was cleared, so show everything again.
+            .onChange(of: state.searchOpen) { _, open in if open { computed = Self.filter(state, query) } }
             // The credits index builds in the background — refresh the people once it lands.
             .onReceive(CreditIndex.shared.$people.dropFirst()) { _ in people = Self.matchPeople(query) }
     }
+
+    private static let top = "cabin.searchTop"
+    /// The page's own titles fade with a flight, like the crate's and the grid's.
+    private var chrome: ZoomLayer { ZoomLayer(layout: .search, flight: state.zoomFlight, driver: state.zoom) }
 
     private var content: some View {
         ZStack(alignment: .top) {
@@ -102,26 +115,24 @@ struct SearchOverlay: View {
             VStack(spacing: 0) {
                 // (The search field lives in the window's title bar — see RootView.)
                 // Results: matching people first, then the album count heading the album grid.
+                ScrollViewReader { proxy in
                 ScrollView {
-                    if !people.isEmpty { peopleRow.padding(.top, Space.s5) }
+                    if !people.isEmpty { peopleRow.padding(.top, Space.s5).modifier(chrome).id(Self.top) }
                     SectionTitle(results.count == 1 ? "1 Album" : "\(results.count) Albums")
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, Space.s3)
                         .padding(.vertical, Space.s5)
+                        .modifier(chrome)
+                        .id(people.isEmpty ? Self.top : "cabin.searchAlbums")
                     LazyVGrid(columns: columns, spacing: Space.s6) {
                         ForEach(results) { album in
                             Button { open(album) } label: {
                                 VStack(alignment: .leading, spacing: Space.s3) {
-                                    AlbumArt(album: album, corner: 12)
+                                    AlbumArt(album: album, corner: LibraryZoom.searchRadius)
                                         .aspectRatio(1, contentMode: .fit)
+                                        .gridCoverFrame(album.id, enabled: true, in: .search)
                                         .shadow(color: .black.opacity(0.35), radius: 10, y: 8)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(album.title)
-                                            .font(.uiCallout.weight(.semibold)).lineLimit(1)
-                                            .foregroundStyle(p.text)
-                                        Text(album.artist)
-                                            .font(.uiSubheadline).foregroundStyle(p.muted2).lineLimit(1)
-                                    }
+                                    AlbumCaption(album: album, compact: true)
                                 }
                                 .padding(Space.s3)
                                 .contentShape(Rectangle())
@@ -130,17 +141,31 @@ struct SearchOverlay: View {
                             .appContextMenu { albumMenuItems(for: album, state: state, player: player) }
                         }
                     }
+                    .modifier(ZoomGridSpace(source: .search))
+                    // While covers fly in or out the overlay draws them, titles and all; the real
+                    // ones come up beneath it as it lands.
+                    .opacity(state.searchFlying ? 0 : 1)
+                    .animation(state.searchFlying ? nil : .easeOut(duration: 0.15), value: state.searchFlying)
                 }
                 .scrollIndicators(.never)
+                .contentMargins(.bottom, Space.s7, for: .scrollContent)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(CrateCoverSource.space)) } action: {
+                    GridCoverSource.search.viewport = $0
+                }
+                .onAppear { GridCoverSource.search.scroll = { proxy.scrollTo($0, anchor: .center) } }
+                // A new query starts from its first result, not from wherever the last one was.
+                .onChange(of: query) { _, _ in if state.searchOpen { proxy.scrollTo(Self.top, anchor: .top) } }
+                }
             }
-            .padding(Space.s7)
+            // Runs to the player bar, like the Library's grid, so the covers scroll up behind it.
+            .padding([.horizontal, .top], Space.s7)
 
         }
         // Flat, full-bleed screen (see AlbumDetailView) — no rounded card corners.
         .clipShape(Rectangle())
         // Escape closes search even when the title-bar field doesn't have focus.
         .background(
-            Button("") { withAnimation(.easeInOut(duration: 0.2)) { state.searchOpen = false } }
+            Button("") { state.closeSearch() }
                 .keyboardShortcut(.escape, modifiers: []).hidden()
         )
     }

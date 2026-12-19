@@ -444,32 +444,10 @@ struct CrateView: View {
                                  : (fanned ? fanTransform(d, cardSize: cardSize, width: width)
                                            : stackTransform(d, cardSize: cardSize))
                     VStack(spacing: 6) {
-                        AlbumArt(album: album, corner: 14)
-                        .frame(width: cardSize, height: cardSize)
-                        // Sink the receding tail into shadow so it doesn't show through the
-                        // feature-panel text on the right (esp. bright covers). Front two stay clear.
-                        // Flat carousel keeps every card evenly bright — no tail dimming.
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(Color.black.opacity(flat ? 0 : min(0.6, max(0, Double(d) - 1) * 0.16)))
-                        }
-                        // The playing record, wherever it sits in the pile.
-                        .modifier(PlayingCoverMark(active: album.id == playingID, side: cardSize))
-                        .shadow(color: .black.opacity(0.45), radius: g.shadow, x: flat ? 0 : -14, y: flat ? 10 : 18)
+                        classicCard(album, d: d, cardSize: cardSize, flat: flat, shadow: g.shadow)
 
                         // Flat carousel with room to spare: a title/artist label beneath each cover.
-                        if flatTitles {
-                            VStack(spacing: 1) {
-                                Text(album.title).font(.uiCallout.weight(.semibold)).help(album.title)
-                                    .foregroundStyle(p.text)
-                                Text(album.artist).font(.uiSubheadline).help(album.artist)
-                                    .foregroundStyle(p.muted)
-                            }
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .multilineTextAlignment(.center)
-                            .frame(width: cardSize)
-                        }
+                        if flatTitles { classicLabel(album).frame(width: cardSize) }
                     }
                         .scaleEffect(g.scale, anchor: g.scaleAnchor)
                         // Reduce Motion: same layout, no 3D swing.
@@ -506,6 +484,9 @@ struct CrateView: View {
         // swap instantly (the overlay draws the same covers in the same places).
         .opacity(state.coverActivity?.hidesCrate == true ? 0 : 1)
         .animation(nil, value: state.coverActivity?.hidesCrate)
+        .opacity(state.launchIntro?.holdsDeck == true ? 0 : 1)
+        // During a Crate ⇄ Grid zoom the overlay draws the covers; the real ones come back as it lands.
+        .opacity(state.zoomFlight.map { !$0.landed } == true ? 0 : 1)
         .background {
             Color.clear.onGeometryChange(for: CGRect.self) { $0.frame(in: .named(CrateCoverSource.space)) } action: { [deckFrame] in
                 deckFrame.frame = $0
@@ -563,6 +544,31 @@ struct CrateView: View {
         }
     }
 
+    private func classicCard(_ album: Album, d: Int, cardSize: CGFloat, flat: Bool, shadow: CGFloat) -> some View {
+        AlbumArt(album: album, corner: 14)
+            .frame(width: cardSize, height: cardSize)
+            // Sink the receding tail into shadow so it doesn't show through the
+            // feature-panel text on the right (esp. bright covers). Front two stay clear.
+            // Flat carousel keeps every card evenly bright — no tail dimming.
+            // (A multiply, not a black layer on top: it stays right on the zoom's fading copies.)
+            .colorMultiply(Color(white: 1 - (flat ? 0 : min(0.6, max(0, Double(d) - 1) * 0.16))))
+            // The playing record, wherever it sits in the pile.
+            .modifier(PlayingCoverMark(active: album.id == playingID, side: cardSize))
+            .shadow(color: .black.opacity(0.45), radius: shadow, x: flat ? 0 : -14, y: flat ? 10 : 18)
+    }
+
+    private func classicLabel(_ album: Album) -> some View {
+        VStack(spacing: 1) {
+            Text(album.title).font(.uiCallout.weight(.semibold)).help(album.title)
+                .foregroundStyle(p.text)
+            Text(album.artist).font(.uiSubheadline).help(album.artist)
+                .foregroundStyle(p.muted)
+        }
+        .lineLimit(1)
+        .truncationMode(.tail)
+        .multilineTextAlignment(.center)
+    }
+
     /// Every cover the classic deck shows, as root-space corners: the same window and transforms
     /// as the deck (scale → Y swing → X tilt → offset), each rotation projected the way
     /// `rotation3DEffect` does (around its anchor, eye at size / perspective).
@@ -602,7 +608,14 @@ struct CrateView: View {
             out.append(CoverQuad(album: albums[index],
                                  corners: pts.map { CGPoint(x: $0.x + tl.x + g.x, y: $0.y + tl.y + g.y) },
                                  depth: P.portrait ? Double(1000 - abs(off)) : Double(vis - d),
-                                 rank: Double(P.flat || P.solo || P.portrait ? abs(off) : d)))
+                                 rank: Double(P.flat || P.solo || P.portrait ? abs(off) : d),
+                                 shade: P.flat ? 0 : min(0.6, max(0, Double(d) - 1) * 0.16),
+                                 sleeve: AnyView(
+                                    classicCard(albums[index], d: d, cardSize: s, flat: P.flat, shadow: g.shadow)
+                                        .overlay(alignment: .top) {
+                                            if P.flatTitles { classicLabel(albums[index]).frame(width: s).padding(.top, s + 6) }
+                                        }),
+                                 sleeveSide: s, corner: 14 / s, opacity: g.op))
         }
         return out
     }
@@ -628,7 +641,7 @@ struct CrateView: View {
     private func startIntro() {
         guard !introDone else { return }
         CrateView.didIntro = true
-        if reduceMotion || state.visibleAlbums.isEmpty { introDone = true; return }
+        if reduceMotion || state.visibleAlbums.isEmpty || state.zoomFlight != nil || state.launchIntro != nil { introDone = true; return }
         Task { @MainActor in withAnimation { introDone = true } }
     }
 
@@ -876,22 +889,22 @@ struct CrateView: View {
 
     private func primaryButton(for a: Album, firstListen: Bool) -> some View {
         let action = primaryAction(for: a, firstListen: firstListen)
-        let carries = NowPlayingLabel.variant == "button" && playingID == a.id
+        // Fetching / buffering this album: a spinner instead of a button that seems to do nothing.
+        let loading = player.isLoading && (playingID == a.id || player.loadingAlbumID == a.id)
         return Button(action: action.run) {
-            if carries {
-                HStack(spacing: 7) {
-                    if player.isPlaying { NowPlayingBars(color: p.accentInk) }
-                    else { Image(systemName: "play.fill") }
-                    Text(player.isPlaying ? "Pause" : "Resume")
+            Group {
+                if loading {
+                    HStack(spacing: 7) {
+                        ButtonSpinner()
+                        Text("Loading…")
+                    }
+                } else {
+                    Label(action.title, systemImage: action.icon)
+                        .contentTransition(.symbolEffect(.replace))
                 }
-                .font(.uiBody.weight(.bold)).lineLimit(1)
-                .frame(minWidth: 100)
-            } else {
-                Label(action.title, systemImage: action.icon)
-                    .font(.uiBody.weight(.bold)).lineLimit(1)
-                    .contentTransition(.symbolEffect(.replace))
-                    .frame(minWidth: 100)
             }
+            .font(.uiBody.weight(.bold)).lineLimit(1)
+            .frame(minWidth: 100)
         }
         .modifier(GlassButton(prominent: true)).controlSize(.extraLarge)
         .onHover { if $0 { state.prewarmStreams(for: a) } }

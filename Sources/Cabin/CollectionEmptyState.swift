@@ -21,7 +21,8 @@ struct CollectionEmptyState: View {
 
     private var welcome: some View {
         VStack(spacing: Space.s6) {
-            fannedCovers
+            // The crate your records will drop into (LaunchIntro.swift).
+            EmptyCrateDrawing().frame(width: 250, height: 180)
 
             VStack(spacing: Space.s3) {
                 Text("Welcome to Cabin")
@@ -88,33 +89,5 @@ struct CollectionEmptyState: View {
             Text("Import files…").font(.system(size: 14, weight: .semibold))
         }
         .modifier(GlassButton()).controlSize(.extraLarge)
-    }
-
-    /// A decorative fan of placeholder covers — hints at the crate and keeps the screen inviting.
-    private var fannedCovers: some View {
-        let grads: [[Color]] = [
-            [Color(red: 0.36, green: 0.55, blue: 0.92), Color(red: 0.16, green: 0.20, blue: 0.42)],
-            [Color(red: 0.93, green: 0.42, blue: 0.28), Color(red: 0.42, green: 0.12, blue: 0.10)],
-            [Color(red: 0.30, green: 0.72, blue: 0.52), Color(red: 0.10, green: 0.30, blue: 0.24)],
-            [Color(red: 0.80, green: 0.65, blue: 0.30), Color(red: 0.32, green: 0.22, blue: 0.06)],
-            [Color(red: 0.60, green: 0.40, blue: 0.85), Color(red: 0.20, green: 0.10, blue: 0.36)],
-        ]
-        return ZStack {
-            ForEach(Array(grads.enumerated()), id: \.offset) { i, g in
-                let idx = i - grads.count / 2
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(LinearGradient(colors: g, startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .frame(width: 96, height: 96)
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(0.10)))
-                    .shadow(color: .black.opacity(0.4), radius: 12, y: 8)
-                    .rotationEffect(.degrees(Double(idx) * 7))
-                    .offset(x: CGFloat(idx) * 30, y: abs(CGFloat(idx)) * 7)
-                    .zIndex(Double(-abs(idx)))
-            }
-        }
-        .frame(height: 140)
-        .scaleEffect(appear ? 1 : 0.9)
-        .opacity(appear ? 1 : 0)
-        .accessibilityHidden(true)
     }
 }

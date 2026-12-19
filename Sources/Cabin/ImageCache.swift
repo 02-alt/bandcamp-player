@@ -109,7 +109,8 @@ struct CachedRemoteImage<Placeholder: View>: View {
 
     var body: some View {
         Group {
-            if let image {
+            // A cover that's already decoded shows on the very first frame, not after `load` runs.
+            if let image = image ?? url.flatMap({ ArtworkCache.remote(hiRes ? $0.bcHiRes : $0) }) {
                 Image(nsImage: image).resizable().scaledToFill()
             } else {
                 placeholder()

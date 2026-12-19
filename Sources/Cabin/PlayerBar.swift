@@ -124,11 +124,18 @@ struct PlayerBar: View {
                     .hitPadding()
             }.buttonStyle(.soft).disabled(player.current == nil).tip("Previous track")
             Button { playOrToggle() } label: {
-                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.uiBody)
-                    .contentTransition(.symbolEffect(.replace))
-                    .frame(width: 24, height: 24)
+                ZStack {
+                    if player.isLoading {
+                        ButtonSpinner()
+                    } else {
+                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.uiBody)
+                            .contentTransition(.symbolEffect(.replace))
+                    }
+                }
+                .frame(width: 24, height: 24)
             }.modifier(GlassButton(prominent: true, shape: .circle)).controlSize(.large)
-            .tip(player.isPlaying ? "Pause" : "Play")
+            .tip(player.isLoading ? "Loading…" : player.isPlaying ? "Pause" : "Play")
+            .accessibilityValue(player.isLoading ? "Loading" : "")
             Button { player.next() } label: {
                 Image(systemName: "forward.fill").font(.uiTitle3)
                     .foregroundStyle(player.hasNext ? p.muted : p.muted2)
@@ -509,4 +516,16 @@ private struct WaveformView: View {
     }
 
     private func timeString(_ t: Double) -> String { PlayerControls.timeString(t) }
+}
+
+/// A small spinner for inside a prominent (light-filled) button while playback is loading. The
+/// system spinner takes its colour from the appearance, not `tint` — light grey in dark mode,
+/// invisible on the white button — so it's drawn in the opposite scheme to read as the button's ink.
+struct ButtonSpinner: View {
+    @Environment(\.palette) private var p
+    var body: some View {
+        ProgressView().progressViewStyle(.circular).controlSize(.small)
+            .environment(\.colorScheme, p.scheme == .dark ? .light : .dark)
+            .accessibilityLabel("Loading")
+    }
 }

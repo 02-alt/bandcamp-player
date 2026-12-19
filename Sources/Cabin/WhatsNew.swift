@@ -32,18 +32,18 @@ enum WhatsNew {
     /// The highlights of the latest update. Keep it short — three or four rows, each detail a
     /// sentence that fits on two lines (Apple's What's New sheets never run longer).
     static let items: [Feature] = [
-        Feature(symbol: "square.stack.fill",
-                title: "A Bigger Stack",
-                detail: "The crate now fills the full height, with the album\u{2019}s name and buttons beside it."),
-        Feature(symbol: "list.number",
-                title: "Top Artists and Songs in Recaps",
-                detail: "Shared recaps now show your top 5 artists and top 5 songs, and their links survive chat previews."),
-        Feature(symbol: "circle.dashed",
-                title: "Marks That Travel",
-                detail: "With Listening marks on, Ring sleeves keep their wear while they orbit during a sync or import."),
-        Feature(symbol: "sparkle",
-                title: "Tidier All Round",
-                detail: "Pages scroll right up to the player, and the Wall and Vinyl styles have been retired."),
+        Feature(symbol: "square.grid.2x2",
+                title: "One Library, Two Zoom Levels",
+                detail: "Crate and Grid are now one tab. Press the button top left, or pinch, and your covers fly between them."),
+        Feature(symbol: "magnifyingglass",
+                title: "Search That Flows",
+                detail: "Covers glide from your crate into the results, and back when you close search."),
+        Feature(symbol: "shippingbox",
+                title: "A New Opening",
+                detail: "After an update, a crate is drawn line by line and your own sleeves drop into it."),
+        Feature(symbol: "play.circle",
+                title: "Clearer Playback",
+                detail: "Play shows when Bandcamp is still loading, and turns into Pause on the album you\u{2019}re hearing."),
     ]
 
     /// True when these notes haven't been seen on this build yet — and advances the marker so

@@ -45,6 +45,12 @@ struct MainPanel: View {
         // switch tabs (screen-specific controls live in the pages themselves).
         ScreenSwitch()
             .frame(maxWidth: .infinity)
+            .overlay(alignment: .leading) {
+                // The Library's zoom: Crate ⇄ Grid.
+                if state.inLibrary && !state.searchOpen && !state.visibleAlbums.isEmpty {
+                    LibraryZoomButton().transition(.opacity.animation(.easeOut(duration: 0.15)))
+                }
+            }
             .overlay(alignment: .trailing) { HeaderTrailing() }
             .frame(height: HeaderMetrics.height)
     }
@@ -103,7 +109,8 @@ struct MainPanel: View {
                             .padding(.bottom, scrollsToBar ? 0 : solo ? Space.s4 : Space.s5)
                         }
                     }
-                    .opacity(state.libraryCovered ? 0 : 1)
+                    // (Covers flying to or from search fade it themselves, with the flight.)
+                    .opacity(state.libraryCovered && !state.searchFlying ? 0 : 1)
                     .allowsHitTesting(!state.libraryCovered)
                     .accessibilityHidden(state.libraryCovered)
 
@@ -122,15 +129,25 @@ struct MainPanel: View {
                         .transition(pageTransition)
                 }
 
-                if state.searchOpen {
-                    SearchOverlay().transition(.opacity)
+                if state.searchOpen || state.searchFlying {
+                    SearchOverlay().transition(state.zoomFlight?.isSearch == true ? .identity : .opacity)
+                }
+
+                // The covers in flight between the Crate, the Grid and search: over both pages, so the
+                // real covers (and their shadows) fade up beneath the ones that just landed.
+                if let flight = state.zoomFlight {
+                    LibraryZoomOverlay(flight: flight, driver: state.zoom)
+                        .id(flight.id)
+                        .transition(.asymmetric(insertion: .identity, removal: .opacity))
                 }
             }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Every way of opening/closing a page (grid, crate, palette, search, map, Back…) animates
         // the same way, scoped to the pages — one critically damped settle, no bounce.
         .animation(pageAnimation, value: state.detail)
-        .animation(pageAnimation, value: state.searchOpen)
+        // (Not while covers fly to or from search: the flight does the animating, and the covers it
+        // takes over have to vanish beneath it at once.)
+        .animation(state.searchFlying ? nil : pageAnimation, value: state.searchOpen)
         // Clip at the panel's bottom so nothing (e.g. the crate's filter list in a short window)
         // bleeds down over the transparent player bar below — but not the top, so detail pages can
         // run up under the (bar-less) title bar.
@@ -151,7 +168,7 @@ struct MainPanel: View {
                 .modifier(GlassButton(prominent: true)).controlSize(.large)
             }
             IconButton(system: "magnifyingglass", label: "Search", tip: "Search") {
-                withAnimation(.easeInOut(duration: 0.2)) { state.searchOpen = true }
+                state.openSearch()
             }
             HeaderOverflowButton()
         }
@@ -162,7 +179,8 @@ struct MainPanel: View {
     /// Library screens that are one tall scroll view (no fixed bottom chrome of their own).
     private var scrollsToBar: Bool {
         switch state.screen {
-        case .grid, .wishlist, .playlists: true
+        // (The Crate pads itself, so it keeps its place while both layouts are up mid-zoom.)
+        case .crate, .grid, .wishlist, .playlists: true
         default: false
         }
     }
@@ -170,8 +188,7 @@ struct MainPanel: View {
     @ViewBuilder
     private func content(solo: Bool) -> some View {
         switch state.screen {
-        case .crate:     CrateView(solo: solo)
-        case .grid:      GridView()
+        case .crate, .grid: LibraryPages(solo: solo)
         case .playlists: PlaylistsView()
         case .wishlist:  WishlistView()
         case .ipod:      IPodView()
@@ -347,7 +364,8 @@ struct ScreenSwitch: View {
     @Environment(\.palette) private var p
 
     private let items: [(String, AppState.Screen)] = [
-        ("Crate", .crate), ("Grid", .grid), ("Playlists", .playlists), ("Wishlist", .wishlist)
+        // `.crate` stands for the Library at either zoom level (Crate / Grid) — see `tab(for:)`.
+        ("Library", .crate), ("Playlists", .playlists), ("Wishlist", .wishlist)
     ]
 
     // The bar itself never moves. Only the glass selection pill is draggable: while `dragX`
@@ -366,7 +384,13 @@ struct ScreenSwitch: View {
     // Tab shown as selected: the one under the pill while dragging, else the real screen.
     private var previewScreen: AppState.Screen? {
         if let x = dragX { return nearest(toX: x) }
-        return state.searchOpen ? nil : state.screen   // no tab lit while searching
+        return state.searchOpen ? nil : tab(for: state.screen)   // no tab lit while searching
+    }
+    private func tab(for screen: AppState.Screen) -> AppState.Screen { screen == .grid ? .crate : screen }
+    private func go(to tab: AppState.Screen) {
+        if tab == .crate, state.inLibrary { state.closeSearch() } else { state.searchOpen = false }
+        if tab == .crate { if !state.inLibrary { state.screen = state.lastLibraryScreen } }
+        else { state.screen = tab }
     }
 
     var body: some View {
@@ -463,8 +487,7 @@ struct ScreenSwitch: View {
                 guard dragX != nil else { lastDragX = nil; return }   // a tap, not a drag
                 let target = nearest(toX: v.location.x)
                 lastDragX = nil
-                state.searchOpen = false
-                state.screen = target
+                go(to: target)
                 withAnimation(Motion.glide) {
                     dragX = nil
                     stretch = 0
@@ -473,7 +496,7 @@ struct ScreenSwitch: View {
     }
 
     private func nearest(toX x: CGFloat) -> AppState.Screen {
-        frames.min { abs($0.value.midX - x) < abs($1.value.midX - x) }?.key ?? state.screen
+        frames.min { abs($0.value.midX - x) < abs($1.value.midX - x) }?.key ?? tab(for: state.screen)
     }
 
     private func segment(_ label: String, _ screen: AppState.Screen) -> some View {
@@ -482,7 +505,7 @@ struct ScreenSwitch: View {
             if state.screen == .playlists && screen == .playlists && !state.searchOpen { state.closePlaylistPage() }
             // Swap the page instantly — only the selection pill glides (keyed on previewScreen);
             // a spring over the whole swap re-flowed hundreds of covers.
-            state.searchOpen = false; state.screen = screen
+            go(to: screen)
         } label: {
             // HIG large-control size: the bar is 44pt tall (see HeaderMetrics).
             Text(label)
@@ -515,12 +538,23 @@ struct HeaderTrailing: View {
     @EnvironmentObject var ipod: IPodWatcher
     @Environment(\.palette) private var p
 
-    var body: some View { headerTrailing }
+    var body: some View {
+        headerTrailing
+            .onAppear { filterShown = showsCrateFilter; searchShown = state.searchOpen }
+            .onChange(of: state.searchOpen) { _, open in
+                withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.42, dampingFraction: 0.8)) {
+                    searchShown = open
+                }
+            }
+            .onChange(of: showsCrateFilter) { _, show in
+                withAnimation(reduceMotion ? .easeOut(duration: 0.15) : Motion.fluid) { filterShown = show }
+            }
+    }
 
     private var headerTrailing: some View {
         // In a small window the open search field needs the room: the other buttons step aside
         // (they'd otherwise slide under the centred tabs) and come back when search closes.
-        let makeRoom = state.searchOpen && state.sizeBand == .small
+        let makeRoom = searchShown && state.sizeBand == .small
         return GlassGroup { HStack(spacing: Space.s3) {
             if !makeRoom {
                 trailingButtons
@@ -530,15 +564,30 @@ struct HeaderTrailing: View {
             searchButton
         } }
         .fixedSize()
-        .animation(.spring(response: 0.42, dampingFraction: 0.8), value: makeRoom)
+    }
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// `showsCrateFilter`, followed with an explicit animation: the whole cluster has to re-lay out
+    /// in it. (A scoped `.animation` moved the icons but let the capsule jump to its new place.)
+    @State private var filterShown = false
+    /// `state.searchOpen`, followed the same way, so the buttons slide aside as the field stretches.
+    @State private var searchShown = false
+    /// The filter icon belongs to the crate: the grid has its own filter row.
+    private var showsCrateFilter: Bool {
+        state.inLibrary && !state.zoomedOut
+            && (state.sizeBand == .small || state.crateStyle == .ring || state.crateStyle == .stack)
     }
 
     /// Filter (small Crate) / Add / iPod / Friends / Settings, grouped on one glass capsule.
     private var libraryButtons: some View {
         HStack(spacing: 0) {
             // Small windows and the Ring (centred caption, no side panel) keep the filters here.
-            if state.screen == .crate && (state.sizeBand == .small || state.crateStyle == .ring || state.crateStyle == .stack) {
+            // It comes and goes as a Crate ⇄ Grid zoom sets off (not when it lands), the capsule
+            // opening and closing around it.
+            if filterShown {
                 CrateFilterMenu()
+                    .transition(reduceMotion ? .opacity
+                                : .scale(scale: 0.4, anchor: .trailing).combined(with: .opacity))
             }
             Menu {
                 Button("Import Files or Folder…", systemImage: "folder") { state.pickAndImport() }
@@ -564,12 +613,14 @@ struct HeaderTrailing: View {
                 headerIconButton("ipod", help: "iPod", on: state.screen == .ipod) {
                     withAnimation(.easeInOut(duration: 0.18)) {
                         state.searchOpen = false
-                        state.goTo(state.screen == .ipod ? .crate : .ipod)
+                        state.goTo(state.screen == .ipod ? state.lastLibraryScreen : .ipod)
                     }
                 }
             }
             // Your photo: opens the drawer with your profile and the fans you follow.
-            Button { state.openPeople() } label: { HeaderProfileIcon() }
+            // (One geometry group: its "new music" dot can appear while the capsule is resizing, and
+            // would otherwise slide in from where the photo used to be.)
+            Button { state.openPeople() } label: { HeaderProfileIcon().geometryGroup() }
                 .buttonStyle(.plain)
                 .help("Profile & Friends")
                 .accessibilityLabel(state.friendsWithNews > 0 ? "Profile and Friends, new music from friends" : "Profile and Friends")
@@ -584,7 +635,7 @@ struct HeaderTrailing: View {
     }
 
     /// Search: a round glass button that turns into a search field in place.
-    private var searchButton: some View { ExpandingSearch() }
+    private var searchButton: some View { ExpandingSearch(open: searchShown) }
 
     private func headerIconButton(_ system: String, help: String, on: Bool = false,
                                   _ action: @escaping () -> Void) -> some View {
@@ -678,6 +729,22 @@ struct HeaderIcon: View {
     }
 }
 
+/// `HeaderIcon`'s hover wash for the header's stand-alone round buttons (zoom, Search): the same
+/// tint and timing, 4pt inside the glass.
+struct HeaderHoverWash: ViewModifier {
+    var enabled = true
+    @Environment(\.palette) private var p
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+        content
+            .background(Capsule().fill(p.text.opacity(hovering && enabled ? 0.10 : 0)).padding(4))
+            .contentShape(Capsule())
+            .onHover { hovering = $0 }
+            .animation(.easeOut(duration: 0.12), value: hovering)
+    }
+}
+
 /// The header's profile button: your photo in a circle (a person glyph until you set one), with
 /// the friends' "new music" dot. Same 40×36 hit area and hover wash as `HeaderIcon`.
 struct HeaderProfileIcon: View {
@@ -744,15 +811,11 @@ private struct OpenTopRect: Shape {
 struct ExpandingSearch: View {
     @EnvironmentObject var state: AppState
     @Environment(\.palette) private var p
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focused: Bool
 
+    /// Whether the field is out. The cluster it sits in animates this (it has to move with it).
+    let open: Bool
     private let openWidth: CGFloat = 260
-    private var open: Bool { state.searchOpen }
-
-    private var morph: Animation {
-        reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.42, dampingFraction: 0.8)
-    }
 
     var body: some View {
         HStack(spacing: 6) {
@@ -781,6 +844,9 @@ struct ExpandingSearch: View {
         .padding(.horizontal, open ? 12 : 0)
         .frame(width: open ? openWidth : HeaderMetrics.height, height: HeaderMetrics.height,
                alignment: open ? .leading : .center)
+        // The field's text and clear button stay inside the glass while it shrinks around them.
+        .clipShape(Capsule())
+        .modifier(HeaderHoverWash(enabled: !open))
         .modifier(HeaderGlass(shape: Capsule()))
         .contentShape(Capsule())
         .onTapGesture { if !open { openSearch() } else { focused = true } }
@@ -790,7 +856,6 @@ struct ExpandingSearch: View {
         .accessibilityLabel(open ? "" : "Search")
         .accessibilityAddTraits(open ? [] : .isButton)
         .accessibilityAction { if !open { openSearch() } }
-        .animation(morph, value: open)
         // ⌘F / the palette open search from elsewhere: land the caret once the capsule is out.
         .onChange(of: open) { _, isOpen in
             if isOpen { DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { focused = true } }
@@ -798,6 +863,6 @@ struct ExpandingSearch: View {
         .onAppear { if open { focused = true } }
     }
 
-    private func openSearch() { state.searchOpen = true }
-    private func close() { state.searchOpen = false }
+    private func openSearch() { state.openSearch() }
+    private func close() { state.closeSearch() }
 }

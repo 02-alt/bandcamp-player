@@ -317,8 +317,17 @@ struct RootView: View {
                     .environment(\.colorScheme, .dark)
                     // Launched from the crate it fades its own backdrop and lands its covers back
                     // on the crate's, so it comes and goes without a cross-fade.
-                    .transition(activity.fromCrate ? .identity : .opacity)
+                    .transition(activity.fromCrate ? .asymmetric(insertion: .identity, removal: .opacity) : .opacity)
                     .zIndex(450)
+            }
+
+            // The drawn-crate opening (first launch, and once after an update).
+            if let intro = state.launchIntro {
+                LaunchIntroView()
+                    .id(intro.id)
+                    .environment(\.palette, p)
+                    .transition(.asymmetric(insertion: .identity, removal: .opacity))
+                    .zIndex(480)
             }
 
             // Monthly listening receipt (full-window reveal).
@@ -387,6 +396,8 @@ struct RootView: View {
             }
         }
         .coordinateSpace(name: CrateCoverSource.space)
+        // A new account's first sync just filled the crate: that's the opening's first chance to play.
+        .onChange(of: state.isInitialLoading) { was, now in if was && !now { state.startLaunchIntroIfDue() } }
         // (No root-level implicit animations: they animated every unrelated change landing in the
         // same update — e.g. the library's first layout. Each layer carries its own transition
         // animation instead.)
@@ -400,7 +411,7 @@ struct RootView: View {
         .toolbar { titlebarToolbar }
         // If the iPod is unplugged while its screen is open, fall back to the Crate.
         .onChange(of: ipod.device) { _, dev in
-            if dev == nil && state.screen == .ipod { state.screen = .crate }
+            if dev == nil && state.screen == .ipod { state.screen = state.lastLibraryScreen }
         }
         .uiZoom(scale: state.uiScale, size: CGSize(width: state.windowWidth, height: state.windowHeight))
         .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in

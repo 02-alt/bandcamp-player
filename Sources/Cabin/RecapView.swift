@@ -929,7 +929,7 @@ struct RecapView: View {
             ZStack {
                 HStack(spacing: Space.s3) {
                     IconButton(system: "xmark", label: "Close recap", tip: "Close recap") {
-                        withAnimation(.easeInOut(duration: 0.15)) { state.screen = .crate }
+                        withAnimation(.easeInOut(duration: 0.15)) { state.screen = state.lastLibraryScreen }
                     }
                     Spacer()
                     if !recap.isEmpty {

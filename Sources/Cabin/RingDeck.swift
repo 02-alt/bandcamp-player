@@ -69,12 +69,7 @@ struct RingDeck: View {
                     let cards = layout(pos: pos, tilt: tilt, w: w, size: size, now: tl.date)
                     ZStack {
                         ForEach(cards) { c in
-                            SleeveFace(album: c.album, extrude: c.extrude,
-                                       wear: listeningMarks ? Self.wear(c.album, state) : 0)
-                                .frame(width: w, height: w)
-                                .shadow(color: .black.opacity(0.22), radius: w * 0.045, y: w * 0.025)
-                                // The playing record, wherever it sits on the row.
-                                .modifier(PlayingCoverMark(active: c.album.id == playingID, side: w))
+                            sleeve(c, w: w, wear: listeningMarks ? Self.wear(c.album, state) : 0)
                                 .projectionEffect(c.projection)
                                 .opacity(c.opacity)
                                 .zIndex(c.z)
@@ -115,6 +110,9 @@ struct RingDeck: View {
             .opacity(state.coverActivity?.hidesCrate == true ? 0 : 1)
             // Swap instantly: the overlay draws the same covers in the same places.
             .animation(nil, value: state.coverActivity?.hidesCrate)
+            .opacity(state.launchIntro?.holdsDeck == true ? 0 : 1)
+            // During a Crate ⇄ Grid zoom the overlay draws the covers; the real ones come back as it lands.
+            .opacity(state.zoomFlight.map { !$0.landed } == true ? 0 : 1)
         }
         .background {
             Color.clear.onGeometryChange(for: CGRect.self) { $0.frame(in: .named(CrateCoverSource.space)) } action: { [deckFrame] in
@@ -128,7 +126,7 @@ struct RingDeck: View {
             // The orbit overlay keeps the sleeves' ring wear while it flies them (read live, so a
             // Settings change made while the Ring is up still applies).
             CrateCoverSource.shared.register(coverOwner, wear: { [state] album in
-                UserDefaults.standard.object(forKey: "listeningMarks") as? Bool ?? true ? Self.wear(album, state) : 0
+                Self.shownWear(album, state)
             }) { coverQuads() }
         }
         .onDisappear { CrateCoverSource.shared.unregister(coverOwner) }
@@ -151,6 +149,19 @@ struct RingDeck: View {
         }
     }
 
+    /// `wear`, or none with Listening marks off — read live, for copies of the sleeves drawn elsewhere.
+    private static func shownWear(_ album: Album, _ state: AppState) -> Double {
+        UserDefaults.standard.object(forKey: "listeningMarks") as? Bool ?? true ? wear(album, state) : 0
+    }
+
+    private func sleeve(_ c: Card, w: CGFloat, wear: Double) -> some View {
+        SleeveFace(album: c.album, extrude: c.extrude, wear: wear)
+            .frame(width: w, height: w)
+            .shadow(color: .black.opacity(0.22), radius: w * 0.045, y: w * 0.025)
+            // The playing record, wherever it sits on the row.
+            .modifier(PlayingCoverMark(active: c.album.id == playingID, side: w))
+    }
+
     // MARK: Geometry
 
     /// Every sleeve on screen, as root-space corners, for the activity overlay to lift off.
@@ -164,7 +175,9 @@ struct RingDeck: View {
         let pos = position(at: Date())
         return layout(pos: pos, tilt: cam.tilt, w: w, size: size).map { c in
             CoverQuad(album: c.album, corners: c.corners.map { CGPoint(x: $0.x + tl.x, y: $0.y + tl.y) },
-                      depth: c.z, rank: abs(Double(c.id) - pos))
+                      depth: c.z, rank: abs(Double(c.id) - pos),
+                      sleeve: AnyView(sleeve(c, w: w, wear: Self.shownWear(c.album, state))), sleeveSide: w,
+                      corner: 2.5 / w)
         }
     }
 
@@ -333,7 +346,8 @@ struct RingDeck: View {
             tiltTarget = max(-1, min(1, t)); tiltSettled = false
         }
         // Once per launch the sleeves rise into the row one after another (CABIN_INTRO=1 replays).
-        if (CrateIntro.forced || !Self.didIntro) && !reduceMotion && !state.visibleAlbums.isEmpty {
+        if state.launchIntro != nil { Self.didIntro = true; return }   // the drawn opening brings them in
+        if (CrateIntro.forced || !Self.didIntro) && state.zoomFlight == nil && !reduceMotion && !state.visibleAlbums.isEmpty {
             Self.didIntro = true
             introStart = Date().addingTimeInterval(0.15)
         }

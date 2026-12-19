@@ -34,13 +34,18 @@ struct GridView: View {
         }
     }
 
+    private var flying: Bool { state.zoomFlight.map { !$0.landed } ?? false }
+
     private var gridBody: some View {
         VStack(spacing: Space.s4) {
             HStack(spacing: Space.s3) {
                 FilterChips()
+                    .modifier(ZoomControls(edge: .leading, flight: state.zoomFlight, driver: state.zoom))
                 Spacer(minLength: Space.s3)
                 GridSortSelect()
+                    .modifier(ZoomControls(edge: .trailing, flight: state.zoomFlight, driver: state.zoom))
             }
+            ScrollViewReader { proxy in
             ScrollView {
                 let albums = state.visibleAlbums
                 if albums.isEmpty {
@@ -55,6 +60,7 @@ struct GridView: View {
                             AlbumCard(album: album)
                         }
                     }
+                    .modifier(ZoomGridSpace())
                     .padding(.top, Space.s2)
                     .padding(.bottom, state.selecting ? 72 : 0)   // room for the action bar
                 }
@@ -63,7 +69,23 @@ struct GridView: View {
             .contentMargins(.bottom, Space.s5, for: .scrollContent)
             .modifier(TracksScrolling())
             .measureWidth { gridWidth = $0 }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(CrateCoverSource.space)) } action: {
+                GridCoverSource.shared.viewport = $0
+            }
+            // Zoomed out from the crate: open on the crate's front album, not the top.
+            .onAppear {
+                if let id = GridCoverSource.shared.pendingFocus {
+                    GridCoverSource.shared.pendingFocus = nil
+                    proxy.scrollTo(id, anchor: .center)
+                }
+            }
+            // During a zoom the overlay draws the covers and their titles; the real ones come back
+            // beneath it as it lands.
+            .opacity(flying ? 0 : 1)
+            .animation(flying ? nil : .easeOut(duration: 0.15), value: flying)
+            }
         }
+        .environment(\.reportsGridFrame, true)
     }
 
     /// Albums already sorted by artist, split into consecutive per-artist groups.
@@ -93,6 +115,7 @@ struct GridView: View {
                 }
             }
         }
+        .modifier(ZoomGridSpace())
         .padding(.bottom, state.selecting ? 72 : 0)   // room for the action bar
     }
 
@@ -174,6 +197,7 @@ struct AlbumCard: View {
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
     @Environment(\.gridIsScrolling) private var isScrolling
+    @Environment(\.reportsGridFrame) private var reportsFrame
     @State private var hovering = false
 
     private var selected: Bool { state.selection.contains(album.id) }
@@ -185,13 +209,16 @@ struct AlbumCard: View {
     var body: some View {
         Button {
             if state.selecting { state.toggleSelect(album.id) }
+            // In the Library grid a click zooms in on the record; click it again to open it.
+            else if reportsFrame { state.zoomLibrary(toGrid: false, focus: album.id) }
             else { state.openedAlbumID = album.id }
         } label: {
             VStack(alignment: .leading, spacing: Space.s3) {
                 AlbumArt(album: album)
                     .aspectRatio(1, contentMode: .fit)
+                    .gridCoverFrame(album.id, enabled: reportsFrame)
                     .overlay(alignment: .bottomTrailing) {
-                        if album.isFavourite && !state.selecting { favBadge }
+                        if album.isFavourite && !state.selecting { FavouriteBadge() }
                     }
                     .overlay(alignment: .bottomLeading) {
                         if !state.selecting {
@@ -220,15 +247,26 @@ struct AlbumCard: View {
                             radius: lit ? 22 : 14, y: lit ? 16 : 10)
                     .animation(Motion.lift, value: lit)
                     .opacity(state.selecting && !selected ? 0.6 : 1)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(album.title).font(.uiBody.weight(.semibold)).lineLimit(1).help(album.title)
-                    Text(album.artist).font(.uiCallout).foregroundStyle(p.muted).lineLimit(1).help(album.artist)
-                }
+                AlbumCaption(album: album)
             }
         }
         .buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0))
-        .onHover { hovering = $0 }
-        .appContextMenu { albumMenuItems(for: album, state: state, player: player) }
+        .onHover { h in
+            hovering = h
+            // The cover under the pointer is where a zoom-in (pinch / ⌘+) centres.
+            if reportsFrame {
+                if h { GridCoverSource.shared.hovered = album.id }
+                else if GridCoverSource.shared.hovered == album.id { GridCoverSource.shared.hovered = nil }
+            }
+        }
+        .accessibilityHint(reportsFrame && !state.selecting ? "Shows it in the Crate" : "")
+        .accessibilityAction(named: "Open Album") { state.openedAlbumID = album.id }
+        // (A click in the Library grid zooms in on the record, so its menu also opens it directly.)
+        .appContextMenu {
+            albumMenuItems(for: album, state: state, player: player,
+                           trailingActions: reportsFrame
+                           ? [AppMenuItem(title: "Open Album", systemImage: "arrow.up.right") { state.openedAlbumID = album.id }] : [])
+        }
     }
 
     /// Check/circle shown in the top-right of each cover while selecting.
@@ -277,37 +315,17 @@ struct AlbumCard: View {
             .accessibilityLabel("Pre-order, out \(pre.shortDate)")
     }
 
-    private var favBadge: some View {
-        Image(systemName: "heart.fill")
-            .font(.uiSubheadline)
-            .foregroundStyle(p.accentInk)
-            .frame(width: 28, height: 28)
-            .background(Circle().fill(p.accent))
-            .padding(Space.s2)
-    }
-
     /// Download status on the cover. At rest it's a flat translucent chip — no material or glass:
     /// a backdrop-sampling badge on every card was the single biggest scroll cost in the grid
     /// (~77 → ~127 fps at 144 Hz with both cover buttons slimmed). The hovered card swaps the
     /// download chip for the real interactive glass button.
     @ViewBuilder
     private func downloadControl(_ album: Album) -> some View {
-        let badge: (Image, Bool) -> AnyView = { image, spinning in
-            AnyView(
-                ZStack {
-                    Circle().fill(Color.black.opacity(0.38))
-                        .overlay(Circle().strokeBorder(Color.white.opacity(0.16), lineWidth: 1))
-                    if spinning { OrbLoader(size: 18) }
-                    else { image.font(.uiCallout).foregroundStyle(.white) }
-                }
-                .frame(width: 30, height: 30).padding(Space.s2)
-            )
-        }
         switch state.downloads[album.id] {
         case .downloading:
-            badge(Image(systemName: "arrow.down"), true)
+            CoverChip(system: "arrow.down", spinning: true)
         case .done:
-            badge(Image(systemName: "checkmark"), false)
+            CoverChip(system: "checkmark")
         case .failed:
             Button { state.download(album) } label: {
                 Image(systemName: "exclamationmark.arrow.circlepath").font(.uiCallout).frame(width: 16, height: 16)
@@ -317,9 +335,9 @@ struct AlbumCard: View {
             .tip("Retry download")
         case nil:
             if album.isDownloaded {
-                badge(Image(systemName: "checkmark"), false)
+                CoverChip(system: "checkmark")
             } else if album.canDownload, !lit {
-                badge(Image(systemName: "arrow.down"), false)
+                CoverChip(system: "arrow.down")
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Download")
                     .accessibilityAddTraits(.isButton)
@@ -333,6 +351,53 @@ struct AlbumCard: View {
                 .tip("Download")
             }
         }
+    }
+}
+
+/// Title and artist under a grid cover. Shared with the zoom overlay, whose covers carry theirs.
+struct AlbumCaption: View {
+    let album: Album
+    /// The search page's smaller cells.
+    var compact = false
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(album.title).font((compact ? Font.uiCallout : .uiBody).weight(.semibold))
+                .foregroundStyle(p.text).lineLimit(1).help(album.title)
+            Text(album.artist).font(compact ? .uiSubheadline : .uiCallout)
+                .foregroundStyle(compact ? p.muted2 : p.muted).lineLimit(1).help(album.artist)
+        }
+    }
+}
+
+/// The heart on a favourite's cover.
+struct FavouriteBadge: View {
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        Image(systemName: "heart.fill")
+            .font(.uiSubheadline)
+            .foregroundStyle(p.accentInk)
+            .frame(width: 28, height: 28)
+            .background(Circle().fill(p.accent))
+            .padding(Space.s2)
+    }
+}
+
+/// The flat download-status chip on a cover at rest (see `AlbumCard.downloadControl`).
+struct CoverChip: View {
+    let system: String
+    var spinning = false
+
+    var body: some View {
+        ZStack {
+            Circle().fill(Color.black.opacity(0.38))
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.16), lineWidth: 1))
+            if spinning { OrbLoader(size: 18) }
+            else { Image(systemName: system).font(.uiCallout).foregroundStyle(.white) }
+        }
+        .frame(width: 30, height: 30).padding(Space.s2)
     }
 }
 

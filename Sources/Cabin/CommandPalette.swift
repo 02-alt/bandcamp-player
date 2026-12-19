@@ -173,7 +173,7 @@ struct CommandPalette: View {
             PaletteItem(title: "Mini player", subtitle: "", systemImage: "pip", keywords: "mini pip float") { MiniPlayerController.shared.toggle() },
             PaletteItem(title: player.djMode ? "Slowed + Reverb: off" : "Slowed + Reverb: on", subtitle: "Slow, repitch & add reverb", systemImage: "dial.medium", keywords: "dj turntable speed pitch slowed reverb screwed") { player.djMode.toggle() },
             PaletteItem(title: "Up Next", subtitle: "", systemImage: "list.bullet", keywords: "queue up next") { withAnimation(.easeInOut(duration: 0.2)) { state.queueOpen.toggle() } },
-            PaletteItem(title: "Search music", subtitle: "", systemImage: "magnifyingglass", keywords: "search find") { withAnimation(.easeInOut(duration: 0.2)) { state.searchOpen = true } },
+            PaletteItem(title: "Search music", subtitle: "", systemImage: "magnifyingglass", keywords: "search find") { state.openSearch() },
             PaletteItem(title: "Sync Bandcamp", subtitle: "", systemImage: "arrow.clockwise", keywords: "sync refresh bandcamp") { Task { await state.syncBandcamp(announce: true) } },
             PaletteItem(title: "New in your collection", subtitle: "Celebrate a new album", systemImage: "sparkles", keywords: "new collection reveal unbox bought first listen celebrate") { state.unboxAlbums = []; withAnimation(.easeInOut(duration: 0.35)) { state.showNewAlbumReveal = true } },
         ]
