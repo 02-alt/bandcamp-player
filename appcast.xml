@@ -6,6 +6,31 @@
     <description>Yoin auto-update feed.</description>
     <language>en</language>
     <item>
+      <title>Cabin 1.12.26.12</title>
+      <pubDate>Sat, 19 Dec 2026 10:34:07 GMT</pubDate>
+      <sparkle:version>66</sparkle:version>
+      <sparkle:shortVersionString>1.12.26.12</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[
+        <h2>Cabin 1.12.26.12 &mdash; One Library, and covers that fly</h2>
+        <ul>
+          <li><b>One Library, two zoom levels</b> &mdash; Crate and Grid are now a single tab. The button top left, a pinch or &#8984;&minus; / &#8984;+ zooms between them, and every cover flies to its new place.</li>
+          <li><b>In the Grid, a click brings an album to the front of the crate</b> &mdash; click it there to open it, or right-click &#9656; Open Album.</li>
+          <li><b>Search that flows</b> &mdash; covers fly from your crate or grid into the results, and back when you close search.</li>
+          <li><b>Sleeves stay themselves</b> &mdash; the worn vinyl ring, cardboard edge and playing light blend in as covers travel.</li>
+          <li><b>A new opening</b> &mdash; after an update, a crate is drawn line by line and your own sleeves drop into it. Click to skip.</li>
+          <li><b>Clearer playback</b> &mdash; play buttons show when Bandcamp is still loading, and an album&rsquo;s Play turns into Pause while it plays.</li>
+          <li><b>Smoother sync animation</b> &mdash; orbiting covers lift off and land more gently.</li>
+        </ul>
+      ]]></description>
+      <enclosure url="https://github.com/02-alt/bandcamp-player/releases/download/v1.12.26.12/Cabin.dmg"
+                 sparkle:version="66"
+                 sparkle:shortVersionString="1.12.26.12"
+                 length="16084714"
+                 type="application/octet-stream"
+                 sparkle:edSignature="2Qxv3BK8DobQNy/GsH+kBhwW6OW8m4Y9DH+MnZm3p9+JxsMkXmmAiNKaO+EQHhxP3EbNcHQSL+nayixaREQhDw==" />
+    </item>
+    <item>
       <title>Cabin 1.12.26.11</title>
       <pubDate>Fri, 18 Dec 2026 10:10:56 GMT</pubDate>
       <sparkle:version>65</sparkle:version>
