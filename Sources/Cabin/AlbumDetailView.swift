@@ -38,7 +38,7 @@ struct AlbumDetailView: View {
     @State private var moreFrame: CGRect = .zero
     @Namespace private var coverNS
     @StateObject private var shareAnchor = NSViewAnchor()
-    @AppStorage("shareCardAmbient") private var shareCardAmbient = true
+    @AppStorage("ambientTheming") private var ambientTheming = true
 
     /// The panel's live height, so a short window shrinks the fixed header (cover + title) instead
     /// of letting it slide under the docked player bar.
@@ -537,7 +537,7 @@ struct AlbumDetailView: View {
             let card = NowPlayingCard(title: a.title, artist: a.artist, cover: img,
                                       coverFallback: a.cover, palette: p,
                                       ambient: nil,
-                                      ambientBackground: shareCardAmbient,
+                                      ambientBackground: ambientTheming,
                                       skin: .none, skinColors: [],
                                       link: bcURL?.host,
                                       eyebrow: "ALBUM",

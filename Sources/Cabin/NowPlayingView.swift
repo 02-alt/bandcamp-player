@@ -12,7 +12,7 @@ struct NowPlayingView: View {
     // (`DiscProgressRing`, `NowPlayingScrubber`) that own the clock instead.
     @Environment(\.palette) private var p
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage("shareCardAmbient") private var shareCardAmbient = true
+    @AppStorage("ambientTheming") private var ambientTheming = true
 
     @StateObject private var shareAnchor = NSViewAnchor()
     @State private var baseAngle = 0.0
@@ -31,12 +31,9 @@ struct NowPlayingView: View {
     @State private var scratch = ScratchAudio()
     @State private var scratchActive = false
 
-    // Faint vinyl surface-noise loop, on only in turntable mode while playing.
+    // Faint vinyl surface-noise loop, on only while playing.
     @State private var crackle = CrackleAudio()
     @AppStorage("vinylCrackle") private var vinylCrackle = true
-
-    // Whether the DJ pitch fader is shown (toggled by the icon next to the volume bar).
-    @State private var pitchVisible = true
 
     // Time-synced lyrics (LRCLIB). `lyrics` is the fetched result for the current track (nil =
     // none available); `showLyrics` swaps the hero disc for the scrolling lyric list. The toggle
@@ -68,9 +65,7 @@ struct NowPlayingView: View {
     private let degPerSecond = 12.0   // ~30s per revolution — a slow turn
     private let secPerRevolution = 18.0   // drag sensitivity: one full turn = 18s of audio
 
-    /// Whether the hero disc is drawn as a full turntable (record + platter + tonearm).
-    private var turntable: Bool { state.nowPlayingStyle == .turntable }
-    /// The disc's actual turn rate — coupled to the DJ pitch fader so speeding the track up
+    /// The disc's actual turn rate — coupled to the playback speed so speeding the track up
     /// visibly spins the record faster (turntable pitch control), like a real deck.
     private var spinDegPerSecond: Double { degPerSecond * (player.djMode ? player.speed : 1) }
 
@@ -315,21 +310,6 @@ struct NowPlayingView: View {
             }
         }
 
-        if !items.isEmpty { items.append(.divider()) }
-        items.append(AppMenuItem(title: turntable ? "Flat Disc" : "Turntable Mode",
-                                 systemImage: turntable ? "circle" : "opticaldiscdrive") {
-            withAnimation(.easeInOut(duration: 0.25)) {
-                state.nowPlayingStyle = turntable ? .flat : .turntable
-            }
-        })
-        if player.djMode && !turntable {
-            if !items.isEmpty { items.append(.divider()) }
-            items.append(AppMenuItem(title: pitchVisible ? "Hide Pitch Fader" : "Show Pitch Fader",
-                                     systemImage: pitchVisible ? "eye.slash" : "eye") {
-                withAnimation(.easeInOut(duration: 0.15)) { pitchVisible.toggle() }
-            })
-        }
-
         return items
     }
 
@@ -398,8 +378,7 @@ struct NowPlayingView: View {
                     // window size (they collapse on short windows and grow on tall ones), so the
                     // rhythm reads the same from the smallest window up to a wide desktop.
                     VStack(spacing: gap) {
-                    // Hero disc — or the synced-lyrics list when it's toggled on. Turntable mode
-                    // shows the record-speed switch beside it; the flat disc keeps the DJ pitch fader.
+                    // Hero disc — or the synced-lyrics list when it's toggled on.
                     if showLyrics, let ly = lyrics {
                         // Tidal-style: the disc (cover inside) on the left, synced lyrics on the right.
                         // The disc morphs from the centre via `matchedGeometryEffect`.
@@ -416,24 +395,17 @@ struct NowPlayingView: View {
                         .frame(maxWidth: .infinity)
                     } else {
                     HStack(spacing: Space.s5) {
-                        let showFader = !turntable && player.djMode && pitchVisible
                         // LEFT of the disc: on compact windows volume lives here as a vertical fader
-                        // (the bottom bar is hidden); otherwise a spacer balances any right-hand fader
-                        // so the disc stays centred.
+                        // (the bottom bar is hidden); the empty right-hand side
+                        // is the same width, so the disc stays centred.
                         if compact {
                             volumeFader(height: disc * 0.82).frame(width: 34)
-                        } else if showFader {
-                            Color.clear.frame(width: 34, height: 1)
-                        } else if turntable {
+                        } else {
                             Color.clear.frame(width: 52, height: 1)
                         }
                         heroDisc(disc)
                             .matchedGeometryEffect(id: "heroDisc", in: heroNS)
-                        // RIGHT of the disc: DJ pitch fader, else a spacer to balance the left-hand
-                        // fader / gutter so the disc stays centred.
-                        if showFader { djFader(height: disc * 0.82).frame(width: 34) }
-                        else if turntable { Color.clear.frame(width: 52, height: 1) }
-                        else if compact { Color.clear.frame(width: 34, height: 1) }
+                        Color.clear.frame(width: compact ? 34 : 52, height: 1)
                     }
                     }
 
@@ -490,18 +462,12 @@ struct NowPlayingView: View {
             }
             syncCrackle()
         }
-        // DJ pitch fader → visible turn rate: bake the angle spun so far at the OLD rate, then
+        // Playback speed → visible turn rate: bake the angle spun so far at the OLD rate, then
         // restart the clock so the new speed takes over without the record jumping.
         .onChange(of: player.speed) { old, _ in
             guard let s = spinStart else { return }
             baseAngle += Date().timeIntervalSince(s) * degPerSecond * (player.djMode ? old : 1)
             spinStart = Date()
-        }
-        .onChange(of: turntable) { _, isTurntable in
-            // Leaving turntable mode: a 45/78 selection repitched the audio via djMode; don't let
-            // that (or the persisted djMode flag) bleed into the flat disc.
-            if !isTurntable { resetRPMToStandard() }
-            syncCrackle()
         }
         .onChange(of: vinylCrackle) { _, _ in syncCrackle() }
         .onChange(of: player.volume) { _, v in crackle.setVolume(v) }
@@ -511,7 +477,7 @@ struct NowPlayingView: View {
         }
         .onChange(of: player.current?.id) { _, _ in
             // A new record starts at 33 — don't carry a previous single's 45/78 repitch into it.
-            if turntable { resetRPMToStandard() }
+            resetRPMToStandard()
             refreshHeroImage()
         }
         .onAppear { rpm = currentRPM(); refreshHeroImage() }
@@ -547,11 +513,11 @@ struct NowPlayingView: View {
     /// The rotating layer is an `Equatable` child (`SpinningArtwork`) so the ~5–10 Hz `currentTime`
     /// ticks — which invalidate this whole view via `@EnvironmentObject player` — don't tear down and
     /// re-schedule its `TimelineView` every tick, which had pinned the spin to the tick rate.
-    /// The hero disc — turntable record or flat progress-ring disc (cover inside) — shared between
+    /// The hero disc (the turntable record), shared between
     /// the centred layout and the lyrics two-column layout via `matchedGeometryEffect`, so it morphs
     /// smoothly to the left when lyrics are toggled on.
     /// Disc-only layout for a very small window: the flat cover disc, as big as fits, and nothing
-    /// else. Forced flat even in turntable mode. Drag down to collapse, same as the full screen.
+    /// else. Drag down to collapse, same as the full screen.
     private func miniDisc(size: CGSize) -> some View {
         let disc = max(120, min(size.width, size.height) - 36 - 28)   // 18pt inset each side + ring
         return flatHeroDisc(disc)
@@ -569,16 +535,7 @@ struct NowPlayingView: View {
             )
     }
 
-    @ViewBuilder private func heroDisc(_ disc: CGFloat) -> some View {
-        if turntable {
-            turntableRecord(disc)
-        } else {
-            flatHeroDisc(disc)
-        }
-    }
-
-    /// The flat progress-ring disc (cover inside). Used by the normal centred layout and, forced
-    /// flat regardless of turntable mode, by the disc-only mini window.
+    /// The flat progress-ring disc (cover inside), for the disc-only mini window.
     private func flatHeroDisc(_ disc: CGFloat) -> some View {
         ZStack {
             DiscProgressRing()
@@ -607,7 +564,7 @@ struct NowPlayingView: View {
     }
 
     /// The record + progress ring as one reusable unit (RPM scale, spin, jog-scrub, wheel-seek).
-    private func turntableRecord(_ disc: CGFloat) -> some View {
+    private func heroDisc(_ disc: CGFloat) -> some View {
         let scale: CGFloat = rpm == 33 ? 1 : (rpm == 45 ? 0.8 : 0.64)
         return ZStack {
             DiscProgressRing()
@@ -804,14 +761,12 @@ struct NowPlayingView: View {
         let pad: CGFloat = Space.s5
         let disc = max(120, min((h - topReserve - pad * 2) * 0.9, w * 0.4, 440))
         let ui = min(max(disc / 300, 0.82), 1.3)
-        let showFader = !turntable && player.djMode && pitchVisible
         return VStack(spacing: 0) {
             header
             HStack(spacing: Space.s6) {
                 HStack(spacing: Space.s4) {
                     heroDisc(disc).matchedGeometryEffect(id: "heroDisc", in: heroNS)
-                    if showFader { djFader(height: disc * 0.82).frame(width: 34) }
-                    else { volumeFader(height: disc * 0.82).frame(width: 34) }
+                    volumeFader(height: disc * 0.82).frame(width: 34)
                 }
                 VStack(spacing: Space.s4) {
                     if showLyrics, let ly = lyrics {
@@ -870,38 +825,6 @@ struct NowPlayingView: View {
         if player.current?.id == track.id { lyrics = result }
         // Screenshot/QA hook: CABIN_PANEL=lyrics opens the lyrics panel (as in First Listen).
         if result != nil, ProcessInfo.processInfo.environment["CABIN_PANEL"] == "lyrics" { showLyrics = true }
-    }
-
-    /// Vertical DJ pitch fader beside the disc — drag to slow/speed the track (pitch follows).
-    /// Top = 1.5×, bottom = 0.5×, centre detent = 1.0×.
-    private func djFader(height: CGFloat) -> some View {
-        VStack(spacing: 8) {
-            Text(String(format: "%.2f×", player.speed))
-                .font(.uiCaption.monospacedDigit()).foregroundStyle(p.muted)
-                .fixedSize()
-            GeometryReader { g in
-                let h = g.size.height
-                let frac = (1.5 - player.speed) / 1.0   // 1.5 at top (0) … 0.5 at bottom (1)
-                ZStack {
-                    Capsule().fill(p.text.opacity(0.15)).frame(width: 4)
-                    Rectangle().fill(p.muted2).frame(width: 14, height: 1)   // centre detent at 1.0×
-                    Circle().fill(p.text).frame(width: 16, height: 16)
-                        .shadow(color: .black.opacity(0.4), radius: 4, y: 2)
-                        .offset(y: (frac - 0.5) * (h - 16))
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0).onChanged { v in
-                    let f = min(1, max(0, v.location.y / h))   // 0 top … 1 bottom
-                    var s = 1.5 - f                            // top fast, bottom slow
-                    if abs(s - 1.0) < 0.03 { s = 1.0 }         // snap to normal near centre
-                    player.speed = s
-                })
-                .modifier(LinkCursor())
-            }
-            .frame(height: height)
-            Text("DJ").font(.uiCaption.weight(.bold)).kerning(1.2).foregroundStyle(p.muted2)
-        }
     }
 
     /// Vertical volume fader shown to the left of the disc on compact windows (where the bottom
@@ -1172,8 +1095,8 @@ struct NowPlayingView: View {
             let card = NowPlayingCard(title: title, artist: artist, cover: img,
                                       coverFallback: album.cover, palette: p,
                                       ambient: state.ambient,
-                                      ambientBackground: shareCardAmbient,
-                                      skin: shareCardAmbient ? AlbumTheme.cardSkin(for: album) : .none,
+                                      ambientBackground: ambientTheming,
+                                      skin: ambientTheming ? AlbumTheme.cardSkin(for: album) : .none,
                                       skinColors: state.ambientPalette,
                                       link: bcURL?.host)
             if let image = ShareCard.render(card) {

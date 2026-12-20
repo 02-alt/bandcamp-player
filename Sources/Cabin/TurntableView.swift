@@ -3,18 +3,16 @@ import CabinCore
 
 /// How the Now Playing screen draws its hero disc.
 enum NowPlayingStyle: String, CaseIterable, Identifiable {
-    case flat, turntable, firstListen
+    case turntable, firstListen
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .flat:        "Flat disc"
         case .turntable:   "Turntable"
         case .firstListen: "First Listen"
         }
     }
     var blurb: String {
         switch self {
-        case .flat:        "A clean spinning cover"
         case .turntable:   "Record on a platter, with a progress ring"
         case .firstListen: "A focused room — lyrics, credits & liner notes"
         }
@@ -23,8 +21,6 @@ enum NowPlayingStyle: String, CaseIterable, Identifiable {
     /// The fuller explanation shown beneath the picker for the selected style.
     var detail: String {
         switch self {
-        case .flat:
-            "Flat disc keeps it simple: the cover art spins as a clean disc, no platter or wear — just the artwork, edge to edge."
         case .turntable:
             "Turntable turns the hero disc into a record on a platter, ringed by a progress track, with vinyl wear and surface crackle — and a 33/45/78 speed switch that shrinks it to a single and repitches the track."
         case .firstListen:

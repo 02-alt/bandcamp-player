@@ -24,7 +24,6 @@ struct SettingsView: View {
     @State private var autoEnrich = MetadataPrefs.autoEnrich
     @State private var creditsSource = MetadataPrefs.creditsSource
     @AppStorage("ambientTheming") private var ambientTheming = true
-    @AppStorage("shareCardAmbient") private var shareCardAmbient = true
     @AppStorage("offlineMode") private var offlineMode = false
     @AppStorage("menuBarPlayer") private var menuBarPlayer = true
     @AppStorage("vinylCrackle") private var vinylCrackle = true
@@ -109,10 +108,7 @@ struct SettingsView: View {
                     }
                     Divider().overlay(p.edgeSoft)
                     toggleRow("Ambient cover theming", isOn: $ambientTheming)
-                    note("Tints the background glow with a colour pulled from the now-playing cover.")
-                    Divider().overlay(p.edgeSoft)
-                    toggleRow("Ambient share card", isOn: $shareCardAmbient)
-                    note("Uses a blurred, cover-tinted backdrop on the shareable now-playing card. Off = a clean flat card.")
+                    note("Tints the background glow with a colour pulled from the now-playing cover, in the app and on share cards.")
                 }
 
                 // Offline & travel — keep music playable with no connection.
@@ -123,7 +119,7 @@ struct SettingsView: View {
                     tripPrepSection
                 }
 
-                // Now Playing — flat cover disc vs. full turntable.
+                // Now Playing — turntable vs. First Listen.
                 card("Now Playing", icon: "opticaldiscdrive") {
                     HStack(spacing: Space.s3) {
                         ForEach(NowPlayingStyle.allCases) { style in
@@ -511,19 +507,6 @@ struct SettingsView: View {
                 card("Navigation", icon: "hand.point.up.left") {
                     toggleRow("Album navigation arrows", isOn: $crateArrows)
                     note("Shows ◀ ▶ buttons next to Play in the crate for stepping through albums. Off by default — the cover deck is also swipeable, scrollable, clickable, and the ← / → keys always flip it.")
-                }
-
-                // Motion — a pointer to the system controls the whole app already honours.
-                card("Motion", icon: "figure.walk.motion") {
-                    row("Reduce Motion") {
-                        Text("Follows System Settings").font(.uiCallout).foregroundStyle(p.muted)
-                    }
-                    note("Cabin honours macOS ▸ System Settings ▸ Accessibility ▸ Display ▸ Reduce Motion everywhere — the crate flip, breathing orbs, and flowing art backdrop all fall back to still frames or instant cuts when it's on.")
-                    Divider().overlay(p.edgeSoft)
-                    row("Reduce Transparency") {
-                        Text("Follows System Settings").font(.uiCallout).foregroundStyle(p.muted)
-                    }
-                    note("With Reduce Transparency on, Cabin's frosted-glass panels, pills and mini-player fall back to solid fills for stronger contrast.")
                 }
                     }   // end Accessibility
 
@@ -1010,16 +993,6 @@ struct SettingsView: View {
     @ViewBuilder
     private func nowPlayingPreview(_ style: NowPlayingStyle) -> some View {
         switch style {
-        case .flat:
-            // A clean cover disc with a progress ring.
-            ZStack {
-                Circle().strokeBorder(p.text.opacity(0.18), lineWidth: 2).frame(width: 40, height: 40)
-                Circle().trim(from: 0, to: 0.65)
-                    .stroke(p.text, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                    .rotationEffect(.degrees(-90)).frame(width: 40, height: 40)
-                Circle().fill(p.text.opacity(0.85)).frame(width: 30, height: 30)
-                Circle().fill(p.page).frame(width: 6, height: 6)
-            }
         case .turntable:
             // A record with a tonearm reaching in from the top-right.
             ZStack {
