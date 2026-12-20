@@ -34,6 +34,39 @@ enum AmbientColor {
         return Color(.sRGB, red: r, green: g, blue: b, opacity: 1)
     }
 
+    /// The colour a cover *is*: the hue covering most of it, as it looks there (an olive sleeve with a
+    /// red drawing is olive, not yellow or pink), and how colourful that is. Nil for black-and-white.
+    static func main(from cg: CGImage) -> (color: Color, chroma: Double)? {
+        let n = 32
+        var buf = [UInt8](repeating: 0, count: n * n * 4)
+        guard let c = CGContext(data: &buf, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        c.interpolationQuality = .medium
+        c.draw(cg, in: CGRect(x: 0, y: 0, width: n, height: n))
+        let bins = 24
+        var area = [Double](repeating: 0, count: bins)   // mostly area; a vivid detail only counts a little more
+        var weight = [Double](repeating: 0, count: bins)
+        var sum = [(r: Double, g: Double, b: Double)](repeating: (0, 0, 0), count: bins)
+        for i in stride(from: 0, to: buf.count, by: 4) {
+            let r = Double(buf[i]) / 255, g = Double(buf[i + 1]) / 255, b = Double(buf[i + 2]) / 255
+            let hi = max(r, g, b), chroma = hi - min(r, g, b)
+            guard chroma > 0.08 else { continue }
+            let h = hi == r ? ((g - b) / chroma + 6).truncatingRemainder(dividingBy: 6) : hi == g ? (b - r) / chroma + 2 : (r - g) / chroma + 4
+            let bin = min(bins - 1, Int(h / 6 * Double(bins)))
+            area[bin] += pow(chroma, 0.4)
+            weight[bin] += chroma
+            sum[bin].r += r * chroma; sum[bin].g += g * chroma; sum[bin].b += b * chroma
+        }
+        func near(_ i: Int) -> [Int] { [(i + bins - 1) % bins, i, (i + 1) % bins] }
+        let best = (0..<bins).max { a, b in near(a).reduce(0) { $0 + area[$1] } < near(b).reduce(0) { $0 + area[$1] } }!
+        let total = near(best).reduce(0) { $0 + weight[$1] }
+        guard total / Double(n * n) > 0.012 else { return nil }
+        let (r, g, b) = near(best).reduce((0.0, 0.0, 0.0)) { ($0.0 + sum[$1].r, $0.1 + sum[$1].g, $0.2 + sum[$1].b) }
+        let c3 = (r / total, g / total, b / total)
+        return (Color(.sRGB, red: c3.0, green: c3.1, blue: c3.2, opacity: 1), max(c3.0, c3.1, c3.2) - min(c3.0, c3.1, c3.2))
+    }
+
     /// A small palette of the cover's most representative colours (darkest → brightest), for the
     /// bespoke grain-gradient background. Downscales the art and picks vivid, hue-distinct swatches.
     static func palette(from cg: CGImage, count: Int = 3) -> [Color] {
@@ -125,7 +158,7 @@ struct AmbientBackground: View {
             }
             .ignoresSafeArea()
         } else if p.scheme == .light, themed {
-            LitWall(album: ambient == nil ? nil : album).ignoresSafeArea()
+            LitWall(tint: ambient == nil ? nil : state.wallTint).ignoresSafeArea()
         } else {
             // The "deep" look (from the original Art mode): near-black page, two cover-coloured
             // glows, a faint blurred copy of the cover for texture, then a dark veil over it all —
@@ -163,28 +196,33 @@ struct AmbientBackground: View {
     }
 }
 
-/// White mode's page: a soft grey wall, brightest at the top. The playing cover hangs behind it,
-/// blurred like in dark mode, but only its colour reaches the wall (the `.color` blend keeps the
-/// wall's own lightness), so a dark cover never dirties the white and a black-and-white one leaves it grey.
+/// White mode's page: a soft grey wall, brightest at the top, washed with the playing cover's main
+/// colour (`AppState.wallTint`): the colour covering most of the sleeve, as it looks there. Olive stays
+/// olive; the old hue-only blend lightened it to yellow and turned a red detail pink. A black-and-white
+/// cover has no main colour, so the wall stays grey.
 private struct LitWall: View {
-    let album: Album?
+    let tint: WallTint?
     var body: some View {
         ZStack {
             LinearGradient(colors: [Color(white: 0.955), Color(white: 0.925), Color(white: 0.895)], startPoint: .top, endPoint: .bottom)
-            if let album {
-                GeometryReader { g in
-                    let side = max(g.size.width, g.size.height) * 1.15
-                    AlbumArt(album: album, corner: 0)
-                        .frame(width: side, height: side)
-                        .position(x: g.size.width / 2, y: g.size.height / 2)
-                        .blur(radius: 110)
-                        .saturation(1.3)
-                }
-                .blendMode(.color)
-                .opacity(0.5)
-                .allowsHitTesting(false)
+            if let tint {
+                LinearGradient(colors: [tint.color.opacity(tint.strength * 0.45), tint.color.opacity(tint.strength)],
+                               startPoint: .top, endPoint: .bottom)
             }
         }
-        .compositingGroup()
+        .allowsHitTesting(false)
+    }
+}
+
+/// The cover colour white mode paints its wall with, and how strongly: dull colours get more, vivid
+/// ones less, so every album reads about as present.
+struct WallTint {
+    let color: Color
+    let strength: Double
+
+    init?(cover cg: CGImage) {
+        guard let m = AmbientColor.main(from: cg) else { return nil }
+        color = m.color
+        strength = min(0.36, max(0.17, 0.11 / max(0.01, m.chroma)))
     }
 }

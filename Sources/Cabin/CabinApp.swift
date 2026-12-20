@@ -477,6 +477,8 @@ final class AppState: ObservableObject {
     @Published var ambient: Color?
     /// A few representative colours from the now-playing cover, for the bespoke grain-gradient bg.
     @Published var ambientPalette: [Color] = []
+    /// The now-playing cover's main colour, for white mode's wall. Nil for black-and-white covers.
+    @Published var wallTint: WallTint?
     /// Whether an endless radio station is currently driving the queue.
     @Published var radioActive = false
     /// Human name of the station currently playing (e.g. "Chill", "Radio: Aphex Twin"), for
@@ -1118,7 +1120,7 @@ final class AppState: ObservableObject {
     /// artwork when present, otherwise the remote cover (cached, else fetched once).
     private func refreshAmbient() {
         guard let album = nowPlayingAlbum else {
-            withAnimation(.easeInOut(duration: 0.6)) { ambient = nil; ambientPalette = [] }
+            withAnimation(.easeInOut(duration: 0.6)) { ambient = nil; ambientPalette = []; wallTint = nil }
             return
         }
         if let img = album.artwork {
@@ -1129,7 +1131,7 @@ final class AppState: ObservableObject {
             } else {
                 // Cover must be downloaded — clear now so we don't show the PREVIOUS track's
                 // colours while it loads (that was the "old colours for a second" flash).
-                ambient = nil; ambientPalette = []
+                ambient = nil; ambientPalette = []; wallTint = nil
                 let forID = album.id
                 Task { [weak self] in
                     guard let (data, _) = try? await URLSession.shared.data(from: url),
@@ -1142,7 +1144,7 @@ final class AppState: ObservableObject {
                 }
             }
         } else {
-            withAnimation(.easeInOut(duration: 0.6)) { ambient = nil; ambientPalette = [] }
+            withAnimation(.easeInOut(duration: 0.6)) { ambient = nil; ambientPalette = []; wallTint = nil }
         }
     }
 
@@ -1150,7 +1152,7 @@ final class AppState: ObservableObject {
         // Convert on the main actor (the image is already decoded — cheap), then run the
         // per-pixel CIAreaAverage + palette analysis off-main so track changes don't stall the UI.
         guard let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-            withAnimation(.easeInOut(duration: 0.6)) { ambient = nil; ambientPalette = [] }
+            withAnimation(.easeInOut(duration: 0.6)) { ambient = nil; ambientPalette = []; wallTint = nil }
             return
         }
         let box = CGImageBox(cg)
@@ -1158,9 +1160,10 @@ final class AppState: ObservableObject {
         Task.detached(priority: .userInitiated) {
             let colour = AmbientColor.extract(from: box.image)
             let pal = AmbientColor.palette(from: box.image)
+            let wall = WallTint(cover: box.image)
             await MainActor.run { [weak self] in
                 guard let self, self.nowPlayingAlbumID == forID else { return }   // track changed meanwhile
-                withAnimation(.easeInOut(duration: 0.6)) { self.ambient = colour; self.ambientPalette = pal }
+                withAnimation(.easeInOut(duration: 0.6)) { self.ambient = colour; self.ambientPalette = pal; self.wallTint = wall }
             }
         }
     }
