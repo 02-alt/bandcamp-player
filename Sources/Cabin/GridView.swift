@@ -68,6 +68,7 @@ struct GridView: View {
             .scrollIndicators(.never)
             .contentMargins(.bottom, Space.s5, for: .scrollContent)
             .modifier(TracksScrolling())
+            .pageBleed()
             .measureWidth { gridWidth = $0 }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(CrateCoverSource.space)) } action: {
                 GridCoverSource.shared.viewport = $0
@@ -243,8 +244,7 @@ struct AlbumCard: View {
                         }
                     }
                     .scaleEffect(lit && !state.selecting ? 1.035 : 1)
-                    .shadow(color: .black.opacity(lit ? 0.5 : 0.3),
-                            radius: lit ? 22 : 14, y: lit ? 16 : 10)
+                    .tileShadow(lifted: lit)
                     .animation(Motion.lift, value: lit)
                     .opacity(state.selecting && !selected ? 0.6 : 1)
                     // Out on its way to (or back from) its album page.
@@ -359,16 +359,14 @@ struct AlbumCard: View {
 /// Title and artist under a grid cover. Shared with the zoom overlay, whose covers carry theirs.
 struct AlbumCaption: View {
     let album: Album
-    /// The search page's smaller cells.
-    var compact = false
     @Environment(\.palette) private var p
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(album.title).font((compact ? Font.uiCallout : .uiBody).weight(.semibold))
+            Text(album.title).font(.uiBody.weight(.semibold))
                 .foregroundStyle(p.text).lineLimit(1).help(album.title)
-            Text(album.artist).font(compact ? .uiSubheadline : .uiCallout)
-                .foregroundStyle(compact ? p.muted2 : p.muted).lineLimit(1).help(album.artist)
+            Text(album.artist).font(.uiCallout)
+                .foregroundStyle(p.muted).lineLimit(1).help(album.artist)
         }
     }
 }
@@ -391,13 +389,16 @@ struct FavouriteBadge: View {
 struct CoverChip: View {
     let system: String
     var spinning = false
+    /// In the accent colour, when it has something to say today.
+    var lit = false
+    @Environment(\.palette) private var p
 
     var body: some View {
         ZStack {
-            Circle().fill(Color.black.opacity(0.38))
+            Circle().fill(lit ? p.accent : Color.black.opacity(0.38))
                 .overlay(Circle().strokeBorder(Color.white.opacity(0.16), lineWidth: 1))
             if spinning { OrbLoader(size: 18) }
-            else { Image(systemName: system).font(.uiCallout).foregroundStyle(.white) }
+            else { Image(systemName: system).font(.uiCallout).foregroundStyle(lit ? p.accentInk : .white) }
         }
         .frame(width: 30, height: 30).padding(Space.s2)
     }

@@ -153,7 +153,7 @@ private struct QueueRow: View {
             }
             .padding(.vertical, 5).padding(.horizontal, Space.s2)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .background(RoundedRectangle(cornerRadius: Radius.row, style: .continuous)
                 .fill(p.glassFill).opacity(isCurrent ? 1 : (hovering ? 0.6 : 0)))
             .contentShape(Rectangle())
         }
@@ -165,15 +165,15 @@ private struct QueueRow: View {
     private var cover: some View {
         let gradient = LinearGradient(colors: [Color(white: track.g0), Color(white: track.g1)],
                                       startPoint: .topLeading, endPoint: .bottomTrailing)
-        return RoundedRectangle(cornerRadius: 6, style: .continuous).fill(gradient)
+        return RoundedRectangle(cornerRadius: Radius.thumb, style: .continuous).fill(gradient)
             .frame(width: 34, height: 34)
             .overlay {
                 if let data = track.artworkData, let img = ArtworkCache.image(for: track.id, data: data) {
                     Image(nsImage: img).resizable().scaledToFill()
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.thumb, style: .continuous))
                 } else if let url = track.artworkURL {
                     CachedRemoteImage(url: url) { Color.clear }
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.thumb, style: .continuous))
                 }
             }
     }

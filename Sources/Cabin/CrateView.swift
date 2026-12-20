@@ -547,7 +547,7 @@ struct CrateView: View {
     }
 
     private func classicCard(_ album: Album, d: Int, cardSize: CGFloat, flat: Bool, shadow: CGFloat) -> some View {
-        AlbumArt(album: album, corner: 14)
+        AlbumArt(album: album, corner: Radius.sm)
             .frame(width: cardSize, height: cardSize)
             // Sink the receding tail into shadow so it doesn't show through the
             // feature-panel text on the right (esp. bright covers). Front two stay clear.
@@ -617,7 +617,7 @@ struct CrateView: View {
                                         .overlay(alignment: .top) {
                                             if P.flatTitles { classicLabel(albums[index]).frame(width: s).padding(.top, s + 6) }
                                         }),
-                                 sleeveSide: s, corner: 14 / s, opacity: g.op))
+                                 sleeveSide: s, corner: Radius.sm / s, opacity: g.op))
         }
         return out
     }
@@ -972,7 +972,7 @@ struct FilterList: View {
                     .padding(.vertical, 4).padding(.horizontal, 6)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
-                    .hoverHighlight(cornerRadius: 8, active: on)
+                    .hoverHighlight(cornerRadius: Radius.row, active: on)
                 }
                 .buttonStyle(.soft(hover: 1.0, press: Press.medium, brighten: 0))
             }

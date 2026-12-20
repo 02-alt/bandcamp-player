@@ -236,7 +236,6 @@ enum LibraryZoom {
     static let side: CGFloat = 300
     /// The cover radii of the Library grid and the search page.
     static let gridRadius = Radius.sm
-    static let searchRadius: CGFloat = 12
     /// How far the far layer is "zoomed" when it comes in or goes out around the focus.
     static let spread: CGFloat = 1.5
     /// The zoom's settle: critically damped, and re-targetable mid-flight with its velocity.
@@ -754,7 +753,7 @@ extension AppState {
             if let r = rects[s.album.id], landed.insert(s.album.id).inserted {
                 covers.append(ZoomCover(id: i, album: s.album, from: s.corners, to: LibraryZoom.corners(r),
                                         fromOpacity: s.opacity, fromRadius: s.radius,
-                                        toRadius: LibraryZoom.radius(LibraryZoom.searchRadius, onScreen: r.width),
+                                        toRadius: LibraryZoom.radius(LibraryZoom.gridRadius, onScreen: r.width),
                                         z: s.z, sleeve: s.sleeve, fromCell: s.cell,
                                         toCell: ZoomCell(width: r.width, search: true)))
             } else {
@@ -774,8 +773,8 @@ extension AppState {
             let d = hypot(r.midX - c.x, r.midY - c.y) / diag
             covers.append(ZoomCover(id: n, album: album, from: LibraryZoom.corners(from), to: LibraryZoom.corners(r),
                                     fromOpacity: 0,
-                                    fromRadius: LibraryZoom.radius(LibraryZoom.searchRadius, onScreen: from.width),
-                                    toRadius: LibraryZoom.radius(LibraryZoom.searchRadius, onScreen: r.width),
+                                    fromRadius: LibraryZoom.radius(LibraryZoom.gridRadius, onScreen: from.width),
+                                    toRadius: LibraryZoom.radius(LibraryZoom.gridRadius, onScreen: r.width),
                                     delay: min(0.22, d * 0.35), z: 0, toCell: ZoomCell(width: r.width, search: true)))
             n += 1
         }
@@ -984,7 +983,7 @@ private struct ZoomCoverView: View {
     /// The titles wait until the sleeves have spread a cell apart, or they'd run into each other.
     @ViewBuilder private func titles(_ cell: ZoomCell?, home: Double, under pts: [CGPoint]) -> some View {
         if let cell {
-            AlbumCaption(album: cover.album, compact: cell.search)
+            AlbumCaption(album: cover.album)
                 .frame(width: cell.width, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .offset(x: pts[3].x, y: max(pts[2].y, pts[3].y) + Space.s3)

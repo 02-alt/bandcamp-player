@@ -155,7 +155,7 @@ extension AppState {
         let source = searchOpen ? GridCoverSource.search : .shared
         guard let r = source.visible()[album.id] else { return nil }
         return AlbumFlight(album: album, source: searchOpen ? .search : .grid, corners: LibraryZoom.corners(r),
-                           radius: LibraryZoom.radius(searchOpen ? LibraryZoom.searchRadius : LibraryZoom.gridRadius, onScreen: r.width),
+                           radius: LibraryZoom.radius(LibraryZoom.gridRadius, onScreen: r.width),
                            cell: searchOpen ? nil : r.width, clipTop: source.viewport.minY, entry: entry, opening: opening)
     }
 
@@ -300,7 +300,7 @@ struct AlbumFlightOverlay: View {
     @ObservedObject var driver: LibraryZoomDriver
 
     /// The cover's corner radius and shadow on the album page.
-    static let pageRadius: CGFloat = 18
+    static let pageRadius = Radius.sm
 
     var body: some View {
         GeometryReader { geo in

@@ -232,8 +232,7 @@ struct EditDetailsSheet: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 14))
                 .padding(.vertical, 9).padding(.horizontal, Space.s3)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(p.glassFill))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
+                .cardSurface(Radius.row)
         }
     }
 
@@ -600,8 +599,7 @@ struct AlbumMatchSheet: View {
                     .textFieldStyle(.plain)
                     .font(.system(size: 14))
                     .padding(.vertical, 9).padding(.horizontal, Space.s3)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(p.glassFill))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
+                    .cardSurface(Radius.row)
                     .onSubmit { search() }
                 Button { search() } label: {
                     Text("Search").font(.uiBody.weight(.bold))
@@ -643,10 +641,10 @@ struct AlbumMatchSheet: View {
                 AsyncImage(url: c.artworkURL) { img in
                     img.resizable().scaledToFill()
                 } placeholder: {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous).fill(p.glassFill).shimmering()
+                    RoundedRectangle(cornerRadius: Radius.thumb, style: .continuous).fill(p.glassFill).shimmering()
                 }
                 .frame(width: 46, height: 46)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Radius.thumb, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(c.title.isEmpty ? "Unknown" : c.title)
@@ -659,7 +657,7 @@ struct AlbumMatchSheet: View {
             .padding(Space.s2)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            .hoverHighlight(cornerRadius: 10)
+            .hoverHighlight(cornerRadius: Radius.row)
         }
         .buttonStyle(.soft(hover: 1.0, press: Press.surface, brighten: 0))
     }

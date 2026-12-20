@@ -181,7 +181,7 @@ struct ProfileTab: View {
             HStack(spacing: Space.s3) {
                 Text("\(rank)").font(.uiCallout.weight(.semibold)).foregroundStyle(p.muted2)
                     .frame(width: 14, alignment: .trailing)
-                AlbumArt(album: album, corner: 5).frame(width: 36, height: 36)
+                AlbumArt(album: album, corner: Radius.thumb).frame(width: 36, height: 36)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(album.title).font(.uiBody.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
                     Text(album.artist).font(.uiCallout).foregroundStyle(p.muted).lineLimit(1)
@@ -193,7 +193,7 @@ struct ProfileTab: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .hoverHighlight(cornerRadius: 8)
+        .hoverHighlight(cornerRadius: Radius.row)
         .help("Open \(album.title)")
     }
 

@@ -101,6 +101,7 @@ struct AlbumDetailView: View {
                         .padding(.bottom, state.playerBarHeight + Space.s6)
                     }
                     .scrollIndicators(.never)
+                    .pageBleed()
                     // Content dissolves as it scrolls up under the traffic lights and Back.
                     .modifier(TopScrollEdge(hiddenHeight: titlebarInset - Space.s3))
                 } else {
@@ -117,7 +118,7 @@ struct AlbumDetailView: View {
                     // Clear the docked player bar the list now scrolls behind, so the last rows /
                     // footer can still be scrolled fully into view above it.
                     .padding(.bottom, state.playerBarHeight + Space.s6)
-                    }.scrollIndicators(.never)
+                    }.scrollIndicators(.never).pageBleed()
                 }
                 .modifier(reveal(1))
                 }
@@ -237,10 +238,10 @@ struct AlbumDetailView: View {
             ZStack {
                 Color.clear.frame(width: coverSide, height: coverSide)   // reserves layout while zoomed
                 if !coverZoomed {
-                    AlbumArt(album: live, corner: 18)
+                    AlbumArt(album: live, corner: Radius.sm)
                         .frame(width: coverSide, height: coverSide)
                         .matchedGeometryEffect(id: "albumCover", in: coverNS)
-                        .shadow(color: .black.opacity(0.5), radius: 30, y: 16)
+                        .heroShadow()
                         .albumPageCover(album.id, state.flights)
                         .modifier(LinkCursor())
                         .onTapGesture {
@@ -393,10 +394,10 @@ struct AlbumDetailView: View {
             ZStack {
                 Color.clear.frame(width: coverSide, height: coverSide)   // reserves layout while zoomed
                 if !coverZoomed {
-                    AlbumArt(album: live, corner: 18)
+                    AlbumArt(album: live, corner: Radius.sm)
                         .frame(width: coverSide, height: coverSide)
                         .matchedGeometryEffect(id: "albumCover", in: coverNS)
-                        .shadow(color: .black.opacity(0.5), radius: 30, y: 16)
+                        .heroShadow()
                         .albumPageCover(album.id, state.flights)
                         .modifier(LinkCursor())
                         .onTapGesture {
@@ -810,8 +811,8 @@ struct AlbumDetailView: View {
             .padding(friday ? Space.s4 : 0)
             .background {
                 if friday {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous).fill(p.accent.opacity(0.10))
-                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).fill(p.accent.opacity(0.10))
+                        .overlay(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
                             .strokeBorder(p.accent.opacity(0.35), lineWidth: 1))
                 }
             }
@@ -830,7 +831,7 @@ struct AlbumDetailView: View {
 
     private func wishRow(_ album: Album) -> some View {
         HStack(spacing: Space.s3) {
-            AlbumArt(album: album, corner: 8).frame(width: 44, height: 44)
+            AlbumArt(album: album, corner: Radius.row).frame(width: 44, height: 44)
                 .shadow(color: .black.opacity(0.3), radius: 5, y: 3)
             VStack(alignment: .leading, spacing: 1) {
                 Text(album.title).font(.uiBody.weight(.semibold)).foregroundStyle(p.text).lineLimit(1).help(album.title)
@@ -851,7 +852,7 @@ struct AlbumDetailView: View {
         }
         .padding(Space.s2)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(p.glassFill))
+        .background(RoundedRectangle(cornerRadius: Radius.row, style: .continuous).fill(p.glassFill))
     }
 
     /// Bandcamp liner notes — the album's "about" description and the artist's credits block.
@@ -892,13 +893,13 @@ struct AlbumDetailView: View {
                     HStack(alignment: .top, spacing: Space.s4) {
                         ForEach(others) { other in
                             Button { withAnimation(.easeInOut(duration: 0.2)) { state.openedAlbumID = other.id } } label: {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    AlbumArt(album: other, corner: 10)
-                                        .frame(width: 164, height: 164)
-                                        .shadow(color: .black.opacity(0.3), radius: 8, y: 6)
+                                VStack(alignment: .leading, spacing: Space.s3) {
+                                    AlbumArt(album: other)
+                                        .frame(width: CoverGrid.shelfTile, height: CoverGrid.shelfTile)
+                                        .tileShadow()
                                     Text(other.title).font(.uiBody.weight(.semibold))
                                         .foregroundStyle(p.text).lineLimit(1)
-                                        .frame(width: 164, alignment: .leading)
+                                        .frame(width: CoverGrid.shelfTile, alignment: .leading)
                                     if !other.year.isEmpty {
                                         Text(other.year).font(.uiCallout).foregroundStyle(p.muted2)
                                     }
@@ -1083,9 +1084,9 @@ private struct AlbumTrackRow: View {
                 .tip("More")
             }
             .padding(.vertical, Space.s3).padding(.horizontal, Space.s3)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(playing ? p.glassFill : .clear))
+            .background(RoundedRectangle(cornerRadius: Radius.row, style: .continuous).fill(playing ? p.glassFill : .clear))
             .contentShape(Rectangle())
-            .hoverHighlight(cornerRadius: 10, active: playing)
+            .hoverHighlight(cornerRadius: Radius.row, active: playing)
         }
         .buttonStyle(.soft(hover: 1.0, press: Press.surface, brighten: 0))
         .onHover { hovering = $0 }

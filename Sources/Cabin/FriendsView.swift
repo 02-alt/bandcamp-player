@@ -352,7 +352,7 @@ struct FriendOwnersNote: View {
                     ForEach(owners) { f in
                         Button { open(f) } label: { row(f) }
                             .buttonStyle(.plain)
-                            .hoverHighlight(cornerRadius: 8)
+                            .hoverHighlight(cornerRadius: Radius.row)
                             .help("Open \(f.name)")
                     }
                 }
@@ -609,7 +609,7 @@ private struct FriendAlbumRow: View {
     var body: some View {
         Button { open() } label: {
             HStack(alignment: .top, spacing: Space.s3) {
-                AlbumArt(album: album, corner: 8)
+                AlbumArt(album: album, corner: Radius.row)
                     .frame(width: 52, height: 52)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: Space.s2) {
@@ -766,8 +766,7 @@ private struct FriendRecapTab: View {
         }
         .padding(Space.s4)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(p.accent.opacity(0.12)))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(p.accent.opacity(0.5), lineWidth: 1))
+        .cardSurface(emphasized: true)
         .accessibilityElement(children: .combine)
     }
 
@@ -780,8 +779,7 @@ private struct FriendRecapTab: View {
             stat(r.card.tp.formatted(), "plays")
         }
         .padding(.vertical, Space.s3)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(p.glassFill))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
+        .cardSurface()
     }
 
     private func stat(_ value: String, _ label: String) -> some View {
@@ -803,7 +801,7 @@ private struct FriendRecapTab: View {
             FriendAlbumRow(album: owned, note: note, ownedOverride: owned, subtitle: sub)
         } else {
             HStack(spacing: Space.s3) {
-                RecapItemCover(item: item, size: 52, corner: 8)
+                RecapItemCover(item: item, size: 52, corner: Radius.row)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.t).font(.uiBody.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
                     Text(sub).font(.uiCallout).foregroundStyle(p.muted).lineLimit(1)
@@ -822,8 +820,7 @@ private struct FriendRecapTab: View {
         }
         .padding(Space.s4)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(p.glassFill))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
+        .cardSurface()
         .accessibilityElement(children: .combine)
     }
 

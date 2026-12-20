@@ -34,8 +34,7 @@ struct QuickPlaylistCreator: View {
                     .foregroundStyle(p.text)
                     .focused($focused)
                     .padding(.vertical, Space.s3).padding(.horizontal, Space.s4)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(p.glassFill))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
+                    .cardSurface(Radius.row)
                     .onSubmit(create)
 
                 // What's being added.

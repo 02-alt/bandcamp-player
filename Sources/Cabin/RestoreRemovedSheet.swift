@@ -39,8 +39,7 @@ struct RestoreRemovedSheet: View {
                 }
             }
             .frame(maxHeight: 320)
-            .background(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).fill(p.glassFill))
-            .overlay(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
+            .cardSurface()
 
             HStack(spacing: Space.s3) {
                 Spacer()

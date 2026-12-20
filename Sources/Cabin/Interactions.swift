@@ -228,9 +228,9 @@ struct Tooltip: ViewModifier {
                         .fixedSize()
                         .padding(.vertical, 4).padding(.horizontal, 8)
                         .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            RoundedRectangle(cornerRadius: Radius.row, style: .continuous)
                                 .fill(chipFill)
-                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .overlay(RoundedRectangle(cornerRadius: Radius.row, style: .continuous)
                                     .strokeBorder(p.edgeSoft, lineWidth: 1))
                                 .shadow(color: .black.opacity(0.28), radius: 8, x: 0, y: 4)
                         )

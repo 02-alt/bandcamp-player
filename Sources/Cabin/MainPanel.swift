@@ -483,7 +483,7 @@ struct HeaderTrailing: View {
     @State private var searchShown = false
     /// The filter icon belongs to the crate: the grid has its own filter row.
     private var showsCrateFilter: Bool {
-        state.inLibrary && !state.zoomedOut
+        state.inLibrary && !state.zoomedOut && !state.searchOpen
             && (state.sizeBand == .small || state.crateStyle == .ring || state.crateStyle == .stack)
     }
 

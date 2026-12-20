@@ -345,8 +345,7 @@ struct RecapView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(Space.s4)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(p.glassFill))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
+        .cardSurface()
     }
 
     // MARK: Support — the heart of the recap (owned music, not streams)
@@ -374,8 +373,7 @@ struct RecapView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(Space.s5)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(p.accent.opacity(0.12)))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(p.accent.opacity(0.5), lineWidth: 1))
+        .cardSurface(emphasized: true)
     }
 
     private func bigNumber(_ value: String, _ label: String) -> some View {
@@ -491,8 +489,7 @@ struct RecapView: View {
             Spacer(minLength: 0)
         }
         .padding(Space.s5)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(p.glassFill))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
+        .cardSurface()
     }
 
     // MARK: Most played — everything, or only what you bought
@@ -657,8 +654,7 @@ struct RecapView: View {
             Spacer(minLength: 0)
         }
         .padding(Space.s5)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(p.glassFill))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
+        .cardSurface()
     }
 
     // MARK: Finale — save the year as a playlist
@@ -709,8 +705,7 @@ struct RecapView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(Space.s5)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(p.accent.opacity(0.12)))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(p.accent.opacity(0.5), lineWidth: 1))
+        .cardSurface(emphasized: true)
     }
 
     // MARK: Card shell
@@ -732,8 +727,7 @@ struct RecapView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(Space.s5)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(p.glassFill))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
+        .cardSurface()
     }
 
     private func liveHeader(_ recap: Recap) -> some View {
@@ -889,8 +883,8 @@ struct RecapView: View {
         // Cap the width and let the title/artist wrap to two lines so the whole thing is
         // readable instead of truncating in a fixed 200pt box.
         .frame(maxWidth: 260, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(p.page))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(p.edge, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).fill(p.page))
+        .overlay(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).strokeBorder(p.edge, lineWidth: 1))
         .shadow(color: .black.opacity(0.5), radius: 24, y: 12)
     }
 
@@ -1059,7 +1053,7 @@ private struct AlbumInsightCard: View {
                     factRow("Last heard", Self.dateFmt.string(from: d))
                 }
             }
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(p.glassFill))
+            .background(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).fill(p.glassFill))
 
             if insight.albumID != nil {
                 Button(action: onOpen) {
@@ -1081,7 +1075,7 @@ private struct AlbumInsightCard: View {
             Text(label).font(.uiCaption.weight(.semibold)).foregroundStyle(p.muted2)
         }
         .frame(maxWidth: .infinity).padding(.vertical, Space.s3)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(p.glassFill))
+        .background(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).fill(p.glassFill))
     }
 
     private func factRow(_ label: String, _ value: String) -> some View {
@@ -1192,7 +1186,7 @@ private struct RecapCalendar: View {
         let r = recap
         let mins = r.dailyMinutes[day] ?? 0
         let cover = mins > 0 ? r.dailyTop[day]?.first?.item : nil
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Radius.row, style: .continuous)
         return Button { if mins > 0 { withAnimation(Motion.glide) { pinnedDay = day } } } label: {
             ZStack(alignment: .topLeading) {
                 if let cover {

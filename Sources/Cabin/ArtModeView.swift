@@ -49,7 +49,7 @@ struct ArtModeView: View {
                         Spacer(minLength: Space.s6)
                         cover
                             .frame(width: side, height: side)
-                            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
                             .shadow(color: .black.opacity(0.55), radius: 40, y: 24)
 
                         VStack(spacing: Space.s5) {

@@ -85,11 +85,11 @@ struct CloudSendView: View {
             if let img = album.artwork {
                 Image(nsImage: img).resizable().aspectRatio(contentMode: .fill)
             } else {
-                RoundedRectangle(cornerRadius: 6, style: .continuous).fill(album.cover)
+                RoundedRectangle(cornerRadius: Radius.thumb, style: .continuous).fill(album.cover)
             }
         }
         .frame(width: 40, height: 40)
-        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.thumb, style: .continuous))
     }
 
     private func subtitle(_ album: Album) -> String {

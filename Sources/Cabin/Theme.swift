@@ -14,11 +14,17 @@ enum Space {
     static let s6: CGFloat = 32
     static let s7: CGFloat = 48
     static let s8: CGFloat = 64
+    /// The side margin of every page (and the gap above its title). Pages don't pick their own.
+    static let page: CGFloat = s7
 }
 
+/// Corner radii. By where a thing sits: floating above the page `card`, on the page `sm`, a row or
+/// field `row`, a small thumbnail in a row `thumb`.
 enum Radius {
     static let card: CGFloat = 26
     static let sm: CGFloat = 16
+    static let row: CGFloat = 10
+    static let thumb: CGFloat = 6
     static let pill: CGFloat = 999
 }
 
@@ -28,6 +34,8 @@ enum Radius {
 /// 16pt), which would loosen every tuned layout. Use these instead of `.system(size:)` literals;
 /// add `.weight(_:)` / `.monospacedDigit()` as needed.
 extension Font {
+    /// The title at the top of a page (Playlists, Wishlist, Settings, an album, an artist).
+    static let uiPageTitle = Font.system(size: 34)
     static let uiLargeTitle = Font.system(size: 26)
     static let uiTitle = Font.system(size: 22)
     static let uiTitle2 = Font.system(size: 17)
@@ -54,31 +62,34 @@ struct Palette {
     }
     // Faintest text tier (section headers, captions, subtitles). Content sits on the cover-tinted
     // ambient (no glass scrim), which shifts the background luminance — so the tiers keep headroom
-    // above WCAG AA on the plain page (light: muted 6.1:1, muted2 5.0:1 on 0.906; dark ≈ 9:1) to
-    // stay ≥4.5:1 over that wash. (Light muted2 was 0.42 = 4.3:1, failing AA.)
+    // above WCAG AA on the plain page (light: muted 7.6:1, muted2 5.7:1 on white; dark ≈ 9:1) to
+    // stay ≥4.5:1 over that wash.
     var muted2: Color    {
         if highContrast { return muted }
-        return scheme == .dark ? Color(white: 0.70) : Color(white: 0.38)
+        return scheme == .dark ? Color(white: 0.70) : Color(white: 0.40)
     }
-    var page: Color      { scheme == .dark ? Color(white: 0.047) : Color(white: 0.906) }
+    var page: Color      { scheme == .dark ? Color(white: 0.047) : .white }
     var accent: Color    { text }
     var accentInk: Color { page }
 
     var edge: Color      {
         if highContrast { return scheme == .dark ? Color.white.opacity(0.55) : Color.black.opacity(0.55) }
-        return scheme == .dark ? Color.white.opacity(0.14) : Color.white.opacity(0.90)
+        return scheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.12)
     }
     var edgeSoft: Color  {
         if highContrast { return scheme == .dark ? Color.white.opacity(0.32) : Color.black.opacity(0.32) }
-        return scheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.06)
+        return scheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.08)
     }
     var glassFill: Color {
         if highContrast { return scheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.08) }
-        return scheme == .dark ? Color.white.opacity(0.06) : Color.white.opacity(0.45)
+        return scheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.04)
     }
 
-    var blob1: Color     { scheme == .dark ? Color.white.opacity(0.10) : Color.white.opacity(0.80) }
-    var blob2: Color     { scheme == .dark ? Color.white.opacity(0.05) : Color.black.opacity(0.04) }
+    var blob1: Color     { scheme == .dark ? Color.white.opacity(0.10) : .clear }
+    var blob2: Color     { scheme == .dark ? Color.white.opacity(0.05) : .clear }
+
+    /// A cover's drop shadow: the same cast reads much heavier on white than on near-black.
+    func shadow(_ opacity: Double) -> Color { .black.opacity(scheme == .dark ? opacity : opacity * 0.55) }
 }
 
 private struct PaletteKey: EnvironmentKey {
@@ -124,9 +135,11 @@ struct GlassSurface<S: Shape>: ViewModifier {
         return scheme == .dark ? Color.black.opacity(dark) : Color.white.opacity(light)
     }
     private var rim: LinearGradient {
-        let top = scheme == .dark ? 0.18 : 0.90
+        // On white the edge has to be a grey line; a white one vanishes.
+        let edge = scheme == .dark ? Color.white : Color.black
+        let top = scheme == .dark ? 0.18 : 0.08
         return LinearGradient(
-            colors: [Color.white.opacity(top), Color.white.opacity(top * 0.35)],
+            colors: [edge.opacity(top), edge.opacity(scheme == .dark ? top * 0.35 : 0.12)],
             startPoint: .top, endPoint: .bottom
         )
     }
@@ -148,7 +161,7 @@ struct GlassSurface<S: Shape>: ViewModifier {
                 if reduceTransparency {
                     // Opaque substitute so the frost never shows through when the user asks
                     // for reduced transparency — this is the surface that keeps text legible.
-                    shape.fill(scheme == .dark ? Color(white: 0.13) : Color(white: 0.96))
+                    shape.fill(scheme == .dark ? Color(white: 0.13) : Color(white: 0.97))
                     if let tint { shape.fill(tint.opacity(scheme == .dark ? 0.28 : 0.20)) }
                 } else if pureGlass {
                     // No scrim: let the system glass refract cleanly. Only an optional tint bleeds.
@@ -200,5 +213,72 @@ extension View {
     /// Liquid Glass over an arbitrary shape — for circular / capsule controls.
     func glass<S: Shape>(in shape: S, interactive: Bool = false, glow: Bool = false, tint: Color? = nil, pure: Bool = false) -> some View {
         modifier(GlassSurface(shape: shape, interactive: interactive, glow: glow, pure: pure, tint: tint))
+    }
+}
+
+// MARK: - Shared page pieces
+
+extension View {
+    /// A card or tile sitting on the page: flat fill, one hairline. `emphasized` for the one card on
+    /// a page that asks for something.
+    func cardSurface(_ radius: CGFloat = Radius.sm, emphasized: Bool = false) -> some View {
+        modifier(CardSurface(radius: radius, emphasized: emphasized))
+    }
+    /// The shadow of a cover in a grid or shelf; deeper while `lifted` toward the pointer.
+    func tileShadow(lifted: Bool = false) -> some View { modifier(CoverShadow(opacity: lifted ? 0.5 : 0.3, radius: lifted ? 22 : 14, y: lifted ? 16 : 10)) }
+    /// The shadow of the big cover at the top of a page.
+    func heroShadow() -> some View { modifier(CoverShadow(opacity: 0.5, radius: 30, y: 16)) }
+    /// Content fades out as it scrolls up under a pinned title instead of being cut. The fade is the
+    /// height of the gap above the content (`Space.s4`), so nothing is faded at rest.
+    func dissolveTop() -> some View {
+        mask(VStack(spacing: 0) {
+            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: Space.s4)
+            Color.black
+        })
+    }
+    /// For a scroll view inside a page's side margins: it runs to the window's edges, with its
+    /// content still on the margins, so nothing (a cover's shadow, a shelf) is cut off at them.
+    func pageBleed(_ margin: CGFloat = Space.page) -> some View {
+        contentMargins(.horizontal, margin, for: .scrollContent).padding(.horizontal, -margin)
+    }
+}
+
+private struct CardSurface: ViewModifier {
+    let radius: CGFloat
+    let emphasized: Bool
+    @Environment(\.palette) private var p
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        content
+            .background(shape.fill(emphasized ? p.accent.opacity(0.10) : p.glassFill))
+            .overlay(shape.strokeBorder(emphasized ? p.edge : p.edgeSoft, lineWidth: 1).allowsHitTesting(false))
+    }
+}
+
+private struct CoverShadow: ViewModifier {
+    let opacity: Double, radius: CGFloat, y: CGFloat
+    @Environment(\.palette) private var p
+    func body(content: Content) -> some View { content.shadow(color: p.shadow(opacity), radius: radius, y: y) }
+}
+
+/// The row at the top of a page: its title, a quiet detail beside it, and buttons on the right. One
+/// height with or without buttons, so titles sit at the same spot on every page.
+struct PageTitle<Detail: View, Trailing: View>: View {
+    let text: String
+    @ViewBuilder var detail: () -> Detail
+    @ViewBuilder var trailing: () -> Trailing
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        HStack(spacing: Space.s3) {
+            HStack(alignment: .firstTextBaseline, spacing: Space.s3) {
+                Text(text).font(.uiPageTitle.weight(.bold)).kerning(-0.6).foregroundStyle(p.text)
+                    .lineLimit(1).accessibilityAddTraits(.isHeader)
+                detail()
+            }
+            Spacer(minLength: Space.s3)
+            trailing()
+        }
+        .frame(height: 44)
     }
 }

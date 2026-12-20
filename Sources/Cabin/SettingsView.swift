@@ -85,7 +85,7 @@ struct SettingsView: View {
                 .padding(.horizontal, Space.s7)
                 .frame(maxWidth: Self.contentMaxWidth)
                 .frame(maxWidth: .infinity)
-                .padding(.bottom, Space.s5)
+                .padding(.bottom, Space.s2)
 
             ScrollView {
                 // Stack rhythm: cards are distinct sections → the large step (s6) between them.
@@ -95,10 +95,10 @@ struct SettingsView: View {
                 // Appearance — visual theme picker.
                 card("Appearance", icon: "paintbrush") {
                     HStack(spacing: Space.s3) {
-                        choiceTile(title: "Light", selected: state.appearanceMode == .light) {
+                        choiceTile(title: "Light", subtitle: "Always light", selected: state.appearanceMode == .light) {
                             themePreview(.light)
                         } action: { state.appearanceMode = .light }
-                        choiceTile(title: "Dark", selected: state.appearanceMode == .dark) {
+                        choiceTile(title: "Dark", subtitle: "Always dark", selected: state.appearanceMode == .dark) {
                             themePreview(.dark)
                         } action: { state.appearanceMode = .dark }
                         choiceTile(title: "Auto", subtitle: "Matches macOS", selected: state.appearanceMode == .system) {
@@ -529,12 +529,14 @@ struct SettingsView: View {
                 }
                     }   // end About
                 }
-                .padding(.horizontal, Space.s7)
+                .padding(.horizontal, Space.page)
+                .padding(.top, Space.s4)
                 .padding(.bottom, Space.s7)
                 .frame(maxWidth: Self.contentMaxWidth, alignment: .leading)
                 .frame(maxWidth: .infinity)          // centre the column on wide windows
             }
             .scrollIndicators(.never)
+            .dissolveTop()   // under the tabs
         }
         .sheet(isPresented: $showRestoreSheet) {
             RestoreRemovedSheet(onDone: { showRestoreSheet = false })
@@ -574,10 +576,7 @@ struct SettingsView: View {
     // MARK: Header
 
     private var header: some View {
-        HStack {
-            Text("Settings").font(.uiLargeTitle.weight(.bold)).kerning(-0.4)
-                .accessibilityAddTraits(.isHeader)
-            Spacer()
+        PageTitle(text: "Settings") { } trailing: {
             IconButton(system: "xmark", tip: "Close settings") {
                 withAnimation(.easeInOut(duration: 0.15)) { state.screen = state.lastLibraryScreen }
             }
@@ -780,9 +779,9 @@ struct SettingsView: View {
     private func coverPeek(_ albums: [Album]) -> some View {
         HStack(spacing: -14) {
             ForEach(albums.prefix(9)) { a in
-                AlbumArt(album: a, corner: 6)
+                AlbumArt(album: a, corner: Radius.thumb)
                     .frame(width: 46, height: 46)
-                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .overlay(RoundedRectangle(cornerRadius: Radius.thumb, style: .continuous)
                         .strokeBorder(p.page, lineWidth: 2))
             }
             if albums.count > 9 {
@@ -887,8 +886,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: Space.s3) { content() }
                 .padding(Space.s5)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).fill(p.glassFill))
-                .overlay(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
+                .cardSurface()
         }
     }
 
@@ -926,8 +924,8 @@ struct SettingsView: View {
                 preview()
                     .frame(height: 60)
                     .frame(maxWidth: .infinity)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(p.page))
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .background(RoundedRectangle(cornerRadius: Radius.row, style: .continuous).fill(p.page))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.row, style: .continuous))
                     .accessibilityHidden(true)
                 HStack(spacing: 6) {
                     Text(title).font(.uiBody.weight(.semibold)).foregroundStyle(p.text)
@@ -942,10 +940,11 @@ struct SettingsView: View {
                 }
             }
             .padding(Space.s3)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+            // Tiles in a row are as tall as the tallest, subtitle or not.
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
                 .fill(selected ? p.glassFill : Color.clear))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .overlay(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
                 .strokeBorder(selected ? p.accent : p.edgeSoft, lineWidth: selected ? 2 : 1))
         }
         .buttonStyle(.soft)

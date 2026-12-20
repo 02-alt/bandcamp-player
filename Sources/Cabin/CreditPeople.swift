@@ -273,6 +273,7 @@ struct CreditProfileView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .scrollIndicators(.never)
+                .pageBleed()
                 // Open on the album they're on most, so the songs show straight away.
                 .onAppear {
                     if expanded.isEmpty, let top = orderedAlbums(guest).first { expanded = [top.id]; ensureTracks(top) }
@@ -281,7 +282,7 @@ struct CreditProfileView: View {
                 Text("No credits for this person in your library.").font(.uiBody).foregroundStyle(p.muted)
             }
         }
-        .padding(.horizontal, Space.s7).padding(.bottom, Space.s7)
+        .padding(.horizontal, Space.page)
         .padding(.top, Space.s4)   // Back sits in the title-bar row above
         .clipShape(Rectangle())
     }
@@ -361,7 +362,7 @@ struct CreditProfileView: View {
                 }
             } label: {
                 HStack(spacing: Space.s4) {
-                    AlbumArt(album: album, corner: 8).frame(width: 44, height: 44).accessibilityHidden(true)
+                    AlbumArt(album: album, corner: Radius.row).frame(width: 44, height: 44).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(album.title).font(.uiBody.weight(.semibold)).foregroundStyle(p.text)
                             .lineLimit(1).help(album.title)
@@ -383,7 +384,7 @@ struct CreditProfileView: View {
                 }
                 .padding(.vertical, Space.s2).padding(.horizontal, Space.s3)
                 .contentShape(Rectangle())
-                .hoverHighlight(cornerRadius: 10, active: open)
+                .hoverHighlight(cornerRadius: Radius.row, active: open)
             }
             .buttonStyle(.soft(hover: 1.0, press: Press.surface, brighten: 0))
             .accessibilityLabel("\(album.title), \(album.artist), \(roles.joined(separator: ", "))")
@@ -441,7 +442,7 @@ struct CreditProfileView: View {
                             Spacer(minLength: Space.s3)
                             HStack(spacing: -6) {
                                 ForEach(albums.prefix(5), id: \.id) { a in
-                                    AlbumArt(album: a, corner: 5).frame(width: 26, height: 26).help(a.title)
+                                    AlbumArt(album: a, corner: Radius.thumb).frame(width: 26, height: 26).help(a.title)
                                 }
                             }
                         }
@@ -551,7 +552,7 @@ private struct CreditSongRow: View {
             }
             .padding(.vertical, Space.s2).padding(.horizontal, Space.s3)
             .contentShape(Rectangle())
-            .hoverHighlight(cornerRadius: 10)
+            .hoverHighlight(cornerRadius: Radius.row)
         }
         .buttonStyle(.soft(hover: 1.0, press: Press.surface, brighten: 0))
         .disabled(!playable)

@@ -42,23 +42,21 @@ struct WishlistView: View {
         .foregroundStyle(p.accentInk)
         .padding(.vertical, Space.s3).padding(.horizontal, Space.s4)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(p.accent))
+        .background(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).fill(p.accent))
         .accessibilityElement(children: .combine)
         .accessibilityLabel("It's Bandcamp Friday. Buy today and the artist keeps about 100 percent.")
     }
 
     /// Page title like Playlists'. Refresh lives in View ▸ Refresh Wishlist (⌘R), not on the page.
     private var header: some View {
-        HStack(alignment: .firstTextBaseline, spacing: Space.s3) {
-            Text("Wishlist").font(.system(size: 34, weight: .bold)).kerning(-0.6).foregroundStyle(p.text)
-                .accessibilityAddTraits(.isHeader)
+        PageTitle(text: "Wishlist") {
             if case .loaded = state.wishlistLoad, !state.wishlist.isEmpty {
                 Text("\(state.wishlist.count) albums").font(.uiTitle3).foregroundStyle(p.muted2)
             }
+        } trailing: {
             // Loading feedback that survives a refresh: the full-screen loader only shows on the
             // very first (empty) load, so without this a refresh over an existing list showed nothing.
             if case .loading = state.wishlistLoad, !state.wishlist.isEmpty { OrbLoader(size: 16) }
-            Spacer()
         }
     }
 
@@ -125,6 +123,7 @@ struct WishlistView: View {
         }
         .scrollIndicators(.never)
         .contentMargins(.bottom, Space.s5, for: .scrollContent)
+        .pageBleed()
         .measureWidth { gridWidth = $0 }
         // A refresh (or first load) resets paging back to the first page.
         .onChange(of: state.wishlist.count) { _, _ in shown = pageSize }
@@ -148,13 +147,9 @@ struct WishlistCard: View {
                 .overlay(alignment: .topLeading) { bandcampFridayBadge }
                 .overlay(alignment: .topTrailing) { buyBadge }
                 .scaleEffect(hovering ? 1.035 : 1)
-                .shadow(color: .black.opacity(hovering ? 0.5 : 0.3),
-                        radius: hovering ? 22 : 14, y: hovering ? 16 : 10)
+                .tileShadow(lifted: hovering)
                 .animation(Motion.lift, value: hovering)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(album.title).font(.uiBody.weight(.semibold)).lineLimit(1)
-                Text(album.artist).font(.uiCallout).foregroundStyle(p.muted).lineLimit(1)
-            }
+            AlbumCaption(album: album)
         }
         // Click anywhere on the card to open its read-only detail page (the small badges and the
         // hover-preview button intercept their own clicks first).
@@ -180,14 +175,7 @@ struct WishlistCard: View {
     @ViewBuilder private var bandcampFridayBadge: some View {
         if album.bandcampItemURL != nil {
             let today = BandcampFriday.isToday()
-            Image(systemName: "tag.fill")
-                .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(today ? p.accentInk : .white)
-                .frame(width: 22, height: 22)
-                .background(Circle().fill(today ? p.accent : .black.opacity(0.5)))
-                .opacity(today ? 1 : 0.75)
-                .shadow(color: .black.opacity(0.35), radius: 3)
-                .padding(Space.s2)
+            CoverChip(system: "tag.fill", lit: today)
                 .accessibilityHidden(true)
                 .help(today ? "It's Bandcamp Friday — the artist keeps ~100% today"
                             : "Tip: buy on Bandcamp Friday and the artist keeps ~100%"
@@ -198,13 +186,21 @@ struct WishlistCard: View {
     /// Always-visible "open on Bandcamp to buy" badge.
     @ViewBuilder private var buyBadge: some View {
         if album.bandcampItemURL != nil {
-            Button { buy() } label: {
-                Image(systemName: "bag").font(.uiCallout.weight(.semibold))
-                    .frame(width: 16, height: 16)
+            // Flat at rest, glass only under the pointer — glass on every cover made grids stutter.
+            if hovering {
+                Button { buy() } label: {
+                    Image(systemName: "bag").font(.uiCallout).frame(width: 16, height: 16)
+                }
+                .modifier(GlassButton(shape: .circle))
+                .padding(Space.s2)
+                .tip("Buy on Bandcamp")
+            } else {
+                CoverChip(system: "bag")
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Buy on Bandcamp")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { buy() }
             }
-            .modifier(GlassButton(shape: .circle))
-            .padding(Space.s2)
-            .tip("Buy on Bandcamp")
         }
     }
 

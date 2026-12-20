@@ -75,14 +75,14 @@ struct ExternalAlbumDetailView: View {
 
     private var header: some View {
         VStack(spacing: Space.s4) {
-            AlbumArt(album: album, corner: Radius.card)
+            AlbumArt(album: album, corner: Radius.sm)
                 .frame(width: 260, height: 260)
-                .shadow(color: .black.opacity(0.4), radius: 24, y: 12)
+                .heroShadow()
                 .overlay(alignment: .bottomTrailing) {
                     if !owners.isEmpty { OwnersMacaron(owners: owners, size: 34).padding(Space.s3) }
                 }
             VStack(spacing: 5) {
-                Text(album.title).font(.system(size: 24, weight: .bold)).kerning(-0.4)
+                Text(album.title).font(.uiPageTitle.weight(.bold)).kerning(-0.6)
                     .multilineTextAlignment(.center).foregroundStyle(p.text)
                 Button { state.openArtist(album.artist) } label: {
                     Text(album.artist).font(.uiTitle3).foregroundStyle(p.muted)
@@ -180,10 +180,10 @@ struct ExternalAlbumDetailView: View {
                             state.openedExternalAlbum = nil
                             state.openedAlbumID = a.id
                         } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                AlbumArt(album: a, corner: 10).frame(width: 128, height: 128)
-                                Text(a.title).font(.uiCallout.weight(.semibold))
-                                    .lineLimit(1).frame(width: 128, alignment: .leading).foregroundStyle(p.text)
+                            VStack(alignment: .leading, spacing: Space.s3) {
+                                AlbumArt(album: a).frame(width: CoverGrid.shelfTile, height: CoverGrid.shelfTile).tileShadow()
+                                Text(a.title).font(.uiBody.weight(.semibold))
+                                    .lineLimit(1).frame(width: CoverGrid.shelfTile, alignment: .leading).foregroundStyle(p.text)
                             }
                         }
                         .buttonStyle(.soft)
@@ -230,9 +230,9 @@ private struct ExternalTrackRow: View {
                 Spacer(minLength: Space.s3)
             }
             .padding(.vertical, Space.s3).padding(.horizontal, Space.s3)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(playing ? p.glassFill : .clear))
+            .background(RoundedRectangle(cornerRadius: Radius.row, style: .continuous).fill(playing ? p.glassFill : .clear))
             .contentShape(Rectangle())
-            .hoverHighlight(cornerRadius: 10, active: playing)
+            .hoverHighlight(cornerRadius: Radius.row, active: playing)
         }
         .buttonStyle(.soft(hover: 1.0, press: Press.surface, brighten: 0))
         .onHover { hovering = $0 }

@@ -255,7 +255,7 @@ struct RecapArrivalCard: View {
             HStack(spacing: -30) {
                 ForEach(Array(covers.enumerated()), id: \.offset) { i, item in
                     let off = Double(i) - Double(covers.count - 1) / 2
-                    RecapItemCover(item: item, size: 92, corner: 12)
+                    RecapItemCover(item: item, size: 92, corner: Radius.sm)
                         .rotationEffect(.degrees(spread ? off * 6 : 0))
                         .offset(y: spread ? abs(off) * 8 : 0)
                         .shadow(color: .black.opacity(0.45), radius: 10, y: 6)
@@ -271,8 +271,7 @@ struct RecapArrivalCard: View {
                     .multilineTextAlignment(.center)
             }
             .padding(.horizontal, 16).padding(.vertical, 9)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(p.glassFill))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
+            .cardSurface()
             .accessibilityElement(children: .combine)
             GlassGroup {
                 HStack(spacing: Space.s3) {
@@ -394,8 +393,7 @@ struct ReceivedRecapView: View {
         }
         .padding(Space.s5)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(p.accent.opacity(0.12)))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(p.accent.opacity(0.5), lineWidth: 1))
+        .cardSurface(emphasized: true)
         .accessibilityElement(children: .combine)
     }
 
@@ -421,8 +419,7 @@ struct ReceivedRecapView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(Space.s4)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(p.glassFill))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
+        .cardSurface()
         .accessibilityElement(children: .combine)
     }
 
@@ -458,7 +455,7 @@ struct ReceivedRecapView: View {
                     if let h = r.card.hr, h >= 0 { fact("Favourite hour", "\(h % 12 == 0 ? 12 : h % 12) \(h < 12 ? "AM" : "PM")") }
                     if !r.card.g.isEmpty { fact("Mostly", r.card.g.prefix(2).map(\.capitalized).joined(separator: ", ")) }
                 }
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(p.glassFill))
+                .background(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).fill(p.glassFill))
             }
         }
     }
@@ -480,8 +477,7 @@ struct ReceivedRecapView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(Space.s5)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(p.glassFill))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
+        .cardSurface()
     }
 }
 
@@ -498,7 +494,7 @@ private struct TopRow: View {
     var body: some View {
         HStack(spacing: Space.s3) {
             Text("\(rank)").font(.uiCallout.weight(.bold).monospacedDigit()).foregroundStyle(p.muted2).frame(width: 18)
-            RecapItemCover(item: item, size: 48, corner: 7)
+            RecapItemCover(item: item, size: 48, corner: Radius.thumb)
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.t).font(.uiBody.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
                 Text("\(item.a) · \(item.p) plays").font(.uiCallout).foregroundStyle(p.muted).lineLimit(1)

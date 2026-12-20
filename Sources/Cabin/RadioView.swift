@@ -11,7 +11,7 @@ struct StationArt: View {
     let side: CGFloat
     var live = false
     var starting = false
-    var corner: CGFloat = 14
+    var corner: CGFloat = Radius.sm
     @Environment(\.palette) private var p
 
     var body: some View {
@@ -68,8 +68,10 @@ struct RadioStationsView: View {
     @Environment(\.palette) private var p
     @State private var allPlaces = false
 
-    private let side: CGFloat = 176
-    private var grid: [GridItem] { [GridItem(.adaptive(minimum: side, maximum: side), spacing: Space.s5, alignment: .topLeading)] }
+    @State private var width: CGFloat = 1084
+    private var side: CGFloat { CoverGrid.tile(for: width).side }
+    private var gap: CGFloat { CoverGrid.tile(for: width).spacing }
+    private var grid: [GridItem] { [GridItem(.adaptive(minimum: side, maximum: side), spacing: gap, alignment: .topLeading)] }
 
     /// A few covers from across the library for the Library radio card — favourites first.
     private var libraryCovers: [Album] {
@@ -122,6 +124,7 @@ struct RadioStationsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollIndicators(.never)
+        .measureWidth { width = $0 - 2 * Space.page }
         .modifier(PageUnderTitlebar())
         .task { await state.refreshRadioSuggestions() }
     }
@@ -131,7 +134,7 @@ struct RadioStationsView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: Space.s3) {
             Text("RADIO").font(.uiSubheadline).kerning(1).foregroundStyle(p.muted2)
-            Text("Stations").font(.system(size: 34, weight: .bold)).kerning(-0.6).foregroundStyle(p.text)
+            Text("Stations").font(.uiPageTitle.weight(.bold)).kerning(-0.6).foregroundStyle(p.text)
             let count = state.savedRadios.count + state.radioSuggestions.count + state.placeStations.count
             Text("\(count) station\(count == 1 ? "" : "s") · endless, from your own library")
                 .font(.uiTitle3.weight(.semibold)).foregroundStyle(p.text.opacity(0.9))
@@ -161,7 +164,7 @@ struct RadioStationsView: View {
     // MARK: Library radio — wide cover-wash card (like the hub's Made for You cards)
 
     private var libraryCard: some View {
-        let width: CGFloat = 380, h: CGFloat = 176
+        let width = side * 2 + gap, h: CGFloat = 156   // as the hub's mix cards
         let covers = libraryCovers
         return Button { state.startLibraryRadio(on: player) } label: {
             ZStack(alignment: .bottomLeading) {
@@ -175,7 +178,7 @@ struct RadioStationsView: View {
                     .padding(Space.s4)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 HStack(alignment: .bottom, spacing: Space.s3) {
-                    StationArt(covers: covers, side: 72, corner: 10)
+                    StationArt(covers: covers, side: 72, corner: Radius.row)
                         .shadow(color: .black.opacity(0.4), radius: 8, y: 4)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Library radio").font(.system(size: 20, weight: .bold)).foregroundStyle(.white)
@@ -187,8 +190,8 @@ struct RadioStationsView: View {
                 .padding(Space.s4)
             }
             .frame(width: width, height: h)
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
         }
         .buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0))
         .modifier(HoverOverlay(alignment: .bottomTrailing) {
@@ -203,7 +206,7 @@ struct RadioStationsView: View {
                                         @ViewBuilder _ content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: Space.s3) {
             HStack(alignment: .firstTextBaseline) {
-                Text(title).font(.system(size: 18, weight: .bold)).kerning(-0.3).foregroundStyle(p.text)
+                SectionTitle(title)
                 Spacer()
                 if let trailing {
                     Button(action: onTrailing) {
@@ -212,7 +215,7 @@ struct RadioStationsView: View {
                     .buttonStyle(.soft).modifier(LinkCursor())
                 }
             }
-            LazyVGrid(columns: grid, alignment: .leading, spacing: Space.s5) { content() }
+            LazyVGrid(columns: grid, alignment: .leading, spacing: gap) { content() }
         }
     }
 
@@ -232,19 +235,19 @@ struct RadioStationsView: View {
                       menu: @escaping () -> [AppMenuItem]) -> some View {
         let live = state.radioActive && state.currentRadioSeed == seed
         return Button { live ? state.openRadioQueue() : state.startStation(seed, on: player) } label: {
-            VStack(alignment: .leading, spacing: Space.s2) {
+            VStack(alignment: .leading, spacing: Space.s3) {
                 Group {
                     if covers.isEmpty {
-                        RoundedRectangle(cornerRadius: 14, style: .continuous).fill(p.glassFill)
+                        RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).fill(p.glassFill)
                             .overlay(Image(systemName: seed.icon).font(.system(size: 34)).foregroundStyle(p.muted2))
                             .frame(width: side, height: side)
                     } else {
                         StationArt(covers: covers, side: side, live: live, starting: state.radioStarting == seed)
                     }
                 }
-                .shadow(color: .black.opacity(0.3), radius: 10, y: 6)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.uiTitle3.weight(.semibold)).foregroundStyle(live ? p.accent : p.text).lineLimit(1)
+                .tileShadow()
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.uiBody.weight(.semibold)).foregroundStyle(live ? p.accent : p.text).lineLimit(1)
                     Text(subtitle).font(.uiCallout).foregroundStyle(p.muted)
                         .lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading)
                 }
@@ -325,8 +328,8 @@ struct RadioQueueView: View {
 
     private func stationColumn(_ side: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: Space.s4) {
-            StationArt(covers: covers, side: side, live: true, corner: 20)
-                .shadow(color: .black.opacity(0.5), radius: 30, y: 16)
+            StationArt(covers: covers, side: side, live: true, corner: Radius.sm)
+                .heroShadow()
             VStack(alignment: .leading, spacing: Space.s2) {
                 Text("ON AIR").font(.uiSubheadline).kerning(1).foregroundStyle(p.muted2)
                 Text(state.currentRadioLabel ?? "Radio").font(.system(size: 30, weight: .bold)).kerning(-0.5)
@@ -439,7 +442,7 @@ private struct QueueRow: View {
                 TrackCover(track: track, side: 44)
                     .overlay {
                         if hovering {
-                            RoundedRectangle(cornerRadius: 6, style: .continuous).fill(.black.opacity(0.45))
+                            RoundedRectangle(cornerRadius: Radius.thumb, style: .continuous).fill(.black.opacity(0.45))
                             Image(systemName: "play.fill").font(.uiCallout).foregroundStyle(.white)
                         }
                     }
@@ -457,7 +460,7 @@ private struct QueueRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.soft(hover: 1.0, press: Press.surface, brighten: 0))
-        .hoverHighlight(cornerRadius: 10)
+        .hoverHighlight(cornerRadius: Radius.row)
         .onHover { hovering = $0 }
         .help("Play now")
     }

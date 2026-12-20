@@ -25,6 +25,18 @@ enum CoverGrid {
         }
         return ([GridItem(.adaptive(minimum: minTile), spacing: spacing)], spacing)
     }
+
+    /// The same columns as a fixed tile size, for pages whose cards are drawn at a given side — so
+    /// playlists, sets and stations line up with the album grids.
+    static func tile(for width: CGFloat) -> (side: CGFloat, spacing: CGFloat) {
+        let minTile: CGFloat = width < 380 ? 108 : width < 620 ? 140 : 170
+        let spacing = columns(for: width).spacing
+        let n = max(1, ((width + spacing) / (minTile + spacing)).rounded(.down))
+        return (((width - (n - 1) * spacing) / n).rounded(.down), spacing)
+    }
+
+    /// Covers on a sideways shelf at the bottom of an album or artist page.
+    static let shelfTile: CGFloat = 170
 }
 
 extension View {

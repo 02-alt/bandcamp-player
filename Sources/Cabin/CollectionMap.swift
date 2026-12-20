@@ -266,8 +266,8 @@ struct CollectionMapView: View {
         .padding(Space.s4)
         .frame(maxWidth: 340, alignment: .leading)   // shrinks with the window instead of clipping
         // Liquid-glass floating bar over the map.
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
         .shadow(color: .black.opacity(0.28), radius: 18, y: 8)
     }
 
@@ -385,7 +385,7 @@ struct CollectionMapView: View {
             .padding(Space.s2)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            .hoverHighlight(cornerRadius: 8)
+            .hoverHighlight(cornerRadius: Radius.row)
         }
         .buttonStyle(.soft(hover: 1.0, press: Press.surface, brighten: 0))
     }
@@ -682,8 +682,8 @@ struct CollectionMapView: View {
             .frame(maxHeight: min(240, max(140, state.windowHeight * 0.34)))
         }
         .padding(Space.s4)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
         .frame(maxWidth: 420)
         .padding(Space.s5)
     }
@@ -731,22 +731,22 @@ struct CollectionMapView: View {
         }
         .padding(Space.s2)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(p.glassFill))
-        .hoverHighlight(cornerRadius: 8)
+        .background(RoundedRectangle(cornerRadius: Radius.row, style: .continuous).fill(p.glassFill))
+        .hoverHighlight(cornerRadius: Radius.row)
         // Right-click: go to album, add to playlist, play, favourite, share…
         .appContextMenu { albumMenuItems(for: album, state: state, player: player) }
     }
 
     private func artwork(_ album: Album) -> some View {
-        RoundedRectangle(cornerRadius: 6, style: .continuous).fill(album.cover)
+        RoundedRectangle(cornerRadius: Radius.thumb, style: .continuous).fill(album.cover)
             .frame(width: 40, height: 40)
             .overlay {
                 if let img = album.artwork {
                     Image(nsImage: img).resizable().scaledToFill()
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.thumb, style: .continuous))
                 } else if let url = album.artworkURL {
                     CachedRemoteImage(url: url) { Color.clear }
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.thumb, style: .continuous))
                 }
             }
     }

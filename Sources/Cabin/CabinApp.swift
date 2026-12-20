@@ -165,7 +165,13 @@ struct CabinApp: App {
                     case "crate": state.screen = .crate; state.openedAlbumID = nil; state.openedArtist = nil
                     case "grid": state.screen = .grid
                     case "playlists": state.screen = .playlists
-                    case "wishlist": state.screen = .wishlist
+                    case "wishlist":
+                        state.screen = .wishlist
+                        // CABIN_DEMO_WISHLIST=1 fills it from the library, to check it without Bandcamp.
+                        if ProcessInfo.processInfo.environment["CABIN_DEMO_WISHLIST"] == "1" {
+                            state.wishlist = Array(state.albums.filter { $0.source == .bandcamp }.prefix(24))
+                            state.wishlistLoad = .loaded
+                        }
                     case "recap": state.screen = .recap
                     case "settings": state.screen = .settings
                     case "album":   // CABIN_ALBUM=<title> picks the album (else the first)

@@ -183,8 +183,8 @@ struct NightCityTile: View, Equatable {
             }
         }
         .aspectRatio(1, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.10), lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).strokeBorder(.white.opacity(0.10), lineWidth: 1))
         .shadow(color: .black.opacity(0.25), radius: 10, y: 6)
     }
 }

@@ -99,7 +99,7 @@ struct CommandPalette: View {
             .padding(.vertical, 7).padding(.horizontal, Space.s3)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            .hoverHighlight(cornerRadius: 8)
+            .hoverHighlight(cornerRadius: Radius.row)
         }
         .buttonStyle(.soft(hover: 1.0, press: Press.surface, brighten: 0))
     }
@@ -107,7 +107,7 @@ struct CommandPalette: View {
     private func albumRow(_ album: Album) -> some View {
         Button { state.openedAlbumID = album.id; close() } label: {
             HStack(spacing: Space.s3) {
-                AlbumArt(album: album, corner: 6).frame(width: 30, height: 30)
+                AlbumArt(album: album, corner: Radius.thumb).frame(width: 30, height: 30)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(album.title).font(.uiBody.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
                     Text(album.artist).font(.uiSubheadline).foregroundStyle(p.muted2).lineLimit(1)
@@ -118,7 +118,7 @@ struct CommandPalette: View {
             .padding(.vertical, 5).padding(.horizontal, Space.s3)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            .hoverHighlight(cornerRadius: 8)
+            .hoverHighlight(cornerRadius: Radius.row)
         }
         .buttonStyle(.soft(hover: 1.0, press: Press.surface, brighten: 0))
     }

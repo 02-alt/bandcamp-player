@@ -9,7 +9,8 @@ struct SearchOverlay: View {
     private var query: String { state.searchQuery }
 
     // Reflow the results to the window width instead of a fixed 5 columns.
-    private let columns = [GridItem(.adaptive(minimum: 150), spacing: Space.s5)]
+    @State private var gridWidth: CGFloat = 1084
+    private var grid: (columns: [GridItem], spacing: CGFloat) { CoverGrid.columns(for: gridWidth) }
 
     /// Computed off the render path: re-filtering the whole library twice per body, on every
     /// keystroke, made typing lag on big libraries. Debounced slightly while typing.
@@ -74,7 +75,6 @@ struct SearchOverlay: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, Space.s3)
         .padding(.bottom, Space.s5)
     }
 
@@ -122,22 +122,20 @@ struct SearchOverlay: View {
                     if !people.isEmpty { peopleRow.padding(.top, Space.s5).modifier(chrome).id(Self.top) }
                     SectionTitle(results.count == 1 ? "1 Album" : "\(results.count) Albums")
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, Space.s3)
                         .padding(.vertical, Space.s5)
                         .modifier(chrome)
                         .id(people.isEmpty ? Self.top : "cabin.searchAlbums")
-                    LazyVGrid(columns: columns, spacing: Space.s6) {
+                    LazyVGrid(columns: grid.columns, alignment: .leading, spacing: grid.spacing) {
                         ForEach(results) { album in
                             Button { open(album) } label: {
                                 VStack(alignment: .leading, spacing: Space.s3) {
-                                    AlbumArt(album: album, corner: LibraryZoom.searchRadius)
+                                    AlbumArt(album: album, corner: LibraryZoom.gridRadius)
                                         .aspectRatio(1, contentMode: .fit)
                                         .gridCoverFrame(album.id, enabled: true, in: .search)
-                                        .shadow(color: .black.opacity(0.35), radius: 10, y: 8)
+                                        .tileShadow()
                                         .liftsOff(album.id, state.flights)
-                                    AlbumCaption(album: album, compact: true)
+                                    AlbumCaption(album: album)
                                 }
-                                .padding(Space.s3)
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.soft(hover: 1.0, press: Press.medium, brighten: 0))
@@ -152,6 +150,8 @@ struct SearchOverlay: View {
                 }
                 .scrollIndicators(.never)
                 .contentMargins(.bottom, Space.s7, for: .scrollContent)
+                .pageBleed()
+                .measureWidth { gridWidth = $0 }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(CrateCoverSource.space)) } action: {
                     GridCoverSource.search.viewport = $0
                 }
@@ -161,7 +161,7 @@ struct SearchOverlay: View {
                 }
             }
             // Runs to the player bar, like the Library's grid, so the covers scroll up behind it.
-            .padding([.horizontal, .top], Space.s7)
+            .padding([.horizontal, .top], Space.page)
 
         }
         // Flat, full-bleed screen (see AlbumDetailView) — no rounded card corners.

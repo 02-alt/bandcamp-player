@@ -20,7 +20,8 @@ struct ArtistView: View {
     @State private var discoLoaded = false
     @State private var discoLoading = false
 
-    private let columns = [GridItem(.adaptive(minimum: 170), spacing: Space.s6)]
+    @State private var gridWidth: CGFloat = 1084
+    private var grid: (columns: [GridItem], spacing: CGFloat) { CoverGrid.columns(for: gridWidth) }
 
     private var library: [Album] { state.libraryAlbums(byArtist: name) }
     private var wished: [Album] { state.wishlistAlbums(byArtist: name) }
@@ -54,7 +55,7 @@ struct ArtistView: View {
                 header
                 Divider().overlay(p.edgeSoft)
                 ScrollView {
-                    VStack(alignment: .leading, spacing: Space.s6) {
+                    VStack(alignment: .leading, spacing: Space.s7) {
                         if bio?.text.isEmpty == false { aboutSection }
                         if !library.isEmpty { librarySection }
                         if !wished.isEmpty { wishlistSection }
@@ -64,8 +65,12 @@ struct ArtistView: View {
                     .padding(.top, Space.s2)
                 }
                 .scrollIndicators(.never)
+                // Runs to the player bar and scrolls behind it, like every other page.
+                .contentMargins(.bottom, Space.s7, for: .scrollContent)
+                .pageBleed()
+                .measureWidth { gridWidth = $0 }
             }
-            .padding(.horizontal, Space.s7).padding(.bottom, Space.s7)
+            .padding(.horizontal, Space.page)
             .padding(.top, Space.s4)   // Back sits in the title-bar row above
         }
         // Flat, full-bleed screen (see AlbumDetailView) — no rounded card corners.
@@ -139,7 +144,7 @@ struct ArtistView: View {
         HStack(alignment: .center, spacing: Space.s4) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("ARTIST").font(.uiSubheadline).kerning(1).foregroundStyle(p.muted2)
-                Text(name).font(.system(size: 30, weight: .bold)).kerning(-0.6)
+                Text(name).font(.uiPageTitle.weight(.bold)).kerning(-0.6)
                     .foregroundStyle(p.text).lineLimit(1).truncationMode(.tail)
                 if !subtitle.isEmpty {
                     Text(subtitle).font(.uiBody).foregroundStyle(p.muted)
@@ -165,7 +170,7 @@ struct ArtistView: View {
     private var librarySection: some View {
         VStack(alignment: .leading, spacing: Space.s3) {
             SectionTitle("In Your Library")
-            LazyVGrid(columns: columns, alignment: .leading, spacing: Space.s6) {
+            LazyVGrid(columns: grid.columns, alignment: .leading, spacing: grid.spacing) {
                 ForEach(library) { AlbumCard(album: $0) }
             }
         }
@@ -174,7 +179,7 @@ struct ArtistView: View {
     private var wishlistSection: some View {
         VStack(alignment: .leading, spacing: Space.s3) {
             SectionTitle("On Your Wishlist")
-            LazyVGrid(columns: columns, alignment: .leading, spacing: Space.s6) {
+            LazyVGrid(columns: grid.columns, alignment: .leading, spacing: grid.spacing) {
                 ForEach(wished) { WishlistCard(album: $0) }
             }
         }
@@ -196,7 +201,7 @@ struct ArtistView: View {
                 } else {
                     Text("Not in your library yet — preview, then buy to support the artist.")
                         .font(.uiCallout).foregroundStyle(p.muted2)
-                    LazyVGrid(columns: columns, alignment: .leading, spacing: Space.s6) {
+                    LazyVGrid(columns: grid.columns, alignment: .leading, spacing: grid.spacing) {
                         ForEach(moreAlbums) { WishlistCard(album: $0) }
                     }
                 }

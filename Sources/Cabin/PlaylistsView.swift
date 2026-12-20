@@ -55,20 +55,20 @@ struct PlaylistsView: View {
 
     // MARK: Home
 
-    private let cell: CGFloat = 176
-    private let gap: CGFloat = Space.s5
+    @State private var homeWidth: CGFloat = 1084
 
     /// The hub: everything in the tab, as covers.
     private var home: some View {
         let made = state.playlists.filter { $0.isSmart }
         let mine = state.playlists.filter { !$0.isSmart && $0.kind == .playlist }
         let sets = state.playlists.filter { $0.kind == .set }
+        // The album grid's own columns, so every page's covers line up.
+        let (cell, gap) = CoverGrid.tile(for: homeWidth)
+        let mix = cell * 2 + gap   // a mix card spans two of them
         let grid = [GridItem(.adaptive(minimum: cell, maximum: cell), spacing: gap, alignment: .topLeading)]
         return VStack(alignment: .leading, spacing: 0) {
             // Pinned: the title and "+" stay put while the sections scroll under them.
-            HStack(alignment: .firstTextBaseline) {
-                Text("Playlists").font(.system(size: 34, weight: .bold)).kerning(-0.6).foregroundStyle(p.text)
-                Spacer()
+            PageTitle(text: "Playlists") { } trailing: {
                 Button {
                     state.showMenu(createMenuItems(), at: CGPoint(x: plusFrame.minX, y: plusFrame.maxY + 4))
                 } label: {
@@ -77,17 +77,14 @@ struct PlaylistsView: View {
                 .glassIconButton(side: 40).tip("New playlist, set or mix")
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { plusFrame = $0 }
             }
-            .padding(.horizontal, Space.s7)
-            .padding(.top, Space.s4)
-            .padding(.bottom, Space.s1)
         ScrollView {
             VStack(alignment: .leading, spacing: Space.s7) {
                 if !made.isEmpty {
                     VStack(alignment: .leading, spacing: Space.s3) {
                         railHeader("Made for You")
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 320, maximum: 360), spacing: gap, alignment: .topLeading)],
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: mix, maximum: mix), spacing: gap, alignment: .topLeading)],
                                   alignment: .leading, spacing: gap) {
-                            ForEach(made) { mixCard($0, width: 340) }
+                            ForEach(made) { mixCard($0, width: mix) }
                         }
                     }
                 }
@@ -103,12 +100,12 @@ struct PlaylistsView: View {
                         }
                         .buttonStyle(.soft).modifier(LinkCursor())
                     }
-                    stationCards
+                    stationCards(side: cell, gap: gap)
                 }
 
                 VStack(alignment: .leading, spacing: Space.s3) {
                     railHeader("Playlists")
-                    LazyVGrid(columns: grid, alignment: .leading, spacing: Space.s5) {
+                    LazyVGrid(columns: grid, alignment: .leading, spacing: gap) {
                         likedCard(side: cell)
                         ForEach(mine) { coverCard($0, side: cell) }
                         if mine.isEmpty { newPlaylistCard(side: cell) }
@@ -117,23 +114,20 @@ struct PlaylistsView: View {
 
                 VStack(alignment: .leading, spacing: Space.s3) {
                     railHeader("Sets")
-                    LazyVGrid(columns: grid, alignment: .leading, spacing: Space.s5) {
+                    LazyVGrid(columns: grid, alignment: .leading, spacing: gap) {
                         setCard(state.likedAlbumsSet, side: cell)
                         ForEach(sets) { setCard($0, side: cell) }
                         if sets.isEmpty { newSetCard(side: cell) }
                     }
                 }
             }
-            .padding(.horizontal, Space.s7)
             .padding(.top, Space.s4)
-            .padding(.bottom, Space.s7)
+            .padding(.bottom, Space.s5)
         }
         .scrollIndicators(.never)
-        // Sections dissolve as they scroll up under the pinned title instead of cutting off.
-        .mask(VStack(spacing: 0) {
-            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: Space.s6)
-            Color.black
-        })
+        .pageBleed()
+        .measureWidth { homeWidth = $0 }
+        .dissolveTop()   // under the pinned title
         }
     }
 
@@ -152,14 +146,14 @@ struct PlaylistsView: View {
     /// Liked Songs as a regular grid tile: a quiet heart cover, name and count, ▶ to play.
     private func likedCard(side: CGFloat) -> some View {
         let count = state.likedTracks.count
-        return VStack(alignment: .leading, spacing: Space.s2) {
+        return VStack(alignment: .leading, spacing: Space.s3) {
             Button { open(AppState.likedSongsID) } label: {
-                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(p.glassFill)
+                RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).fill(p.glassFill)
                     .overlay {
                         Image(systemName: "heart.fill").font(.system(size: side * 0.26, weight: .semibold))
                             .foregroundStyle(p.muted)
                     }
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
                     .frame(width: side, height: side)
             }
             .buttonStyle(.soft(hover: 1.0, press: Press.medium, brighten: 0))
@@ -169,10 +163,10 @@ struct PlaylistsView: View {
                         .padding(Space.s2)
                 }
             })
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Liked Songs").font(.uiTitle3.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Liked Songs").font(.uiBody.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
                 Text(count == 0 ? "Click ♥ on a song" : "\(count) song\(count == 1 ? "" : "s")")
-                    .font(.uiBody).foregroundStyle(p.muted).lineLimit(1)
+                    .font(.uiCallout).foregroundStyle(p.muted).lineLimit(1)
             }
         }
         .frame(width: side, alignment: .leading)
@@ -197,9 +191,9 @@ struct PlaylistsView: View {
     }
 
     private func dashedCard(title: String, detail: String, side: CGFloat, _ action: @escaping () -> Void) -> some View {
-        VStack(alignment: .leading, spacing: Space.s2) {
+        VStack(alignment: .leading, spacing: Space.s3) {
             Button(action: action) {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
                     .strokeBorder(p.edgeSoft, style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
                     .overlay {
                         Image(systemName: "plus").font(.system(size: 28, weight: .semibold)).foregroundStyle(p.muted)
@@ -208,9 +202,9 @@ struct PlaylistsView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.soft(hover: 1.0, press: Press.medium, brighten: 0))
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.uiTitle3.weight(.semibold)).foregroundStyle(p.text)
-                Text(detail).font(.uiBody).foregroundStyle(p.muted).lineLimit(1)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.uiBody.weight(.semibold)).foregroundStyle(p.text)
+                Text(detail).font(.uiCallout).foregroundStyle(p.muted).lineLimit(1)
             }
         }
         .frame(width: side, alignment: .leading)
@@ -218,28 +212,29 @@ struct PlaylistsView: View {
 
     /// Radio as cover cards — each station shows albums it will actually play and the plain fact
     /// behind it. Until there's history to build on, a single Library radio card stands in.
-    private var stationCards: some View {
+    private func stationCards(side: CGFloat, gap: CGFloat) -> some View {
         ScrollView(.horizontal) {
-            HStack(alignment: .top, spacing: Space.s4) {
+            HStack(alignment: .top, spacing: gap) {
                 if state.radioSuggestionsLoaded && state.radioSuggestions.isEmpty {
                     emptyCard("Library radio", detail: "Endless mix from everything you own",
                               symbol: "antenna.radiowaves.left.and.right") { state.startLibraryRadio(on: player) }
                         .frame(width: 320)
                 }
-                ForEach(state.radioSuggestions) { stationCard($0, side: 160) }
+                ForEach(state.radioSuggestions) { stationCard($0, side: side) }
             }
-            .padding(.horizontal, 2)
         }
         .scrollIndicators(.never)
+        .pageBleed()
     }
 
     private func stationCard(_ s: RadioSuggestion, side: CGFloat) -> some View {
         let live = state.radioActive && state.currentRadioSeed == s.seed
         return Button { live ? state.openRadioQueue() : state.startStation(s.seed, on: player) } label: {
-            VStack(alignment: .leading, spacing: Space.s2) {
+            VStack(alignment: .leading, spacing: Space.s3) {
                 StationArt(covers: s.covers, side: side, live: live, starting: state.radioStarting == s.seed)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(s.title).font(.uiTitle3.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
+                    .tileShadow()
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(s.title).font(.uiBody.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
                     Text(s.subtitle).font(.uiCallout).foregroundStyle(p.muted)
                         .lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading)
                 }
@@ -277,7 +272,7 @@ struct PlaylistsView: View {
                 }
                 HStack(alignment: .bottom, spacing: Space.s3) {
                     PlaylistMosaic(tracks: pl.coverTracks, side: 64, custom: pl.coverImageData)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.row, style: .continuous))
                         .shadow(color: .black.opacity(0.4), radius: 8, y: 4)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(pl.name).font(.system(size: 18, weight: .bold)).foregroundStyle(.white)
@@ -289,8 +284,8 @@ struct PlaylistsView: View {
                 .padding(Space.s4)
             }
             .frame(width: width, height: h)
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
         }
         .buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0))
         .modifier(HoverOverlay(alignment: .bottomTrailing) {
@@ -301,11 +296,11 @@ struct PlaylistsView: View {
 
     /// A playlist as a big square cover with its name and count underneath.
     private func coverCard(_ pl: Playlist, side: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: Space.s2) {
+        VStack(alignment: .leading, spacing: Space.s3) {
             Button { open(pl.id) } label: {
                 PlaylistMosaic(tracks: pl.coverTracks, side: side, custom: pl.coverImageData)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .shadow(color: .black.opacity(0.3), radius: 10, y: 6)
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
+                    .tileShadow()
             }
             .buttonStyle(.soft(hover: 1.0, press: Press.medium, brighten: 0))
             .modifier(HoverOverlay(alignment: .bottomTrailing) {
@@ -321,10 +316,10 @@ struct PlaylistsView: View {
     private func setCard(_ pl: Playlist, side: CGFloat) -> some View {
         let covers = Array(pl.coverTracks.prefix(3))
         let sleeve = side * 0.66
-        return VStack(alignment: .leading, spacing: Space.s2) {
+        return VStack(alignment: .leading, spacing: Space.s3) {
             Button { open(pl.id) } label: {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous).fill(p.glassFill)
+                    RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).fill(p.glassFill)
                     if covers.isEmpty {
                         Image(systemName: pl.id == AppState.likedAlbumsID ? "heart.fill" : "square.stack.3d.up.fill")
                             .font(.system(size: 34)).foregroundStyle(p.muted2)
@@ -333,14 +328,14 @@ struct PlaylistsView: View {
                         // Front sleeve centred and upright; the next ones peek out left and right behind it.
                         let spread: Double = [0, -1, 1][i]
                         PlaylistMosaic(tracks: [t], side: sleeve)
-                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: Radius.thumb, style: .continuous))
                             .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
                             .rotationEffect(.degrees(spread * 9))
                             .offset(x: spread * side * 0.13, y: abs(spread) * 4)
                     }
                 }
                 .frame(width: side, height: side)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
             }
             .buttonStyle(.soft(hover: 1.0, press: Press.medium, brighten: 0))
             .modifier(HoverOverlay(alignment: .bottomTrailing) {
@@ -353,9 +348,9 @@ struct PlaylistsView: View {
     }
 
     private func cardCaption(_ pl: Playlist) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(pl.name).font(.uiTitle3.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
-            Text(pl.itemCountLabel).font(.uiBody).foregroundStyle(p.muted).lineLimit(1)
+        VStack(alignment: .leading, spacing: 2) {
+            Text(pl.name).font(.uiBody.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
+            Text(pl.itemCountLabel).font(.uiCallout).foregroundStyle(p.muted).lineLimit(1)
         }
     }
 
@@ -382,7 +377,7 @@ struct PlaylistsView: View {
             HStack(spacing: Space.s4) {
                 Image(systemName: symbol).font(.uiTitle.weight(.semibold)).foregroundStyle(p.accent)
                     .frame(width: 52, height: 52)
-                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(p.accent.opacity(0.14)))
+                    .background(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).fill(p.accent.opacity(0.14)))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.system(size: 16, weight: .semibold)).foregroundStyle(p.text)
                     Text(detail).font(.uiBody).foregroundStyle(p.muted)
@@ -392,7 +387,7 @@ struct PlaylistsView: View {
                 Image(systemName: "plus").font(.uiTitle3.weight(.bold)).foregroundStyle(p.muted2)
             }
             .padding(Space.s4)
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous)
+            .background(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
                 .strokeBorder(p.edgeSoft, style: StrokeStyle(lineWidth: 1.5, dash: [6, 5])))
             .contentShape(Rectangle())
         }
@@ -562,7 +557,7 @@ private struct PlaylistDetail: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .padding(.horizontal, Space.s7).padding(.top, PageUnderTitlebar.top)
+                .padding(.horizontal, Space.page).padding(.top, PageUnderTitlebar.top)
             } else if playlist.kind == .set {
                 // The header rides inside the grid's scroll view so the whole page scrolls.
                 SetGrid(playlist: playlist, onAdd: isReadOnly ? nil : { addAlbumsShown = true },
@@ -715,8 +710,8 @@ private struct PlaylistDetail: View {
                                    symbol: isLikedList || isLikedAlbums ? "heart.fill" : playlist.smart?.symbol)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .shadow(color: .black.opacity(0.5), radius: 30, y: 16)
+            .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
+            .heroShadow()
             .animation(.easeInOut(duration: 0.3), value: nowSpinning?.id)
             .appContextMenu {
                 guard !isReadOnly else { return [] }
@@ -746,7 +741,7 @@ private struct PlaylistDetail: View {
                             .help(isReadOnly ? "" : "Double-click to rename")
                     }
                 }
-                .font(.system(size: 34, weight: .bold)).kerning(-0.6)
+                .font(.uiPageTitle.weight(.bold)).kerning(-0.6)
                 .foregroundStyle(p.text)
 
                 if let cur = nowSpinning {
@@ -958,7 +953,7 @@ private struct PlaylistTrackRow: View {
                     .animation(.easeInOut(duration: 0.12), value: hovering)
 
                     PlaylistMosaic(tracks: [track], side: 34)
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.thumb, style: .continuous))
                     VStack(alignment: .leading, spacing: 1) {
                         Text(track.title).font(.system(size: 14, weight: playing ? .semibold : .regular)).help(track.title)
                             .foregroundStyle(playing ? p.accent : p.text.opacity(0.85)).lineLimit(1)
@@ -1009,9 +1004,9 @@ private struct PlaylistTrackRow: View {
             }
         }
         .padding(.vertical, Space.s3).padding(.horizontal, Space.s3)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(playing || dragging ? p.glassFill : .clear))
+        .background(RoundedRectangle(cornerRadius: Radius.row, style: .continuous).fill(playing || dragging ? p.glassFill : .clear))
         .contentShape(Rectangle())
-        .hoverHighlight(cornerRadius: 10, active: playing)
+        .hoverHighlight(cornerRadius: Radius.row, active: playing)
         .scaleEffect(dragging ? 1.01 : 1)
         .shadow(color: .black.opacity(dragging ? 0.35 : 0), radius: dragging ? 10 : 0, y: dragging ? 5 : 0)
         .offset(y: dragOffsetY)
@@ -1033,19 +1028,19 @@ private struct SetGrid: View {
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
 
-    private let cols = [GridItem(.adaptive(minimum: 150, maximum: 200), spacing: Space.s4)]
+    @State private var width: CGFloat = 1084
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 if let header { header }
-                LazyVGrid(columns: cols, alignment: .leading, spacing: Space.s4) {
+                LazyVGrid(columns: CoverGrid.columns(for: width).columns, alignment: .leading, spacing: CoverGrid.columns(for: width).spacing) {
                     ForEach(playlist.albumRefs) { ref in
                         cover(ref).id(ref.id)
                     }
                     if let onAdd {
                         Button(action: onAdd) {
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            RoundedRectangle(cornerRadius: Radius.row, style: .continuous)
                                 .strokeBorder(p.edgeSoft, style: StrokeStyle(lineWidth: 2, dash: [6, 5]))
                                 .aspectRatio(1, contentMode: .fit)
                                 .overlay {
@@ -1061,6 +1056,8 @@ private struct SetGrid: View {
                 .padding(.bottom, Space.s6)
             }
             .scrollIndicators(.never)
+            .pageBleed()
+            .measureWidth { width = $0 }
             .onAppear { state.repairSet(playlist.id) }
             // Follow playback: scroll the now-playing record into view.
             .onChange(of: currentAlbumID) { _, id in
@@ -1130,10 +1127,10 @@ private struct SetCover: View {
     @Environment(\.palette) private var p
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Space.s3) {
             let gradient = LinearGradient(colors: [Color(white: ref.g0), Color(white: ref.g1)],
                                           startPoint: .topLeading, endPoint: .bottomTrailing)
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
                 .fill(gradient)
                 .aspectRatio(1, contentMode: .fit)
                 .overlay {
@@ -1143,10 +1140,10 @@ private struct SetCover: View {
                         CachedRemoteImage(url: url) { Color.clear }
                     }
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
                 .overlay {
                     if nowPlaying {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
                             .strokeBorder(p.accent, lineWidth: 3)
                     }
                 }
@@ -1158,12 +1155,11 @@ private struct SetCover: View {
                             .padding(6)
                     }
                 }
-                .shadow(color: nowPlaying ? p.accent.opacity(0.45) : .black.opacity(0.35),
-                        radius: nowPlaying ? 12 : 8, y: 4)
-            Text(ref.title).font(.uiCallout.weight(.semibold))
-                .foregroundStyle(nowPlaying ? p.accent : p.text).lineLimit(1)
-            Text(ref.artist).font(.uiSubheadline)
-                .foregroundStyle(p.muted).lineLimit(1)
+                .tileShadow(lifted: nowPlaying)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(ref.title).font(.uiBody.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
+                Text(ref.artist).font(.uiCallout).foregroundStyle(p.muted).lineLimit(1)
+            }
         }
         .animation(.easeInOut(duration: 0.25), value: nowPlaying)
     }
@@ -1209,11 +1205,11 @@ private struct AddAlbumsToSetSheet: View {
                             else { state.addAlbum(album, toSet: setID) }
                         } label: {
                             VStack(alignment: .leading, spacing: 6) {
-                                AlbumArt(album: album, corner: 8)
+                                AlbumArt(album: album, corner: Radius.row)
                                     .aspectRatio(1, contentMode: .fit)
                                     .overlay {
                                         if added {
-                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            RoundedRectangle(cornerRadius: Radius.row, style: .continuous)
                                                 .strokeBorder(p.accent, lineWidth: 3)
                                         }
                                     }
@@ -1256,7 +1252,7 @@ struct PlaylistMosaic: View {
 
     var body: some View {
         let covers = Array(tracks.prefix(4))
-        RoundedRectangle(cornerRadius: 6, style: .continuous)
+        RoundedRectangle(cornerRadius: Radius.thumb, style: .continuous)
             .fill(p.glassFill)
             .frame(width: side, height: side)
             .overlay {
@@ -1274,7 +1270,7 @@ struct PlaylistMosaic: View {
                     }
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.thumb, style: .continuous))
     }
 
     @ViewBuilder
