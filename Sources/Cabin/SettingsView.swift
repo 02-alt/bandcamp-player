@@ -22,7 +22,6 @@ struct SettingsView: View {
 
     @State private var discogsToken = MetadataPrefs.discogsToken ?? ""
     @State private var lastfmKey = RadioPrefs.lastfmKey ?? ""
-    @State private var bandsintownAppID = ShowFinderPrefs.appID ?? ""
     @State private var autoEnrich = MetadataPrefs.autoEnrich
     @State private var creditsSource = MetadataPrefs.creditsSource
     @AppStorage("ambientTheming") private var ambientTheming = true
@@ -436,31 +435,6 @@ struct SettingsView: View {
                         }
                     }
                     note("Optional. Radio works fully without it — this makes mood & artist radio smarter. Tap “Get a free key”, sign in, and paste the API key it shows.")
-                }
-
-                // Live shows
-                card("Live shows", icon: "music.note.house") {
-                    row("Bandsintown app id") {
-                        HStack(spacing: Space.s2) {
-                            pillButton("Get access", subtle: true) {
-                                if let url = URL(string: "https://www.artists.bandsintown.com/support/api-installation") {
-                                    NSWorkspace.shared.open(url)
-                                }
-                            }
-                            SecureField("paste app id", text: $bandsintownAppID)
-                                .textFieldStyle(.plain)
-                                .font(.system(size: 12, design: .monospaced))
-                                .frame(width: 200)
-                                .padding(.vertical, 7).padding(.horizontal, Space.s3)
-                                .background(Capsule().fill(p.glassFill))
-                                .overlay(Capsule().strokeBorder(p.edgeSoft, lineWidth: 1))
-                                .accessibilityLabel("Bandsintown app id")
-                                .onChange(of: bandsintownAppID) { _, v in
-                                    ShowFinderPrefs.appID = v.trimmingCharacters(in: .whitespaces)
-                                }
-                        }
-                    }
-                    note("Optional. Adds an “Upcoming shows” section to artist & album pages, powered by Bandsintown. Requires a free Bandsintown app id (they now reject unregistered requests). Without it, nothing changes.")
                 }
 
                 // Downloads

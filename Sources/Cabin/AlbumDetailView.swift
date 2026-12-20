@@ -352,7 +352,7 @@ struct AlbumDetailView: View {
     }
 
     /// The tracklist and everything below it, in order: where the artist's from + your plays,
-    /// more from the artist, then the wishlist nudge, liner notes, artist bio and upcoming shows.
+    /// more from the artist, then the wishlist nudge, liner notes and artist bio.
     @ViewBuilder private func trackContent() -> some View {
         VStack(alignment: .leading, spacing: Space.s3) {
             if loading {
@@ -381,7 +381,6 @@ struct AlbumDetailView: View {
                 linerNotes
                 wishlistNudge
                 artistBioSection
-                TourDatesView(artist: live.artist, sectionStyle: true)
             }
         }
     }
