@@ -26,7 +26,6 @@ struct SettingsView: View {
     @AppStorage("ambientTheming") private var ambientTheming = true
     @AppStorage("offlineMode") private var offlineMode = false
     @AppStorage("menuBarPlayer") private var menuBarPlayer = true
-    @AppStorage("vinylCrackle") private var vinylCrackle = true
     @AppStorage("listeningMarks") private var listeningMarks = true
     @AppStorage("lyricsEnabled") private var lyricsEnabled = true
     @AppStorage("crateArrows") private var crateArrows = false
@@ -117,27 +116,6 @@ struct SettingsView: View {
                     note("Auto-downloads albums in FLAC as you play them, so recently-played music keeps working without a connection.")
                     Divider().overlay(p.edgeSoft)
                     tripPrepSection
-                }
-
-                // Now Playing — turntable vs. First Listen.
-                card("Now Playing", icon: "opticaldiscdrive") {
-                    HStack(spacing: Space.s3) {
-                        ForEach(NowPlayingStyle.allCases) { style in
-                            choiceTile(title: style.label,
-                                       subtitle: style.blurb,
-                                       selected: state.nowPlayingStyle == style) {
-                                nowPlayingPreview(style)
-                            } action: {
-                                withAnimation(.easeInOut(duration: 0.25)) { state.nowPlayingStyle = style }
-                            }
-                        }
-                    }
-                    note(state.nowPlayingStyle.detail)
-                    if state.nowPlayingStyle == .turntable {
-                        Divider().overlay(p.edgeSoft)
-                        toggleRow("Vinyl crackle", isOn: $vinylCrackle)
-                        note("A faint record surface-noise loop under playback, thicker on albums you've played a lot. Drop a clip into Resources/Audio/vinyl-crackle to use a real recording instead of the built-in one.")
-                    }
                 }
 
                 // Cover carousel — the new switch, shown as two visual choices.
@@ -986,34 +964,6 @@ struct SettingsView: View {
                 RoundedRectangle(cornerRadius: 3, style: .continuous).fill(pal.text).frame(width: 34, height: 6)
                 RoundedRectangle(cornerRadius: 3, style: .continuous).fill(pal.muted).frame(width: 24, height: 5)
                 Capsule().fill(pal.accent).frame(width: 18, height: 8)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func nowPlayingPreview(_ style: NowPlayingStyle) -> some View {
-        switch style {
-        case .turntable:
-            // A record with a tonearm reaching in from the top-right.
-            ZStack {
-                Circle().fill(Color.black).frame(width: 40, height: 40)
-                Circle().strokeBorder(p.text.opacity(0.12), lineWidth: 1).frame(width: 30, height: 30)
-                Circle().fill(p.text.opacity(0.85)).frame(width: 16, height: 16)
-                Circle().fill(p.page).frame(width: 4, height: 4)
-                Capsule().fill(p.muted).frame(width: 26, height: 3)
-                    .rotationEffect(.degrees(34))
-                    .offset(x: 14, y: -12)
-            }
-        case .firstListen:
-            // A centred cover with lyric lines reading down the right.
-            HStack(spacing: 6) {
-                RoundedRectangle(cornerRadius: 4, style: .continuous).fill(p.text.opacity(0.85)).frame(width: 34, height: 34)
-                VStack(alignment: .leading, spacing: 3) {
-                    ForEach(0..<4, id: \.self) { i in
-                        Capsule().fill(p.text.opacity(0.5 - Double(i) * 0.1))
-                            .frame(width: 26 - CGFloat(i) * 4, height: 2.5)
-                    }
-                }
             }
         }
     }

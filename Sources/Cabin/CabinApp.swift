@@ -700,13 +700,6 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// What the full-window Now Playing screen shows: the turntable or First Listen. Persisted.
-    /// (A saved "flat", from before the Flat disc was removed, reads as the turntable.)
-    @Published var nowPlayingStyle: NowPlayingStyle =
-        NowPlayingStyle(rawValue: UserDefaults.standard.string(forKey: "cabin.nowPlayingStyle") ?? "") ?? .turntable {
-        didSet { UserDefaults.standard.set(nowPlayingStyle.rawValue, forKey: "cabin.nowPlayingStyle") }
-    }
-
     /// The user's display identity (name + avatar) for recaps and shares.
     @Published var profile: Profile = ProfileStore.load()
     func saveProfile() {

@@ -815,11 +815,16 @@ private struct FirstListenScreen: View {
     /// bottom "Lyrics" pill, so it's no longer here.
     private func firstListenMenuItems() -> [AppMenuItem] {
         var items = playerScreenMenuItems(track: player.current, album: source, state: state, player: player)
-        // Art mode (fullscreen cover) — same entry the Now Playing screen offers.
+        // Art mode (fullscreen cover).
         if !items.isEmpty { items.append(.divider()) }
         items.append(AppMenuItem(title: "Art Mode", systemImage: "photo.artframe") {
             withAnimation(.easeInOut(duration: 0.3)) { player.artMode = true }
         })
+        if let track = player.current {
+            items.append(AppMenuItem(title: "Share Now Playing", systemImage: "square.and.arrow.up") {
+                state.shareNowPlaying(track, palette: p)
+            })
+        }
         return items
     }
 

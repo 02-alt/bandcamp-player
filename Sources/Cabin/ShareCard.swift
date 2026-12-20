@@ -146,6 +146,36 @@ enum ShareCard {
     }
 }
 
+extension AppState {
+    /// Render a shareable "now playing" card and open the macOS share sheet. Resolves the cover
+    /// to real image data first (ImageRenderer can't wait on async remote loads).
+    func shareNowPlaying(_ track: Track?, palette: Palette) {
+        let np = nowPlaying(track)
+        let themed = UserDefaults.standard.object(forKey: "ambientTheming") as? Bool ?? true
+        Task { @MainActor in
+            var img = (track?.artworkData ?? np.album.artworkData).flatMap { ArtworkCache.image(for: np.album.id, data: $0) }
+            // The share card renders the cover large — pull the hi-res variant.
+            if img == nil, let url = np.coverURL?.bcHiRes {
+                img = ArtworkCache.remote(url)
+                if img == nil, let (data, _) = try? await URLSession.shared.data(from: url) { img = NSImage(data: data) }
+            }
+            let bcURL = np.album.bandcampItemURL.flatMap { URL(string: $0) }
+            let card = NowPlayingCard(title: np.title, artist: np.artist, cover: img,
+                                      coverFallback: np.album.cover, palette: palette,
+                                      ambient: ambient,
+                                      ambientBackground: themed,
+                                      skin: themed ? AlbumTheme.cardSkin(for: np.album) : .none,
+                                      skinColors: ambientPalette,
+                                      link: bcURL?.host)
+            if let image = ShareCard.render(card) {
+                ShareCard.present(image, url: bcURL)
+            } else {
+                showNotice("Couldn't create the share image.")
+            }
+        }
+    }
+}
+
 /// Holds a weak reference to a SwiftUI view's backing NSView, so AppKit affordances
 /// (like `NSSharingServicePicker`) can anchor to it precisely.
 final class NSViewAnchor: ObservableObject { weak var view: NSView? }
