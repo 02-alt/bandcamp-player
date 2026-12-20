@@ -25,17 +25,66 @@ struct MainPanel: View {
     @EnvironmentObject var player: PlayerEngine
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Music-style header in the page, just below the title bar: the draggable glass tab
-            // switch centred, the library buttons + Search on the right, at 44pt.
-            if !solo && state.showsLibraryHeader(player) {
-                headerBar
-                    .padding(.horizontal, Space.s5)
-                    .padding(.top, Space.s1)
-                    .zIndex(1)
+        let covered = state.anyDetailOpen && !state.searchOpen
+        let flying = state.albumFlight != nil
+        ZStack {
+            VStack(spacing: 0) {
+                // Music-style header in the page, just below the title bar: the draggable glass tab
+                // switch centred, the library buttons + Search on the right, at 44pt.
+                if !solo && state.hasLibraryHeader(player) {
+                    headerBar
+                        .padding(.horizontal, Space.s5)
+                        .padding(.top, Space.s1)
+                        .allowsHitTesting(!covered)
+                        .disabled(covered && !flying)   // out of keyboard reach too, once it's gone
+                        .accessibilityHidden(covered)
+                        .zIndex(1)
+                }
+                pages
             }
-            pages
+            // Hidden while a detail page is up, so that can be transparent and let RootView's ambient
+            // show through instead of covering it in black.
+            .modifier(LibraryUnderPage(covered: covered, flight: state.albumFlight, driver: state.albumDriver))
+            .zIndex(state.searchOpen ? 1 : 0)   // search opens over a page, too
+
+            details
+
+            // The cover on its way between the Library and its album page.
+            if let flight = state.albumFlight {
+                AlbumFlightOverlay(flight: flight, driver: state.albumDriver)
+                    .id(flight.id)
+                    .transition(.identity)
+                    .zIndex(2)
+            }
         }
+        // Every way of opening/closing a page (grid, crate, palette, search, map, Back…) animates
+        // the same way, scoped to the pages — one critically damped settle, no bounce. (Not while a
+        // cover flies: the flight does the animating.)
+        .animation(flying ? nil : pageAnimation, value: state.detail)
+        .onChange(of: state.fullScreenOverlay(player), initial: true) { _, on in state.libraryBuried = on }
+    }
+
+    /// The detail stack, bottom → top (see Navigation.swift). Every page stays alive so Back returns
+    /// to the same scroll position; only the top one is visible, clickable, and allowed to put
+    /// toolbar items / shortcuts in play.
+    private var details: some View {
+        ZStack {
+            let entries = state.shownDetails
+            ForEach(Array(entries.enumerated()), id: \.element.id) { i, entry in
+                let isTop = i == entries.count - 1
+                detailPage(entry.page)
+                    .environment(\.isTopDetail, isTop && state.anyDetailOpen)
+                    .opacity(isTop ? 1 : 0)
+                    .allowsHitTesting(isTop && state.anyDetailOpen)
+                    .accessibilityHidden(!isTop || !state.anyDetailOpen)
+                    .zIndex(Double(i))
+                    // (Only a fade: scaled, the page loses its run up under the title bar, and drops
+                    // and jumps back by that strip. Under a flight nothing animates it at all.)
+                    .transition(.opacity)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipShape(OpenTopRect())
     }
 
     /// Tabs truly centred when there's room (a hidden copy of the right-hand cluster balances the
@@ -57,14 +106,6 @@ struct MainPanel: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var pageAnimation: Animation { reduceMotion ? .easeOut(duration: 0.15) : Motion.fluid }
-    /// Pages settle in from slightly smaller and leave slightly larger-than-gone; Reduce Motion
-    /// keeps just the fade.
-    private var pageTransition: AnyTransition {
-        reduceMotion ? .opacity : .asymmetric(
-            insertion: .opacity.combined(with: .scale(scale: 0.97)),
-            removal: .opacity.combined(with: .scale(scale: 0.985)))
-    }
-
     /// The view for one detail page. Albums are keyed by id so stepping ˄ ˅ rebuilds the page (and
     /// its toolbar items) as a crossfade.
     @ViewBuilder private func detailPage(_ page: DetailPage) -> some View {
@@ -82,10 +123,14 @@ struct MainPanel: View {
         }
     }
 
+    /// A search result's cover is flying to its album page (or back out of it, caught mid-flight).
+    private var leavingSearch: Bool { state.albumFlight?.source == .search }
+    private var hiddenBySearch: Bool { (state.searchOpen && !state.searchFlying) || leavingSearch }
+
     private var pages: some View {
         ZStack {
-                // Hidden while a full-screen overlay (album / artist / search) is up, so those can be
-                // transparent and let RootView's ambient show through instead of covering it in black.
+                // Hidden while search is up, so that can be transparent and let RootView's ambient
+                // show through instead of covering it in black (detail pages: see `body`).
                 // Kept mounted (not removed) so Back returns to the same scroll position without
                 // rebuilding the grid and re-running its tasks.
                     Group {
@@ -110,27 +155,15 @@ struct MainPanel: View {
                         }
                     }
                     // (Covers flying to or from search fade it themselves, with the flight.)
-                    .opacity(state.libraryCovered && !state.searchFlying ? 0 : 1)
+                    .opacity(hiddenBySearch ? 0 : 1)
                     .allowsHitTesting(!state.libraryCovered)
                     .accessibilityHidden(state.libraryCovered)
 
-                // The detail stack, bottom → top (see Navigation.swift). Every page stays alive so
-                // Back returns to the same scroll position; only the top one is visible, clickable,
-                // and allowed to put toolbar items / shortcuts in play.
-                let entries = state.detail.entries
-                ForEach(Array(entries.enumerated()), id: \.element.id) { i, entry in
-                    let isTop = i == entries.count - 1
-                    detailPage(entry.page)
-                        .environment(\.isTopDetail, isTop)
-                        .opacity(isTop ? 1 : 0)
-                        .allowsHitTesting(isTop)
-                        .accessibilityHidden(!isTop)
-                        .zIndex(Double(i))
-                        .transition(pageTransition)
-                }
-
-                if state.searchOpen || state.searchFlying {
-                    SearchOverlay().transition(state.zoomFlight?.isSearch == true ? .identity : .opacity)
+                // (Kept while a cover flies out of it to an album page: the flight fades it.)
+                if state.searchOpen || state.searchFlying || leavingSearch {
+                    SearchOverlay()
+                        .allowsHitTesting(state.searchOpen)
+                        .transition(state.zoomFlight?.isSearch == true || leavingSearch ? .identity : .opacity)
                 }
 
                 // The covers in flight between the Crate, the Grid and search: over both pages, so the
@@ -142,12 +175,9 @@ struct MainPanel: View {
                 }
             }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // Every way of opening/closing a page (grid, crate, palette, search, map, Back…) animates
-        // the same way, scoped to the pages — one critically damped settle, no bounce.
-        .animation(pageAnimation, value: state.detail)
         // (Not while covers fly to or from search: the flight does the animating, and the covers it
         // takes over have to vanish beneath it at once.)
-        .animation(state.searchFlying ? nil : pageAnimation, value: state.searchOpen)
+        .animation(state.searchFlying || leavingSearch ? nil : pageAnimation, value: state.searchOpen)
         // Clip at the panel's bottom so nothing (e.g. the crate's filter list in a short window)
         // bleeds down over the transparent player bar below — but not the top, so detail pages can
         // run up under the (bar-less) title bar.

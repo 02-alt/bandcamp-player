@@ -138,11 +138,11 @@ final class LibraryZoomDriver: ObservableObject {
     @Published fileprivate(set) var t = 0.0
     private var velocity = 0.0
     /// Where the pinch is, while fingers are down (nil = the spring is on its way to `goal`).
-    fileprivate var held: Double?
+    var held: Double?
     /// The end the zoom is heading for.
-    fileprivate var goal = 1.0
+    var goal = 1.0
     /// Called when the spring comes to rest at `goal`.
-    fileprivate var onArrive: (() -> Void)?
+    var onArrive: (() -> Void)?
 
     private var link: CADisplayLink?
     private var lastFrame: CFTimeInterval = 0
@@ -150,10 +150,10 @@ final class LibraryZoomDriver: ObservableObject {
     private var warmup = 0
     private lazy var ticker = Ticker { [weak self] link in self?.step(link) }
 
-    fileprivate func reset() { stop(); t = 0; velocity = 0; onArrive = nil }
+    func reset(at start: Double = 0) { stop(); t = start; velocity = 0; onArrive = nil }
 
     /// Start moving (toward the fingers, or the goal); no-op if already running.
-    fileprivate func run() {
+    func run() {
         guard link == nil else { return }
         guard let screen = NSApp.keyWindow?.screen ?? NSScreen.main else {
             t = held ?? goal
@@ -301,6 +301,10 @@ extension AppState {
         guard let v = env["CABIN_ZOOM"] else { return }
         if v.hasPrefix("search") || v.hasPrefix("close") { runSearchHook(v); return }
         if v.hasPrefix("leave") { runLeaveHook(v); return }
+        if v.hasPrefix("album") {
+            runAlbumHook(v, delay: env["CABIN_ZOOM_DELAY"].flatMap(Double.init) ?? 4, front: env["CABIN_FRONT"].flatMap(Int.init))
+            return
+        }
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(env["CABIN_ZOOM_DELAY"].flatMap(Double.init) ?? 4))
             if let n = env["CABIN_FRONT"].flatMap(Int.init), visibleAlbums.indices.contains(n) {
@@ -414,6 +418,7 @@ extension AppState {
     // MARK: Flight
 
     private func startZoom(toGrid: Bool, focus: UUID?) {
+        dropAlbumFlight()
         zoom.reset()
         if toGrid { zoomOut(still: stillZoom) } else { zoomIn(still: stillZoom, focus: focus) }
     }
@@ -471,7 +476,7 @@ extension AppState {
 
     /// Wait until `measure` gives the same frames twice running (the new layout has settled), so
     /// the covers leave as soon as they know where they're going. Gives up after ~¼ s.
-    private static func settled(_ measure: () -> [CGRect]?) async {
+    static func settled(_ measure: () -> [CGRect]?) async {
         var last: [CGRect]?
         for _ in 0..<30 {
             try? await Task.sleep(for: .milliseconds(8))
@@ -631,6 +636,7 @@ extension AppState {
     /// Open search. From the Library the covers fly into the results; elsewhere the page fades in.
     func openSearch() {
         guard !searchOpen else { return }
+        dropAlbumFlight()
         if searchFlying { searchOpen = true; return }   // on its way out: turns round
         // A Crate ⇄ Grid zoom under way goes straight to where it was heading.
         if zoomFlight?.landed == false { screen = zoomedOut ? .grid : .crate }
@@ -886,7 +892,7 @@ struct LibraryZoomButton: View {
         .animation(.easeOut(duration: 0.2), value: out)
         // ⌘= is ⌘+ without reaching for Shift (the menu shows ⌘+).
         .background {
-            if out { Button("") { state.zoomLibrary(toGrid: false) }.keyboardShortcut("=", modifiers: .command).hidden() }
+            if out && !state.libraryCovered { Button("") { state.zoomLibrary(toGrid: false) }.keyboardShortcut("=", modifiers: .command).hidden() }
         }
     }
 }
@@ -962,27 +968,11 @@ private struct ZoomCoverView: View {
                                             style: .continuous))
                 .projectionEffect(CoverOrbit.squareToQuad(pts, side: LibraryZoom.side))
                 .opacity(look < 1 ? 1 : 0)
-            if let q = cover.sleeve, look > 0 { sleeve(q, at: pts).opacity(look) }
+            if let q = cover.sleeve, look > 0 { FlyingSleeve(quad: q, pts: pts).opacity(look) }
             titles(cover.fromCell, home: 1 - u, under: pts)
             titles(cover.toCell, home: u, under: pts)
         }
         .opacity(opacity)
-    }
-
-    @ViewBuilder private func sleeve(_ q: CoverQuad, at pts: [CGPoint]) -> some View {
-        if let s = q.spine {
-            // The Stack's spine rides along the top edge.
-            let w = LibraryZoom.width(q.corners), h = w * StackDeck.spineRatio
-            let k = LibraryZoom.width(pts) / max(1, w)
-            let tl = CGPoint(x: pts[0].x + (s[0].x - q.corners[0].x) * k, y: pts[0].y + (s[0].y - q.corners[0].y) * k)
-            let tr = CGPoint(x: pts[1].x + (s[1].x - q.corners[1].x) * k, y: pts[1].y + (s[1].y - q.corners[1].y) * k)
-            SleeveSpine(album: q.album)
-                .frame(width: w, height: h)
-                .projectionEffect(CoverOrbit.rectToQuad([tl, tr, pts[1], pts[0]], width: w, height: h))
-        }
-        q.sleeve
-            .frame(width: q.sleeveSide, height: q.sleeveSide)
-            .projectionEffect(CoverOrbit.squareToQuad(pts, side: q.sleeveSide))
     }
 
     @ViewBuilder private func badges(_ cell: ZoomCell?, home: Double) -> some View {
@@ -1003,9 +993,35 @@ private struct ZoomCoverView: View {
     }
 }
 
+/// A crate sleeve as its deck draws it (the Stack's spine riding along its top edge), laid on `pts`.
+struct FlyingSleeve: View {
+    let quad: CoverQuad
+    let pts: [CGPoint]
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            if let s = quad.spine {
+                let c = quad.corners
+                let w = LibraryZoom.width(c), h = w * StackDeck.spineRatio
+                let k = LibraryZoom.width(pts) / max(1, w)
+                let tl = CGPoint(x: pts[0].x + (s[0].x - c[0].x) * k, y: pts[0].y + (s[0].y - c[0].y) * k)
+                let tr = CGPoint(x: pts[1].x + (s[1].x - c[1].x) * k, y: pts[1].y + (s[1].y - c[1].y) * k)
+                SleeveSpine(album: quad.album)
+                    .frame(width: w, height: h)
+                    .projectionEffect(CoverOrbit.rectToQuad([tl, tr, pts[1], pts[0]], width: w, height: h))
+            }
+            // Flattened first, or its grain and light blend with the copy beneath while it fades.
+            quad.sleeve
+                .frame(width: quad.sleeveSide, height: quad.sleeveSide)
+                .compositingGroup()
+                .projectionEffect(CoverOrbit.squareToQuad(pts, side: quad.sleeveSide))
+        }
+    }
+}
+
 /// A grid cover's resting badges (download state, favourite heart, friends who own it), laid out
 /// at cell size and scaled to the overlay's render square.
-private struct ZoomBadges: View {
+struct ZoomBadges: View {
     let album: Album
     let cell: CGFloat
     @EnvironmentObject var state: AppState

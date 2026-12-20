@@ -17,6 +17,8 @@ struct AlbumDetailView: View {
     /// their own `duration`, imported files don't.
     @State private var fileDurations: [URL: TimeInterval] = [:]
     @State private var loading = true
+    /// Everything on the page has been built (see `brief`).
+    @State private var whole = false
     @State private var artistBio: ArtistBio? = nil
     @State private var artistBioLoaded = false
     /// Wikipedia (then Genius) album description — the fallback when Bandcamp has no "about"
@@ -90,6 +92,7 @@ struct AlbumDetailView: View {
                                 tracksHeader
                                 trackContent()
                             }
+                            .modifier(reveal(1))
                         }
                         // Start just below the title-bar row; scrolling carries the page up under
                         // Back and the traffic lights instead of clipping at a reserved top bar.
@@ -116,6 +119,7 @@ struct AlbumDetailView: View {
                     .padding(.bottom, state.playerBarHeight + Space.s6)
                     }.scrollIndicators(.never)
                 }
+                .modifier(reveal(1))
                 }
             }
             // Bottom padding is handled inside the scroll content instead, so the tracklist runs to
@@ -164,6 +168,7 @@ struct AlbumDetailView: View {
         })
         .task(id: album.id) { await load() }
         .task(id: tracks.map(\.streamURL)) { await loadFileDurations() }
+        .task { await state.albumFlightOver(); whole = true }
         .toolbar { titleBarActions }
         .sheet(isPresented: $creditsShown) {
             CreditsSheet(albumID: album.id, readOnly: true)
@@ -185,7 +190,7 @@ struct AlbumDetailView: View {
             EditDetailsSheet(albumID: album.id)
                 .environment(\.palette, p).environmentObject(state).environmentObject(player)
         }
-        .onAppear { consumeEditRequest() }
+        .onAppear { rememberTracks(); consumeEditRequest() }
         .onChange(of: state.editRequestID) { _, _ in consumeEditRequest() }
     }
 
@@ -212,6 +217,16 @@ struct AlbumDetailView: View {
         }
     }
 
+    /// While its cover flies in the page is only what you can see of it: the cover can't leave until the
+    /// page is built, so the rest (further songs, the sections below them) waits until it has landed.
+    private var brief: Bool { !whole && state.flights.away == album.id }
+    private static let firstScreenful = 16
+
+    /// Comes up as the cover lands on the page, when it flew here from the Library (AlbumFlight).
+    private func reveal(_ order: Double) -> AlbumPageReveal {
+        AlbumPageReveal(order: order, album: album.id, flights: state.flights, driver: state.albumDriver)
+    }
+
     /// Cover + title, artist, badges and actions.
     @ViewBuilder private var headerSection: some View {
         // Cover + info
@@ -226,6 +241,7 @@ struct AlbumDetailView: View {
                         .frame(width: coverSide, height: coverSide)
                         .matchedGeometryEffect(id: "albumCover", in: coverNS)
                         .shadow(color: .black.opacity(0.5), radius: 30, y: 16)
+                        .albumPageCover(album.id, state.flights)
                         .modifier(LinkCursor())
                         .onTapGesture {
                             withAnimation(zoomAnimation) {
@@ -236,8 +252,11 @@ struct AlbumDetailView: View {
             }
 
             VStack(alignment: .leading, spacing: Space.s3) {
-                Text(live.source == .bandcamp ? "BANDCAMP ALBUM" : "IN YOUR LIBRARY")
-                    .font(.uiSubheadline).kerning(1).foregroundStyle(p.muted2)
+                // Bandcamp albums say so in their tag below.
+                if live.source != .bandcamp {
+                    Text("IN YOUR LIBRARY")
+                        .font(.uiSubheadline).kerning(1).foregroundStyle(p.muted2)
+                }
                 Group {
                     if AlbumTheme.isForeverAlone(live) {
                         Text(live.title).foregroundStyle(AlbumTheme.gold)
@@ -266,8 +285,8 @@ struct AlbumDetailView: View {
 
                 HStack(spacing: Space.s2) {
                     if live.lossless { Pill(text: live.isDownloaded ? "FLAC · OFFLINE" : "LOSSLESS", filled: true) }
-                    // The eyebrow already says "BANDCAMP ALBUM" — don't repeat it as a tag.
-                    if live.source != .bandcamp { Pill(text: live.format) }
+                    // Not `format` for Bandcamp: once downloaded that's "FLAC (offline)", said already.
+                    Pill(text: live.source == .bandcamp ? "Bandcamp" : live.format)
                     if let pre = live.preorder {
                         Pill(text: "Pre-order · Out \(pre.shortDate)", filled: true)
                             .help("Out \(pre.countdown) — \(pre.releasedCount) of \(pre.tracks.count) tracks are available now")
@@ -319,6 +338,7 @@ struct AlbumDetailView: View {
                     moreButton
                 } }.padding(.top, Space.s3)
             }
+            .modifier(reveal(0))
             Spacer()
         }
         }
@@ -328,8 +348,6 @@ struct AlbumDetailView: View {
         HStack {
             SectionTitle("Tracks")
             Spacer()
-            Text("Right-click a track for its credits")
-                .font(.uiSubheadline).foregroundStyle(p.muted2)
         }
     }
 
@@ -345,7 +363,7 @@ struct AlbumDetailView: View {
                 preorderTrackList(pre)
             } else {
                 VStack(spacing: 0) {
-                    ForEach(Array(tracks.enumerated()), id: \.element.id) { i, track in
+                    ForEach(Array((brief ? tracks.prefix(Self.firstScreenful) : tracks[...]).enumerated()), id: \.element.id) { i, track in
                         AlbumTrackRow(index: i,
                                       track: track,
                                       duration: duration(of: track),
@@ -357,12 +375,14 @@ struct AlbumDetailView: View {
                     }
                 }
             }
-            playedStat
-            moreFromArtist
-            linerNotes
-            wishlistNudge
-            artistBioSection
-            TourDatesView(artist: live.artist, sectionStyle: true)
+            if !brief {
+                playedStat
+                moreFromArtist
+                linerNotes
+                wishlistNudge
+                artistBioSection
+                TourDatesView(artist: live.artist, sectionStyle: true)
+            }
         }
     }
 
@@ -378,6 +398,7 @@ struct AlbumDetailView: View {
                         .frame(width: coverSide, height: coverSide)
                         .matchedGeometryEffect(id: "albumCover", in: coverNS)
                         .shadow(color: .black.opacity(0.5), radius: 30, y: 16)
+                        .albumPageCover(album.id, state.flights)
                         .modifier(LinkCursor())
                         .onTapGesture {
                             withAnimation(zoomAnimation) { coverZoomed = true }
@@ -386,8 +407,10 @@ struct AlbumDetailView: View {
             }
 
             VStack(spacing: Space.s2) {
-                Text(live.source == .bandcamp ? "BANDCAMP ALBUM" : "IN YOUR LIBRARY")
-                    .font(.uiSubheadline).kerning(1).foregroundStyle(p.muted2)
+                if live.source != .bandcamp {
+                    Text("IN YOUR LIBRARY")
+                        .font(.uiSubheadline).kerning(1).foregroundStyle(p.muted2)
+                }
                 Text(live.title)
                     .font(.system(size: titleSize, weight: .bold)).kerning(-0.6)
                     .foregroundStyle(p.text)
@@ -399,6 +422,7 @@ struct AlbumDetailView: View {
                 }
                 .buttonStyle(.soft).modifier(LinkCursor()).help("View artist")
             }
+            .modifier(reveal(0))
 
             Button { state.play(live, on: player) } label: {
                 Image(systemName: "play.fill").font(.system(size: 20))
@@ -408,6 +432,7 @@ struct AlbumDetailView: View {
             .controlSize(.extraLarge)
             .opacity(live.isPlayable ? 1 : 0.4).disabled(!live.isPlayable)
             .tip("Play")
+            .modifier(reveal(0))
         }
         .frame(maxWidth: .infinity)
     }
@@ -672,12 +697,22 @@ struct AlbumDetailView: View {
 
     /// Reads the length of each local file that doesn't carry one (imports, downloads).
     private func loadFileDurations() async {
+        var found: [URL: TimeInterval] = [:]
         for t in tracks where t.duration == nil && t.streamURL.isFileURL && fileDurations[t.streamURL] == nil {
             guard let d = try? await AVURLAsset(url: t.streamURL).load(.duration) else { continue }
             if Task.isCancelled { return }
-            if d.seconds.isFinite, d.seconds > 0 { fileDurations[t.streamURL] = d.seconds }
+            if d.seconds.isFinite, d.seconds > 0 { found[t.streamURL] = d.seconds }
         }
+        guard !found.isEmpty else { return }
+        // All at once, and not while the cover is flying in: each write redraws the whole page
+        // (one per song stuttered the flight of every downloaded album).
+        await state.albumFlightOver()
+        if Task.isCancelled { return }
+        fileDurations.merge(found) { _, new in new }
+        Self.knownDurations.merge(found) { _, new in new }
     }
+    /// Lengths read earlier this session, so reopening a downloaded album shows them at once.
+    private static var knownDurations: [URL: TimeInterval] = [:]
 
     /// Whole-album running time, only once every track's length is known (a partial sum would
     /// read misleadingly short). A pre-order counts every listed track, out or not.
@@ -703,18 +738,32 @@ struct AlbumDetailView: View {
         return m >= 60 ? "\(m / 60) hr\(m % 60 == 0 ? "" : " \(m % 60) min")" : "\(max(m, 1)) min"
     }
 
+    /// Puts an already known tracklist on the page before it's first drawn, so it's built once, while
+    /// the cover is still waiting to leave, instead of again in the middle of its flight.
+    private func rememberTracks() {
+        guard tracks.isEmpty else { return }
+        if let local = state.localTracks(of: live) {
+            fileDurations = Self.knownDurations.filter { known in local.contains { $0.streamURL == known.key } }
+            tracks = local
+        } else if !(live.preorder?.isOutByNow ?? false), let cached = TracklistCache.shared.displayTracks(for: album) {
+            tracks = cached
+        } else { return }
+        loading = false
+    }
+
     private func load() async {
-        loading = true
+        loading = tracks.isEmpty   // (the page opens with a remembered tracklist: see `rememberTracks`)
         // Render the tracklist instantly from cache (even if stream URLs are stale), then
         // resolve in the background to confirm fresh, playable URLs.
         if !(live.localTracks ?? []).isEmpty || live.url != nil {
             // Downloaded / local album: its own files, no network.
-            tracks = await state.resolveTracks(for: live, announce: false)
+            let own = state.localTracks(of: live) ?? []
+            if tracks.map(\.streamURL) != own.map(\.streamURL) { tracks = own }
         } else if !(live.preorder?.isOutByNow ?? false), let cached = TracklistCache.shared.displayTracks(for: album) {
             // (A pre-order past its release date skips the cache: fetch the full album now.)
             // Cached tracklist: show it and don't ask Bandcamp at all — stream links are fetched
             // when you actually play (or pre-warmed when the pointer reaches Play).
-            tracks = cached
+            if tracks.map(\.streamURL) != cached.map(\.streamURL) { tracks = cached }
             loading = false
         } else {
             tracks = []
@@ -729,6 +778,8 @@ struct AlbumDetailView: View {
         loading = false
         // Settle before any other network work too, so holding ↓ through albums fetches nothing.
         try? await Task.sleep(for: .milliseconds(350))
+        // Every answer below redraws the page: not while its cover is still flying in.
+        await state.albumFlightOver()
         if Task.isCancelled { return }
         state.loadNotes(for: album.id)
         if !artistBioLoaded {

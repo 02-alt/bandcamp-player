@@ -188,6 +188,7 @@ struct CabinApp: App {
                         }
                     }
                     QAScrollBench.startIfRequested()
+                    QAFlightBench.startIfRequested(state)
                     state.runActivityDemoIfRequested()
                     // Fill in missing credits for the whole library, slowly, in the background.
                     CreditBackfill.start(state: state)
@@ -399,13 +400,27 @@ final class AppState: ObservableObject {
     }
 
     @Published var screen: Screen = .crate {
-        didSet { if inLibrary { lastLibraryScreen = screen } else { cancelZoom() } }
+        didSet {
+            if inLibrary { lastLibraryScreen = screen } else { cancelZoom() }
+            if screen != oldValue { dropAlbumFlight() }
+        }
     }
     /// Crate or Grid — whichever zoom level the Library was last on (the Library tab returns there).
     var lastLibraryScreen: Screen = .crate
     /// A Crate ⇄ Grid zoom in progress (LibraryZoom.swift).
     @Published var zoomFlight: ZoomFlight?
     let zoom = LibraryZoomDriver()
+    /// A cover travelling between the Library and its album page (AlbumFlight.swift).
+    /// (Its own observable: published here, each step of a flight re-rendered the whole window, 50–90 ms
+    /// at a time, just as the cover set off and landed.)
+    let flights = AlbumFlights()
+    var albumFlight: AlbumFlight? {
+        get { flights.current }
+        set { flights.current = newValue }
+    }
+    let albumDriver = LibraryZoomDriver()
+    /// A full-window layer (Now Playing, the map…) hides the Library: nothing to fly from.
+    var libraryBuried = false
     /// The live window size in points, published from the NSWindow (see WindowAccessor). Drives the
     /// narrow "solo" Crate layout + minimal player bar, and — at the very smallest size — hiding the
     /// player bar entirely (just the cover). A SwiftUI GeometryReader can't be trusted here because
@@ -493,7 +508,12 @@ final class AppState: ObservableObject {
     /// The detail pages stacked over the library (see Navigation.swift). The `opened…` properties
     /// below are views onto it, so existing call sites keep working: setting one opens that page on
     /// top, setting it to nil closes it.
-    @Published var detail = DetailStack() { didSet { if !detail.isEmpty { cancelZoom() } } }
+    @Published var detail = DetailStack() {
+        didSet {
+            flyAlbum(from: oldValue)
+            if !detail.isEmpty { cancelZoom() }
+        }
+    }
     @Published var searchOpen = false {
         didSet {
             if !searchOpen { searchQuery = "" }
@@ -1450,9 +1470,12 @@ final class AppState: ObservableObject {
                 // next visit tries again.
                 guard notes != nil else { return }
                 guard let j = self.albums.firstIndex(where: { $0.id == albumID }) else { return }
-                self.albums[j].about = notes?.about
-                self.albums[j].bcCredits = notes?.credits
-                self.albums[j].notesLoaded = true
+                // (One write: each one to `albums` re-indexes the library and re-renders the window.)
+                var album = self.albums[j]
+                album.about = notes?.about
+                album.bcCredits = notes?.credits
+                album.notesLoaded = true
+                self.albums[j] = album
                 self.persist()
             }
         }
@@ -3387,6 +3410,7 @@ final class AppState: ObservableObject {
         // hanging the whole scan or getting rate-limited (which killed the old concurrent version).
         let client = BandcampClient(identity: identity)
         var index: [String: [Friend]] = [:]
+        let firstScan = friendOwners.isEmpty
         var tokens: [Int: String?] = [:]           // per-friend paging cursor (nil = first page)
         var done: Set<Int> = []
         func match(_ item: BCItem, _ f: Friend) {
@@ -3409,15 +3433,19 @@ final class AppState: ObservableObject {
                 let firstPage = (tokens[f.id] ?? nil) == nil
                 guard let page else { done.insert(f.id); continue }
                 for item in page.items { match(item, f) }
-                friendOwners = index               // progressive reveal after each page
                 // Their newest page drives the "new since you last looked" dot in the list.
                 if firstPage { noteFriendRecent(f.id, Set(page.items.compactMap { $0.itemURL }), persist: false) }
                 if page.next == nil { done.insert(f.id) } else { tokens[f.id] = page.next }
                 try? await Task.sleep(nanoseconds: 150_000_000)
             }
             if !progressed { break }               // everyone reached the end
+            // Badges fill in round by round, on a first scan only: later ones already show the last
+            // scan's, which the partial results would blank out. (Not page by page: each write
+            // redraws the whole window, which stuttered whatever was moving for the whole scan.)
+            if firstScan { await albumFlightOver(); friendOwners = index }
         }
 
+        await albumFlightOver()
         friendOwners = index
         ownershipLoad = .loaded
         FriendOwnersCache.save(index)              // persist for instant badges next launch
@@ -3448,10 +3476,8 @@ final class AppState: ObservableObject {
         return a
     }
 
-    /// Resolves an album into a playable track queue (downloaded files, local file, or Bandcamp streams).
-    /// `announce: false` for background loads (e.g. browsing album pages): a failure stays silent,
-    /// since the page shows its own empty state — only an explicit Play should raise a notice.
-    func resolveTracks(for album: Album, announce: Bool = true) async -> [Track] {
+    /// The tracks of a downloaded / imported album, from its own files; nil if it has none.
+    func localTracks(of album: Album) -> [Track]? {
         if let locals = album.localTracks, !locals.isEmpty {
             return locals.enumerated().map { i, fileURL in
                 Track(title: FilenameCleaner.trackTitle(fileURL.deletingPathExtension().lastPathComponent,
@@ -3464,6 +3490,14 @@ final class AppState: ObservableObject {
             return [Track(title: album.title, artist: album.artist, streamURL: url,
                           artworkData: album.artworkData, albumID: album.id, trackIndex: 0, g0: album.g0, g1: album.g1)]
         }
+        return nil
+    }
+
+    /// Resolves an album into a playable track queue (downloaded files, local file, or Bandcamp streams).
+    /// `announce: false` for background loads (e.g. browsing album pages): a failure stays silent,
+    /// since the page shows its own empty state — only an explicit Play should raise a notice.
+    func resolveTracks(for album: Album, announce: Bool = true) async -> [Track] {
+        if let own = localTracks(of: album) { return own }
         if album.source == .bandcamp, let identity, let itemURL = album.bandcampItemURL {
             // Reuse recently-cached stream URLs while they're still valid — no re-scrape.
             if let cached = TracklistCache.shared.freshTracks(for: album) { return cached }

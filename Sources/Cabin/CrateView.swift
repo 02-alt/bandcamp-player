@@ -216,7 +216,7 @@ struct CrateView: View {
     /// (no side panel; the filters live in the header's "All ▾" menu, as on small windows).
     private func ringLayout(size: CGSize) -> some View {
         // The row only needs the height its covers use (the outer, nearer covers stand ~1.25× the
-        // card, plus room for the pointer tilt) — not a fixed share of the window, which left a
+        // card, plus a little air) — not a fixed share of the window, which left a
         // wide gap above the caption. The block (row + caption) is centred vertically.
         let maxH = size.height * 0.56
         let w = RingDeck.cardWidth(for: CGSize(width: size.width, height: maxH))
@@ -445,6 +445,8 @@ struct CrateView: View {
                                            : stackTransform(d, cardSize: cardSize))
                     VStack(spacing: 6) {
                         classicCard(album, d: d, cardSize: cardSize, flat: flat, shadow: g.shadow)
+                            // Out on its way to (or back from) its album page.
+                            .liftsOff(album.id, state.flights)
 
                         // Flat carousel with room to spare: a title/artist label beneath each cover.
                         if flatTitles { classicLabel(album).frame(width: cardSize) }

@@ -491,11 +491,16 @@ extension AppState {
     /// The view tabs + library buttons in the title bar: on the browsing screens, and always while
     /// search is open (the cluster holds the search field, so search can always be closed).
     func showsLibraryHeader(_ player: PlayerEngine) -> Bool {
+        hasLibraryHeader(player) && (searchOpen || !anyDetailOpen)
+    }
+
+    /// The screen has that header, shown or not: a detail page covers it but leaves its room, so the
+    /// Library beneath stays exactly where it was (and a cover can fly back to it).
+    func hasLibraryHeader(_ player: PlayerEngine) -> Bool {
         guard !fullScreenOverlay(player) else { return false }
         if searchOpen { return true }
-        let detailOpen = anyDetailOpen
         let firstRun = !isConnected && albums.isEmpty
-        return !detailOpen && !firstRun && screen != .settings && screen != .recap && !playlistPageOpen
+        return !firstRun && screen != .settings && screen != .recap && !playlistPageOpen
     }
 
     /// Switch to a screen from anywhere: closes search and any open album / artist page on top.

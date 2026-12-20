@@ -65,7 +65,8 @@ struct StackDeck: View {
                                     .projectionEffect(c.face)
                             }
                             .frame(width: w, height: w)
-                            .opacity(c.opacity)
+                            // (0 while its cover is out on its way to, or back from, its album page.)
+                            .opacity(state.flights.lifted == c.album.id ? 0 : c.opacity)
                             .zIndex(c.z)
                             .allowsHitTesting(false)
                         }

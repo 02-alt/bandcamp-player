@@ -10,7 +10,15 @@ struct Profile: Codable, Equatable {
     /// Last local edit — the profile syncs last-writer-wins across devices (StatsSync).
     var updatedAt: Date? = nil
 
-    var avatarImage: NSImage? { avatar.flatMap { NSImage(data: $0) } }
+    /// (Kept: the header asks on every redraw, and a new image each time is decoded each time.)
+    var avatarImage: NSImage? {
+        guard let avatar else { return nil }
+        if let kept = Self.kept, kept.data == avatar { return kept.image }
+        let image = NSImage(data: avatar)
+        Self.kept = image.map { (avatar, $0) }
+        return image
+    }
+    nonisolated(unsafe) private static var kept: (data: Data, image: NSImage)?
     var hasName: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty }
     /// Nothing set yet (no name, no photo).
     var isBlank: Bool { !hasName && avatar == nil }

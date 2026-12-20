@@ -82,7 +82,9 @@ struct SearchOverlay: View {
     private func open(_ album: Album) {
         state.endSearchFlight()
         state.openedAlbumID = album.id
-        withAnimation(.easeInOut(duration: 0.2)) { state.searchOpen = false }
+        // (While its cover flies out, the flight fades this page; else it just fades.)
+        if state.albumFlight != nil { state.searchOpen = false }
+        else { withAnimation(.easeInOut(duration: 0.2)) { state.searchOpen = false } }
     }
 
     var body: some View {
@@ -132,6 +134,7 @@ struct SearchOverlay: View {
                                         .aspectRatio(1, contentMode: .fit)
                                         .gridCoverFrame(album.id, enabled: true, in: .search)
                                         .shadow(color: .black.opacity(0.35), radius: 10, y: 8)
+                                        .liftsOff(album.id, state.flights)
                                     AlbumCaption(album: album, compact: true)
                                 }
                                 .padding(Space.s3)

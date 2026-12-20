@@ -53,12 +53,13 @@ struct DetailStack: Equatable, Sendable {
     /// Show `page` on top. Re-opening the page that's already on top does nothing; opening an
     /// album while an album is on top *replaces* it (stepping between albums doesn't build up a
     /// pile of pages to Back through).
-    mutating func push(_ page: DetailPage) {
+    /// `id` puts back a page that was on its way out (see AlbumFlight) as the same page.
+    mutating func push(_ page: DetailPage, id: UUID? = nil) {
         guard page != top else { return }
         if case .album = page, case .album = top {
             entries[entries.count - 1] = Entry(id: UUID(), page: page)
         } else {
-            entries.append(Entry(id: UUID(), page: page))
+            entries.append(Entry(id: id ?? UUID(), page: page))
         }
     }
 
@@ -113,7 +114,7 @@ extension EnvironmentValues {
 extension AppState {
     var openedAlbumID: UUID? {
         get { detail.lastAlbum }
-        set { if let id = newValue { detail.push(.album(id)) } else { detail.removeLast(.album) } }
+        set { if let id = newValue { detail.push(.album(id), id: reopeningEntry(id)) } else { detail.removeLast(.album) } }
     }
     /// The artist whose (zero-scrape) page is open, by display name. `nil` when closed.
     var openedArtist: String? {

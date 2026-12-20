@@ -20,7 +20,7 @@ struct GridView: View {
                 gridBody
             }
         }
-        .task { if state.isConnected { Task { await state.buildFriendOwnership() } } }
+        .task { if state.isConnected, !AppState.isScreenshotRun { Task { await state.buildFriendOwnership() } } }
         .overlay(alignment: .bottom) {
             if state.selecting { selectionBar }
         }
@@ -247,6 +247,8 @@ struct AlbumCard: View {
                             radius: lit ? 22 : 14, y: lit ? 16 : 10)
                     .animation(Motion.lift, value: lit)
                     .opacity(state.selecting && !selected ? 0.6 : 1)
+                    // Out on its way to (or back from) its album page.
+                    .liftsOff(album.id, state.flights, enabled: reportsFrame)
                 AlbumCaption(album: album)
             }
         }

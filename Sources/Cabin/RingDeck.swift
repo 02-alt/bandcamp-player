@@ -30,10 +30,7 @@ struct RingDeck: View {
     @State private var dragFront: Int?
     @State private var didDrag = false
     @State private var snapTask: Task<Void, Never>?
-    /// Pointer height over the deck, −1 (top) … 1 (bottom); tilts the camera a touch.
-    @State private var tiltTarget: Double = 0
-    @State private var tiltSettled = true
-    @State private var cam = RingCamera()
+    @State private var pointer = RingPointer()
     @State private var appeared = false
     /// When the launch intro started (nil once it's over).
     @State private var introStart: Date?
@@ -63,23 +60,20 @@ struct RingDeck: View {
                 if state.visibleAlbums.isEmpty {
                     Text("Nothing here yet").font(.uiTitle3).foregroundStyle(.secondary)
                 }
-                TimelineView(.animation(paused: tween == nil && tiltSettled && introStart == nil)) { tl in
+                TimelineView(.animation(paused: tween == nil && introStart == nil)) { tl in
                     let pos = position(at: tl.date)
-                    let tilt = reduceMotion ? 0 : cam.step(toward: tiltTarget, now: tl.date)
-                    let cards = layout(pos: pos, tilt: tilt, w: w, size: size, now: tl.date)
+                    let cards = layout(pos: pos, w: w, size: size, now: tl.date)
                     ZStack {
                         ForEach(cards) { c in
                             sleeve(c, w: w, wear: listeningMarks ? Self.wear(c.album, state) : 0)
                                 .projectionEffect(c.projection)
-                                .opacity(c.opacity)
+                                // (0 while its cover is out on its way to, or back from, its album page.)
+                                .opacity(state.flights.lifted == c.album.id ? 0 : c.opacity)
                                 .zIndex(c.z)
                                 .allowsHitTesting(false)
                         }
                     }
                     .frame(width: size.width, height: size.height)
-                    .onChange(of: abs(tilt - tiltTarget) < 0.002) { _, settled in
-                        if settled { tiltSettled = true }
-                    }
                     .onChange(of: introStart != nil && tl.date.timeIntervalSince(introStart ?? tl.date) > CrateIntro.length(slots: 6)) { _, done in
                         if done { introStart = nil }
                     }
@@ -93,16 +87,9 @@ struct RingDeck: View {
             .simultaneousGesture(SpatialTapGesture().onEnded { tap($0.location, w: w, size: size) })
             .onContinuousHover { phase in
                 switch phase {
-                case .active(let pt):
-                    cam.pointer = (pt, w, size)
-                    tiltTarget = max(-1, min(1, pt.y / max(1, size.height) * 2 - 1))
-                case .ended:
-                    cam.pointer = nil
-                    tiltTarget = 0
+                case .active(let pt): pointer.at = (pt, w, size)
+                case .ended: pointer.at = nil
                 }
-                // Run the timeline only while the camera has somewhere to go: the settle check
-                // below fires on a change, so a target the tilt already sits on must not unpause it.
-                if !reduceMotion && abs(tiltTarget - cam.tilt) >= 0.002 { tiltSettled = false }
             }
             .onScrollWheel { dx, dy, precise, _ in scroll(dx: dx, dy: dy, precise: precise, w: w) }
             .offset(x: -bleed)
@@ -173,17 +160,13 @@ struct RingDeck: View {
         // Cards are laid out centred in the bled row, which is shifted back by the bleed.
         let tl = CGPoint(x: f.minX + (f.width - w) / 2, y: f.minY + (f.height - w) / 2)
         let pos = position(at: Date())
-        return layout(pos: pos, tilt: cam.tilt, w: w, size: size).map { c in
+        return layout(pos: pos, w: w, size: size).map { c in
             CoverQuad(album: c.album, corners: c.corners.map { CGPoint(x: $0.x + tl.x, y: $0.y + tl.y) },
                       depth: c.z, rank: abs(Double(c.id) - pos),
                       sleeve: AnyView(sleeve(c, w: w, wear: Self.shownWear(c.album, state))), sleeveSide: w,
                       corner: 2.5 / w)
         }
     }
-
-    // Pointer tilt: the camera rises/falls a little and the row shifts the other way.
-    private func cameraY(tilt: Double, size: CGSize) -> Double { tilt * 0.07 * Double(size.height) }
-    private func rowY(tilt: Double, w: CGFloat) -> Double { -tilt * 0.2 * Double(w) }
 
     private struct Card: Identifiable {
         let id: Int            // ring slot (unbounded), stable while the row moves
@@ -206,7 +189,10 @@ struct RingDeck: View {
         let aspect = size.height / max(1, size.width)
         let t = max(0, min(1, (aspect - 0.35) / 0.25))      // 0 wide … 1 tall
         let perWidth = 3.8 - 0.8 * t
-        return max(60, min(size.width / perWidth, size.height / 1.2, 520))
+        // Fill the row's height, but stop growing where five whole covers just fit the width
+        // (4.57 cards), so the outer two don't end up with only their spines cut off.
+        let byHeight = max(size.height / 1.2, min(size.height / 1.04, size.width / 4.57))
+        return max(60, min(size.width / perWidth, byHeight, 520))
     }
 
     /// Screen distance between the centre cover and its neighbour — px of drag per album.
@@ -216,7 +202,7 @@ struct RingDeck: View {
         return w * x * Self.camera / (Self.camera - z)
     }
 
-    private func layout(pos: Double, tilt: Double, w: CGFloat, size: CGSize, now: Date = Date()) -> [Card] {
+    private func layout(pos: Double, w: CGFloat, size: CGSize, now: Date = Date()) -> [Card] {
         let albums = state.visibleAlbums
         let n = albums.count
         guard n > 0 else { return [] }
@@ -225,8 +211,6 @@ struct RingDeck: View {
         let left = min(6, (n - 1) / 2), right = min(6, n / 2)
         let h = Double(w) / 2
         let d = Self.camera * Double(w)
-        let cy = cameraY(tilt: tilt, size: size)          // camera height (perspective origin)
-        let y0 = rowY(tilt: tilt, w: w)                   // the row dips the other way
         var out: [Card] = []
         for k in (center - left)...(center + right) {
             let deg = (Double(k) - pos) * Self.step
@@ -249,8 +233,8 @@ struct RingDeck: View {
                 // Invisible while still down over the caption; fades in as it nears the row.
                 opacity = max(0, min(1, 1 - rise / (Double(size.height) * 0.45)))
             }
-            let c = V3(x0, y0 + rise, z0)                           // face centre
-            let cam = Cam(d: d, cy: cy)
+            let c = V3(x0, rise, z0)                                // face centre
+            let cam = Cam(d: d, cy: 0)
             let front = cam.project(origin: c - ex * h - ey * h, e1: ex, e2: ey,
                                     viewW: Double(w), viewH: Double(w))
             // Sleeve thickness, drawn in the face's plane (a true 3D edge is almost edge-on from
@@ -341,10 +325,6 @@ struct RingDeck: View {
         guard !appeared else { return }
         appeared = true
         live = Double(state.front)
-        // QA hook: CABIN_RING_TILT=-1…1 holds the pointer tilt (screenshots without mouse input).
-        if let t = ProcessInfo.processInfo.environment["CABIN_RING_TILT"].flatMap(Double.init) {
-            tiltTarget = max(-1, min(1, t)); tiltSettled = false
-        }
         // Once per launch the sleeves rise into the row one after another (CABIN_INTRO=1 replays).
         if state.launchIntro != nil { Self.didIntro = true; return }   // the drawn opening brings them in
         if (CrateIntro.forced || !Self.didIntro) && state.zoomFlight == nil && !reduceMotion && !state.visibleAlbums.isEmpty {
@@ -402,14 +382,14 @@ struct RingDeck: View {
 
     /// The frontmost sleeve under a point in the deck.
     private func card(at location: CGPoint, pos: Double, w: CGFloat, size: CGSize) -> Card? {
-        let cards = layout(pos: pos, tilt: cam.tilt, w: w, size: size)
+        let cards = layout(pos: pos, w: w, size: size)
         // Card-local coords: every card is laid out centred in the deck.
         let local = CGPoint(x: location.x - (size.width - w) / 2, y: location.y - (size.height - w) / 2)
         return cards.filter { contains($0.corners, local) }.max { $0.z < $1.z }
     }
 
     private func albumUnderPointer() -> Album? {
-        guard let p = cam.pointer else { return nil }
+        guard let p = pointer.at else { return nil }
         return card(at: p.point, pos: position(at: Date()), w: p.w, size: p.size)?.album
     }
 
@@ -478,22 +458,10 @@ struct RingTween {
     }
 }
 
-/// Smoothed camera tilt, stepped once per rendered frame (a reference so the timeline can
-/// advance it without a state write per frame).
-final class RingCamera {
-    var tilt: Double = 0
-    /// Last pointer position over the deck (with the deck's card width and size), for the
-    /// right-click menu; not state, so hovering doesn't re-render.
-    var pointer: (point: CGPoint, w: CGFloat, size: CGSize)?
-    private var last: Date?
-
-    func step(toward target: Double, now: Date) -> Double {
-        let dt = min(0.05, max(0, now.timeIntervalSince(last ?? now)))
-        last = now
-        tilt += (target - tilt) * (1 - pow(4e-4, dt))
-        if abs(target - tilt) < 0.002 { tilt = target }
-        return tilt
-    }
+/// Last pointer position over the deck (with the deck's card width and size), for the
+/// right-click menu; a reference, not state, so hovering doesn't re-render.
+final class RingPointer {
+    var at: (point: CGPoint, w: CGFloat, size: CGSize)?
 }
 
 // MARK: - Projection
