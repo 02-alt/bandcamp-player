@@ -156,6 +156,9 @@ struct RootView: View {
                 MainPanel()
                     .frame(width: frozenPanelSize?.width, height: frozenPanelSize?.height)
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { panelSizeBox.size = $0 }
+                    // Take the window's size, not the frozen panel's: shrinking the window under
+                    // Now Playing otherwise kept the old size and pushed its buttons off screen.
+                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
                 // Full-page collection map — covers the content area but keeps the player bar.
                 if state.mapOpen {
                     CollectionMapView()
