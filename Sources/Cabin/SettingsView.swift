@@ -74,7 +74,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 0) {
             // Pinned header — the title + close button stay on top while sections scroll beneath.
             header
-                .padding(.horizontal, Space.s7)
+                .padding(.horizontal, Space.page)
                 .frame(maxWidth: Self.contentMaxWidth)
                 .frame(maxWidth: .infinity)          // centre the column on wide windows
                 .padding(.top, Space.s7)
@@ -82,7 +82,7 @@ struct SettingsView: View {
 
             // Tab bar — turns one long scroll into four scannable groups.
             tabBar
-                .padding(.horizontal, Space.s7)
+                .padding(.horizontal, Space.page)
                 .frame(maxWidth: Self.contentMaxWidth)
                 .frame(maxWidth: .infinity)
                 .padding(.bottom, Space.s2)

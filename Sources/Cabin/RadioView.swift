@@ -45,7 +45,7 @@ struct StationArt: View {
                 // the accent's ink on top — white-on-white made ON AIR unreadable.
                 .foregroundStyle(live ? p.accentInk : .white)
                 .padding(.horizontal, 7).padding(.vertical, 5)
-                .background(Capsule().fill(live ? AnyShapeStyle(p.accent) : AnyShapeStyle(.ultraThinMaterial)))
+                .background(Capsule().fill(live ? AnyShapeStyle(p.accent) : AnyShapeStyle(.ultraThinMaterial)).environment(\.colorScheme, live ? p.scheme : .dark))
                 .shadow(color: .black.opacity(live ? 0.35 : 0), radius: 4, y: 1)
                 .padding(Space.s2)
             }
@@ -120,7 +120,7 @@ struct RadioStationsView: View {
                     }
                 }
             }
-            .padding(.horizontal, Space.s7).padding(.top, PageUnderTitlebar.top).padding(.bottom, Space.s7)
+            .padding(.horizontal, Space.page).padding(.top, PageUnderTitlebar.top).padding(.bottom, Space.s7)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollIndicators(.never)
@@ -167,31 +167,25 @@ struct RadioStationsView: View {
         let width = side * 2 + gap, h: CGFloat = 156   // as the hub's mix cards
         let covers = libraryCovers
         return Button { state.startLibraryRadio(on: player) } label: {
-            ZStack(alignment: .bottomLeading) {
+            CoverWashCard(width: width, height: h) {
                 StationArt(covers: covers, side: width, corner: 0)
-                    .frame(width: width, height: h).clipped()
-                    .blur(radius: 26).scaleEffect(1.25)
-                LinearGradient(colors: [.black.opacity(0.25), .black.opacity(0.05), .black.opacity(0.7)],
-                               startPoint: .top, endPoint: .bottom)
+            } content: {
                 Label("Endless mix from your whole library", systemImage: "antenna.radiowaves.left.and.right")
-                    .font(.uiCallout.weight(.semibold)).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
+                    .font(.uiCallout.weight(.semibold)).foregroundStyle(p.washMuted).lineLimit(1)
                     .padding(Space.s4)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 HStack(alignment: .bottom, spacing: Space.s3) {
                     StationArt(covers: covers, side: 72, corner: Radius.row)
                         .shadow(color: .black.opacity(0.4), radius: 8, y: 4)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Library radio").font(.system(size: 20, weight: .bold)).foregroundStyle(.white)
+                        Text("Library radio").font(.system(size: 20, weight: .bold)).foregroundStyle(p.washText)
                         Text("\(state.albums.filter(\.isPlayable).count) albums").font(.uiCallout.weight(.medium))
-                            .foregroundStyle(.white.opacity(0.7))
+                            .foregroundStyle(p.washMuted)
                     }
                     Spacer(minLength: 44)
                 }
                 .padding(Space.s4)
             }
-            .frame(width: width, height: h)
-            .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
         }
         .buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0))
         .modifier(HoverOverlay(alignment: .bottomTrailing) {
@@ -310,7 +304,7 @@ struct RadioQueueView: View {
                     .frame(width: artSide)
                 queueColumn
             }
-            .padding(.horizontal, Space.s7)
+            .padding(.horizontal, Space.page)
             .padding(.top, WindowSize.titlebarHeight + Space.s5)
             .padding(.bottom, state.playerBarHeight + Space.s5)
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)

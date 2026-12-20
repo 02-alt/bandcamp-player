@@ -147,9 +147,9 @@ struct SearchOverlay: View {
                     // ones come up beneath it as it lands.
                     .opacity(state.searchFlying ? 0 : 1)
                     .animation(state.searchFlying ? nil : .easeOut(duration: 0.15), value: state.searchFlying)
+                    BottomRoom(height: Space.s7)
                 }
                 .scrollIndicators(.never)
-                .contentMargins(.bottom, Space.s7, for: .scrollContent)
                 .pageBleed()
                 .measureWidth { gridWidth = $0 }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(CrateCoverSource.space)) } action: {
@@ -161,7 +161,7 @@ struct SearchOverlay: View {
                 }
             }
             // Runs to the player bar, like the Library's grid, so the covers scroll up behind it.
-            .padding([.horizontal, .top], Space.page)
+            .padding(.horizontal, Space.page).padding(.top, Space.s5)
 
         }
         // Flat, full-bleed screen (see AlbumDetailView) — no rounded card corners.

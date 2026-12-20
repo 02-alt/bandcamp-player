@@ -131,6 +131,12 @@ struct GlassButton: ViewModifier {
                 // ink to the text colour while inactive so the label stays legible.
                 content.buttonStyle(.glassProminent).buttonBorderShape(shape)
                     .tint(p.accent).foregroundStyle(activeState == .inactive ? p.text : p.accentInk)
+            } else if p.scheme == .light {
+                // White mode: a raised white key, not grey glass.
+                content.buttonStyle(.glass).buttonBorderShape(shape)
+                    .tint(nil).foregroundStyle(p.text)
+                    .background(shape.fill(.white).shadow(color: .black.opacity(0.14), radius: 1, y: 0.5)
+                        .shadow(color: .black.opacity(0.09), radius: 6, y: 3))
             } else {
                 content.buttonStyle(.glass).buttonBorderShape(shape)
                     .tint(nil).foregroundStyle(p.text)

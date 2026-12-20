@@ -27,8 +27,17 @@ struct AirPlayButton: NSViewRepresentable {
 /// Liquid Glass background for the docked player bar (macOS 26+), so scrolling content lenses
 /// through it; a translucent material on earlier systems.
 private struct GlassBarBackground: ViewModifier {
+    @Environment(\.palette) private var p
     func body(content: Content) -> some View {
-        if #available(macOS 26.0, *) {
+        if p.scheme == .light {
+            content
+                // White mode: a white sheet laid over the bottom of the page.
+                .background {
+                    Rectangle().fill(.white.opacity(0.94)).background(.ultraThinMaterial)
+                        .overlay(alignment: .top) { Rectangle().fill(.black.opacity(0.05)).frame(height: 1) }
+                        .shadow(color: .black.opacity(0.08), radius: 18, y: -4)
+                }
+        } else if #available(macOS 26.0, *) {
             content.glassEffect(.regular, in: .rect)
         } else {
             content.background(.ultraThinMaterial)
@@ -70,8 +79,8 @@ struct PlayerBar: View {
         Group {
             if compact { compactBar } else { fullBar }
         }
-        // Consistent inset from the Space scale: md (Space.s4) vertical, lg (Space.s5) horizontal.
-        .padding(.vertical, Space.s4).padding(.horizontal, Space.s5)
+        // Consistent inset from the Space scale: md (Space.s4) vertical, the window margin horizontal.
+        .padding(.vertical, Space.s4).padding(.horizontal, Space.page)
         // The whole bar must swallow clicks so taps on its empty areas don't fall through the
         // translucent material to the tracklist scrolling behind it.
         .contentShape(Rectangle())
@@ -418,7 +427,7 @@ private struct VolumeControl: View {
 
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(p.edgeSoft).frame(height: 4)
+                    Capsule().fill(p.text.opacity(0.14)).frame(height: 4)
                     Capsule().fill(p.text).frame(width: geo.size.width * player.volume, height: 4)
                 }
                 .frame(maxHeight: .infinity)

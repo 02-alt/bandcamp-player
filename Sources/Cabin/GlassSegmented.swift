@@ -49,7 +49,7 @@ struct GlassSegmented<Value: Hashable>: View {
     /// Real interactive Liquid Glass on macOS 26 (lenses and merges with the bar inside the
     /// container); material fallback on older systems.
     @ViewBuilder private var pill: some View {
-        if #available(macOS 26.0, *) {
+        if p.scheme == .light { LightPill() } else if #available(macOS 26.0, *) {
             Color.clear.glassEffect(.regular.interactive(), in: Capsule())
                 .overlay(Capsule().strokeBorder(p.edge, lineWidth: 1))
         } else {

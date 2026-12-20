@@ -172,7 +172,7 @@ struct RootView: View {
             // The covers + player bar are the two non-negotiable elements; the inset keeps the bar
             // pinned to the bottom edge no matter how short the window gets.
             // Hidden while the full-window Now Playing screen is up.
-            .modifier(BottomBar {
+            .modifier(BottomBar(plainEdge: p.scheme == .light) {
                 // At the very smallest size (narrow Crate + short) drop the player bar too — just the
                 // cover. Covers are tap-to-play and the transport keys/media keys still work.
                 // Hide the bar entirely on first run (empty library, nothing playing) so the
@@ -515,10 +515,13 @@ extension AppState {
 /// register it and draw the system scroll-edge effect at its top (no painted hairline needed).
 /// Earlier: a plain safe-area inset.
 private struct BottomBar<Bar: View>: ViewModifier {
+    /// White mode's bar is an opaque sheet with its own shadow: the system's frosted strip above it
+    /// only drew a grey band across the covers.
+    var plainEdge: Bool
     @ViewBuilder var bar: () -> Bar
     func body(content: Content) -> some View {
         if #available(macOS 26.0, *) {
-            content.safeAreaBar(edge: .bottom, spacing: 0, content: bar)
+            content.scrollEdgeEffectHidden(plainEdge, for: .bottom).safeAreaBar(edge: .bottom, spacing: 0, content: bar)
         } else {
             content.safeAreaInset(edge: .bottom, spacing: 0, content: bar)
         }

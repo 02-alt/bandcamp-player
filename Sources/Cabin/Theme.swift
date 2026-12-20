@@ -14,8 +14,9 @@ enum Space {
     static let s6: CGFloat = 32
     static let s7: CGFloat = 48
     static let s8: CGFloat = 64
-    /// The side margin of every page (and the gap above its title). Pages don't pick their own.
-    static let page: CGFloat = s7
+    /// The window's side margin, for the header, every page and the player bar alike, so they share
+    /// one left and one right edge. Pages don't pick their own.
+    static let page: CGFloat = s5
 }
 
 /// Corner radii. By where a thing sits: floating above the page `card`, on the page `sm`, a row or
@@ -46,7 +47,9 @@ extension Font {
     static let uiCaption = Font.system(size: 10)
 }
 
-/// Monochrome palette resolved from the active color scheme.
+/// Monochrome palette resolved from the active color scheme. The two modes are two designs, not one
+/// inverted: dark is glass over a near-black page; white is a soft grey wall lit from above, with
+/// white objects raised off it by shadow (no outlines) and one black button.
 struct Palette {
     let scheme: ColorScheme
     /// System "Increase contrast": full-strength text, one muted tier, and visible hairlines.
@@ -54,42 +57,48 @@ struct Palette {
 
     var text: Color      {
         if highContrast { return scheme == .dark ? .white : .black }
-        return scheme == .dark ? Color(white: 0.96) : Color(white: 0.09)
+        return scheme == .dark ? Color(white: 0.96) : Color(white: 0.07)
     }
     var muted: Color     {
         if highContrast { return scheme == .dark ? Color(white: 0.84) : Color(white: 0.20) }
-        return scheme == .dark ? Color(white: 0.74) : Color(white: 0.33)
+        return scheme == .dark ? Color(white: 0.74) : Color(white: 0.28)
     }
     // Faintest text tier (section headers, captions, subtitles). Content sits on the cover-tinted
     // ambient (no glass scrim), which shifts the background luminance — so the tiers keep headroom
-    // above WCAG AA on the plain page (light: muted 7.6:1, muted2 5.7:1 on white; dark ≈ 9:1) to
+    // above WCAG AA on the plain page (light: muted 7.8:1, muted2 6.1:1; dark ≈ 9:1) to
     // stay ≥4.5:1 over that wash.
     var muted2: Color    {
         if highContrast { return muted }
-        return scheme == .dark ? Color(white: 0.70) : Color(white: 0.40)
+        return scheme == .dark ? Color(white: 0.70) : Color(white: 0.34)
     }
-    var page: Color      { scheme == .dark ? Color(white: 0.047) : .white }
+    var page: Color      { scheme == .dark ? Color(white: 0.047) : Color(white: 0.925) }
+    /// A card, tile or field lying on the page.
+    var card: Color { scheme == .dark ? glassFill : .white }
     var accent: Color    { text }
-    var accentInk: Color { page }
+    var accentInk: Color { scheme == .dark ? page : .white }
 
     var edge: Color      {
         if highContrast { return scheme == .dark ? Color.white.opacity(0.55) : Color.black.opacity(0.55) }
-        return scheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.12)
+        return scheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.08)
     }
     var edgeSoft: Color  {
         if highContrast { return scheme == .dark ? Color.white.opacity(0.32) : Color.black.opacity(0.32) }
-        return scheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.08)
+        return scheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.05)
     }
     var glassFill: Color {
         if highContrast { return scheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.08) }
-        return scheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.04)
+        return scheme == .dark ? Color.white.opacity(0.06) : Color.white.opacity(0.75)
     }
 
     var blob1: Color     { scheme == .dark ? Color.white.opacity(0.10) : .clear }
     var blob2: Color     { scheme == .dark ? Color.white.opacity(0.05) : .clear }
 
+    /// Text on a `CoverWashCard`: its title, and the quieter lines.
+    var washText: Color  { scheme == .dark ? .white : text }
+    var washMuted: Color { scheme == .dark ? .white.opacity(0.8) : muted }
+
     /// A cover's drop shadow: the same cast reads much heavier on white than on near-black.
-    func shadow(_ opacity: Double) -> Color { .black.opacity(scheme == .dark ? opacity : opacity * 0.55) }
+    func shadow(_ opacity: Double) -> Color { .black.opacity(scheme == .dark ? opacity : opacity * 0.62) }
 }
 
 private struct PaletteKey: EnvironmentKey {
@@ -132,7 +141,7 @@ struct GlassSurface<S: Shape>: ViewModifier {
         // the original smoked-black darkness.
         let dark = tint == nil ? 0.55 : 0.40
         let light = tint == nil ? 0.50 : 0.38
-        return scheme == .dark ? Color.black.opacity(dark) : Color.white.opacity(light)
+        return scheme == .dark ? Color.black.opacity(dark) : Color.white.opacity(light + 0.2)
     }
     private var rim: LinearGradient {
         // On white the edge has to be a grey line; a white one vanishes.
@@ -249,9 +258,17 @@ private struct CardSurface: ViewModifier {
     @Environment(\.palette) private var p
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        content
-            .background(shape.fill(emphasized ? p.accent.opacity(0.10) : p.glassFill))
-            .overlay(shape.strokeBorder(emphasized ? p.edge : p.edgeSoft, lineWidth: 1).allowsHitTesting(false))
+        if p.scheme == .light {
+            content
+                .background(shape.fill(p.card)
+                    .shadow(color: .black.opacity(0.07), radius: 1, y: 1)
+                    .shadow(color: .black.opacity(emphasized ? 0.12 : 0.07), radius: emphasized ? 20 : 14, y: emphasized ? 10 : 6))
+                .overlay { if p.highContrast { shape.strokeBorder(p.edge, lineWidth: 1).allowsHitTesting(false) } }
+        } else {
+            content
+                .background(shape.fill(emphasized ? p.accent.opacity(0.10) : p.glassFill))
+                .overlay(shape.strokeBorder(emphasized ? p.edge : p.edgeSoft, lineWidth: 1).allowsHitTesting(false))
+        }
     }
 }
 
@@ -280,5 +297,58 @@ struct PageTitle<Detail: View, Trailing: View>: View {
             trailing()
         }
         .frame(height: 44)
+    }
+}
+
+/// The sliding selection in a tab bar or segmented control, in white mode: a raised white key.
+struct LightPill: View {
+    var body: some View {
+        Capsule().fill(LinearGradient(colors: [.white, Color(white: 0.965)], startPoint: .top, endPoint: .bottom))
+            .shadow(color: .black.opacity(0.16), radius: 1, y: 1)
+            .shadow(color: .black.opacity(0.10), radius: 6, y: 3)
+    }
+}
+
+/// The gap after a scrolling page's last row. Space in the content, not a bottom `contentMargins`:
+/// with a margin the system draws its scroll edge that much above the player bar, as a hard line.
+struct BottomRoom: View {
+    var height: CGFloat
+    var body: some View { Color.clear.frame(height: height) }
+}
+
+/// A wide card washed in its own covers, blurred. Dark mode dims them for white text; white mode is a
+/// white card that only takes their colour (like the page, see `LitWall`), with dark text.
+struct CoverWashCard<Art: View, Content: View>: View {
+    let width: CGFloat
+    let height: CGFloat
+    @ViewBuilder var art: () -> Art
+    @ViewBuilder var content: () -> Content
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        let light = p.scheme == .light
+        let shape = RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+        ZStack(alignment: .bottomLeading) {
+            ZStack {
+                if light { Color(white: 0.97) }
+                art()
+                    .frame(width: width, height: height).clipped()
+                    .blur(radius: 26).scaleEffect(1.25)
+                    .saturation(light ? 1.5 : 1)
+                    .blendMode(light ? .color : .normal)
+                    .opacity(light ? 0.7 : 1)
+                if !light {
+                    LinearGradient(colors: [.black.opacity(0.25), .black.opacity(0.05), .black.opacity(0.7)],
+                                   startPoint: .top, endPoint: .bottom)
+                }
+            }
+            .frame(width: width, height: height)
+            .compositingGroup()
+            content()
+        }
+        .frame(width: width, height: height)
+        .clipShape(shape)
+        .background { if light { shape.fill(.white).shadow(color: .black.opacity(0.09), radius: 14, y: 6) } }
+        .contentShape(shape)
     }
 }

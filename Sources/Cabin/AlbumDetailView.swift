@@ -125,7 +125,7 @@ struct AlbumDetailView: View {
             }
             // Bottom padding is handled inside the scroll content instead, so the tracklist runs to
             // the window's bottom edge and continues behind the translucent player bar.
-            .padding(.horizontal, Space.s7)
+            .padding(.horizontal, Space.page)
             // A whole-page scroll pads its own content, so it can run to the window's top edge.
             .padding(.top, wholePageScrolls ? 0 : titlebarInset + topClearance)
 

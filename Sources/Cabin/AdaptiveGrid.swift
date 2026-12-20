@@ -32,7 +32,8 @@ enum CoverGrid {
         let minTile: CGFloat = width < 380 ? 108 : width < 620 ? 140 : 170
         let spacing = columns(for: width).spacing
         let n = max(1, ((width + spacing) / (minTile + spacing)).rounded(.down))
-        return (((width - (n - 1) * spacing) / n).rounded(.down), spacing)
+        // (To a quarter point: whole points left the row short of the right margin.)
+        return (((width - (n - 1) * spacing) / n * 4).rounded(.down) / 4, spacing)
     }
 
     /// Covers on a sideways shelf at the bottom of an album or artist page.

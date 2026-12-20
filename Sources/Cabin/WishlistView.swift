@@ -120,9 +120,9 @@ struct WishlistView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, Space.s5)
             }
+            BottomRoom(height: Space.s5)
         }
         .scrollIndicators(.never)
-        .contentMargins(.bottom, Space.s5, for: .scrollContent)
         .pageBleed()
         .measureWidth { gridWidth = $0 }
         // A refresh (or first load) resets paging back to the first page.

@@ -124,6 +124,8 @@ struct AmbientBackground: View {
                 p.page.opacity(0.22)   // the same light scrim on every screen
             }
             .ignoresSafeArea()
+        } else if p.scheme == .light, themed {
+            LitWall(album: ambient == nil ? nil : album).ignoresSafeArea()
         } else {
             // The "deep" look (from the original Art mode): near-black page, two cover-coloured
             // glows, a faint blurred copy of the cover for texture, then a dark veil over it all —
@@ -154,9 +156,35 @@ struct AmbientBackground: View {
                     }
                     .allowsHitTesting(false)
                 }
-                if themed { (p.scheme == .dark ? Color.black : p.page).opacity(0.42) }
+                if themed { Color.black.opacity(0.42) }
             }
             .ignoresSafeArea()
         }
+    }
+}
+
+/// White mode's page: a soft grey wall, brightest at the top. The playing cover hangs behind it,
+/// blurred like in dark mode, but only its colour reaches the wall (the `.color` blend keeps the
+/// wall's own lightness), so a dark cover never dirties the white and a black-and-white one leaves it grey.
+private struct LitWall: View {
+    let album: Album?
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [Color(white: 0.955), Color(white: 0.925), Color(white: 0.895)], startPoint: .top, endPoint: .bottom)
+            if let album {
+                GeometryReader { g in
+                    let side = max(g.size.width, g.size.height) * 1.15
+                    AlbumArt(album: album, corner: 0)
+                        .frame(width: side, height: side)
+                        .position(x: g.size.width / 2, y: g.size.height / 2)
+                        .blur(radius: 110)
+                        .saturation(1.3)
+                }
+                .blendMode(.color)
+                .opacity(0.5)
+                .allowsHitTesting(false)
+            }
+        }
+        .compositingGroup()
     }
 }

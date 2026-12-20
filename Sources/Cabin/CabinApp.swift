@@ -144,6 +144,8 @@ struct CabinApp: App {
                     // Screenshot/QA hook: CABIN_NP=1 starts the first album (or CABIN_ALBUM=<title>) and
                     // opens Now Playing; CABIN_NP=art opens Art mode instead, CABIN_NP=bar leaves it docked.
                     let env = ProcessInfo.processInfo.environment
+                    // CABIN_TINT=<title>: that album is "now playing", without sound, to check the cover colours.
+                    if let t = env["CABIN_TINT"]?.lowercased(), let a = state.albums.first(where: { $0.title.lowercased().contains(t) }) { state.nowPlayingAlbumID = a.id }
                     if let np = env["CABIN_NP"],
                        let a = env["CABIN_ALBUM"].flatMap({ w in state.albums.first { $0.title.lowercased().contains(w.lowercased()) } })
                             ?? state.albums.first {

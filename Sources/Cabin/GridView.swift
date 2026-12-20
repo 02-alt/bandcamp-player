@@ -64,9 +64,9 @@ struct GridView: View {
                     .padding(.top, Space.s2)
                     .padding(.bottom, state.selecting ? 72 : 0)   // room for the action bar
                 }
+                BottomRoom(height: Space.s5)
             }
             .scrollIndicators(.never)
-            .contentMargins(.bottom, Space.s5, for: .scrollContent)
             .modifier(TracksScrolling())
             .pageBleed()
             .measureWidth { gridWidth = $0 }
@@ -431,7 +431,7 @@ struct FilterChips: View {
                     .accessibilityAddTraits(on ? [.isSelected] : [])
                 }
             } }
-            .padding(.vertical, 4).padding(.horizontal, 2)
+            .padding(.vertical, 4)
         }
         .scrollIndicators(.never)
     }

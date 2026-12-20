@@ -224,6 +224,7 @@ struct PlaylistsView: View {
             }
         }
         .scrollIndicators(.never)
+        .scrollClipDisabled()   // the covers' shadows reach past the shelf
         .pageBleed()
     }
 
@@ -257,15 +258,12 @@ struct PlaylistsView: View {
     private func mixCard(_ pl: Playlist, width: CGFloat) -> some View {
         let h: CGFloat = 156
         return Button { open(pl.id) } label: {
-            ZStack(alignment: .bottomLeading) {
+            CoverWashCard(width: width, height: h) {
                 PlaylistMosaic(tracks: pl.coverTracks, side: width, custom: pl.coverImageData)
-                    .frame(width: width, height: h).clipped()
-                    .blur(radius: 26).scaleEffect(1.25)
-                LinearGradient(colors: [.black.opacity(0.25), .black.opacity(0.05), .black.opacity(0.7)],
-                               startPoint: .top, endPoint: .bottom)
+            } content: {
                 if let rule = pl.smart {
                     Label(rule.blurb, systemImage: rule.symbol)
-                        .font(.uiCallout.weight(.semibold)).foregroundStyle(.white.opacity(0.85))
+                        .font(.uiCallout.weight(.semibold)).foregroundStyle(p.washMuted)
                         .lineLimit(1)
                         .padding(Space.s4)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -275,17 +273,14 @@ struct PlaylistsView: View {
                         .clipShape(RoundedRectangle(cornerRadius: Radius.row, style: .continuous))
                         .shadow(color: .black.opacity(0.4), radius: 8, y: 4)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(pl.name).font(.system(size: 18, weight: .bold)).foregroundStyle(.white)
+                        Text(pl.name).font(.system(size: 18, weight: .bold)).foregroundStyle(p.washText)
                             .lineLimit(2).multilineTextAlignment(.leading)
-                        Text(pl.itemCountLabel).font(.uiCallout.weight(.medium)).foregroundStyle(.white.opacity(0.7))
+                        Text(pl.itemCountLabel).font(.uiCallout.weight(.medium)).foregroundStyle(p.washMuted)
                     }
                     Spacer(minLength: 44)
                 }
                 .padding(Space.s4)
             }
-            .frame(width: width, height: h)
-            .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
         }
         .buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0))
         .modifier(HoverOverlay(alignment: .bottomTrailing) {
@@ -562,7 +557,7 @@ private struct PlaylistDetail: View {
                 // The header rides inside the grid's scroll view so the whole page scrolls.
                 SetGrid(playlist: playlist, onAdd: isReadOnly ? nil : { addAlbumsShown = true },
                         header: AnyView(header.padding(.top, PageUnderTitlebar.top).padding(.bottom, Space.s6)))
-                    .padding(.horizontal, Space.s7)
+                    .padding(.horizontal, Space.page)
             } else {
                 trackList
             }
@@ -843,7 +838,7 @@ private struct PlaylistDetail: View {
                     }
                 }
             }
-            .padding(.horizontal, Space.s7)
+            .padding(.horizontal, Space.page)
             .padding(.bottom, Space.s7)
         }
         .scrollIndicators(.never)

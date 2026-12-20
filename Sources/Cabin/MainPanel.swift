@@ -12,9 +12,6 @@ struct MainPanel: View {
     // slivers of its neighbours — just covers + a minimal player bar. Uses the real NSWindow width
     // (state.windowWidth), not a GeometryReader — see WindowAccessor.
     private var solo: Bool { state.screen == .crate && state.windowWidth < 520 }
-    // Too narrow for the full header (centred tabs + trailing cluster overlap): swap to a compact
-    // header — a screen-picker menu + Search + a "•••" overflow — so nothing collides or clips.
-    private var compactHeader: Bool { !solo && state.windowWidth < 620 }
 
     private var detailOpen: Bool {
         state.anyDetailOpen
@@ -32,7 +29,7 @@ struct MainPanel: View {
                 // switch centred, the library buttons + Search on the right, at 44pt.
                 if !solo && state.hasLibraryHeader(player) {
                     headerBar
-                        .padding(.horizontal, Space.s5)
+                        .padding(.horizontal, Space.page)
                         .padding(.top, Space.s1)
                         .allowsHitTesting(!covered)
                         .disabled(covered && !flying)   // out of keyboard reach too, once it's gone
@@ -146,7 +143,7 @@ struct MainPanel: View {
                             // Flat layout: pull the header up to reclaim the old card's top margin,
                             // keeping just enough clearance for the window's traffic-light buttons.
                             // Pages over the Playlists hub are full-bleed like album pages (no tab header).
-                            .padding(.horizontal, state.playlistPageOpen ? 0 : (solo || compactHeader) ? Space.s4 : Space.s7)
+                            .padding(.horizontal, state.playlistPageOpen ? 0 : solo ? Space.s4 : Space.page)
                             .padding(.top, state.playlistPageOpen ? 0 : solo ? Space.s4 : Space.s5)
                             // Scrolling screens run to the player bar so their content scrolls up
                             // behind it; a bottom margin here clipped the covers short of the bar.
@@ -352,7 +349,7 @@ struct ScreenSwitch: View {
         if let screen = previewScreen, let rect = frames[screen] {
             pillGlass
                 // Brighter, thicker light-catching rim when the pill is live.
-                .overlay(Capsule().strokeBorder(active ? p.text.opacity(0.4) : p.edge,
+                .overlay(Capsule().strokeBorder(p.scheme == .light ? .clear : active ? p.text.opacity(0.4) : p.edge,
                                                 lineWidth: active ? 1.5 : 1))
                 .frame(width: rect.width, height: rect.height)
                 // Uniform grow + a liquid horizontal stretch (wider, a touch shorter) that
@@ -370,7 +367,7 @@ struct ScreenSwitch: View {
     // Real Liquid Glass (interactive → live edge lensing/refraction) on macOS 26, tinted
     // brighter than the bar; material fallback on older systems.
     @ViewBuilder private var pillGlass: some View {
-        if #available(macOS 26.0, *) {
+        if p.scheme == .light { LightPill() } else if #available(macOS 26.0, *) {
             // Pure Liquid Glass (no colour fill on top, which would mute it) → the pill reads as
             // real glass that lenses and merges with the bar inside the GlassEffectContainer.
             Color.clear.glassEffect(.regular.interactive(), in: Capsule())
