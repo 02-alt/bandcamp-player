@@ -256,7 +256,10 @@ struct SettingsView: View {
                     Slider(value: $player.roomAmount, in: 0...1)
                         .accessibilityLabel("Room effect amount")
                         .opacity(roomOn ? 1 : 0.45).disabled(!roomOn)
-                    note("Reshape the space the music plays in. “Through a Wall” muffles it like it's coming from the next apartment; “Tube Warmth” adds analog saturation; “Boombox”, “Old Radio” and “Basement Show” squeeze the band through a cheaper speaker. Amount dials the strength; it stacks on top of the EQ — pair it with the vinyl crackle on Now Playing.")
+                    note("“Tube Warmth” adds analog saturation, “Old Radio” squeezes the music through a small speaker, “Through a Wall” makes it come from the next apartment. Amount sets the strength. They stack on top of the EQ.")
+                    Divider().overlay(p.edgeSoft)
+                    toggleRow("Vinyl crackle", isOn: $player.vinylCrackle)
+                    note("A faint recording of a record’s surface under everything you play. It works on its own or with the effects above.")
                 }
 
                 // Menu bar

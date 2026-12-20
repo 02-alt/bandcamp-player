@@ -141,6 +141,7 @@ struct CabinApp: App {
                     player.onError = { [weak state] msg in state?.showNotice(msg) }
                     // Feed the "Auto" EQ preset the current album's genre.
                     player.currentGenre = { [weak state] in state?.nowPlayingAlbum?.genre }
+                    if player.vinylCrackle { player.applyCrackle() }
                     // Screenshot/QA hook: CABIN_NP=1 starts the first album (or CABIN_ALBUM=<title>) and
                     // opens Now Playing; CABIN_NP=art opens Art mode instead, CABIN_NP=bar leaves it docked.
                     let env = ProcessInfo.processInfo.environment

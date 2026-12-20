@@ -181,7 +181,7 @@ func albumMenuItems(for album: Album, state: AppState, player: PlayerEngine,
     func commit(_ apply: () -> Void) { committed = true; apply() }
 }
 
-/// The Room & vinyl and Slowed + Reverb rows, shared by every Now Playing surface (the screen right-click,
+/// The Room & vinyl, crackle and Slowed + Reverb rows, shared by every Now Playing surface (the screen right-click,
 /// the ••• button, the player bar) so the effects are reachable from any of them. Reads/writes the
 /// same `PlayerEngine` room state Settings uses.
 @MainActor
@@ -226,7 +226,12 @@ func effectsMenuItems(player: PlayerEngine) -> [AppMenuItem] {
     var amountItem = AppMenuItem(title: "Effect Amount", systemImage: "dial.medium") {}
     amountItem.submenu = amountSub
 
-    return [presetItem, amountItem, slowedReverbMenuItem(player: player)]
+    var crackleItem = AppMenuItem(title: "Vinyl Crackle", systemImage: player.vinylCrackle ? "checkmark" : "waveform.path") {
+        player.vinylCrackle.toggle()
+    }
+    crackleItem.selected = player.vinylCrackle
+
+    return [presetItem, amountItem, crackleItem, slowedReverbMenuItem(player: player)]
 }
 
 /// Snapshot of the Slowed + Reverb settings, so hovering a row can audition it and leaving the
@@ -308,7 +313,7 @@ func slowedReverbMenuItem(player: PlayerEngine) -> AppMenuItem {
 
 /// Right-click actions for a single (usually now-playing) track — used by the player bar
 /// and the full Now Playing screen. `includeEffects` appends the shared FX rows (Room & vinyl,
-/// amount) — on for the Now Playing surfaces, off for queue/list rows.
+/// amount, crackle) — on for the Now Playing surfaces, off for queue/list rows.
 @MainActor
 func nowPlayingTrackMenuItems(for track: Track, state: AppState, player: PlayerEngine,
                               includeEffects: Bool = false) -> [AppMenuItem] {

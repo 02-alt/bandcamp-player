@@ -146,7 +146,7 @@ final class PlayerEngine: ObservableObject {
     @Published var roomEnabled: Bool = UserDefaults.standard.bool(forKey: "cabin.roomEnabled") {
         didSet { UserDefaults.standard.set(roomEnabled, forKey: "cabin.roomEnabled"); refreshDSP() }
     }
-    @Published var roomPresetName: String = UserDefaults.standard.string(forKey: "cabin.roomPreset") ?? Room.off.name {
+    @Published var roomPresetName: String = Room.preset(named: UserDefaults.standard.string(forKey: "cabin.roomPreset") ?? "").name {
         didSet { UserDefaults.standard.set(roomPresetName, forKey: "cabin.roomPreset"); refreshDSP() }
     }
     /// Effect strength for the room DSP, 0 (barely there) … 1 (full). Applied as a wet/dry mix.
@@ -167,6 +167,21 @@ final class PlayerEngine: ObservableObject {
     var currentRoom: RoomProfile { roomEnabled ? Room.preset(named: roomPresetName) : Room.off }
     private var roomActive: Bool { !currentRoom.isNeutral }
     private var roomMix: Float { roomActive ? Float(min(1, max(0, roomAmount))) : 1 }
+    /// Record surface noise under the music, whatever is playing and whichever effect is on.
+    @Published var vinylCrackle: Bool = UserDefaults.standard.bool(forKey: "vinylCrackle") {
+        didSet { UserDefaults.standard.set(vinylCrackle, forKey: "vinylCrackle"); applyCrackle() }
+    }
+    /// The recording to mix in, once it's wanted and decoded.
+    private var crackle: CrackleLoop? { vinylCrackle ? CrackleLoop.loaded : nil }
+    /// Decodes the recording the first time it's needed (here and at launch), then applies it.
+    func applyCrackle() {
+        if vinylCrackle, CrackleLoop.loaded == nil {
+            Task { if await CrackleLoop.load() != nil { refreshDSP() } }
+        } else { refreshDSP() }
+    }
+    /// Anything to process at all? If not, the track plays without our tap.
+    private var dspActive: Bool { eqActive || roomActive || crackle != nil }
+
     /// The user's hand-tuned band gains (dB), used when the preset is "Custom".
     @Published var eqCustomGains: [Float] = PlayerEngine.loadCustomGains()
     /// Supplies the now-playing album's genre for the "Auto" EQ preset.
@@ -216,9 +231,10 @@ final class PlayerEngine: ObservableObject {
     /// remote streams. The caller must attach BEFORE playback starts, because a tap set after an
     /// item begins playing is ignored (this is why FX was silent on instant-start local files).
     private func prepareDSP(for item: AVPlayerItem) -> DSPAttach {
-        guard eqActive || roomActive else { return .none }
+        guard dspActive else { return .none }
         let eq = AudioEQ(gains: eqActive ? eqGains : EQ.flat.gains,
                          room: roomActive ? currentRoom : Room.off, amount: roomMix)
+        eq.setCrackle(crackle)
         activeEQs.removeAll { $0.eq == nil }   // drop drained decks so this can't grow unbounded
         activeEQs.append(WeakEQ(eq))
         return .pending(eq, item.asset)
@@ -237,13 +253,13 @@ final class PlayerEngine: ObservableObject {
     /// needed, otherwise re-cue the current track to attach/detach the tap.
     private func refreshDSP() {
         applyDSPToVari()
-        let want = eqActive || roomActive
+        let want = dspActive
         if want == eqAttached {
             let g = eqActive ? eqGains : EQ.flat.gains
             let r = roomActive ? currentRoom : Room.off
             let m = roomMix
             activeEQs.removeAll { $0.eq == nil }
-            for box in activeEQs { box.eq?.setGains(g); box.eq?.setRoom(r); box.eq?.setAmount(m) }
+            for box in activeEQs { box.eq?.setGains(g); box.eq?.setRoom(r); box.eq?.setAmount(m); box.eq?.setCrackle(crackle) }
         } else if !djActive, let track = activeTrack, player != nil {
             let pos = currentTime, was = isPlaying
             cancelCrossfade()
@@ -261,6 +277,7 @@ final class PlayerEngine: ObservableObject {
         dsp.setGains(eqActive ? eqGains : EQ.flat.gains)
         dsp.setRoom(roomActive ? currentRoom : Room.off)
         dsp.setAmount(roomMix)
+        vari.crackle = crackle
     }
 
     /// Shuffle picks a random next track; repeat-one replays the current track on end.
@@ -620,7 +637,7 @@ final class PlayerEngine: ObservableObject {
 
         let attach = prepareDSP(for: item)
         // Intent, not `item.audioMix != nil`: a pending tap attaches after the track loads.
-        eqAttached = eqActive || roomActive
+        eqAttached = dspActive
         installAVObservers(on: p, item: item, track: track)
 
         if t > 0 { p.seek(to: CMTime(seconds: t, preferredTimescale: 600)) }

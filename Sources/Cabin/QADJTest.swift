@@ -13,6 +13,7 @@ enum QADJTest {
         player.queueAdvanced = nil
         let saved = (player.djMode, player.speed, player.pitch, player.reverbMix)
         let savedRoom = (player.roomEnabled, player.roomPresetName)
+        let savedCrackle = player.vinylCrackle
         let album = mode == "local"
             ? state.albums.first { $0.hasLocalFiles && $0.isPlayable }
             : state.albums.first { $0.source == .bandcamp && !$0.hasLocalFiles && $0.isPlayable }
@@ -20,7 +21,7 @@ enum QADJTest {
         func log(_ s: String) { rec.lines.append(s) }
         guard let album else { log("NO_ALBUM"); finish(); return }
         log("ALBUM \(album.title)")
-        player.djMode = false; player.pitch = 0; player.reverbMix = 0
+        player.djMode = false; player.pitch = 0; player.reverbMix = 0; player.vinylCrackle = false
         state.play(album, on: player)
 
         Task { @MainActor in
@@ -43,6 +44,7 @@ enum QADJTest {
                 if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
                 log(String(format: "E %.2f %@", Date().timeIntervalSince(t0), label)); body()
             }
+            await at(1, "crackle") { player.vinylCrackle = true }
             await at(2, "classic") { player.djMode = true; player.speed = 0.80; player.pitch = 0; player.reverbMix = 40 }
             await at(5, "normal") { player.djMode = false; player.pitch = 0; player.reverbMix = 0 }
             await at(8, "classic") { player.djMode = true; player.speed = 0.80; player.pitch = 0; player.reverbMix = 40 }
@@ -50,11 +52,13 @@ enum QADJTest {
             for i in 1...20 { player.speed = 0.80 + 0.2 * Double(i) / 20; try? await Task.sleep(for: .milliseconds(30)) }
             await at(14, "room") { player.roomEnabled = true }
             if let room = Room.presets.first { player.roomPresetName = room.name }
-            await at(16, "end") {}
+            await at(16, "crackle off") { player.vinylCrackle = false }
+            await at(17, "end") {}
             sampler.cancel()
             log("INDEX start=\(startIndex) end=\(player.index)")
             player.djMode = saved.0; player.speed = saved.1; player.pitch = saved.2; player.reverbMix = saved.3
             player.roomEnabled = savedRoom.0; player.roomPresetName = savedRoom.1
+            player.vinylCrackle = savedCrackle
             finish()
         }
 
