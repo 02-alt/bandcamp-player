@@ -5,7 +5,7 @@ import CabinCore
 /// so it's **independent of the album list**: a Bandcamp re-sync rebuilds `Album`s from scratch
 /// (with no location), but this cache survives, so the map doesn't reset and nothing is re-fetched.
 /// An empty string is a deliberate "known miss" — the artist was looked up and MusicBrainz had no
-/// area — so we don't keep re-querying them. Mirrors `BPMStore`'s persistence.
+/// area — so we don't keep re-querying them.
 @MainActor
 final class ArtistLocationStore: ObservableObject {
     static let shared = ArtistLocationStore()

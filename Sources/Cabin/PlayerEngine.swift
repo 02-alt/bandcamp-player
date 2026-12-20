@@ -10,20 +10,18 @@ private let transitionModeKey = "cabin.transitionMode"
 
 /// How one track flows into the next.
 enum TransitionMode: String, CaseIterable, Identifiable {
-    case off, crossfade, beatmatch
+    case off, crossfade
     var id: String { rawValue }
     var label: String {
         switch self {
         case .off:        "Off"
         case .crossfade:  "Crossfade"
-        case .beatmatch:  "Beat-match"
         }
     }
     var blurb: String {
         switch self {
         case .off:        "Hard cut between tracks"
         case .crossfade:  "Equal-power overlap between tracks"
-        case .beatmatch:  "Overlap, nudging tempos together (owned files)"
         }
     }
 }
@@ -33,8 +31,7 @@ enum TransitionMode: String, CaseIterable, Identifiable {
 /// (AVAudioEngine) so the speed/pitch can be bent live with no dropouts.
 ///
 /// When a transition mode is on, the end of each track overlaps the next via a second
-/// AVPlayer deck (`deckB`) with an equal-power volume ramp — and, for beat-match, a
-/// pitch-preserved tempo nudge on the outgoing deck when both BPMs are known and close.
+/// AVPlayer deck (`deckB`) with an equal-power volume ramp.
 /// Holds just the moving playhead (position + track length). Split out of `PlayerEngine` so the
 /// ~5–10 Hz position updates only invalidate views that actually show progress — not `RootView`
 /// (the top of the tree) or the whole collection subtree, which observe `PlayerEngine` for other
@@ -121,19 +118,21 @@ final class PlayerEngine: ObservableObject {
         vari.reverbMix = djMode ? reverbMix : 0
     }
 
-    // MARK: Transitions (crossfade / beat-match)
+    // MARK: Transitions (crossfade)
     @Published var transitionMode: TransitionMode =
-        TransitionMode(rawValue: UserDefaults.standard.string(forKey: transitionModeKey) ?? "") ?? .off {
+        // (Beat-match is gone: whoever used it keeps the crossfade it was made of.)
+        UserDefaults.standard.string(forKey: transitionModeKey)
+            .map { $0 == "beatmatch" ? .crossfade : TransitionMode(rawValue: $0) ?? .off } ?? .off {
         didSet { UserDefaults.standard.set(transitionMode.rawValue, forKey: transitionModeKey) }
     }
     /// Overlap length when crossfading, in seconds.
     var crossfadeSeconds: Double = 6
-    /// Radio's "Auto-DJ continuous mix" — forces a beat-matched crossfade while a station plays,
+    /// Radio's "Auto-DJ continuous mix" — forces a crossfade while a station plays,
     /// without changing the user's saved `transitionMode`. Set by AppState on start/stop radio.
     @Published var autoDJ = false
 
-    /// The transition mode actually applied — Auto-DJ (radio) overrides to beat-match.
-    private var effectiveTransition: TransitionMode { autoDJ ? .beatmatch : transitionMode }
+    /// The transition mode actually applied — Auto-DJ (radio) overrides to a crossfade.
+    private var effectiveTransition: TransitionMode { autoDJ ? .crossfade : transitionMode }
 
     // MARK: Equalizer (10-band, applied via an MTAudioProcessingTap on the AVPlayer path)
     @Published var eqEnabled: Bool = UserDefaults.standard.bool(forKey: "cabin.eqEnabled") {
@@ -306,8 +305,6 @@ final class PlayerEngine: ObservableObject {
     /// Whether deck B's EQ/room tap was attached before it started playing (i.e. is audible).
     private var deckBTapLive = false
     private var crossfadeTargetIndex: Int?
-    /// Outgoing-deck rate target during a beat-matched fade (1 = no tempo change).
-    private var beatmatchRatio: Double = 1
 
     // DJ playback (local files only).
     private let vari = VarispeedPlayer()
@@ -585,7 +582,6 @@ final class PlayerEngine: ObservableObject {
         }
         pushNowPlaying()
         queueAdvanced?()
-        prefetchUpcomingTempo()
     }
 
     /// Play the current track through the varispeed (DJ) engine.
@@ -763,7 +759,7 @@ final class PlayerEngine: ObservableObject {
         pushNowPlaying()
     }
 
-    // MARK: Crossfade / beat-match
+    // MARK: Crossfade
 
     /// Called from the periodic observer: begin overlapping the next track once we're within
     /// the fade window of the current one. Only for normal (non-DJ) AVPlayer playback.
@@ -777,7 +773,7 @@ final class PlayerEngine: ObservableObject {
     }
 
     private func beginCrossfade() {
-        guard let p = player, hasNext, let out = activeTrack else { return }
+        guard player != nil, hasNext, activeTrack != nil else { return }
         let nextTrack = queue[index + 1]
         // If the next track would play through the varispeed (DJ) engine, don't crossfade —
         // the decks are AVPlayer-only.
@@ -795,21 +791,6 @@ final class PlayerEngine: ObservableObject {
 
         crossfading = true
         crossfadeTargetIndex = index + 1
-        beatmatchRatio = 1
-
-        // Beat-match: ease the outgoing tempo toward the incoming track's, pitch preserved —
-        // but only when both BPMs are known and within ~8% (a bigger gap warps audibly).
-        if effectiveTransition == .beatmatch,
-           let outBPM = TempoAnalyzer.shared.cachedBPM(for: out.streamURL),
-           let inBPM = TempoAnalyzer.shared.cachedBPM(for: nextTrack.streamURL),
-           outBPM > 0, inBPM > 0 {
-            let r = inBPM / outBPM
-            if r >= 0.92, r <= 1.08 {
-                beatmatchRatio = r
-                p.currentItem?.audioTimePitchAlgorithm = .timeDomain
-            }
-        }
-
         // Like startAV, deck B only starts once its tap is on — a tap set after play is ignored,
         // so starting first left every crossfaded track without EQ/room.
         let start = { [weak self] in
@@ -846,7 +827,6 @@ final class PlayerEngine: ObservableObject {
         // Equal-power curve: perceived loudness stays constant across the overlap.
         player?.volume = Float(cos(t * .pi / 2) * outVolume)
         deckB?.volume = Float(sin(t * .pi / 2) * outVolume)
-        if beatmatchRatio != 1, isPlaying { player?.rate = Float(1 + (beatmatchRatio - 1) * t) }
         if t >= 1 { commitCrossfade() }
     }
 
@@ -870,7 +850,6 @@ final class PlayerEngine: ObservableObject {
         player = incoming
         deckB = outgoing
         crossfading = false
-        beatmatchRatio = 1
         crossfadeTargetIndex = nil
 
         index = min(max(0, target), max(0, queue.count - 1))
@@ -892,7 +871,6 @@ final class PlayerEngine: ObservableObject {
         }
         pushNowPlaying()
         queueAdvanced?()
-        prefetchUpcomingTempo()
     }
 
     /// Abort an in-progress crossfade and restore the outgoing (primary) deck to full volume /
@@ -903,19 +881,11 @@ final class PlayerEngine: ObservableObject {
         fadeStart = nil
         crossfading = false
         crossfadeTargetIndex = nil
-        beatmatchRatio = 1
         deckB?.pause()
         deckB?.replaceCurrentItem(with: nil)
         player?.volume = Float(outVolume)
         lastAppliedRate = -1
         if isPlaying { applyRate() }
-    }
-
-    /// Warm the BPM cache for the current + next tracks so a beat-matched fade is ready in time.
-    private func prefetchUpcomingTempo() {
-        guard effectiveTransition == .beatmatch else { return }
-        if let cur = current?.streamURL { TempoAnalyzer.shared.prefetch(cur) }
-        if index + 1 < queue.count { TempoAnalyzer.shared.prefetch(queue[index + 1].streamURL) }
     }
 
     // MARK: Position timer (varispeed engine has no periodic observer)

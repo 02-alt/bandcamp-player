@@ -66,7 +66,8 @@ struct Playlist: Identifiable, Codable, Equatable {
         albumRefs = try c.decodeIfPresent([SetAlbum].self, forKey: .albumRefs) ?? []
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
         coverImageData = try c.decodeIfPresent(Data.self, forKey: .coverImageData)
-        smart = try c.decodeIfPresent(SmartRule.self, forKey: .smart)
+        // A recipe that no longer exists (By Tempo) leaves an ordinary playlist with the tracks it had.
+        smart = (try? c.decodeIfPresent(SmartRule.self, forKey: .smart)) ?? nil
     }
 
     var isSmart: Bool { smart != nil }

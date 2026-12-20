@@ -147,7 +147,7 @@ enum RadioPrefs {
         set { UserDefaults.standard.set(newValue, forKey: "cabin.moodOnline") }
     }
 
-    /// "Auto-DJ": while a station plays, blend tracks with a beat-matched crossfade.
+    /// "Auto-DJ": while a station plays, blend tracks with a crossfade.
     static var autoDJ: Bool {
         get { UserDefaults.standard.bool(forKey: "cabin.autoDJ") }
         set { UserDefaults.standard.set(newValue, forKey: "cabin.autoDJ") }

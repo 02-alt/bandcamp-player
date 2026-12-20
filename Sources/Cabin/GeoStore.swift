@@ -13,7 +13,7 @@ struct GeoPoint: Codable, Equatable {
 /// Turns Bandcamp artist-location strings ("Berlin, Germany") into map coordinates via Apple's
 /// on-device-friendly `CLGeocoder` — no API key. Results (and the country) are cached to disk so
 /// each distinct place is geocoded once; misses are remembered in-memory to avoid re-hitting the
-/// rate-limited geocoder in a session. Mirrors `BPMStore`'s persistence.
+/// rate-limited geocoder in a session.
 @MainActor
 final class GeoStore: ObservableObject {
     static let shared = GeoStore()

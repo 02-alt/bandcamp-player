@@ -183,7 +183,7 @@ struct CommandPalette: View {
         }
         // Transitions.
         for m in TransitionMode.allCases where m != player.transitionMode {
-            items.append(PaletteItem(title: "Transitions: \(m.label)", subtitle: m.blurb, systemImage: "shuffle", keywords: "transition crossfade beatmatch fade") { player.transitionMode = m })
+            items.append(PaletteItem(title: "Transitions: \(m.label)", subtitle: m.blurb, systemImage: "shuffle", keywords: "transition crossfade fade") { player.transitionMode = m })
         }
         // Screen navigation.
         let screens: [(String, String, AppState.Screen)] = [

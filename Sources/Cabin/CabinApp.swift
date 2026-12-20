@@ -359,16 +359,6 @@ final class SyncProgress: ObservableObject {
     var fraction: Double? { total > 0 ? min(1, Double(loaded) / Double(total)) : nil }
 }
 
-/// Progress of the "Analyze library" tempo pass, in its own observable so per-album ticks only
-/// invalidate the Settings row that shows them — not every view observing `AppState`.
-@MainActor
-final class BPMProgress: ObservableObject {
-    @Published var running = false
-    @Published var done = 0       // albums processed
-    @Published var total = 0      // albums to process
-    @Published var analyzed = 0   // tracks with a known BPM (store total)
-}
-
 /// The live main-window size in points (see `AppState.window`).
 @MainActor
 final class WindowMetrics: ObservableObject {
@@ -2102,7 +2092,7 @@ final class AppState: ObservableObject {
             radioActive = true
             currentRadioSeed = seed
             currentRadioLabel = label
-            // Auto-DJ: blend the station with beat-matched crossfades (unless DJ mode owns playback).
+            // Auto-DJ: blend the station with crossfades (unless DJ mode owns playback).
             player.autoDJ = RadioPrefs.autoDJ
             player.play(opening)
             showNotice("Radio: \(label)")
@@ -3530,61 +3520,6 @@ final class AppState: ObservableObject {
             }
         }
         return []
-    }
-
-    // MARK: - Tempo (BPM) analysis
-
-    let bpmProgress = BPMProgress()
-    private var bpmCancel = false
-
-    /// Tracks in the library with a known (stored) BPM.
-    var bpmKnownCount: Int { BPMStore.shared.total }
-
-    /// Analyse tempo for every track — local files *and* Bandcamp streams (each stream is
-    /// downloaded to a temp file, analysed, then discarded, so this uses real bandwidth and can
-    /// take a while). Skips already-analysed tracks; safe to re-run. Persists incrementally.
-    func analyzeLibraryBPM() {
-        guard !bpmProgress.running else { return }
-        bpmCancel = false
-        let targets = albums
-        bpmProgress.running = true
-        bpmProgress.done = 0
-        bpmProgress.total = targets.count
-        bpmProgress.analyzed = BPMStore.shared.total
-        Task { await runBPMAnalysis(targets) }
-    }
-
-    func stopBPMAnalysis() { bpmCancel = true }
-
-    private func runBPMAnalysis(_ targets: [Album]) async {
-        let batchSize = 3   // bound the download/analysis fan-out
-        for start in stride(from: 0, to: targets.count, by: batchSize) {
-            if bpmCancel { break }
-            let batch = Array(targets[start..<min(start + batchSize, targets.count)])
-            await withTaskGroup(of: Void.self) { group in
-                for album in batch { group.addTask { await self.analyzeAlbumBPM(album) } }
-            }
-            bpmProgress.done = min(start + batch.count, targets.count)
-            bpmProgress.analyzed = BPMStore.shared.total
-            BPMStore.shared.save()
-        }
-        BPMStore.shared.save()
-        bpmProgress.analyzed = BPMStore.shared.total
-        bpmProgress.running = false
-        if !bpmCancel { showNotice("Tempo analysis complete — \(BPMStore.shared.total) tracks.") }
-        // Refresh any tempo smart-shelves now that more BPMs are known.
-        Task { await rebuildSmartPlaylists() }
-    }
-
-    private func analyzeAlbumBPM(_ album: Album) async {
-        let tracks = await resolveTracks(for: album)
-        for (i, t) in tracks.enumerated() {
-            if bpmCancel { return }
-            if BPMStore.shared.bpm(album: album, index: i) != nil { continue }
-            if let bpm = await TempoAnalyzer.detectBPM(localOrRemote: t.streamURL) {
-                BPMStore.shared.set(bpm, album: album, index: i)
-            }
-        }
     }
 
     // MARK: - Bandcamp download (lossless, offline)

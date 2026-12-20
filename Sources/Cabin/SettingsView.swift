@@ -6,7 +6,6 @@ struct SettingsView: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
     @EnvironmentObject var updater: UpdaterModel
-    @EnvironmentObject var bpmProgress: BPMProgress
     @Environment(\.palette) private var p
 
     /// e.g. "1.0" from the bundle's CFBundleShortVersionString.
@@ -232,7 +231,7 @@ struct SettingsView: View {
                     if player.djMode {
                         note("Unavailable while DJ mode is on — the turntable engine plays one track at a time, so tracks can’t overlap. Turn DJ mode off to crossfade.")
                     } else {
-                        note(player.transitionMode.blurb + ". Crossfade overlaps the end of each track with the start of the next; Beat-match also nudges their tempos together (pitch preserved) for owned local files. Manual skips still cut instantly.")
+                        note(player.transitionMode.blurb + ". Crossfade overlaps the end of each track with the start of the next. Manual skips still cut instantly.")
                     }
                 }
 
@@ -501,24 +500,6 @@ struct SettingsView: View {
                                 }
                             }
                         }
-                    }
-                }
-
-                // Tempo (BPM) — analyse every track so BPM shelves & beat features have data.
-                card("Tempo (BPM)", icon: "metronome") {
-                    if bpmProgress.running {
-                        row("Analyzing \(bpmProgress.done) of \(bpmProgress.total) albums…") {
-                            HStack(spacing: Space.s3) {
-                                ProgressView().controlSize(.small)
-                                pillButton("Stop", subtle: true) { state.stopBPMAnalysis() }
-                            }
-                        }
-                        note("\(bpmProgress.analyzed) tracks analysed so far. Bandcamp tracks are streamed once to measure their tempo, then discarded.")
-                    } else {
-                        row("\(state.bpmKnownCount) track\(state.bpmKnownCount == 1 ? "" : "s") with known BPM") {
-                            pillButton(state.bpmKnownCount == 0 ? "Analyze library" : "Analyze new") { state.analyzeLibraryBPM() }
-                        }
-                        note("Detects each track's tempo to power BPM smart shelves. Local/downloaded files are read directly; Bandcamp tracks are streamed once to measure, then discarded — so a full pass uses bandwidth and takes a while. Already-analysed tracks are skipped.")
                     }
                 }
 

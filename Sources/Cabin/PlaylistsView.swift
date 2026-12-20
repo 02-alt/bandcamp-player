@@ -450,12 +450,6 @@ struct PlaylistsView: View {
         var year = AppMenuItem(title: "Best of Year…", systemImage: "trophy.fill") {}
         year.submenu = years
         items.append(year)
-        // Tempo shelves — auto-playlists bucketed by detected BPM (owned local files).
-        var tempo = AppMenuItem(title: "By Tempo…", systemImage: "metronome") {}
-        tempo.submenu = TempoBand.allCases.map { band in
-            AppMenuItem(title: band.title, systemImage: band.symbol) { state.createSmartPlaylist(.tempo(band)) }
-        }
-        items.append(tempo)
         return items
     }
 

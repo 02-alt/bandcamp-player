@@ -134,7 +134,7 @@ struct MainPanel: View {
                 // rebuilding the grid and re-running its tasks.
                     Group {
                         if state.screen == .settings {
-                            SettingsView().environmentObject(state.bpmProgress)
+                            SettingsView()
                         } else if state.screen == .recap {
                             RecapView()
                         } else {
