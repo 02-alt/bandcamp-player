@@ -3,8 +3,7 @@ import PackageDescription
 import Foundation
 
 // Build flavor. `CABIN_APPSTORE=1 swift build …` (make-mas.sh) produces the Mac App Store build:
-// no Sparkle (the store owns updates) and the APPSTORE compile flag, which also leaves out iPod
-// sync (it mounts disks and writes raw volumes, which the App Sandbox forbids). Default = the
+// no Sparkle (the store owns updates) and the APPSTORE compile flag. Default = the
 // Developer ID / DMG build, unchanged.
 let appStore = ProcessInfo.processInfo.environment["CABIN_APPSTORE"] == "1"
 

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds the Mac App Store flavor of Cabin (sandboxed, no Sparkle, no iPod sync).
+# Builds the Mac App Store flavor of Cabin (sandboxed, no Sparkle).
 #
 #   ./make-mas.sh --test   sandboxed .app, ad-hoc signed without iCloud — run it locally to find
 #                          anything the sandbox breaks (no profile or store certificate needed)

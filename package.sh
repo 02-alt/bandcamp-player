@@ -8,7 +8,7 @@ SRC_ICON="Sources/Cabin/Resources/AppIcon.png"
 ICON_COMPOSER="Icon/AppIcon.icon"   # Icon Composer bundle (Liquid Glass); takes precedence
 BUILD_CONFIG="${1:-release}"
 
-# Flavor: CABIN_APPSTORE=1 builds the Mac App Store variant (no Sparkle, no iPod — see
+# Flavor: CABIN_APPSTORE=1 builds the Mac App Store variant (no Sparkle — see
 # Package.swift) into its own build folder, so switching flavors never invalidates the other.
 APPSTORE="${CABIN_APPSTORE:-0}"
 BUILD_PATH=".build"

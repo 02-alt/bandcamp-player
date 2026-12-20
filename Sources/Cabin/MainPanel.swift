@@ -6,7 +6,6 @@ struct MainPanel: View {
     /// Re-render on live window resizes (this view reads the raw size) — see AppState.window.
     @EnvironmentObject private var windowMetrics: WindowMetrics
     @EnvironmentObject var state: AppState
-    @EnvironmentObject var ipod: IPodWatcher
     @Environment(\.palette) private var p
 
     // Narrow window: drop the whole top bar and let the Crate show a single big focused cover with
@@ -186,26 +185,6 @@ struct MainPanel: View {
 
     // MARK: Header (replaces the sidebar)
 
-    /// Narrow header: a screen-picker menu on the left, Search + a "•••" overflow on the right.
-    private var compactHeaderBar: some View {
-        HStack(spacing: Space.s3) {
-            ScreenPickerButton()
-            Spacer(minLength: Space.s2)
-            if !state.isConnected {
-                Button { state.connect() } label: {
-                    Text("Connect").font(.uiCallout.weight(.bold))
-                }
-                .modifier(GlassButton(prominent: true)).controlSize(.large)
-            }
-            IconButton(system: "magnifyingglass", label: "Search", tip: "Search") {
-                state.openSearch()
-            }
-            HeaderOverflowButton()
-        }
-        .animation(.spring(response: 0.5, dampingFraction: 0.62), value: ipod.device != nil)
-    }
-
-
     /// Library screens that are one tall scroll view (no fixed bottom chrome of their own).
     private var scrollsToBar: Bool {
         switch state.screen {
@@ -221,7 +200,6 @@ struct MainPanel: View {
         case .crate, .grid: LibraryPages(solo: solo)
         case .playlists: PlaylistsView()
         case .wishlist:  WishlistView()
-        case .ipod:      IPodView()
         case .recap, .settings: EmptyView()
         }
     }
@@ -282,102 +260,6 @@ struct SortMenuButton: View {
     }
 }
 
-/// Compact-header screen switcher: a labelled popup ("Grid ▾") that opens the view list, used in
-/// place of the full segmented bar when the window is too narrow for it.
-private struct ScreenPickerButton: View {
-    @EnvironmentObject var state: AppState
-    @EnvironmentObject var ipod: IPodWatcher
-    @Environment(\.palette) private var p
-    @State private var frame: CGRect = .zero
-
-    private var currentLabel: String {
-        switch state.screen {
-        case .crate: return "Crate"; case .grid: return "Grid"
-        case .playlists: return "Playlists"; case .wishlist: return "Wishlist"
-        case .ipod: return "iPod"; default: return "Library"
-        }
-    }
-
-    var body: some View {
-        Button { open() } label: {
-            HStack(spacing: 5) {
-                Text(currentLabel).font(.uiBody.weight(.bold)).lineLimit(1)
-                Image(systemName: "chevron.down").font(.uiCaption.weight(.bold)).foregroundStyle(p.muted)
-            }
-        }
-        .modifier(GlassButton()).controlSize(.large)
-        .accessibilityLabel("Switch view, \(currentLabel)")
-        .background(GeometryReader { g in
-            Color.clear.onAppear { frame = g.frame(in: .global) }
-                .onChange(of: g.frame(in: .global)) { _, f in frame = f }
-        })
-    }
-
-    private func open() {
-        var opts: [(String, String, AppState.Screen)] = [
-            ("Crate", "square.stack", .crate), ("Grid", "square.grid.2x2", .grid),
-            ("Playlists", "music.note.list", .playlists), ("Wishlist", "heart", .wishlist)
-        ]
-        if ipod.device != nil { opts.append(("iPod", "ipod", .ipod)) }
-        let items = opts.map { o in
-            AppMenuItem(title: o.0, systemImage: state.screen == o.2 ? "checkmark" : o.1) {
-                state.screen = o.2
-            }
-        }
-        state.showMenu(items, at: CGPoint(x: frame.minX, y: frame.maxY + 6))
-    }
-}
-
-/// Compact-header overflow ("•••"): the secondary actions (sort, select, add music, sync/connect,
-/// friends, settings) that don't fit as their own buttons on a narrow window.
-private struct HeaderOverflowButton: View {
-    @EnvironmentObject var state: AppState
-    @State private var frame: CGRect = .zero
-
-    var body: some View {
-        IconButton(system: "ellipsis", label: "More", tip: "More") { open() }
-            .background(GeometryReader { g in
-                Color.clear.onAppear { frame = g.frame(in: .global) }
-                    .onChange(of: g.frame(in: .global)) { _, f in frame = f }
-            })
-    }
-
-    private func open() {
-        var items: [AppMenuItem] = []
-        if state.screen == .grid {
-            var sort = AppMenuItem(title: "Sort", systemImage: "arrow.up.arrow.down") {}
-            sort.submenu = AppState.Sort.allCases.map { s in
-                AppMenuItem(title: s.label, systemImage: state.sort == s ? "checkmark" : s.icon) {
-                    state.sort = s
-                }
-            }
-            items.append(sort)
-            items.append(AppMenuItem(title: state.selecting ? "Done Selecting" : "Select Albums",
-                                     systemImage: "checkmark.circle") { state.enterSelection(!state.selecting) })
-            items.append(.divider())
-        }
-        items.append(AppMenuItem(title: "Import Files or Folder…", systemImage: "folder") { state.pickAndImport() })
-        items.append(AppMenuItem(title: "Import From Apple Music…", systemImage: "music.note") { state.importFromAppleMusic() })
-        if state.isConnected {
-            items.append(AppMenuItem(title: state.sync == .syncing ? "Syncing Bandcamp…" : "Sync Bandcamp",
-                                     systemImage: "arrow.triangle.2.circlepath") {
-                Task { await state.syncBandcamp(announce: true) }
-            })
-        } else {
-            items.append(AppMenuItem(title: "Connect Bandcamp…", systemImage: "link") { state.connect() })
-        }
-        items.append(.divider())
-        items.append(AppMenuItem(title: "Profile", systemImage: "person.crop.circle") { state.openProfile() })
-        if state.isConnected {
-            items.append(AppMenuItem(title: "Friends", systemImage: "person.2") { state.openFriends() })
-        }
-        items.append(AppMenuItem(title: "Settings", systemImage: "gearshape") {
-            withAnimation(.easeInOut(duration: 0.15)) { state.screen = .settings }
-        })
-        state.showMenu(items, at: CGPoint(x: frame.minX, y: frame.maxY + 6))
-    }
-}
-
 /// Switch for the collection views — the native segmented control, like Music's
 /// Library / Apple Music / iTunes Store switch.
 /// Frame of each segment, reported up in the switcher's own coordinate space so the draggable
@@ -430,8 +312,6 @@ struct ScreenSwitch: View {
         glassContainer {
             HStack(spacing: 3) {
                 ForEach(items, id: \.1) { segment($0.0, $0.1) }
-                // The iPod is no longer a tab — it's entered from the trailing iPod button (see
-                // MainPanel.trailingButtons), which only appears while a click-wheel iPod is connected.
             }
             .padding(4)
             .background(alignment: .topLeading) { pill }
@@ -562,10 +442,9 @@ struct ScreenSwitch: View {
 
 
 /// The title bar's right-hand cluster: Offline / Connect / Grid sort + Select, the glass group of
-/// Filter (small Crate) / Add / iPod / Friends / Settings, and Search (which opens a field in place).
+/// Filter (small Crate) / Add / Friends / Settings, and Search (which opens a field in place).
 struct HeaderTrailing: View {
     @EnvironmentObject var state: AppState
-    @EnvironmentObject var ipod: IPodWatcher
     @Environment(\.palette) private var p
 
     var body: some View {
@@ -608,7 +487,7 @@ struct HeaderTrailing: View {
             && (state.sizeBand == .small || state.crateStyle == .ring || state.crateStyle == .stack)
     }
 
-    /// Filter (small Crate) / Add / iPod / Friends / Settings, grouped on one glass capsule.
+    /// Filter (small Crate) / Add / Friends / Settings, grouped on one glass capsule.
     private var libraryButtons: some View {
         HStack(spacing: 0) {
             // Small windows and the Ring (centred caption, no side panel) keep the filters here.
@@ -638,15 +517,6 @@ struct HeaderTrailing: View {
             } label: { HeaderIcon(system: "plus") }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
             .help("Add music").modifier(LinkCursor())
-            // Only while a click-wheel iPod is connected; opens the full-window iPod mode.
-            if ipod.device != nil {
-                headerIconButton("ipod", help: "iPod", on: state.screen == .ipod) {
-                    withAnimation(.easeInOut(duration: 0.18)) {
-                        state.searchOpen = false
-                        state.goTo(state.screen == .ipod ? state.lastLibraryScreen : .ipod)
-                    }
-                }
-            }
             // Your photo: opens the drawer with your profile and the fans you follow.
             // (One geometry group: its "new music" dot can appear while the capsule is resizing, and
             // would otherwise slide in from where the photo used to be.)
@@ -661,7 +531,6 @@ struct HeaderTrailing: View {
         .padding(.horizontal, 4)
         .frame(height: HeaderMetrics.height)
         .modifier(HeaderGlass(shape: Capsule()))
-        .animation(.spring(response: 0.5, dampingFraction: 0.62), value: ipod.device != nil)
     }
 
     /// Search: a round glass button that turns into a search field in place.
@@ -703,7 +572,6 @@ struct HeaderTrailing: View {
             // (Grid's Sort + Select sit on its filter row — GridSortSelect — so this cluster, and the
             // tabs beside it, never change width between tabs.)
         }
-        .animation(.spring(response: 0.5, dampingFraction: 0.62), value: ipod.device != nil)
         .animation(.spring(response: 0.5, dampingFraction: 0.62), value: state.isOnline)
     }
 }
@@ -718,7 +586,7 @@ struct NativeScreenSwitch: View {
     ]
 
     var body: some View {
-        // Screens outside the four tabs (settings, recap, iPod) — and search — leave none selected.
+        // Screens outside the four tabs (settings, recap) — and search — leave none selected.
         Picker("View", selection: Binding(
             get: { !state.searchOpen && items.contains { $0.1 == state.screen } ? state.screen : nil },
             set: { s in

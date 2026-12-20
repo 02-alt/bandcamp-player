@@ -75,18 +75,6 @@ enum HistoryStore {
         persist(all)
     }
 
-    /// Append many events in one shot (a single cache update + one disk write) — used for bulk
-    /// imports like pulling an iPod's play counts, which would otherwise trigger thousands of writes.
-    static func appendBatch(_ events: [PlayEvent]) {
-        guard !events.isEmpty else { return }
-        lock.lock()
-        var all = cachedLocked()
-        all.append(contentsOf: events)
-        cache = all
-        lock.unlock()
-        persist(all)
-    }
-
     /// Replace another device's plays for one UTC day with the copy pulled from iCloud.
     static func replaceRemote(device: String, day: String, with events: [PlayEvent]) {
         lock.lock()

@@ -84,6 +84,10 @@ private extension NSView {
     }
 }
 
+/// Does nothing: iPod sync is gone, but the saved window size is keyed on the root view's modifier
+/// types (see `body`), so dropping this one would reset everyone's window to its default size.
+final class IPodWatcher: ObservableObject {}
+
 @main
 struct CabinApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
@@ -162,7 +166,6 @@ struct CabinApp: App {
                     case "grid": state.screen = .grid
                     case "playlists": state.screen = .playlists
                     case "wishlist": state.screen = .wishlist
-                    case "ipod": state.screen = .ipod
                     case "recap": state.screen = .recap
                     case "settings": state.screen = .settings
                     case "album":   // CABIN_ALBUM=<title> picks the album (else the first)
@@ -375,7 +378,7 @@ final class WindowMetrics: ObservableObject {
 /// App-wide UI state.
 @MainActor
 final class AppState: ObservableObject {
-    enum Screen: Hashable { case crate, grid, playlists, wishlist, ipod, recap, settings }
+    enum Screen: Hashable { case crate, grid, playlists, wishlist, recap, settings }
     enum Filter: Hashable { case all, new, favourites, downloaded, bandcamp, imported }
     /// Grid ordering. `.artist` also switches the grid to grouped, sticky-header sections —
     /// it replaces the old standalone Artists tab.
@@ -745,9 +748,6 @@ final class AppState: ObservableObject {
     }
 
     /// Transient, user-facing error/status message (auto-clears). Rendered as a banner in RootView.
-    /// Mirror of the connected iPod (from IPodWatcher) so context menus can offer "Add to iPod".
-    @Published var connectedIPod: IPodDevice?
-
     @Published var notice: String?
     /// The orbiting-covers overlay for a sync / import / send the user started (CoverActivity.swift).
     @Published var coverActivity: CoverActivity?
@@ -1020,7 +1020,7 @@ final class AppState: ObservableObject {
     }
 
     /// Drop the memos so the next read rebuilds them — used after a bulk history change (e.g.
-    /// importing an iPod's play counts) that doesn't go through the incremental `recordPlay` path.
+    /// plays pulled from another device) that doesn't go through the incremental `recordPlay` path.
     func invalidatePlayCounts() { playCountMemo = nil; playCountByKeyMemo = nil; objectWillChange.send() }
 
     func flip(_ delta: Int) {

@@ -453,7 +453,7 @@ struct AlbumDetailView: View {
         if isCurrentAlbum, cur.id == track.id || cur.title == track.title || player.index == i {
             return true
         }
-        // Otherwise the same song may be playing from another source (e.g. the iPod, or a
+        // Otherwise the same song may be playing from another source (e.g. a
         // duplicate album) — match it by title + artist so the row still lights up.
         return cur.title == track.title && !track.artist.isEmpty
             && cur.artist.caseInsensitiveCompare(track.artist) == .orderedSame

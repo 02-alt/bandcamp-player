@@ -23,7 +23,7 @@ struct LocalLibraryStore: LibraryStore {
 
     // Encoding the whole library (each album carries its embedded cover bytes) is expensive, so
     // it runs off the calling thread. Callers hit `save` on the main actor — often several times
-    // in a tight loop (enrichment, iPod import) — so a generation token coalesces a burst into a
+    // in a tight loop (enrichment, import) — so a generation token coalesces a burst into a
     // single encode+write of the latest snapshot and never blocks the UI.
     private static let ioQueue = DispatchQueue(label: "com.cabin.library.io", qos: .utility)
     private static let genLock = NSLock()

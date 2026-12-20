@@ -62,7 +62,6 @@ private struct WindowAccessor: NSViewRepresentable {
 struct RootView: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
-    @EnvironmentObject var ipod: IPodWatcher
     @Environment(\.colorSchemeContrast) private var contrast
     /// Raw window size (uiZoom, tiny-window rules) — see AppState.window. Re-published to the
     /// subtree below for the few views that read pixels.
@@ -195,10 +194,6 @@ struct RootView: View {
             .onReceive(NotificationCenter.default.publisher(for: .openSlowedReverbFX)) { _ in
                 state.showSlowedReverbPanel = true
             }
-            // Mirror the connected iPod for context menus. `onChange(initial:)` runs after the
-            // view is instantiated — mutating state here (unlike in onReceive, which replays during
-            // graph instantiation and aborts) is safe.
-            .onChange(of: ipod.device, initial: true) { _, dev in state.connectedIPod = dev }
             .onChange(of: panelCovered) { _, covered in
                 let size = panelSizeBox.size
                 var t = Transaction(); t.disablesAnimations = true
@@ -409,10 +404,6 @@ struct RootView: View {
             if abs(state.screenHeight - h) > 0.5 { state.screenHeight = h }
         }))
         .toolbar { titlebarToolbar }
-        // If the iPod is unplugged while its screen is open, fall back to the Crate.
-        .onChange(of: ipod.device) { _, dev in
-            if dev == nil && state.screen == .ipod { state.screen = state.lastLibraryScreen }
-        }
         .uiZoom(scale: state.uiScale, size: CGSize(width: state.windowWidth, height: state.windowHeight))
         .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
             state.handleDrop(providers)

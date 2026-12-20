@@ -33,7 +33,6 @@ struct SettingsView: View {
     @AppStorage("listeningMarks") private var listeningMarks = true
     @AppStorage("lyricsEnabled") private var lyricsEnabled = true
     @AppStorage("crateArrows") private var crateArrows = false
-    @AppStorage("ipodSkin") private var ipodSkin = IPodSkin.black.rawValue
     @AppStorage("tripBudget") private var tripBudget = 40
     @AppStorage("cloudSyncImports") private var cloudSyncImports = false
     @AppStorage("cabin.statsSync") private var statsSync = true
@@ -165,30 +164,6 @@ struct SettingsView: View {
                         toggleRow("Listening marks", isOn: $listeningMarks)
                         note("Sleeves you play a lot slowly wear a ring where the record presses against them: a few scuffs along the bottom at first, a full worn ring after many plays.")
                     }
-                }
-
-                // iPod — colour finish of the Classic replica. Last in General since the iPod view
-                // only appears when a device is connected.
-                card("iPod", icon: "ipod") {
-                    HStack(alignment: .top, spacing: Space.s5) {
-                        ForEach(IPodSkin.allCases) { s in
-                            Button { ipodSkin = s.rawValue } label: {
-                                VStack(spacing: 6) {
-                                    iPodMini(skin: s)
-                                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                            .strokeBorder(p.accent, lineWidth: ipodSkin == s.rawValue ? 2.5 : 0)
-                                            .padding(-4))
-                                    Text(s.name).font(.system(size: 10, weight: ipodSkin == s.rawValue ? .semibold : .regular))
-                                        .foregroundStyle(ipodSkin == s.rawValue ? p.text : p.muted).lineLimit(1)
-                                }
-                            }
-                            .buttonStyle(.soft)
-                            .accessibilityLabel("\(s.name) iPod")
-                            .accessibilityAddTraits(ipodSkin == s.rawValue ? [.isSelected] : [])
-                        }
-                        Spacer()
-                    }
-                    note("The colour finish of the Classic iPod replica shown in the iPod view.")
                 }
 
                     }   // end General
@@ -588,7 +563,7 @@ struct SettingsView: View {
                     row("Reduce Motion") {
                         Text("Follows System Settings").font(.uiCallout).foregroundStyle(p.muted)
                     }
-                    note("Cabin honours macOS ▸ System Settings ▸ Accessibility ▸ Display ▸ Reduce Motion everywhere — the crate flip, breathing orbs, flowing art backdrop and iPod animations all fall back to still frames or instant cuts when it's on.")
+                    note("Cabin honours macOS ▸ System Settings ▸ Accessibility ▸ Display ▸ Reduce Motion everywhere — the crate flip, breathing orbs, and flowing art backdrop all fall back to still frames or instant cuts when it's on.")
                     Divider().overlay(p.edgeSoft)
                     row("Reduce Transparency") {
                         Text("Follows System Settings").font(.uiCallout).foregroundStyle(p.muted)
@@ -1075,30 +1050,6 @@ struct SettingsView: View {
                 Capsule().fill(pal.accent).frame(width: 18, height: 8)
             }
         }
-    }
-
-    /// A small iPod silhouette in a skin's finish, so the colour picker shows the real look.
-    private func iPodMini(skin: IPodSkin) -> some View {
-        let w: CGFloat = 46
-        return VStack(spacing: 0) {
-            RoundedRectangle(cornerRadius: 2, style: .continuous)
-                .fill(Color(white: 0.97))
-                .frame(width: w * 0.74, height: w * 0.52)
-                .padding(.top, w * 0.12)
-            Spacer(minLength: 0)
-            Circle()
-                .fill(RadialGradient(colors: skin.wheel, center: .center, startRadius: 0, endRadius: w * 0.24))
-                .frame(width: w * 0.48, height: w * 0.48)
-                .overlay(Circle().fill(skin.wheel.last ?? .gray).overlay(Circle().fill(.black.opacity(0.12)))
-                    .frame(width: w * 0.17, height: w * 0.17))
-                .padding(.bottom, w * 0.12)
-        }
-        .frame(width: w, height: w * 1.5)
-        .background(LinearGradient(colors: skin.body, startPoint: .top, endPoint: .bottom))
-        .clipShape(RoundedRectangle(cornerRadius: w * 0.14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: w * 0.14, style: .continuous)
-            .strokeBorder(.white.opacity(0.25), lineWidth: 0.5))
-        .shadow(color: .black.opacity(0.25), radius: 4, y: 2)
     }
 
     @ViewBuilder

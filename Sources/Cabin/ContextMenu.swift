@@ -130,11 +130,6 @@ func albumMenuItems(for album: Album, state: AppState, player: PlayerEngine,
     if album.source == .local && (album.hasLocalFiles || album.url != nil) {
         manage.append(AppMenuItem(title: "Re-scan Artwork", systemImage: "photo") { state.rescanArtwork([album.id]) })
     }
-    if let ipod = state.connectedIPod, album.hasLocalFiles || album.url != nil {
-        manage.append(AppMenuItem(title: "Add to iPod", systemImage: "arrow.down.to.line") {
-            state.addToIPod([album.id], device: ipod)
-        })
-    }
     if !manage.isEmpty {
         var manageItem = AppMenuItem(title: "Manage", systemImage: "slider.horizontal.3") {}
         manageItem.submenu = manage
@@ -392,15 +387,6 @@ private func selectionMenuItems(_ ids: Set<UUID>, state: AppState) -> [AppMenuIt
         items.append(AppMenuItem(title: "Re-scan Artwork", systemImage: "photo") {
             state.rescanArtwork(ids)
         })
-    }
-    // Add to a connected iPod — any selected albums that have local audio to copy.
-    if let ipod = state.connectedIPod {
-        let addable = members.filter { $0.hasLocalFiles || $0.url != nil }.map(\.id)
-        if !addable.isEmpty {
-            items.append(AppMenuItem(title: "Add \(addable.count) to iPod", systemImage: "arrow.down.to.line") {
-                state.addToIPod(Set(addable), device: ipod)
-            })
-        }
     }
     items.append(.divider())
     items.append(AppMenuItem(title: "Delete \(ids.count) Albums", systemImage: "trash", role: .destructive, holdToConfirm: true,
