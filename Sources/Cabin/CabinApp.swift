@@ -182,7 +182,13 @@ struct CabinApp: App {
                         state.openedAlbumID = (want.flatMap { w in state.albums.first { $0.title.lowercased().contains(w) } }
                                                ?? state.albums.first)?.id
                     case "artist": if let a = state.albums.first { state.openArtist(a.artist) }
-                    case "map": state.mapOpen = true
+                    case "map":
+                        state.mapOpen = true
+                        // CABIN_DEMO_WISHLIST=1: a wishlist made of library albums (new ids), to load the Wishlist map offline.
+                        if ProcessInfo.processInfo.environment["CABIN_DEMO_WISHLIST"] == "1" {
+                            state.wishlist = state.albums.filter { $0.source == .bandcamp }.map { var c = $0; c.id = UUID(); return c }
+                            state.wishlistLoad = .loaded
+                        }
                     case "friends": state.openFriends()
                     case "profile": state.openProfile()
                     case "search": state.searchOpen = true; state.searchQuery = ProcessInfo.processInfo.environment["CABIN_QUERY"] ?? "carrot"

@@ -87,7 +87,7 @@ struct CollectionMapView: View {
 
     @State private var selected: MapPlace?
     @State private var expandedAlbum: UUID?
-    @State private var source: MapSource = .owned
+    @State private var source: MapSource = MapSource(rawValue: ProcessInfo.processInfo.environment["CABIN_MAPSRC"] ?? "") ?? .owned  // QA: CABIN_MAPSRC=wishlist
     @State private var listExpanded = false
     @State private var camera: MapCameraPosition = .automatic
     @State private var collapsedFriends: Set<Int> = []
@@ -173,7 +173,7 @@ struct CollectionMapView: View {
     var body: some View {
         // Group nearby places into clusters sized to the current zoom, so ~200 city pins don't
         // pile up at world view. Zooming in shrinks the grid, splitting clusters into finer places.
-        let clustered = clusters(places, cellDeg: max(0.02, zoomSpan / 6))
+        let clustered = clusters(places, cellDeg: Self.cellDeg(forSpan: zoomSpan))
         let maxCount = max(1, clustered.map(\.albumCount).max() ?? 1)
         // Full-window page: the map fills everything, edge to edge; the header + place panel float
         // over it in liquid glass.
@@ -194,8 +194,14 @@ struct CollectionMapView: View {
                 }
             }
             .onMapCameraChange(frequency: .onEnd) { ctx in
+                // Only a change of zoom STEP regroups the pins. Updating on every small change
+                // looped: the automatic camera refits to the pins → the span shifts a little → the
+                // pins regroup → the camera refits again… (a 3-minute hang on the Wishlist map,
+                // where new pins keep arriving while it geocodes).
                 let d = ctx.region.span.latitudeDelta
-                if d.isFinite, d > 0 { zoomSpan = d }
+                // A margin (×1.4) round the step stops it flipping back and forth right on a boundary.
+                if d.isFinite, d > 0, Self.cellDeg(forSpan: d) != Self.cellDeg(forSpan: zoomSpan),
+                   max(d / zoomSpan, zoomSpan / d) > 1.4 { zoomSpan = d }
             }
             .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
             // Force the map dark + palette-tinted so it reads as part of the app, not Apple Maps.
@@ -478,6 +484,13 @@ struct CollectionMapView: View {
         let places: [MapPlace]
         var albumCount: Int { places.reduce(0) { $0 + $1.albums.count } }
         var single: MapPlace? { places.count == 1 ? places[0] : nil }
+    }
+
+    /// The clustering grid for a visible span, snapped to whole zoom steps (powers of two), so
+    /// small camera adjustments never change how the pins are grouped.
+    static func cellDeg(forSpan span: Double) -> Double {
+        let raw = max(0.02, span / 6)
+        return pow(2, (log2(raw)).rounded(.down))
     }
 
     /// Bucket places onto a lat/lon grid whose cell is `cellDeg` wide, merging everything in a cell
