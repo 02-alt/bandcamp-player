@@ -211,6 +211,7 @@ struct CreditProfileView: View {
     @EnvironmentObject private var player: PlayerEngine
     @ObservedObject private var index = CreditIndex.shared
     @Environment(\.palette) private var p
+    @Environment(\.pageMargin) private var pageMargin
     @Environment(\.creditLeave) private var leave
     @State private var showAllSongs = false
     @State private var bandcampSearch: URL?
@@ -227,7 +228,7 @@ struct CreditProfileView: View {
                         timelineSection(guest)
                         collaboratorsSection(person)
                     }
-                    .padding(.horizontal, Space.s5)
+                    .padding(.horizontal, pageMargin)
                     .padding(.top, Space.s2)
                     .padding(.bottom, 120)
                 }
@@ -240,7 +241,7 @@ struct CreditProfileView: View {
             }
         }
         .navigationBarTitleDisplayMode(.inline)
-        .background(p.page.ignoresSafeArea())
+        .cabinPage()
         .sheet(item: $bandcampSearch) { url in SafariView(url: url).ignoresSafeArea() }
     }
 
@@ -385,7 +386,7 @@ struct CreditProfileView: View {
                             let roles = Array(Set(guest.filter { $0.albumID == a.id }.map(\.role))).sorted()
                             Button { open(a.id) } label: {
                                 VStack(alignment: .leading, spacing: 4) {
-                                    AlbumArt(album: a, corner: 10).frame(width: 140, height: 140)
+                                    AlbumArt(album: a, corner: CoverGrid.corner).frame(width: 140, height: 140)
                                     Text(a.title).font(.subheadline.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
                                     Text(a.artist).font(.footnote).foregroundStyle(p.muted).lineLimit(1)
                                     Text(roles.joined(separator: ", ")).font(.caption).foregroundStyle(p.muted2).lineLimit(1)
@@ -475,7 +476,7 @@ struct CreditProfileView: View {
     // MARK: Actions
 
     private func sectionTitle(_ text: String) -> some View {
-        Text(text).font(.title3.bold()).foregroundStyle(p.text).accessibilityAddTraits(.isHeader)
+        SectionTitle(text)
     }
 
     /// Leave the profile for an album page — closing the hosting sheet first when there is one.

@@ -9,6 +9,10 @@ struct RootView_iOS: View {
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    /// Every page's side margin: 20 on a phone, the Mac's 24 at iPad (regular) width.
+    private var pageMargin: CGFloat { Space.page(compact: sizeClass != .regular) }
 
     enum TabID: Hashable { case library, search, playlists, wishlist }
     @State private var tab: TabID = .library
@@ -75,6 +79,7 @@ struct RootView_iOS: View {
         }
         .overlay(alignment: .top) { noticeBanner(p) }
         .overlay { ContextMenuLayer().environment(\.palette, p) }
+        .environment(\.pageMargin, pageMargin)
         .task { if state.isConnected { await state.buildFriendOwnership() } }
         // Fill in missing credits (credit profiles) slowly — foreground, Wi-Fi, not Low Power.
         .task { CreditBackfill.start(state: state) }
@@ -395,6 +400,7 @@ struct RootView_iOS: View {
             Tab("Library", systemImage: "square.grid.2x2.fill", value: TabID.library) {
                 NavigationStack {
                     LibraryWheel(coverNS: zoomNS)
+                        .cabinPage()
                         .navigationBarTitleDisplayMode(.inline)
                         // iPad/Files: drop audio files or folders onto the library to import them,
                         // routing through the same security-scoped sink as the file picker.
@@ -468,6 +474,7 @@ struct RootView_iOS: View {
             Tab("Playlists", systemImage: "music.note.list", value: TabID.playlists) {
                 NavigationStack {
                     PlaylistsView()
+                        .cabinPage()
                         .navigationTitle("Playlists")
                         .navigationBarTitleDisplayMode(.inline)   // centred, like Search + Wishlist
                     // NOTE: albumDetailDestination is applied *inside* the playlist/set detail
@@ -544,7 +551,6 @@ struct RootView_iOS: View {
         let items = q.isEmpty ? state.wishlist : state.wishlist.filter {
             $0.title.lowercased().contains(q) || $0.artist.lowercased().contains(q)
         }
-        let cols = [GridItem(.adaptive(minimum: 160), spacing: Space.s5)]
         ScrollView {
             if BandcampFriday.isToday() { bandcampFridayBanner }
             if state.wishlist.isEmpty {
@@ -560,18 +566,9 @@ struct RootView_iOS: View {
                         .padding(.top, Space.s6)
                 }
             } else {
-                LazyVGrid(columns: cols, alignment: .leading, spacing: Space.s6) {
-                    ForEach(items) { album in
+                CoverGridStack(items) { album in
                         NavigationLink { ExternalAlbumDetailView(album: album).environment(\.palette, pal) } label: {
-                            VStack(alignment: .leading, spacing: Space.s2) {
-                                AlbumArt(album: album, corner: 12).aspectRatio(1, contentMode: .fit)
-                                    .overlay(alignment: .bottomTrailing) {
-                                        let owners = state.owners(forBandcampURL: album.bandcampItemURL)
-                                        if !owners.isEmpty { OwnersMacaron(friends: owners, size: 33).padding(Space.s2) }
-                                    }
-                                Text(album.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                                Text(album.artist).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
-                            }
+                            GridCover(album: album, owners: state.owners(forBandcampURL: album.bandcampItemURL))
                         }
                         .buttonStyle(.plain)
                         .contextMenu {
@@ -580,13 +577,15 @@ struct RootView_iOS: View {
                                 Button { openURL(url) } label: { Label("Buy on Bandcamp", systemImage: "bag") }
                             }
                         }
-                    }
                 }
-                .padding(Space.s4)
+                .padding(.horizontal, pageMargin)
+                .padding(.top, Space.s4)
+                .padding(.bottom, Space.s6)
             }
         }
         .scrollIndicators(.hidden)
         .refreshable { await state.syncWishlist(force: true) }
+        .cabinPage()
     }
 
     private var pal: Palette { Palette(scheme: state.scheme, highContrast: contrast == .increased) }
@@ -596,48 +595,40 @@ struct RootView_iOS: View {
         HStack(spacing: Space.s3) {
             Image(systemName: "party.popper.fill").font(.system(size: 20)).foregroundStyle(pal.accent)
             VStack(alignment: .leading, spacing: 2) {
-                Text("It's Bandcamp Friday").font(.system(size: 15, weight: .bold)).foregroundStyle(pal.text)
+                Text("It's Bandcamp Friday").font(.uiTitle3.weight(.bold)).foregroundStyle(pal.text)
                 Text("Bandcamp waives its cut today — ~100% goes to the artists.")
-                    .font(.system(size: 12)).foregroundStyle(pal.muted).fixedSize(horizontal: false, vertical: true)
+                    .font(.uiSubheadline).foregroundStyle(pal.muted).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
         }
         .padding(Space.s4)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(pal.accent.opacity(0.14)))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(pal.accent.opacity(0.5), lineWidth: 1))
-        .padding(.horizontal, Space.s4).padding(.top, Space.s2).padding(.bottom, Space.s3)
+        .cardSurface(Radius.sm, emphasized: true)
+        .padding(.horizontal, pageMargin).padding(.top, Space.s2)
     }
 
     @ViewBuilder
     private var searchResults: some View {
-        let cols = [GridItem(.adaptive(minimum: 160), spacing: Space.s5)]
         ScrollView {
-            // People in your credits (producers, players, writers…) above the albums.
-            if !query.trimmingCharacters(in: .whitespaces).isEmpty {
-                CreditPeopleSearchSection(query: query)
-                    .padding(.horizontal, Space.s4).padding(.top, Space.s4)
-            }
-            LazyVGrid(columns: cols, alignment: .leading, spacing: Space.s6) {
-                ForEach(searchHits) { album in
+            VStack(alignment: .leading, spacing: Space.s5) {
+                // People in your credits (producers, players, writers…) above the albums.
+                if !query.trimmingCharacters(in: .whitespaces).isEmpty {
+                    CreditPeopleSearchSection(query: query)
+                }
+                CoverGridStack(searchHits) { album in
                     Button { state.openedAlbumID = album.id } label: {
-                        VStack(alignment: .leading, spacing: Space.s2) {
-                            AlbumArt(album: album, corner: 12).aspectRatio(1, contentMode: .fit)
-                                .overlay(alignment: .bottomTrailing) {
-                                    let owners = state.owners(of: album)
-                                    if !owners.isEmpty { OwnersMacaron(friends: owners, size: 33).padding(Space.s2) }
-                                }
-                            Text(album.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                            Text(album.artist).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
-                        }
+                        GridCover(album: album, owners: state.owners(of: album))
                     }
                     .buttonStyle(.plain)
                     .matchedTransitionSource(id: album.id, in: zoomNS)
                     .appContextMenu { albumMenuItems(for: album, state: state, player: player) }
                 }
             }
-            .padding(Space.s4)
+            .padding(.horizontal, pageMargin)
+            .padding(.top, Space.s4)
+            .padding(.bottom, Space.s6)
         }
         .scrollIndicators(.hidden)
+        .cabinPage()
     }
 
     /// The toast. Its spring lives on this container — not on the whole app, where it used to
@@ -1047,6 +1038,7 @@ struct ExternalAlbumDetailView: View {
     }
     private var buyURL: URL? { album.bandcampItemURL.flatMap(URL.init(string:)) }
     private var owners: [Friend] { state.owners(forBandcampURL: album.bandcampItemURL) }
+    @Environment(\.pageMargin) private var pageMargin
 
     var body: some View {
         ScrollView {
@@ -1058,10 +1050,12 @@ struct ExternalAlbumDetailView: View {
                 if let bio, !bio.text.isEmpty { bioSection(bio) }
                 if !moreByArtist.isEmpty { moreSection }
             }
-            .padding(Space.s4)
+            .padding(.horizontal, pageMargin)
+            .padding(.top, Space.s4)
             .padding(.bottom, Space.s7)
         }
         .scrollIndicators(.hidden)
+        .cabinPage(album: album)
         .navigationTitle(album.title)
         .navigationBarTitleDisplayMode(.inline)
         .task {
@@ -1081,7 +1075,7 @@ struct ExternalAlbumDetailView: View {
         VStack(spacing: Space.s4) {
             AlbumArt(album: album, corner: Radius.card)
                 .frame(maxWidth: 280).aspectRatio(1, contentMode: .fit)
-                .shadow(color: .black.opacity(0.4), radius: 20, y: 10)
+                .heroShadow()
                 .overlay(alignment: .bottomTrailing) {
                     if !owners.isEmpty { OwnersMacaron(friends: owners, size: 40).padding(Space.s3) }
                 }
@@ -1141,7 +1135,7 @@ struct ExternalAlbumDetailView: View {
                 }
             }
             .padding(.horizontal, Space.s4)
-            .background(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).fill(p.glassFill))
+            .cardSurface()
         }
     }
 
@@ -1164,7 +1158,7 @@ struct ExternalAlbumDetailView: View {
 
     private func bioSection(_ bio: ArtistBio) -> some View {
         VStack(alignment: .leading, spacing: Space.s2) {
-            Text(album.artist.uppercased()).font(.system(size: 11, weight: .bold)).kerning(1).foregroundStyle(p.muted2)
+            SectionTitle(album.artist)
             Text(bio.text).font(.system(size: 13)).foregroundStyle(p.text)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -1173,21 +1167,23 @@ struct ExternalAlbumDetailView: View {
 
     private var moreSection: some View {
         VStack(alignment: .leading, spacing: Space.s3) {
-            Text("MORE BY \(album.artist.uppercased())")
-                .font(.system(size: 11, weight: .bold)).kerning(1).foregroundStyle(p.muted2).lineLimit(1)
+            SectionTitle("More by \(album.artist)")
             ScrollView(.horizontal) {
                 HStack(spacing: Space.s4) {
                     ForEach(moreByArtist) { a in
                         Button { state.openedAlbumID = a.id } label: {
                             VStack(alignment: .leading, spacing: 6) {
-                                AlbumArt(album: a, corner: 10).frame(width: 132, height: 132)
-                                Text(a.title).font(.system(size: 12, weight: .semibold))
+                                AlbumArt(album: a, corner: CoverGrid.corner).frame(width: 132, height: 132).tileShadow()
+                                Text(a.title).font(.uiSubheadline.weight(.semibold)).foregroundStyle(p.text)
                                     .lineLimit(1).frame(width: 132, alignment: .leading)
                             }
                         }.buttonStyle(.plain)
                     }
                 }
-            }.scrollIndicators(.hidden)
+                .padding(.vertical, Space.s4)   // room for the covers' shadows
+            }
+            .scrollIndicators(.hidden)
+            .pageBleed(pageMargin)
         }
     }
 }

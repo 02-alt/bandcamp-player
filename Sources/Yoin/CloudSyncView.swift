@@ -64,6 +64,7 @@ struct CloudSyncView: View {
                     }
                 }
             }
+            .cabinPage()
             .navigationTitle("From your Mac")
             .navigationBarTitleDisplayMode(.inline)
             .refreshable { if cloudSyncImports { state.refreshCloudCatalog(announce: false) } }

@@ -69,6 +69,7 @@ struct ProfileDetailView: View {
                 Text("Your profile shows up on recaps and shared links.")
             }
         }
+        .cabinPage()
         .navigationTitle("Profile")
         .navigationBarTitleDisplayMode(.inline)
         .tint(p.accent)
@@ -139,6 +140,7 @@ private struct ProfileFieldEditor: View {
                 }
             }
         }
+        .cabinPage()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .tint(p.accent)

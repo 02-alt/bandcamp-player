@@ -473,6 +473,7 @@ struct SettingsView: View {
                 NavigationLink { aboutScreen } label: { Label("About", systemImage: "info.circle") }
             }
         }
+        .cabinPage()
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.large)
         .tint(p.accent)
@@ -502,6 +503,7 @@ struct SettingsView: View {
                 Text("The volume-bar button (right of the heart) carries a quick action — AirPlay by default.")
             }
         }
+        .cabinPage()
         .navigationTitle("Now Playing")
         .navigationBarTitleDisplayMode(.inline)
         .tint(p.accent)
@@ -653,6 +655,7 @@ struct SettingsView: View {
                 Text("Now Playing fills its background with slowly drifting, blurred copies of the cover — the Apple Music look. Off falls back to a single blurred cover. Automatically disabled under Reduce Motion.")
             }
         }
+        .cabinPage()
         .navigationTitle("Appearance")
         .navigationBarTitleDisplayMode(.inline)
         .tint(p.accent)
@@ -676,6 +679,7 @@ struct SettingsView: View {
                 Text("A 10-band graphic EQ. “Auto” picks a curve from the album’s genre; drag any band for a custom sound.")
             }
         }
+        .cabinPage()
         .navigationTitle("Equalizer")
         .navigationBarTitleDisplayMode(.inline)
         .tint(p.accent)
@@ -739,6 +743,7 @@ struct SettingsView: View {
                 }
             }
         }
+        .cabinPage()
         .navigationTitle("Slowed + Reverb")
         .navigationBarTitleDisplayMode(.inline)
         .tint(p.accent)
@@ -779,6 +784,7 @@ struct SettingsView: View {
                 }
             }
         }
+        .cabinPage()
         .navigationTitle("Bandcamp")
         .navigationBarTitleDisplayMode(.inline)
         .tint(p.accent)
@@ -813,6 +819,7 @@ struct SettingsView: View {
                 Text("Cabin slowly gathers who played on, produced and wrote your music, so tapping a credited name shows everything they did in your library. It only works while Cabin is open and not in Low Power Mode — and on Wi-Fi unless this is on.")
             }
         }
+        .cabinPage()
         .navigationTitle("Metadata")
         .navigationBarTitleDisplayMode(.inline)
         .tint(p.accent)
@@ -827,6 +834,7 @@ struct SettingsView: View {
                 Text("\(downloadedCount) downloaded · \(downloadableCount) remaining. Highest quality available, saved to Files. Streaming is 128 kbps.")
             }
         }
+        .cabinPage()
         .navigationTitle("Downloads")
         .navigationBarTitleDisplayMode(.inline)
         .tint(p.accent)
@@ -859,6 +867,7 @@ struct SettingsView: View {
                 Text("\(state.offlineAlbums.count) album\(state.offlineAlbums.count == 1 ? "" : "s") already offline.")
             }
         }
+        .cabinPage()
         .navigationTitle("Prep for trip")
         .navigationBarTitleDisplayMode(.inline)
         .tint(p.accent)
@@ -897,6 +906,7 @@ struct SettingsView: View {
                 }
             }
         }
+        .cabinPage()
         .navigationTitle("Library health")
         .navigationBarTitleDisplayMode(.inline)
         .tint(p.accent)
@@ -941,6 +951,7 @@ struct SettingsView: View {
                 Text("Questions, bugs, or just to say hi? Drop me a line — it opens a pre-addressed email.")
             }
         }
+        .cabinPage()
         .navigationTitle("About")
         .navigationBarTitleDisplayMode(.inline)
         .tint(p.accent)

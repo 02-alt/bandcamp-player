@@ -67,6 +67,7 @@ struct FriendsRootView: View {
         NavigationStack {
             content
                 .previewWallHost(state, active: true)
+                .cabinPage()
                 .navigationTitle("Friends")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -149,7 +150,7 @@ struct FriendsRootView: View {
         }
         .padding(Space.s3)
         .contentShape(Rectangle())
-        .glass(radius: 18)   // native Liquid Glass card, matching the album rows
+        .cardSurface(18)   // the shared page card (raised white in white mode), matching the album rows
     }
 }
 
@@ -250,6 +251,7 @@ struct FriendDetailView: View {
         .scrollContentBackground(.hidden)
         // Clear the mini-player pinned at the sheet's bottom edge so the last row isn't hidden.
         .contentMargins(.bottom, Space.s7 * 2, for: .scrollContent)
+        .cabinPage()
         .navigationTitle(friend.name)
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $route) { r in
@@ -269,8 +271,8 @@ struct FriendDetailView: View {
     }
 
     private func sectionHeader(_ title: String) -> some View {
-        Text(title.uppercased())
-            .font(.system(size: 12, weight: .bold)).kerning(1).foregroundStyle(p.muted2)
+        SectionTitle(title)
+            .textCase(nil)
             .listRowInsets(EdgeInsets(top: Space.s4, leading: Space.s4, bottom: 4, trailing: Space.s4))
     }
 }
@@ -339,7 +341,7 @@ struct FriendAlbumRow: View {
         // (smaller) hit region, and long-press still opens the context menu.
         Button { open() } label: { rowContent }
         .buttonStyle(.plain)
-        .glass(radius: 18)   // native Liquid Glass card
+        .cardSurface(18)   // the shared page card
         .contextMenu {
             Button { state.play(album, on: player) } label: { Label("Play", systemImage: "play.fill") }
             if let owned { Button { state.openedAlbumID = owned.id } label: { Label("Go to album", systemImage: "square.stack") } }

@@ -187,3 +187,106 @@ public struct WallTint: Sendable, Equatable {
         strength = min(0.36, max(0.17, 0.11 / max(0.01, m.chroma)))
     }
 }
+
+/// Everything the ambient background takes from one cover, extracted together off the main thread:
+/// the muted glow colour (dark mode), the main colour for white mode's wall, and the small palette
+/// the bespoke album skins tint with.
+public struct CoverWash: Sendable, Equatable {
+    public var glow: Color?
+    public var wall: WallTint?
+    public var skin: [Color]
+
+    public init(glow: Color?, wall: WallTint?, skin: [Color] = []) {
+        self.glow = glow; self.wall = wall; self.skin = skin
+    }
+
+    /// Reads a cover. Pure pixel work: call it off the main actor.
+    public init(cover cg: CGImage) {
+        glow = AmbientColor.extract(from: cg)
+        wall = WallTint(cover: cg)
+        skin = AmbientColor.palette(from: cg)
+    }
+
+    /// `init(cover:)` on a background task.
+    public static func read(_ cg: CGImage) async -> CoverWash {
+        let box = CGImageBox(cg)
+        return await Task.detached(priority: .userInitiated) { CoverWash(cover: box.image) }.value
+    }
+}
+
+/// The ONE ambient background every screen sits on, so the same album looks the same everywhere:
+/// an album's bespoke skin when it has one; else, in white mode, the grey wall washed with the
+/// cover's main colour (`LitWall`); else, in dark mode, the near-black page with two cover-coloured
+/// glows, a faint blurred copy of the cover for texture and a dark veil over it all. With no cover
+/// (nothing playing) it is the plain wall or the page with two neutral glows.
+///
+/// The app supplies the cover view (its own artwork loader) and the skin (its own album themes).
+public struct AmbientBackground<Cover: View, Skin: View>: View {
+    let palette: Palette
+    let wash: CoverWash?
+    /// False on screens that want one flat page (the Recap): no tint, glows or skin.
+    let themed: Bool
+    /// Whether `skin` should replace the background (the album has a bespoke one).
+    let showsSkin: Bool
+    @ViewBuilder var cover: () -> Cover
+    @ViewBuilder var skin: () -> Skin
+
+    public init(palette: Palette, wash: CoverWash?, themed: Bool = true, showsSkin: Bool = false,
+                @ViewBuilder cover: @escaping () -> Cover, @ViewBuilder skin: @escaping () -> Skin) {
+        self.palette = palette; self.wash = wash; self.themed = themed; self.showsSkin = showsSkin
+        self.cover = cover; self.skin = skin
+    }
+
+    public var body: some View {
+        let p = palette
+        let glow = themed ? wash?.glow : nil
+        Group {
+            if themed && showsSkin {
+                ZStack {
+                    skin()
+                    p.page.opacity(0.22)   // the same light scrim on every screen
+                }
+            } else if p.scheme == .light {
+                LitWall(tint: themed ? wash?.wall : nil)
+            } else {
+                ZStack {
+                    p.page
+                    if themed {
+                        // Glows as overlays on a flexible Color.clear so their fixed sizes never drive
+                        // the container's minimum size.
+                        Color.clear
+                            .overlay {
+                                Circle().fill(glow?.opacity(0.50) ?? p.blob1).frame(width: 720, height: 720)
+                                    .blur(radius: 140).offset(x: -180, y: -220)
+                            }
+                            .overlay {
+                                Circle().fill(glow?.opacity(0.34) ?? p.blob2).frame(width: 640, height: 640)
+                                    .blur(radius: 140).offset(x: 220, y: 260)
+                            }
+                        if glow != nil {
+                            GeometryReader { g in
+                                let side = max(g.size.width, g.size.height)
+                                cover()
+                                    .frame(width: side, height: side)
+                                    .position(x: g.size.width / 2, y: g.size.height / 2)
+                                    .blur(radius: 130)
+                                    .opacity(0.22)
+                            }
+                        }
+                        Color.black.opacity(0.42)
+                    }
+                }
+                .clipped()
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+extension AmbientBackground where Skin == EmptyView {
+    public init(palette: Palette, wash: CoverWash?, themed: Bool = true, @ViewBuilder cover: @escaping () -> Cover) {
+        self.init(palette: palette, wash: wash, themed: themed, showsSkin: false, cover: cover, skin: { EmptyView() })
+    }
+}

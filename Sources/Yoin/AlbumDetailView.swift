@@ -17,7 +17,7 @@ struct AlbumDetailView: View {
     /// Glass backing tint override for themed controls — nil = the app's default Liquid Glass.
     private var controlGlassTint: Color? { nil }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.pageMargin) private var pageMargin
     #if os(iOS)
     /// Compact height = iPhone landscape. Drives the two-column layout — reliably, unlike a
     /// GeometryReader width/height check which reports stale sizes mid-rotation.
@@ -27,7 +27,6 @@ struct AlbumDetailView: View {
     @State private var tracks: [Track] = []
     @State private var loading = true
     /// Cover-derived palette for the bespoke album skin (empty → the skin's built-in ramp).
-    @State private var themePalette: [Color] = []
     @State private var creditsShown = false          // read-only album-wide credits
     @State private var editCreditsShown = false      // editable credits (Manage ▸ Album credits…)
     @State private var editShown = false
@@ -64,31 +63,9 @@ struct AlbumDetailView: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            // Bespoke per-album skin (e.g. Honestly Nevermind / Forever Alone) overrides the
-            // ambient wash with its own living background; otherwise the Apple-Music cover wash.
-            if AlbumTheme.hasBackground(live) {
-                AlbumTheme.background(for: live, colors: themePalette).ignoresSafeArea()
-                    .task(id: live.id) { themePalette = await AlbumTheme.palette(for: live) }
-            } else {
-                // Solid page base so the screen (esp. the bottom, behind the tab bar) is never the
-                // bare ambient. The ambient is a hero wash masked to the top only, fading into the
-                // page — matching Apple, which keeps colour behind the art and the rest solid.
-                p.page.ignoresSafeArea()
-                AmbientBackdrop(
-                    active: state.ambientPlayerBG && !reduceMotion && scenePhase == .active,
-                    page: p.page,
-                    wash: 0.72
-                ) { AlbumArt(album: live, corner: 0) }
-                .ignoresSafeArea()
-                .mask(
-                    LinearGradient(stops: [
-                        .init(color: .black, location: 0),
-                        .init(color: .black, location: 0.40),
-                        .init(color: .clear, location: 0.62)
-                    ], startPoint: .top, endPoint: .bottom)
-                    .ignoresSafeArea()
-                )
-            }
+            // The shared background, taken from this album's cover: its bespoke skin when it has one
+            // (Honestly Nevermind, Forever Alone…), else the cover-washed wall (white) or glow (dark).
+            CabinBackground(album: live)
 
             content
 
@@ -217,18 +194,6 @@ struct AlbumDetailView: View {
     }
 
     #if os(iOS)
-    /// Solid page behind the tracklist/extras/receipt (so grey text stays legible), fading up out
-    /// of the ambient hero over the top ~90pt. Scrolls with the content, so the list is legible at
-    /// any scroll offset. Skipped over bespoke skins, which supply their own high-contrast inks.
-    private var listBackdrop: some View {
-        VStack(spacing: 0) {
-            LinearGradient(colors: [.clear, p.page], startPoint: .top, endPoint: .bottom)
-                .frame(height: 90)
-            Rectangle().fill(p.page)
-        }
-        .allowsHitTesting(false)
-    }
-
     #endif
 
     @ViewBuilder private var coverInfo: some View {
@@ -317,32 +282,28 @@ struct AlbumDetailView: View {
         ScrollView {
             VStack(spacing: 0) {
                 coverInfo
-                    .padding(.horizontal, Space.s4)
+                    .padding(.horizontal, pageMargin)
                     .padding(.top, 44 + Space.s2)   // clear the floating controls
                     .padding(.bottom, Space.s6)
-                // The tracklist/extras/receipt ride on a solid page so grey text stays legible
-                // (HIG: don't set detail text over vibrant artwork) — the ambient stays a hero
-                // backdrop behind the cover, fading into the solid list below.
+                // The tracklist/extras/receipt sit straight on the shared background (its veil and
+                // wall keep the grey text legible), like every other page.
                 VStack(alignment: .leading, spacing: Space.s6) {
                     trackListContent
                     playedLine
                     extrasSection
                     receiptStrip
                 }
-                .padding(.horizontal, Space.s4)
+                .padding(.horizontal, pageMargin)
                 .padding(.top, Space.s5)
                 .padding(.bottom, 48)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(alignment: .top) {
-                    if !AlbumTheme.hasBackground(live) { listBackdrop }
-                }
             }
         }
         .scrollIndicators(.hidden)
         .scrollEdgeEffectStyle(.soft, for: .top)
         .overlay(alignment: .top) {
             header
-                .padding(.horizontal, Space.s4)
+                .padding(.horizontal, pageMargin)
                 .padding(.top, Space.s2)
         }
     }
@@ -360,7 +321,7 @@ struct AlbumDetailView: View {
         let coverSize = max(160, min(colWidth, availH - 60))
         return VStack(spacing: 0) {
             landscapeHeader
-                .padding(.horizontal, Space.s5)
+                .padding(.horizontal, pageMargin)
                 .padding(.top, Space.s2)
                 .padding(.bottom, Space.s3)
             HStack(alignment: .top, spacing: Space.s6) {
@@ -378,13 +339,13 @@ struct AlbumDetailView: View {
                         trackListContent
                         extrasSection
                     }
-                    .padding(.trailing, Space.s5)
+                    .padding(.trailing, pageMargin)
                     .padding(.bottom, 96)   // last tracks clear the mini-player when scrolled up
                 }
                 .scrollIndicators(.hidden)
                 .frame(maxHeight: .infinity)
             }
-            .padding(.leading, Space.s5)
+            .padding(.leading, pageMargin)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
@@ -453,7 +414,7 @@ struct AlbumDetailView: View {
         AlbumArt(album: live, corner: 22)
             .frame(width: size, height: size)
             .matchedGeometryEffect(id: "albumCover", in: coverNS)
-            .shadow(color: .black.opacity(0.16), radius: 14, y: 5)
+            .heroShadow()
             .onTapGesture {
                 withAnimation(reduceMotion ? nil : Motion.zoom) { coverZoomed = true }
             }
@@ -467,13 +428,13 @@ struct AlbumDetailView: View {
     private var iosMeta: some View {
         VStack(spacing: Space.s2) {
             ShimmerTitle(active: AlbumTheme.titleShimmer(for: live) != nil, colors: AlbumTheme.titleShimmer(for: live) ?? []) {
-                Text(live.title).font(.system(size: 26, weight: .bold)).kerning(-0.4)
+                Text(live.title).font(.uiLargeTitle.weight(.bold)).kerning(-0.4)
                     .foregroundStyle(AlbumTheme.titleStyle(for: live) ?? AnyShapeStyle(p.text))
                     .multilineTextAlignment(.center).lineLimit(3)
             }
             Button { showArtist = true } label: {
                 Text(live.year.isEmpty ? live.artist : "\(live.artist) · \(live.year)")
-                    .font(.system(size: 15, weight: .medium)).foregroundStyle(p.muted)
+                    .font(.uiTitle3.weight(.medium)).foregroundStyle(p.muted)
             }.buttonStyle(.plain)
             if let pre = live.preorder { preorderBanner(pre).padding(.top, 2) }
             let owners = state.owners(of: live)
@@ -813,7 +774,7 @@ struct AlbumDetailView: View {
     private var trackListContent: some View {
         VStack(alignment: .leading, spacing: Space.s3) {
             HStack {
-                Text("TRACKS").font(.system(size: 11, weight: .bold)).kerning(1).foregroundStyle(p.muted2)
+                SectionTitle("Tracks").environment(\.palette, p)
                 Spacer()
                 #if os(macOS)
                 Text("Right-click a track for its credits")
@@ -1072,7 +1033,7 @@ struct AlbumDetailView: View {
             Divider().overlay(p.edgeSoft)
             if let about = extras?.about {
                 VStack(alignment: .leading, spacing: Space.s2) {
-                    Text("ABOUT").font(.system(size: 11, weight: .bold)).kerning(1).foregroundStyle(p.muted2)
+                    SectionTitle("About").environment(\.palette, p)
                     ExpandableText(text: about, lineLimit: 5)
                 }
             }
@@ -1095,22 +1056,23 @@ struct AlbumDetailView: View {
             }
             if !moreByArtist.isEmpty {
                 VStack(alignment: .leading, spacing: Space.s3) {
-                    Text("MORE BY \(live.artist.uppercased())")
-                        .font(.system(size: 11, weight: .bold)).kerning(1).foregroundStyle(p.muted2).lineLimit(1)
+                    SectionTitle("More by \(live.artist)").environment(\.palette, p)
                     ScrollView(.horizontal) {
                         HStack(spacing: Space.s4) {
                             ForEach(moreByArtist) { a in
                                 Button { state.openedAlbumID = a.id } label: {
                                     VStack(alignment: .leading, spacing: 6) {
-                                        AlbumArt(album: a, corner: 10).frame(width: 132, height: 132)
-                                        Text(a.title).font(.system(size: 12, weight: .semibold))
+                                        AlbumArt(album: a, corner: CoverGrid.corner).frame(width: 132, height: 132).tileShadow()
+                                        Text(a.title).font(.uiSubheadline.weight(.semibold)).foregroundStyle(p.text)
                                             .lineLimit(1).frame(width: 132, alignment: .leading)
                                     }
                                 }.buttonStyle(.plain)
                             }
                         }
+                        .padding(.vertical, Space.s4)   // room for the covers' shadows
                     }
                     .scrollIndicators(.hidden)
+                    .pageBleed(pageMargin)
                 }
             }
         }
@@ -1164,8 +1126,7 @@ struct AlbumDetailView: View {
             }
         }
         .padding(Space.s4)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(p.glassFill))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
+        .cardSurface()
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, Space.s6)
     }

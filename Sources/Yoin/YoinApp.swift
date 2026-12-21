@@ -174,6 +174,25 @@ final class AppState: ObservableObject {
         didSet {
             // Playback moved to a different album → the First Listen session is over.
             if let s = firstListenSession, s.id != nowPlayingAlbumID { endFirstListen() }
+            if nowPlayingAlbumID != oldValue { refreshCoverWash() }
+        }
+    }
+    /// The colours the shared background takes from the now-playing cover (dark mode's glow, white
+    /// mode's wall, a skin's palette). Nil when nothing is playing or the cover hasn't loaded.
+    @Published var coverWash: CoverWash?
+
+    /// Re-read the now-playing cover's colours, off the main thread, and cross-fade to them. A result
+    /// for an album that's no longer playing (skipped on meanwhile) is dropped.
+    private func refreshCoverWash() {
+        let forID = nowPlayingAlbumID
+        guard let album = nowPlayingAlbum else {
+            withAnimation(.easeInOut(duration: 0.6)) { coverWash = nil }
+            return
+        }
+        Task { [weak self] in
+            let wash = await CoverWash.load(album)
+            guard let self, self.nowPlayingAlbumID == forID else { return }   // skipped on meanwhile
+            withAnimation(.easeInOut(duration: 0.6)) { self.coverWash = wash }
         }
     }
     @Published var openedAlbumID: UUID?
