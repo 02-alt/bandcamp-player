@@ -96,16 +96,32 @@ enum GeniusService {
         return resp["hits"] as? [[String: Any]]
     }
 
-    /// Case/diacritic-insensitive match that tolerates collab strings (Genius often lists only the
-    /// lead artist, e.g. "A" for a Bandcamp credit of "A & B").
+    /// Whole-name match — case/diacritic/punctuation-insensitive — that tolerates collab strings
+    /// (Genius often lists only the lead artist, e.g. "A" for a Bandcamp credit of "A & B").
+    /// Never a substring test: "Ciara" must not match "Ciarán", nor "Ale" match "Alex".
     private static func nameMatches(_ genius: String?, _ ours: String) -> Bool {
-        guard let g = genius?.folding(options: .diacriticInsensitive, locale: nil).lowercased() else { return false }
-        let o = ours.folding(options: .diacriticInsensitive, locale: nil).lowercased()
-        if g == o || o.contains(g) || g.contains(o) { return true }
-        // Compare against the first named artist in a collaboration string.
-        let lead = o.components(separatedBy: CharacterSet(charactersIn: ",&x×")).first?
-            .trimmingCharacters(in: .whitespaces) ?? o
-        return !lead.isEmpty && (g == lead || g.contains(lead) || lead.contains(g))
+        guard let genius else { return false }
+        let g = members(genius), o = members(ours)
+        guard let gFull = g.first, let oFull = o.first else { return false }
+        return gFull == oFull || o.contains(gFull) || g.contains(oFull)
+    }
+
+    /// The normalised full name followed by each collaborator's normalised name.
+    private static func members(_ s: String) -> [String] {
+        let seps = [" & ", ", ", " x ", " × ", " and ", " vs. ", " vs ", " feat. ", " feat ", " featuring ", " with "]
+        let lower = s.lowercased()
+        var parts = [lower]
+        for sep in seps { parts = parts.flatMap { $0.components(separatedBy: sep) } }
+        return ([lower] + parts).map(normalize).filter { !$0.isEmpty }
+    }
+
+    /// Fold diacritics, drop a leading "the" and any "(…)" suffix, keep only letters/digits.
+    private static func normalize(_ s: String) -> String {
+        var t = s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
+        if let paren = t.firstIndex(of: "(") { t = String(t[..<paren]) }
+        t = t.trimmingCharacters(in: .whitespaces)
+        if t.hasPrefix("the ") { t.removeFirst(4) }
+        return String(t.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.map(Character.init))
     }
 
     // MARK: Networking

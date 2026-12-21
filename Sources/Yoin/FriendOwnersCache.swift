@@ -105,6 +105,9 @@ enum FriendsCache {
         var wish: [Int: [Album]]        // fan_id → first page of their wishlist
         var recent: [Int: [String]]     // fan_id → newest collection item keys
         var seen: [Int: [String]]       // fan_id → keys already looked at (no TTL)
+        // fan_id → item key → when we first saw it added (drives the "Recently added" window).
+        // Optional so caches written before this field still decode.
+        var firstSeen: [Int: [String: Date]]?
     }
 
     private static var fileURL: URL {
@@ -112,7 +115,8 @@ enum FriendsCache {
             ?? FileManager.default.temporaryDirectory
         let dir = base.appendingPathComponent("Vinyl", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("friends.json")
+        // v2: albums now carry friends' notes — older caches dropped them, so start fresh.
+        return dir.appendingPathComponent("friends-v2.json")
     }
 
     static func load() -> Snapshot? {

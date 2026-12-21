@@ -64,6 +64,16 @@ enum BandcampError: LocalizedError {
 struct BandcampClient {
     let identity: String
 
+    /// Dedicated session for everything that carries the Bandcamp cookie: ephemeral (nothing is
+    /// written to the shared cookie jar or disk cache, so Disconnect leaves no session behind) and
+    /// guarded so the cookie header is dropped if a response redirects to a non-Bandcamp host.
+    static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        return URLSession(configuration: config, delegate: BandcampRedirectGuard(), delegateQueue: nil)
+    }()
+
     private static let userAgent =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
 
@@ -89,7 +99,7 @@ struct BandcampClient {
     /// Returns the fan_id for the logged-in account.
     func fanID() async throws -> Int {
         let url = URL(string: "https://bandcamp.com/api/fan/2/collection_summary")!
-        let (data, resp) = try await URLSession.shared.data(for: request(url))
+        let (data, resp) = try await Self.session.data(for: request(url))
         try Self.check(resp)
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             if Self.looksLikeLoginPage(data) { throw BandcampError.notAuthenticated }
@@ -113,7 +123,7 @@ struct BandcampClient {
         for _ in 0..<200 { // hard safety cap on pages
             let payload: [String: Any] = ["fan_id": fanID, "older_than_token": token, "count": 100]
             let body = try JSONSerialization.data(withJSONObject: payload)
-            let (data, resp) = try await URLSession.shared.data(for: request(url, method: "POST", body: body))
+            let (data, resp) = try await Self.session.data(for: request(url, method: "POST", body: body))
             try Self.check(resp)
             guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let items = obj["items"] as? [[String: Any]] else {
@@ -139,7 +149,7 @@ struct BandcampClient {
     /// The logged-in account's username (for building its public profile URL).
     func username() async throws -> String {
         let url = URL(string: "https://bandcamp.com/api/fan/2/collection_summary")!
-        let (data, resp) = try await URLSession.shared.data(for: request(url))
+        let (data, resp) = try await Self.session.data(for: request(url))
         try Self.check(resp)
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let summary = obj["collection_summary"] as? [String: Any],
@@ -156,7 +166,7 @@ struct BandcampClient {
     func followingFans() async throws -> [Friend] {
         let name = try await username()
         guard let url = URL(string: "https://bandcamp.com/\(name)") else { throw BandcampError.decode }
-        let (data, resp) = try await URLSession.shared.data(for: request(url))
+        let (data, resp) = try await Self.session.data(for: request(url))
         try Self.check(resp)
         // Don't run looksLikeLoginPage here — a real HTML profile page legitimately contains
         // "/login" links; username() already guarded a dead session.
@@ -187,7 +197,7 @@ struct BandcampClient {
         let tok = token ?? "\(Int(Date().timeIntervalSince1970))::\(category)::"
         let payload: [String: Any] = ["fan_id": fanID, "older_than_token": tok, "count": count]
         let body = try JSONSerialization.data(withJSONObject: payload)
-        let (data, resp) = try await URLSession.shared.data(for: request(url, method: "POST", body: body))
+        let (data, resp) = try await Self.session.data(for: request(url, method: "POST", body: body))
         try Self.check(resp)
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let items = obj["items"] as? [[String: Any]] else {
@@ -263,14 +273,14 @@ struct BandcampClient {
                             formats: [String] = ["flac", "alac", "wav", "aiff-lossless", "mp3-320"]
     ) async throws -> (url: URL, format: String) {
         guard let url = URL(string: pageURL) else { throw BandcampError.decode }
-        let (data, resp) = try await URLSession.shared.data(for: request(url))
+        let (data, resp) = try await Self.session.data(for: request(url))
         try Self.check(resp)
         guard let html = String(data: data, encoding: .utf8),
               let blob = Self.extractPagedata(html),
               let items = blob["download_items"] as? [[String: Any]],
               let downloads = items.first?["downloads"] as? [String: Any] else {
             if Self.looksLikeLoginPage(data) { throw BandcampError.notAuthenticated }
-            NSLog("Bandcamp: couldn't parse download page \(pageURL)")
+            NSLog("Bandcamp: couldn't parse a download page")   // the URL is signed — don't log it
             throw BandcampError.decode
         }
 
@@ -283,7 +293,7 @@ struct BandcampClient {
         // The download URL must be "activated" via the statdownload endpoint to get the real file URL.
         let statStr = dl.replacingOccurrences(of: "/download/", with: "/statdownload/") + "&.vrs=1"
         if let statURL = URL(string: statStr),
-           let (sdata, sresp) = try? await URLSession.shared.data(for: request(statURL)),
+           let (sdata, sresp) = try? await Self.session.data(for: request(statURL)),
            ((sresp as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false),
            let final = Self.parseFinalURL(sdata) {
             return (final, fmt)
@@ -326,7 +336,7 @@ struct BandcampClient {
     /// Resolves the streamable tracks for an owned album by parsing its public page.
     func tracks(forItemURL itemURL: String) async throws -> [Track] {
         guard let url = URL(string: itemURL) else { return [] }
-        let (data, resp) = try await URLSession.shared.data(for: request(url))
+        let (data, resp) = try await Self.session.data(for: request(url))
         try Self.check(resp)
         guard let html = String(data: data, encoding: .utf8),
               let blob = Self.extractTralbum(html) else {
@@ -338,13 +348,50 @@ struct BandcampClient {
         return Self.mapTracks(blob)
     }
 
+    /// Like `tracks(forItemURL:)`, plus the album's pre-order state from the same page (nil once
+    /// it's released) — so a play can also notice that a pre-order has come out.
+    func tracksAndPreorder(forItemURL itemURL: String) async throws -> (tracks: [Track], preorder: Preorder?) {
+        guard let url = URL(string: itemURL) else { return ([], nil) }
+        let (data, resp) = try await Self.session.data(for: request(url))
+        try Self.check(resp)
+        guard let html = String(data: data, encoding: .utf8),
+              let blob = Self.extractTralbum(html) else {
+            if Self.looksLikeLoginPage(data) { throw BandcampError.notAuthenticated }
+            throw BandcampError.decode
+        }
+        guard blob["trackinfo"] is [[String: Any]] else { throw BandcampError.decode }
+        return (Self.mapTracks(blob), Self.preorder(fromTralbum: blob))
+    }
+
+    private static let releaseDateFormat: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "dd MMM yyyy HH:mm:ss zzz"   // "06 Nov 2026 00:00:00 GMT"
+        return f
+    }()
+
+    /// The pre-order state on an album page: `is_preorder` with a future release date, plus the
+    /// whole tracklist — unreleased tracks are listed but carry no stream `file`.
+    static func preorder(fromTralbum blob: [String: Any]) -> Preorder? {
+        let current = blob["current"] as? [String: Any]
+        guard (blob["is_preorder"] as? Bool) == true || (blob["album_is_preorder"] as? Bool) == true,
+              let raw = (blob["album_release_date"] as? String) ?? (current?["release_date"] as? String),
+              let date = releaseDateFormat.date(from: raw), date > Date() else { return nil }
+        let listed = (blob["trackinfo"] as? [[String: Any]] ?? []).map { t in
+            Preorder.ListedTrack(title: (t["title"] as? String) ?? "Untitled",
+                                 duration: (t["duration"] as? Double).flatMap { $0 > 0 ? $0 : nil },
+                                 released: (t["file"] as? [String: Any])?["mp3-128"] is String)
+        }
+        return listed.isEmpty ? nil : Preorder(releaseDate: date, tracks: listed)
+    }
+
     /// Fetch the album page ONCE and parse BOTH the streamable tracks and the presentation
     /// Extras — so opening an album doesn't download the same HTML twice (tracks + extras).
     /// Best-effort: returns whatever parsed (empty tracks / nil fields) rather than throwing on
     /// a soft parse miss, so a missing "about" never blocks the tracklist.
-    func albumPage(forItemURL itemURL: String) async throws -> (tracks: [Track], extras: Extras) {
-        guard let url = URL(string: itemURL) else { return ([], Extras()) }
-        let (data, resp) = try await URLSession.shared.data(for: request(url))
+    func albumPage(forItemURL itemURL: String) async throws -> (tracks: [Track], extras: Extras, preorder: Preorder?) {
+        guard let url = URL(string: itemURL) else { return ([], Extras(), nil) }
+        let (data, resp) = try await Self.session.data(for: request(url))
         try Self.check(resp)
         guard let html = String(data: data, encoding: .utf8) else {
             if Self.looksLikeLoginPage(data) { throw BandcampError.notAuthenticated }
@@ -352,7 +399,7 @@ struct BandcampClient {
         }
         let blob = Self.extractTralbum(html)
         if blob == nil, Self.looksLikeLoginPage(data) { throw BandcampError.notAuthenticated }
-        return (blob.map(Self.mapTracks) ?? [], Self.parseExtras(html, blob))
+        return (blob.map(Self.mapTracks) ?? [], Self.parseExtras(html, blob), blob.flatMap(Self.preorder(fromTralbum:)))
     }
 
     /// Map a parsed `data-tralbum` blob to streamable tracks.
@@ -378,11 +425,13 @@ struct BandcampClient {
         var credits: String?
         var location: String?
         var label: String?
+        /// Release year ("2023"), for credit-profile timelines. Optional so saved pages still decode.
+        var year: String?
     }
 
     func albumExtras(forItemURL itemURL: String) async throws -> Extras {
         guard let url = URL(string: itemURL) else { return Extras() }
-        let (data, resp) = try await URLSession.shared.data(for: request(url))
+        let (data, resp) = try await Self.session.data(for: request(url))
         try Self.check(resp)
         guard let html = String(data: data, encoding: .utf8) else { return Extras() }
         return Self.parseExtras(html, Self.extractTralbum(html))
@@ -390,6 +439,17 @@ struct BandcampClient {
 
     /// Parse the presentation Extras (about/credits/label/location) from an album page's HTML
     /// and its already-extracted `data-tralbum` blob.
+    /// The release year ("05 Oct 2023 00:00:00 GMT" → "2023"), from the album's release date.
+    static func releaseYear(fromTralbum blob: [String: Any]) -> String? {
+        let current = blob["current"] as? [String: Any]
+        for v in [blob["album_release_date"], current?["release_date"], current?["publish_date"]] {
+            if let s = v as? String, let r = s.range(of: #"\b(19|20)\d{2}\b"#, options: .regularExpression) {
+                return String(s[r])
+            }
+        }
+        return nil
+    }
+
     private static func parseExtras(_ html: String, _ blob: [String: Any]?) -> Extras {
         var extras = Extras()
         if let cur = blob?["current"] as? [String: Any] {
@@ -397,6 +457,7 @@ struct BandcampClient {
             extras.credits = (cur["credits"] as? String)?.trimmedNonEmpty
             extras.label = (cur["label"] as? String)?.trimmedNonEmpty
         }
+        if let blob { extras.year = releaseYear(fromTralbum: blob) }
         // The band's stated location line on the album page: <span class="location …">City</span>.
         extras.location = extractLocation(html)
         // Fall back to the page's description blurb when the artist wrote no "about" text.
@@ -410,7 +471,7 @@ struct BandcampClient {
     func artistBio(fromItemURL itemURL: String) async -> String? {
         guard let u = URL(string: itemURL), let scheme = u.scheme, let host = u.host,
               let bandURL = URL(string: "\(scheme)://\(host)") else { return nil }
-        guard let (data, resp) = try? await URLSession.shared.data(for: request(bandURL)),
+        guard let (data, resp) = try? await Self.session.data(for: request(bandURL)),
               ((try? Self.check(resp)) != nil),
               let html = String(data: data, encoding: .utf8) else { return nil }
         return Self.extractBandBio(html)
@@ -424,7 +485,7 @@ struct BandcampClient {
     func discography(fromItemURL itemURL: String) async -> [BandRelease] {
         guard let u = URL(string: itemURL), let scheme = u.scheme, let host = u.host,
               let bandURL = URL(string: "\(scheme)://\(host)/music") else { return [] }
-        guard let (data, resp) = try? await URLSession.shared.data(for: request(bandURL)),
+        guard let (data, resp) = try? await Self.session.data(for: request(bandURL)),
               ((try? Self.check(resp)) != nil),
               let html = String(data: data, encoding: .utf8) else { return [] }
         return Self.parseDiscography(html, host: host, scheme: scheme)
@@ -559,7 +620,10 @@ struct BandcampClient {
     static func looksLikeLoginPage(_ data: Data) -> Bool {
         guard let s = String(data: data.prefix(4000), encoding: .utf8)?.lowercased() else { return false }
         guard s.contains("<html") || s.contains("<!doctype") else { return false }
-        return s.contains("/login") || s.contains("name=\"password\"") || s.contains("log in to bandcamp")
+        // A real login form — not just any page with a "/login" link (every Bandcamp page has
+        // one in its header), which used to read as "signed out" and end the session.
+        return s.contains("name=\"password\"") || s.contains("type=\"password\"")
+            || s.contains("log in to bandcamp")
     }
 }
 
@@ -568,5 +632,20 @@ private extension String {
     var trimmedNonEmpty: String? {
         let t = trimmingCharacters(in: .whitespacesAndNewlines)
         return t.isEmpty ? nil : t
+    }
+}
+
+/// Strips the session cookie from any redirect that leaves Bandcamp (e.g. the download link's
+/// 302 to the CDN) — the cookie must only ever reach bandcamp.com and its subdomains.
+final class BandcampRedirectGuard: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest) async -> URLRequest? {
+        var next = request
+        let host = request.url?.host?.lowercased() ?? ""
+        if !(host == "bandcamp.com" || host.hasSuffix(".bandcamp.com")) {
+            next.setValue(nil, forHTTPHeaderField: "Cookie")
+        }
+        return next
     }
 }

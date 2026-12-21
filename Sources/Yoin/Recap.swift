@@ -26,6 +26,13 @@ struct MonthTop: Identifiable {
     var id: Int { month }
 }
 
+/// One album's share of a single day — the calendar's day detail.
+struct DayAlbum: Identifiable {
+    var item: RecapItem
+    var minutes: Double
+    var id: String { item.id }
+}
+
 /// An artist you own music by and played this year — for the "who you backed" list.
 struct SupportedArtist: Identifiable {
     var name: String
@@ -67,9 +74,11 @@ struct AlbumInsight: Identifiable {
     }
 }
 
-/// A full year's listening recap: albums ranked by plays, plus headline stats.
+/// A year's (or one month's) listening recap: albums ranked by plays, plus headline stats.
 struct Recap {
     var year: Int
+    /// 1…12 for a monthly recap, nil for the whole year.
+    var month: Int? = nil
     /// Albums with ≥1 real listen, sorted by plays (then time) descending.
     var items: [RecapItem]
     var totalSeconds: Double
@@ -99,11 +108,22 @@ struct Recap {
     var topLabel: String? = nil      // label you own the most from
     var albumsAddedThisYear: Int = 0 // owned albums whose dateAdded is in this year (needs data)
     var newlySupportedArtists: Int = 0 // artists whose whole owned catalogue was added this year
+    /// Minutes listened per day of the month (1…31) — the monthly calendar. Empty for years.
+    var dailyMinutes: [Int: Double] = [:]
+    /// The day's most-listened albums (top 3, by minutes), per day of the month.
+    var dailyTop: [Int: [DayAlbum]] = [:]
+
+    /// "October 2026" / "2026".
+    var periodName: String { month.map { "\(SmartRule.monthName($0)) \(year)" } ?? String(year) }
+    /// "October" / "2026" — for "in …" phrases inside the recap.
+    var shortPeriod: String { month.map { SmartRule.monthName($0) } ?? String(year) }
+    /// "this month" / "this year".
+    var thisPeriod: String { month == nil ? "this year" : "this month" }
+    /// Back-compat alias — older iOS call sites used `totalListens` for the play count.
+    var totalListens: Int { totalPlays }
 
     var isEmpty: Bool { items.isEmpty }
     var totalHours: Double { totalSeconds / 3600 }
-    /// Back-compat alias — older iOS call sites used `totalListens` for the play count.
-    var totalListens: Int { totalPlays }
     var totalMinutes: Int { max(0, Int((totalSeconds / 60).rounded())) }
     var topArtistShare: Double { totalPlays > 0 ? Double(topArtistPlays) / Double(totalPlays) : 0 }
 
@@ -138,6 +158,13 @@ struct Recap {
     }
 }
 
+/// A calendar month, orderable — the Recap's month navigator steps through these.
+struct YearMonth: Hashable, Comparable {
+    let year: Int
+    let month: Int
+    static func < (a: YearMonth, b: YearMonth) -> Bool { (a.year, a.month) < (b.year, b.month) }
+}
+
 /// Builds a `Recap` from the raw play log. Pure — pass albums/history/calendar in.
 enum RecapBuilder {
     private struct Agg {
@@ -154,10 +181,11 @@ enum RecapBuilder {
                       history: [PlayEvent] = HistoryStore.load(),
                       calendar: Calendar = .current) -> Recap {
         // `month == nil` → the whole year; otherwise just that calendar month.
-        let inYear = history.filter {
-            calendar.component(.year, from: $0.date) == year
-                && (month == nil || calendar.component(.month, from: $0.date) == month)
+        func inPeriod(_ d: Date) -> Bool {
+            calendar.component(.year, from: d) == year
+                && (month == nil || calendar.component(.month, from: d) == month)
         }
+        let inYear = history.filter { inPeriod($0.date) }
 
         // Live library, indexed for joining current artwork + Bandcamp links. We key on
         // title+artist because Bandcamp albums get fresh UUIDs on every re-sync, so the
@@ -226,7 +254,10 @@ enum RecapBuilder {
         let items: [RecapItem] = merged.values
             .sorted { $0.plays != $1.plays ? $0.plays > $1.plays : $0.seconds > $1.seconds }
 
-        let totalSeconds = items.reduce(0) { $0 + $1.seconds }
+        // Totals come from every play in the period, not just the albums that resolve in THIS
+        // device's library — libraries differ between Macs and iPhone (imports, removed albums),
+        // and the synced history is the same everywhere, so this keeps the numbers identical.
+        let totalSeconds = inYear.reduce(0) { $0 + $1.seconds }
 
         var byArtist: [String: Int] = [:]
         for it in items where !it.artist.isEmpty { byArtist[it.artist, default: 0] += it.plays }
@@ -235,17 +266,16 @@ enum RecapBuilder {
         // Live album for an item, for source/genre lookups.
         func live(_ it: RecapItem) -> Album? { it.albumID.flatMap { byID[$0] } ?? resolve(it.title, it.artist) }
 
-        let totalPlays = items.reduce(0) { $0 + $1.plays }
+        let totalPlays = inYear.filter(\.isRealListen).count
 
-        // Discovery: albums whose earliest real listen across ALL history is in this year.
-        var firstYear: [String: Int] = [:]
+        // Discovery: albums whose earliest real listen across ALL history is in this period.
+        var firstListen: [String: Date] = [:]
         for e in history where e.isRealListen {
             let l = resolve(e.albumTitle, e.artist)
             let key = norm(l?.title ?? e.albumTitle, l?.artist ?? e.artist)
-            let y = calendar.component(.year, from: e.date)
-            firstYear[key] = min(firstYear[key] ?? y, y)
+            firstListen[key] = min(firstListen[key] ?? e.date, e.date)
         }
-        let discoveryCount = merged.keys.filter { firstYear[$0] == year }.count
+        let discoveryCount = merged.keys.filter { firstListen[$0].map(inPeriod) ?? false }.count
 
         // Longest consecutive-day listening streak within the year.
         var days = Set<Date>()
@@ -334,25 +364,42 @@ enum RecapBuilder {
         }
         let topLabel = labelCounts.max { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key }?.key
 
-        // Collection growth this year (dateAdded — nil on pre-tracking albums, so no false spike).
+        // Collection growth in the period (dateAdded — nil on pre-tracking albums, so no false
+        // spike). An artist is "newly supported" when every album you own by them landed in it.
         var albumsAddedThisYear = 0
-        var artistAddYears: [String: Set<Int>] = [:]
-        var artistHasUnknownAdd = Set<String>()
+        var artistAddedOutside = Set<String>()
+        var artistAddedInside = Set<String>()
         for a in albums where a.source == .bandcamp && !a.artist.isEmpty {
             let k = a.artist.lowercased()
-            if let d = a.dateAdded {
-                let y = calendar.component(.year, from: d)
-                artistAddYears[k, default: []].insert(y)
-                if y == year { albumsAddedThisYear += 1 }
+            if let d = a.dateAdded, inPeriod(d) {
+                albumsAddedThisYear += 1
+                artistAddedInside.insert(k)
             } else {
-                artistHasUnknownAdd.insert(k)
+                artistAddedOutside.insert(k)
             }
         }
-        let newlySupportedArtists = artistAddYears.filter { k, ys in
-            !artistHasUnknownAdd.contains(k) && ys == [year]
-        }.count
+        let newlySupportedArtists = artistAddedInside.subtracting(artistAddedOutside).count
 
-        return Recap(year: year, items: items, totalSeconds: totalSeconds,
+        // Day-by-day minutes, for the monthly calendar.
+        var dailyMinutes: [Int: Double] = [:]
+        var dailyTop: [Int: [DayAlbum]] = [:]
+        if month != nil {
+            var perDay: [Int: [String: Double]] = [:]   // day → album key → minutes
+            for e in inYear {
+                let day = calendar.component(.day, from: e.date)
+                dailyMinutes[day, default: 0] += e.seconds / 60
+                let l = resolve(e.albumTitle, e.artist)
+                perDay[day, default: [:]][norm(l?.title ?? e.albumTitle, l?.artist ?? e.artist), default: 0] += e.seconds / 60
+            }
+            for (day, albums) in perDay {
+                dailyTop[day] = albums
+                    .compactMap { key, mins in merged[key].map { DayAlbum(item: $0, minutes: mins) } }
+                    .sorted { $0.minutes > $1.minutes }
+                    .prefix(3).map { $0 }
+            }
+        }
+
+        return Recap(year: year, month: month, items: items, totalSeconds: totalSeconds,
                      albumCount: items.count, topArtist: topArtist,
                      totalPlays: totalPlays,
                      topArtistPlays: topArtist.flatMap { byArtist[$0] } ?? 0,
@@ -371,11 +418,13 @@ enum RecapBuilder {
                      labelCount: labelCounts.count,
                      topLabel: topLabel,
                      albumsAddedThisYear: albumsAddedThisYear,
-                     newlySupportedArtists: newlySupportedArtists)
+                     newlySupportedArtists: newlySupportedArtists,
+                     dailyMinutes: dailyMinutes,
+                     dailyTop: dailyTop)
     }
 
     /// Per-album listening detail for a given year — favourite track, busiest month, streak, etc.
-    static func insight(for item: RecapItem, year: Int,
+    static func insight(for item: RecapItem, year: Int, month: Int? = nil,
                         history: [PlayEvent] = HistoryStore.load(),
                         calendar: Calendar = .current) -> AlbumInsight {
         func normT(_ s: String) -> String { s.lowercased().trimmingCharacters(in: .whitespaces) }
@@ -383,7 +432,9 @@ enum RecapBuilder {
         // Match by album title (the event's artist is often the track artist, so title is the
         // stable key — same reasoning as RecapBuilder's resolve).
         let events = history.filter {
-            calendar.component(.year, from: $0.date) == year && normT($0.albumTitle) == title
+            calendar.component(.year, from: $0.date) == year
+                && (month == nil || calendar.component(.month, from: $0.date) == month)
+                && normT($0.albumTitle) == title
         }
         let real = events.filter { $0.isRealListen }
 
@@ -414,6 +465,18 @@ enum RecapBuilder {
             topTrack: top?.key, topTrackPlays: top?.value ?? 0,
             peakMonth: peakMonth, longestStreak: longest,
             firstListen: dates.min(), lastListen: dates.max())
+    }
+
+    /// Every (year, month) with at least one real listen, oldest first — for stepping through
+    /// months across years.
+    static func allMonths(history: [PlayEvent] = HistoryStore.load(),
+                          calendar: Calendar = .current) -> [YearMonth] {
+        var s = Set<YearMonth>()
+        for e in history where e.isRealListen {
+            s.insert(YearMonth(year: calendar.component(.year, from: e.date),
+                               month: calendar.component(.month, from: e.date)))
+        }
+        return s.sorted()
     }
 
     /// Distinct years that have at least one real listen, newest first — for the year picker.

@@ -78,6 +78,9 @@ struct ArtistDetailView: View {
             ExternalAlbumCover(album: r.album)
                 .environment(\.palette, p)
         }
+        #if os(iOS)
+        .previewWallHost(state, active: route == nil)
+        #endif
         .task(id: artist) { await load() }
     }
 
@@ -192,7 +195,7 @@ struct ArtistDetailView: View {
                                 Text(album.year).font(.system(size: 12)).foregroundStyle(p.muted)
                             }
                         }
-                    }.buttonStyle(.soft(hover: 1.0, press: 0.98, brighten: 0))
+                    }.buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0))
                     .nativeContextMenu { albumMenuItems(for: album, state: state, player: player) }
                 }
             }

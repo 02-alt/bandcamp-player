@@ -61,10 +61,12 @@ struct FriendsRootView: View {
     @EnvironmentObject var state: AppState
     @Environment(\.palette) private var p
     @Environment(\.dismiss) private var dismiss
+    @State private var selectedFriend: Friend?
 
     var body: some View {
         NavigationStack {
             content
+                .previewWallHost(state, active: true)
                 .navigationTitle("Friends")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -80,7 +82,9 @@ struct FriendsRootView: View {
                     }
                     ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
                 }
-                .navigationDestination(for: Friend.self) { FriendDetailView(friend: $0) }
+                // Programmatic push so the whole card (chevron included) is one tap target,
+                // instead of a NavigationLink whose disclosure arrow sits outside the card.
+                .navigationDestination(item: $selectedFriend) { FriendDetailView(friend: $0) }
                 .task { await state.syncFriends() }
         }
         .environment(\.palette, p)
@@ -103,7 +107,8 @@ struct FriendsRootView: View {
             }
         } else {
             List(state.friends) { friend in
-                NavigationLink(value: friend) { friendRow(friend) }
+                Button { selectedFriend = friend } label: { friendRow(friend) }
+                    .buttonStyle(.plain)
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 4, leading: Space.s4, bottom: 4, trailing: Space.s4))
@@ -139,6 +144,8 @@ struct FriendsRootView: View {
                 }
             }
             Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(p.muted2)
         }
         .padding(Space.s3)
         .contentShape(Rectangle())
@@ -211,12 +218,19 @@ struct FriendDetailView: View {
                                        systemImage: wishlist ? "heart" : "square.stack")
                     .listRowBackground(Color.clear)
             } else {
-                ForEach(items.albums) { album in
-                    FriendAlbumRow(album: album, friend: friend,
-                                   onOpenExternal: { route = ExternalRoute(album: $0) })
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 4, leading: Space.s4, bottom: 4, trailing: Space.s4))
+                // Collection: surface what this friend added since you last looked in a
+                // "Recently added" section, then the rest below a header. (Wishlist stays flat.)
+                let recent = wishlist ? [] : items.albums.filter { state.albumRecentlyAdded($0, friendID: friend.id) }
+                if !recent.isEmpty {
+                    let rest = items.albums.filter { !state.albumRecentlyAdded($0, friendID: friend.id) }
+                    Section { ForEach(recent) { albumRow($0) } }
+                        header: { sectionHeader("Recently added") }
+                    if !rest.isEmpty {
+                        Section { ForEach(rest) { albumRow($0) } }
+                            header: { sectionHeader("Rest of the collection") }
+                    }
+                } else {
+                    ForEach(items.albums) { albumRow($0) }
                 }
                 if !items.reachedEnd {
                     Button {
@@ -228,6 +242,7 @@ struct FriendDetailView: View {
                     }
                     .disabled(items.loading)
                     .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 }
             }
         }
@@ -243,6 +258,20 @@ struct FriendDetailView: View {
         }
         .task(id: wishlist) { state.startFriendList(friend, wishlist: wishlist) }
         .onDisappear { state.markFriendSeen(friend.id) }   // everything shown is now "seen"
+    }
+
+    @ViewBuilder private func albumRow(_ album: Album) -> some View {
+        FriendAlbumRow(album: album, friend: friend,
+                       onOpenExternal: { route = ExternalRoute(album: $0) })
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 4, leading: Space.s4, bottom: 4, trailing: Space.s4))
+    }
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title.uppercased())
+            .font(.system(size: 12, weight: .bold)).kerning(1).foregroundStyle(p.muted2)
+            .listRowInsets(EdgeInsets(top: Space.s4, leading: Space.s4, bottom: 4, trailing: Space.s4))
     }
 }
 

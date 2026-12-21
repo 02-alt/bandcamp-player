@@ -10,7 +10,13 @@ struct SettingsView: View {
     #if os(macOS)
     @EnvironmentObject var updater: UpdaterModel
     #endif
-    @Environment(\.palette) private var p
+    // Derive the palette from the live system trait rather than an injected `\.palette` value: a
+    // sheet's injected environment can go stale when the app toggles appearance while it's open, but
+    // `\.colorScheme` follows the window trait reactively — so Settings recolours instantly.
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.openURL) private var openURL
+    @Environment(\.colorSchemeContrast) private var contrast
+    private var p: Palette { Palette(scheme: scheme, highContrast: contrast == .increased) }
 
     /// e.g. "1.0" from the bundle's CFBundleShortVersionString.
     private var appVersion: String {
@@ -37,11 +43,15 @@ struct SettingsView: View {
 
     private var year: Int { Calendar.current.component(.year, from: Date()) }
 
-    // iOS-only sheet toggle for the year-end recap (macOS routes it via state.screen).
+    // iOS-only sheet toggle for the recap (macOS routes it via state.screen).
     @State private var showRecap = false
-    @State private var showTripPrep = false
+    @State private var confirmDisconnect = false
+    @AppStorage("cabin.shareIncludesName") private var shareWithName = false
+    @AppStorage("cabin.creditsOnCellular") private var creditsOnCellular = false
+    private static var recapHookFired = false
     @State private var tripBudget = 15
     @AppStorage("cloudSyncImports") private var cloudSyncImports = false
+    @AppStorage("cabin.statsSync") private var statsSync = true
 
     /// Count of cloud-available imported albums not yet downloaded to this device.
     private var cloudPendingCount: Int {
@@ -92,6 +102,13 @@ struct SettingsView: View {
         .sheet(isPresented: $showRecap) {
             RecapView().environment(\.palette, p)
                 .presentationDragIndicator(.visible)
+        }
+        // QA hook: YOIN_SETTINGS_RECAP opens the recap from Settings (once per launch).
+        .task {
+            guard ProcessInfo.processInfo.environment["YOIN_SETTINGS_RECAP"] != nil, !Self.recapHookFired else { return }
+            Self.recapHookFired = true
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            showRecap = true
         }
         #endif
     }
@@ -146,9 +163,9 @@ struct SettingsView: View {
                     }
                     // Side-by-side where it fits (Mac/iPad); stacks on a narrow phone.
                     ViewThatFits(in: .horizontal) {
-                        row("Your \(String(year)) recap") { recapButtons }
+                        row("Your recap") { recapButtons }
                         VStack(alignment: .leading, spacing: Space.s3) {
-                            Text("Your \(String(year)) recap").font(.system(size: 14, weight: .medium))
+                            Text("Your recap").font(.system(size: 14, weight: .medium))
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             recapButtons
                         }
@@ -441,7 +458,7 @@ struct SettingsView: View {
 
                 // About
                 card("About", icon: "info.circle") {
-                    row("Yoin") {
+                    row("Cabin") {
                         HStack(spacing: Space.s3) {
                             #if os(macOS)
                             Text("v\(appVersion) · macOS").font(.system(size: 12)).foregroundStyle(p.muted)
@@ -461,7 +478,7 @@ struct SettingsView: View {
                             state.showWhatsNew = true
                         }
                     }
-                    note("The highlights from the latest update — the same card Yoin shows you after it updates.")
+                    note("The highlights from the latest update — the same card Cabin shows you after it updates.")
                     Divider().overlay(p.edgeSoft)
                     VStack(alignment: .leading, spacing: Space.s2) {
                         Text("Thanks").font(.system(size: 13, weight: .semibold)).foregroundStyle(p.text)
@@ -509,24 +526,15 @@ struct SettingsView: View {
                 }
             }
 
-            // Prep for trip — a travel postcard promoted right under the profile.
-            Section {
-                Button { showTripPrep = true } label: { tripPrepCard }
-                    .buttonStyle(.plain)
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-            }
-
             // You — recap, map, stats, share (icons give affordance in the monochrome theme).
             Section {
                 Button { showRecap = true } label: {
-                    Label("Your \(String(year)) recap", systemImage: "sparkles")
+                    Label("Your recap", systemImage: "sparkles")
                 }
                 Button { state.showCollectionMap = true } label: {
                     Label("Collection map", systemImage: "globe.europe.africa.fill")
                 }
-                NavigationLink { statsScreen } label: {
+                NavigationLink { LazyView { statsScreen } } label: {
                     Label("Listening stats", systemImage: "chart.bar.fill")
                 }
                 Button { shareTopTen() } label: {
@@ -534,6 +542,7 @@ struct SettingsView: View {
                           systemImage: shareCopied ? "checkmark" : "square.and.arrow.up")
                         .contentTransition(.symbolEffect(.replace))
                 }
+                Toggle("Include my name when sharing", isOn: $shareWithName)
             } header: { Text("You") } footer: {
                 Text("Share copies a private link — your listening data rides inside the URL, so nothing is uploaded.")
             }
@@ -548,7 +557,7 @@ struct SettingsView: View {
 
             // Library
             Section {
-                NavigationLink { bandcampScreen } label: {
+                NavigationLink { LazyView { bandcampScreen } } label: {
                     LabeledContent {
                         Text(state.isConnected ? "Connected" : "Not connected").foregroundStyle(p.muted)
                     } label: {
@@ -556,18 +565,30 @@ struct SettingsView: View {
                     }
                 }
                 Button { importingMusic = true } label: { Label("Import music", systemImage: "square.and.arrow.down") }
-                Button { state.cloudSyncOpen = true } label: {
+                // Pushed, not a sheet: Settings is itself a sheet, so a second sheet from the
+                // root can't present until Settings closes.
+                NavigationLink { CloudSyncView(standalone: false) } label: {
                     LabeledContent {
                         if cloudPendingCount > 0 { Text("\(cloudPendingCount)").foregroundStyle(p.muted) }
                     } label: {
                         Label("Songs from your Mac", systemImage: "icloud.and.arrow.down")
                     }
                 }
-                NavigationLink { downloadsScreen } label: { Label("Downloads", systemImage: "arrow.down.circle") }
-                NavigationLink { libraryHealthScreen } label: { Label("Library health", systemImage: "stethoscope") }
+                NavigationLink { LazyView { downloadsScreen } } label: { Label("Downloads", systemImage: "arrow.down.circle") }
+                // Lazy: a NavigationLink builds its destination with the row, and this one reads the
+                // whole listening history — it ran on every Settings redraw.
+                NavigationLink { LazyView { tripPrepScreen } } label: { Label("Prep for trip", systemImage: "airplane") }
+                NavigationLink { LazyView { libraryHealthScreen } } label: { Label("Library health", systemImage: "stethoscope") }
                 NavigationLink { metadataScreen } label: { Label("Metadata", systemImage: "text.badge.plus") }
             } header: { Text("Library") } footer: {
                 if !state.isOnline { Text("You're offline — streaming is paused; downloaded music still plays.") }
+            }
+
+            Section {
+                Toggle(isOn: $statsSync) { Label("Share stats & profile", systemImage: "icloud") }
+                    .onChange(of: statsSync) { _, on in if on { state.syncStats() } }
+            } footer: {
+                Text("Your listening history, name and photo stay in step with Cabin on your Macs through your private iCloud — so recaps, play counts and stats include every device. Songs aren't included.")
             }
 
             // About
@@ -578,107 +599,20 @@ struct SettingsView: View {
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.large)
         .tint(p.accent)
-        .navigationDestination(isPresented: $showTripPrep) { tripPrepScreen }
-    }
-
-    // Postcard palette — a postcard is a physical paper object, so these stay fixed regardless
-    // of the app's light/dark theme (paper is cream, ink is dark, airmail stripes red/blue).
-    private var postcardPaper: Color { Color(red: 0.96, green: 0.94, blue: 0.89) }
-    private var postcardInk: Color { Color(red: 0.16, green: 0.14, blue: 0.12) }
-    private var airmailRed: Color { Color(red: 0.78, green: 0.18, blue: 0.18) }
-    private var airmailBlue: Color { Color(red: 0.13, green: 0.28, blue: 0.60) }
-
-    /// "Prep for trip" as a travel postcard: airmail-striped border, a postage stamp with a
-    /// postmark, and handwritten-style copy on the left — reads as a keepsake, not a row.
-    private var tripPrepCard: some View {
-        ZStack {
-            postcardPaper
-
-            // Airmail border: alternating red/blue dashes, inset from the paper edge.
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(airmailRed, style: StrokeStyle(lineWidth: 5, dash: [11, 11]))
-                .padding(7)
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(airmailBlue, style: StrokeStyle(lineWidth: 5, dash: [11, 11], dashPhase: 11))
-                .padding(7)
-
-            HStack(alignment: .top, spacing: Space.s4) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("POSTCARD")
-                        .font(.system(size: 10, weight: .heavy)).kerning(2.5)
-                        .foregroundStyle(postcardInk.opacity(0.4))
-                    Spacer(minLength: 6)
-                    Text("Prep for trip")
-                        .font(.system(size: 25, weight: .heavy, design: .serif))
-                        .foregroundStyle(postcardInk)
-                    Text("Pack your library — download a mix before you fly, ready offline.")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(postcardInk.opacity(0.6))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Spacer(minLength: 0)
-
-                VStack(alignment: .trailing, spacing: 8) {
-                    postageStamp
-                    // Address lines, like the right half of a real postcard.
-                    VStack(alignment: .trailing, spacing: 5) {
-                        ForEach([34.0, 46.0, 40.0], id: \.self) { w in
-                            Capsule().fill(postcardInk.opacity(0.22))
-                                .frame(width: w, height: 2)
-                        }
-                    }
-                }
-            }
-            .padding(Space.s5)
-        }
-        .frame(height: 158)
-        .frame(maxWidth: .infinity)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .shadow(color: .black.opacity(0.28), radius: 10, y: 5)
-        .padding(.vertical, Space.s2)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Prep for trip")
-        .accessibilityHint("Bulk-download your library for offline travel")
-    }
-
-    /// A postage stamp (perforated edge) with a plane and a circular postmark stamped over it.
-    private var postageStamp: some View {
-        Image(systemName: "airplane")
-            .font(.system(size: 22, weight: .bold))
-            .foregroundStyle(airmailRed)
-            .frame(width: 44, height: 52)
-            .background(Color.white)
-            .overlay(Rectangle().strokeBorder(postcardInk.opacity(0.25),
-                                              style: StrokeStyle(lineWidth: 2, dash: [2.5, 2.5])))
-            .rotationEffect(.degrees(5))
-            .overlay(alignment: .bottomLeading) {
-                // Postmark: concentric rings clipping off the stamp's lower-left corner.
-                ZStack {
-                    Circle().strokeBorder(postcardInk.opacity(0.45), lineWidth: 1.5)
-                    Circle().strokeBorder(postcardInk.opacity(0.45), lineWidth: 1.5).padding(4)
-                    Image(systemName: "globe")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(postcardInk.opacity(0.45))
-                }
-                .frame(width: 30, height: 30)
-                .offset(x: -12, y: 10)
-            }
     }
 
     // MARK: iOS — pushed detail screens (keep the top level short and scannable)
 
     @ViewBuilder private var statsScreen: some View {
-        Form {
-            MapStatCard()
-                .listRowInsets(EdgeInsets(top: Space.s4, leading: Space.s4, bottom: Space.s4, trailing: Space.s4))
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-            ListeningStatsCard()
-                .listRowInsets(EdgeInsets(top: Space.s2, leading: Space.s4, bottom: Space.s4, trailing: Space.s4))
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
+        ScrollView {
+            VStack(spacing: Space.s5) {
+                MapStatCard()
+                ListeningStatsCard(asScreen: true)
+            }
+            .padding(Space.s4)
+            .frame(maxWidth: .infinity)
         }
+        .background(p.page.ignoresSafeArea())
         .navigationTitle("Listening stats")
         .navigationBarTitleDisplayMode(.inline)
         .tint(p.accent)
@@ -698,18 +632,26 @@ struct SettingsView: View {
                             Label(a.label, systemImage: a == .none ? "circle.dashed" : a.icon).tag(a)
                         }
                     }
-                    VStack(spacing: Space.s4) {
-                        cornerPhoneMockup
-                    }
-                    .padding(.vertical, Space.s2)
-                    .frame(maxWidth: .infinity)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .listRowBackground(Color.clear)
                 }
+                // The button to the right of the volume bar (mirrors the heart on the left) —
+                // customizable in both styles. AirPlay by default.
+                Picker("Volume-bar button", selection: $state.npVolumeAction) {
+                    ForEach(NPCornerAction.allCases) { a in
+                        Label(a.label, systemImage: a == .none ? "circle.dashed" : a.icon).tag(a)
+                    }
+                }
+                // One live mockup reflects both the corner action and the volume-bar button.
+                VStack(spacing: Space.s4) {
+                    cornerPhoneMockup
+                }
+                .padding(.vertical, Space.s2)
+                .frame(maxWidth: .infinity)
+                .fixedSize(horizontal: false, vertical: true)
+                .listRowBackground(Color.clear)
             } footer: {
                 Text(state.nowPlayingStyle == .panels
-                     ? "\(state.nowPlayingStyle.blurb) The top-right corner is free — give it a quick action, or leave it empty."
-                     : state.nowPlayingStyle.blurb)
+                     ? "\(state.nowPlayingStyle.blurb) The top-right corner and the volume-bar button (right of the heart) each carry a quick action."
+                     : "\(state.nowPlayingStyle.blurb) The volume-bar button (right of the heart) carries a quick action — AirPlay by default.")
             }
         }
         .navigationTitle("Now Playing")
@@ -748,6 +690,8 @@ struct SettingsView: View {
                 .strokeBorder(.white.opacity(0.14), lineWidth: 1))
             .shadow(color: .black.opacity(0.4), radius: 22, y: 12)
             .animation(.spring(response: 0.32, dampingFraction: 0.7), value: state.npCornerAction)
+            .animation(.spring(response: 0.32, dampingFraction: 0.7), value: state.npVolumeAction)
+            .animation(.spring(response: 0.32, dampingFraction: 0.7), value: state.nowPlayingStyle)
     }
 
     /// The panels Now-Playing screen laid out at full phone size (dim + live corner button
@@ -797,6 +741,12 @@ struct SettingsView: View {
                     Capsule().fill(p.text.opacity(0.28)).frame(height: 4)
                         .overlay(alignment: .leading) { Capsule().fill(p.text).frame(width: 150, height: 4) }
                     Image(systemName: "speaker.wave.3.fill")
+                    // The customizable volume-bar button, mirroring the heart on the left.
+                    if state.npVolumeAction != .none {
+                        Image(systemName: state.npVolumeAction.icon).foregroundStyle(p.muted)
+                            .contentTransition(.symbolEffect(.replace))
+                            .symbolEffect(.bounce, value: state.npVolumeAction)
+                    }
                 }.font(.system(size: 13)).foregroundStyle(p.text.opacity(0.6))
                     .padding(.horizontal, 26).padding(.bottom, 40)
             }
@@ -805,16 +755,34 @@ struct SettingsView: View {
             Rectangle().fill(.black.opacity(0.3))
             VStack(spacing: 0) {
                 Capsule().fill(.black).frame(width: 118, height: 34).padding(.top, 14)
-                HStack { Spacer(); cornerLiveButton }.padding(.horizontal, 22).padding(.top, 6)
+                HStack(spacing: 8) {
+                    Spacer()
+                    // Panels frees the corner for the chosen action; disc keeps Lyrics + Credits.
+                    if state.nowPlayingStyle == .panels {
+                        cornerLiveButton
+                    } else {
+                        liveCircle("quote.bubble")
+                        liveCircle("person.2.fill")
+                    }
+                }.padding(.horizontal, 22).padding(.top, 6)
                 Spacer()
             }
         }
     }
 
+    /// A header glyph floated above the mockup's dim so it reads as "live" (matches `cornerLiveButton`).
+    private func liveCircle(_ system: String) -> some View {
+        Image(systemName: system).font(.system(size: 18, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 44, height: 44)
+            .background(Circle().fill(.white.opacity(0.18)))
+            .overlay(Circle().strokeBorder(.white.opacity(0.45), lineWidth: 1.5))
+    }
+
     /// The album shown in the preview — resolved exactly like the real Now-Playing screen so it
     /// mirrors what's actually loaded.
     private var previewAlbum: Album {
-        if let id = player.current?.albumID, let a = state.albums.first(where: { $0.id == id }) { return a }
+        if let id = player.current?.albumID, let a = state.album(id: id) { return a }
         return state.nowPlayingAlbum ?? state.current
     }
 
@@ -972,7 +940,13 @@ struct SettingsView: View {
                             state.restoreRemovedBandcamp()
                         }
                     }
-                    Button("Disconnect", role: .destructive) { state.disconnect() }
+                    Button("Disconnect", role: .destructive) { confirmDisconnect = true }
+                        .confirmationDialog("Disconnect Bandcamp?", isPresented: $confirmDisconnect,
+                                            titleVisibility: .visible) {
+                            Button("Disconnect", role: .destructive) { state.disconnect() }
+                        } message: {
+                            Text("Your Bandcamp albums leave this library until you reconnect. Downloads, playlists and liked songs come back when you sign in again.")
+                        }
                 } else {
                     Button("Connect Bandcamp") { state.connect() }
                 }
@@ -1008,7 +982,12 @@ struct SettingsView: View {
                 Toggle("Auto-enrich imports", isOn: $autoEnrich)
                     .onChange(of: autoEnrich) { _, v in MetadataPrefs.autoEnrich = v }
             } footer: {
-                Text("Discogs/Genius tokens are free and unlock full personnel credits. On import, Yoin fetches cover art, cleans names, and pulls credits.")
+                Text("Discogs/Genius tokens are free and unlock full personnel credits. On import, Cabin fetches cover art, cleans names, and pulls credits.")
+            }
+            Section {
+                Toggle("Fetch credits on cellular", isOn: $creditsOnCellular)
+            } header: { Text("Credit profiles") } footer: {
+                Text("Cabin slowly gathers who played on, produced and wrote your music, so tapping a credited name shows everything they did in your library. It only works while Cabin is open and not in Low Power Mode — and on Wi-Fi unless this is on.")
             }
         }
         .navigationTitle("Metadata")
@@ -1086,7 +1065,7 @@ struct SettingsView: View {
                                 Spacer(minLength: 0)
                                 if issue.canRedownload {
                                     Button("Fix") {
-                                        if let a = state.albums.first(where: { $0.id == issue.id }) { state.download(a) }
+                                        if let a = state.album(id: issue.id) { state.download(a) }
                                     }.buttonStyle(.borderless)
                                 }
                             }
@@ -1121,7 +1100,22 @@ struct SettingsView: View {
             } header: {
                 Text("Support")
             } footer: {
-                Text("Yoin is made by one person. If it earns a spot in your rotation, a coffee keeps it going 💛")
+                Text("Cabin is made by one person. If it earns a spot in your rotation, a coffee keeps it going 💛")
+            }
+            Section {
+                Button {
+                    let subject = "[Cabin] — hello"
+                        .addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+                    if let url = URL(string: "mailto:TalkToBtbr@pm.me?subject=\(subject)") {
+                        openURL(url)
+                    }
+                } label: {
+                    Label("Contact", systemImage: "envelope.fill")
+                }
+            } header: {
+                Text("Contact")
+            } footer: {
+                Text("Questions, bugs, or just to say hi? Drop me a line — it opens a pre-addressed email.")
             }
         }
         .navigationTitle("About")
@@ -1169,12 +1163,14 @@ struct SettingsView: View {
 
     private func shareTopTen() {
         let recap = RecapBuilder.build(year: year, albums: state.albums)
-        guard let url = RecapShare.url(for: recap, name: state.profile.name) else { return }
+        // Your name rides in the link only if you opt in (it may be a real name, and the link is
+        // copied to a clipboard that syncs across devices).
+        guard let url = RecapShare.url(for: recap, name: shareWithName ? state.profile.name : "") else { return }
         PlatformPasteboard.copy(url.absoluteString)
         withAnimation(.easeOut(duration: 0.15)) { shareCopied = true }
         Task {
             try? await Task.sleep(nanoseconds: 1_800_000_000)
-            withAnimation(.easeIn(duration: 0.2)) { shareCopied = false }
+            withAnimation(.easeOut(duration: 0.2)) { shareCopied = false }
         }
     }
 
@@ -1333,7 +1329,7 @@ struct SettingsView: View {
                     .overlay(Capsule().strokeBorder(on ? p.edge : .clear, lineWidth: 1)))
                 .hoverHighlight(active: on)
         }
-        .buttonStyle(.soft(hover: 1.0, press: 0.94, brighten: 0))
+        .buttonStyle(.soft(hover: 1.0, press: Press.small, brighten: 0))
         .accessibilityLabel(s.label)
         .accessibilityAddTraits(on ? [.isSelected] : [])
     }
@@ -1352,7 +1348,7 @@ struct SettingsView: View {
                     .overlay(Capsule().strokeBorder(on ? p.edge : .clear, lineWidth: 1)))
                 .hoverHighlight(active: on)
         }
-        .buttonStyle(.soft(hover: 1.0, press: 0.94, brighten: 0))
+        .buttonStyle(.soft(hover: 1.0, press: Press.small, brighten: 0))
         .accessibilityLabel(s.label)
         .accessibilityAddTraits(on ? [.isSelected] : [])
     }

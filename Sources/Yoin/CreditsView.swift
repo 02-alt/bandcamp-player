@@ -14,7 +14,7 @@ struct AlbumCreditsView: View {
     @State private var matchShown = false
     @State private var editShown = false
 
-    private var album: Album? { state.albums.first { $0.id == albumID } }
+    private var album: Album? { state.album(id: albumID) }
 
     var body: some View {
         if let album {
@@ -172,7 +172,7 @@ struct EditDetailsSheet: View {
     @State private var pickingImage = false
     @State private var loaded = false
 
-    private var album: Album? { state.albums.first { $0.id == albumID } }
+    private var album: Album? { state.album(id: albumID) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s4) {
@@ -298,7 +298,7 @@ struct CreditsSheet: View {
     @Environment(\.palette) private var p
     @Environment(\.dismiss) private var dismiss
 
-    private var album: Album? { state.albums.first { $0.id == albumID } }
+    private var album: Album? { state.album(id: albumID) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s4) {
@@ -344,7 +344,7 @@ struct AlbumAllCreditsView: View {
     @State private var genius: [UUID: [GeniusCredit]] = [:]   // track.id → its Genius credits
     @State private var loading = true
 
-    private var album: Album? { state.albums.first { $0.id == albumID } }
+    private var album: Album? { state.album(id: albumID) }
     private var anyGenius: Bool { genius.values.contains { !$0.isEmpty } }
 
     var body: some View {
@@ -374,6 +374,12 @@ struct AlbumAllCreditsView: View {
                         trackHeader(number: nil, title: "From the artist", artist: nil)
                         Text(bc).font(.system(size: 13)).foregroundStyle(p.muted)
                             .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                        #if os(iOS)
+                        // The people in the artist's own credits who have a profile, as links.
+                        let people = Array(Set(CreditNames.parseBandcamp(bc).map(\.name)))
+                            .filter { CreditIndex.shared.profile(for: $0) != nil }.sorted()
+                        ForEach(people, id: \.self) { CreditName(name: $0, alignment: .leading) }
+                        #endif
                     }
                 }
                 // Per-track credits — Tidal-style: role left, names stacked and right-aligned.
@@ -412,8 +418,12 @@ struct AlbumAllCreditsView: View {
                         Spacer(minLength: Space.s4)
                         VStack(alignment: .trailing, spacing: 4) {
                             ForEach(Array(r.names.enumerated()), id: \.offset) { _, name in
+                                #if os(iOS)
+                                CreditName(name: name)   // a link when they have a credit profile
+                                #else
                                 Text(name).font(.system(size: 15, weight: .medium)).foregroundStyle(p.text)
                                     .multilineTextAlignment(.trailing)
+                                #endif
                             }
                         }
                     }
@@ -447,7 +457,7 @@ struct AlbumAllCreditsView: View {
         for t in tracks {
             let key = t.title.lowercased()
             // Persisted cache first (survives relaunch; an empty entry = known "no match").
-            if let saved = state.albums.first(where: { $0.id == albumID })?.geniusCredits?[key] {
+            if let saved = state.album(id: albumID)?.geniusCredits?[key] {
                 if !saved.isEmpty { genius[t.id] = saved }
                 continue
             }
@@ -477,7 +487,7 @@ struct TrackCreditsSheet: View {
     @State private var credits: [Credit] = []
     @State private var loading = true
 
-    private var album: Album? { state.albums.first { $0.id == albumID } }
+    private var album: Album? { state.album(id: albumID) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s4) {
@@ -658,7 +668,7 @@ struct AlbumMatchSheet: View {
             .contentShape(Rectangle())
             .hoverHighlight(cornerRadius: 10)
         }
-        .buttonStyle(.soft(hover: 1.0, press: 0.99, brighten: 0))
+        .buttonStyle(.soft(hover: 1.0, press: Press.surface, brighten: 0))
     }
 
     private func search() {

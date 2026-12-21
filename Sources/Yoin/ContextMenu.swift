@@ -85,7 +85,7 @@ func albumMenuItems(for album: Album, state: AppState, player: PlayerEngine) -> 
 @MainActor
 func nowPlayingMenuItems(state: AppState, player: PlayerEngine) -> [AppMenuItem] {
     guard let track = player.current else { return [] }
-    let album = track.albumID.flatMap { id in state.albums.first { $0.id == id } }
+    let album = track.albumID.flatMap { id in state.album(id: id) }
 
     var items: [AppMenuItem] = [
         AppMenuItem(title: player.isPlaying ? "Pause" : "Play",
@@ -358,7 +358,7 @@ private struct MenuRow: View {
                 .fill(p.glassFill).opacity(hovering ? 1 : 0))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.soft(hover: 1.0, press: 0.98, brighten: 0))
+        .buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0))
         .onHover { hovering = $0 }
     }
 }

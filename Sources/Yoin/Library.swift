@@ -13,8 +13,7 @@ enum Library {
     static func save(_ albums: [Album]) {
         // Only real content — skip the built-in sample placeholders.
         let real = albums.filter { $0.source == .bandcamp || $0.url != nil || $0.localTracks != nil }
-        guard let data = try? JSONEncoder().encode(real) else { return }
-        try? data.write(to: fileURL, options: .atomic)
+        DiskWriter.write(real, to: fileURL)   // off-main, coalesced
     }
 
     /// iOS re-roots the app's data container (a new UUID in the path) on some reinstalls /
@@ -34,8 +33,13 @@ enum Library {
     }
 
     static func load() -> [Album] {
-        guard let data = try? Data(contentsOf: fileURL),
-              var albums = try? JSONDecoder().decode([Album].self, from: data) else { return [] }
+        guard let data = try? Data(contentsOf: fileURL) else { return [] }
+        guard var albums = try? JSONDecoder().decode([Album].self, from: data) else {
+            // Exists but won't decode: keep it (set aside) rather than letting the next save
+            // overwrite the whole library with an empty list.
+            PersistenceSafety.quarantine(fileURL)
+            return []
+        }
         // Re-root stored file URLs onto the current container (see `rebased`) BEFORE the
         // existence checks, so a container change doesn't wrongly drop everything local.
         for i in albums.indices {

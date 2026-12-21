@@ -94,15 +94,15 @@ final class NowPlayingCenter {
     }
 
     private func albumTitle(for track: Track) -> String? {
-        if let id = track.albumID, let a = state?.albums.first(where: { $0.id == id }) { return a.title }
+        if let id = track.albumID, let a = state?.album(id: id) { return a.title }
         return state?.nowPlayingAlbum?.title
     }
 
     /// Local artwork is instant; remote covers are fetched lazily then pushed on the next update.
     private func artwork(for track: Track) -> PlatformImage? {
-        if let data = track.artworkData, let img = PlatformImage(data: data) { return img }
-        if let id = track.albumID, let a = state?.albums.first(where: { $0.id == id }),
-           let data = a.artworkData, let img = PlatformImage(data: data) { return img }
+        if let data = track.artworkData, let img = ArtworkCache.image(data: data, maxPixel: 600) { return img }
+        if let id = track.albumID, let a = state?.album(id: id),
+           let data = a.artworkData, let img = ArtworkCache.image(data: data, maxPixel: 600) { return img }
         guard let url = track.artworkURL else { return nil }
         if let cached = artworkCache[url] { return cached }
         fetchArtwork(url)
@@ -115,7 +115,7 @@ final class NowPlayingCenter {
         Task { [weak self] in
             let img: PlatformImage? = await Task.detached {
                 guard let data = try? Data(contentsOf: url) else { return nil }
-                return PlatformImage(data: data)
+                return ArtworkCache.image(data: data, maxPixel: 600)
             }.value
             await MainActor.run {
                 guard let self else { return }

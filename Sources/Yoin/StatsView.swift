@@ -66,40 +66,60 @@ struct ListeningStatsCard: View {
     @EnvironmentObject var state: AppState
     @Environment(\.palette) private var p
 
+    /// Full-screen presentation (the iOS pushed detail): drop the inner "LISTENING STATS"
+    /// header and the outer card chrome so the content sits natively on the page instead
+    /// of a card-in-a-card, and give the inner tiles a visible fill against the page.
+    var asScreen = false
+
     @State private var stats: ListeningStats?
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: Space.s4) {
-            HStack(spacing: Space.s2) {
-                Image(systemName: "chart.bar.fill").font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(p.muted2).frame(width: 16)
-                Text("LISTENING STATS").font(.system(size: 11, weight: .bold)).kerning(1)
-                    .foregroundStyle(p.muted2)
-            }
-            .accessibilityElement().accessibilityLabel("Listening stats").accessibilityAddTraits(.isHeader)
+    private var tileFill: Color { asScreen ? p.glassFill : p.page.opacity(0.5) }
 
-            VStack(alignment: .leading, spacing: Space.s5) {
-                if let s = stats, !s.isEmpty {
-                    if s.heroArtist != nil { HeroFlipTile(stats: s) }
-                    tiles(s)
-                    if !s.topArtists.isEmpty {
-                        breakdown(title: "Top artists this month", items: s.topArtists)
-                    }
-                    if !s.genres.isEmpty {
-                        breakdown(title: "Genres", items: s.genres)
-                    }
-                    heatmap(s)
-                } else {
-                    Text("Play some music and your stats will show up here.")
-                        .font(.system(size: 12)).foregroundStyle(p.muted2)
+    var body: some View {
+        Group {
+            if asScreen {
+                content
+            } else {
+                VStack(alignment: .leading, spacing: Space.s4) {
+                    header
+                    content
+                        .padding(Space.s5)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).fill(p.glassFill))
+                        .overlay(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
                 }
             }
-            .padding(Space.s5)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).fill(p.glassFill))
-            .overlay(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
         }
         .onAppear { stats = StatsBuilder.build(albums: state.albums) }
+    }
+
+    private var header: some View {
+        HStack(spacing: Space.s2) {
+            Image(systemName: "chart.bar.fill").font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(p.muted2).frame(width: 16)
+            Text("LISTENING STATS").font(.system(size: 11, weight: .bold)).kerning(1)
+                .foregroundStyle(p.muted2)
+        }
+        .accessibilityElement().accessibilityLabel("Listening stats").accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder private var content: some View {
+        VStack(alignment: .leading, spacing: Space.s5) {
+            if let s = stats, !s.isEmpty {
+                if s.heroArtist != nil { HeroFlipTile(stats: s, fill: tileFill) }
+                tiles(s)
+                if !s.topArtists.isEmpty {
+                    breakdown(title: "Top artists this month", items: s.topArtists)
+                }
+                if !s.genres.isEmpty {
+                    breakdown(title: "Genres", items: s.genres)
+                }
+                heatmap(s)
+            } else {
+                Text("Play some music and your stats will show up here.")
+                    .font(.system(size: 12)).foregroundStyle(p.muted2)
+            }
+        }
     }
 
     // MARK: Headline tiles
@@ -120,14 +140,17 @@ struct ListeningStatsCard: View {
             Image(systemName: icon).font(.system(size: 12)).foregroundStyle(p.muted2)
             Text(value).font(.system(size: big ? 26 : 18, weight: .bold, design: .rounded)).kerning(-0.5)
                 .foregroundStyle(p.text).lineLimit(1).minimumScaleFactor(0.6)
-            Text(unit).font(.system(size: 11, weight: .medium)).foregroundStyle(p.muted).lineLimit(1)
+            // Wrap the unit (e.g. "plays this month") instead of truncating it.
+            Text(unit).font(.system(size: 11, weight: .medium)).foregroundStyle(p.muted)
+                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
             if let caption {
-                Text(caption).font(.system(size: 10)).foregroundStyle(p.muted2)
+                Text(caption).font(.system(size: 10)).foregroundStyle(p.muted2).lineLimit(1)
             }
+            Spacer(minLength: 0)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 108, alignment: .topLeading)
         .padding(Space.s3)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(p.page.opacity(0.5)))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(tileFill))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
     }
 
@@ -213,7 +236,9 @@ struct ListeningStatsCard: View {
 /// single most-played track.
 private struct HeroFlipTile: View {
     let stats: ListeningStats
+    var fill: Color? = nil
     @Environment(\.palette) private var p
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var angle: Double = 0
 
     private var flipped: Bool { angle >= 90 }
@@ -227,7 +252,7 @@ private struct HeroFlipTile: View {
         }
         .padding(Space.s4)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(p.page.opacity(0.5)))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(fill ?? p.page.opacity(0.5)))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
         .overlay(alignment: .topTrailing) {
             if canFlip {
@@ -241,7 +266,10 @@ private struct HeroFlipTile: View {
         .contentShape(Rectangle())
         .onTapGesture {
             guard canFlip else { return }
-            withAnimation(.spring(response: 0.55, dampingFraction: 0.82)) { angle = flipped ? 0 : 180 }
+            // Reduce Motion: swap faces instantly instead of spinning the card.
+            withAnimation(reduceMotion ? nil : .spring(response: 0.55, dampingFraction: 0.82)) {
+                angle = flipped ? 0 : 180
+            }
         }
         .help(canFlip ? "Tap to see the most-played track" : "")
     }
@@ -287,7 +315,7 @@ private struct HeroFlipTile: View {
         return RoundedRectangle(cornerRadius: 10, style: .continuous).fill(gradient)
             .frame(width: 56, height: 56)
             .overlay {
-                if let data = stats.heroArtworkData, let img = PlatformImage(data: data) {
+                if let data = stats.heroArtworkData, let img = ArtworkCache.image(data: data, maxPixel: 900) {
                     Image(platformImage: img).resizable().scaledToFill()
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 } else if let url = stats.heroArtworkURL {

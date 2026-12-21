@@ -37,7 +37,7 @@ struct GridView: View {
             Button("Remove \(state.selection.count)", role: .destructive) { state.deleteSelected() }
             Button("Cancel", role: .cancel) { }
         } message: {
-            Text("They're removed from Yoin only — your audio files stay on disk, and removed Bandcamp albums can be restored from Settings.")
+            Text("They're removed from Cabin only — your audio files stay on disk, and removed Bandcamp albums can be restored from Settings.")
         }
     }
 
@@ -130,7 +130,7 @@ private struct AlbumCard: View {
                 }
             }
         }
-        .buttonStyle(.soft(hover: 1.0, press: 0.98, brighten: 0))
+        .buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0))
         .onHover { hovering = $0 }
         .appContextMenu { albumMenuItems(for: album, state: state, player: player) }
     }
@@ -239,7 +239,7 @@ struct FilterChips: View {
                         .contentShape(Capsule())
                         .hoverHighlight(active: on)
                     }
-                    .buttonStyle(.soft(hover: 1.0, press: 0.94, brighten: 0))
+                    .buttonStyle(.soft(hover: 1.0, press: Press.small, brighten: 0))
                 }
             }
             .padding(.vertical, 2)

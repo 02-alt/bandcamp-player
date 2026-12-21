@@ -15,6 +15,7 @@ struct AmbientBackdrop<Cover: View>: View {
     /// How strongly the page tints over the animated copies (higher = calmer, more readable).
     var wash: Double = 0.55
     @ViewBuilder var cover: () -> Cover
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         GeometryReader { geo in
@@ -35,8 +36,11 @@ struct AmbientBackdrop<Cover: View>: View {
                             copy(base, scale: 0.25, spin: -t * 10, orbit: orbit(t, base: base, r: 0.18, speed: 0.22))
                         }
                         .blur(radius: 80)
-                        .saturation(1.6)
-                        .overlay(page.opacity(wash))
+                        .saturation(scheme == .light ? 1.4 : 1.6)
+                        // In light mode, lift the copies toward white so dark artwork regions don't
+                        // drag the wash into a muddy grey — Apple keeps its light background airy.
+                        .brightness(scheme == .light ? 0.14 : 0)
+                        .overlay(page.opacity(scheme == .light ? 0.80 : wash))
                     }
                 } else {
                     // Static fallback: a single blurred cover.

@@ -18,8 +18,23 @@ struct CloudSyncView: View {
         state.cloudCatalog.filter { !state.cloudAlreadyHave($0.id) }
     }
 
+    /// Presented as its own sheet (from a notice) it needs a NavigationStack + Done; pushed
+    /// inside Settings (already a sheet with a stack) it's just the form.
+    var standalone = true
+
     var body: some View {
-        NavigationStack {
+        if standalone {
+            NavigationStack {
+                content.toolbar {
+                    ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } }
+                }
+            }
+        } else {
+            content
+        }
+    }
+
+    private var content: some View {
             Form {
                 Section {
                     Toggle("Sync songs from your Mac", isOn: $cloudSyncImports)
@@ -51,11 +66,9 @@ struct CloudSyncView: View {
             }
             .navigationTitle("From your Mac")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } }
-            }
             .refreshable { if cloudSyncImports { state.refreshCloudCatalog(announce: false) } }
-        }
+            // Always show what's in iCloud right now — pushes don't reach debug builds.
+            .task { if cloudSyncImports { state.refreshCloudCatalog(announce: false) } }
     }
 
     private func row(_ item: CloudSync.CatalogItem) -> some View {
@@ -117,6 +130,11 @@ struct CloudSyncView: View {
                 if !state.cloudCatalogLoading {
                     Text("Import songs in the Mac app and they'll appear here.")
                         .font(.system(size: 12)).foregroundStyle(p.muted2).multilineTextAlignment(.center)
+                    if let status = state.cloudStatus {
+                        Text(status)
+                            .font(.system(size: 11)).foregroundStyle(p.muted2).multilineTextAlignment(.center)
+                            .textSelection(.enabled)
+                    }
                 }
             }
             Spacer()

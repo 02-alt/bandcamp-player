@@ -24,7 +24,7 @@ actor CloudDownloader {
     /// List every imported album available in iCloud, WITHOUT downloading any audio. Reads a
     /// full snapshot each call (from a nil change token) so the catalog always reflects the
     /// current server state. Returns an empty list if the zone doesn't exist yet.
-    func fetchCatalog() async throws -> [CloudSync.CatalogItem] {
+    func fetchCatalog() async throws -> (items: [CloudSync.CatalogItem], found: Int) {
         let collector = ChangeCollector()
         let config = CKFetchRecordZoneChangesOperation.ZoneConfiguration()
         config.previousServerChangeToken = nil          // full snapshot, not a delta
@@ -53,7 +53,8 @@ actor CloudDownloader {
             database.add(op)
         }
 
-        return collector.records.compactMap { CloudSync.catalogItem(from: $0) }
+        let records = collector.records
+        return (records.compactMap { CloudSync.catalogItem(from: $0) }, records.count)
     }
 
     // MARK: - Download one chosen album (full, with audio)

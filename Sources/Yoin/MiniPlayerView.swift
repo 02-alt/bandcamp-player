@@ -4,6 +4,8 @@ import SwiftUI
 /// album artwork with the title, artist, progress and transport controls over a dark
 /// scrim, in a rounded square. Lives in a floating panel (see MiniPlayerController).
 struct MiniPlayerView: View {
+    /// Shows the playhead — re-renders on position ticks.
+    @EnvironmentObject private var clock: PlaybackClock
     @EnvironmentObject var player: PlayerEngine
     @EnvironmentObject var state: AppState
     var onExpand: () -> Void

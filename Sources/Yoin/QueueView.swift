@@ -4,6 +4,8 @@ import SwiftUI
 /// header, shuffle/repeat, a reorderable up-next list, and transport at the bottom). On macOS it's
 /// the "Up Next" side panel. Tap a row to jump, drag to reorder, swipe / ✕ to remove.
 struct QueueView: View {
+    /// Shows the playhead — re-renders on position ticks (nothing else in the tree does).
+    @EnvironmentObject private var clock: PlaybackClock
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
@@ -20,7 +22,7 @@ struct QueueView: View {
 
     /// The album backing the current track (for the source line + favourite).
     private var currentAlbum: Album? {
-        if let id = player.current?.albumID { return state.albums.first { $0.id == id } }
+        if let id = player.current?.albumID { return state.album(id: id) }
         return state.nowPlayingAlbum
     }
     private var sourceLabel: String {
@@ -115,8 +117,9 @@ struct QueueView: View {
                 Button { state.toggleLikedSong(track) } label: {
                     Image(systemName: state.isLiked(track) ? "heart.fill" : "heart")
                         .font(.system(size: 18)).foregroundStyle(state.isLiked(track) ? p.text : p.muted)
+                        .contentTransition(.symbolEffect(.replace))   // same heart as everywhere else
                         .symbolEffect(.bounce, value: state.isLiked(track))
-                }.buttonStyle(.plain)
+                }.buttonStyle(.soft(press: Press.small))
                 Menu {
                     ForEach(queueMenu(player.index, track)) { item in
                         if item.isDivider { Divider() }
@@ -126,6 +129,7 @@ struct QueueView: View {
                 } label: {
                     Image(systemName: "ellipsis").font(.system(size: 18, weight: .semibold)).foregroundStyle(p.text)
                         .frame(width: 32, height: 32)
+                        .contentShape(Rectangle().inset(by: -6))   // 44 pt touch target
                 }
             }
         }
@@ -140,13 +144,17 @@ struct QueueView: View {
     }
 
     private func pill(_ icon: String, on: Bool, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button { action(); Haptics.selection() } label: {
             Image(systemName: icon).font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(on ? p.accentInk : p.text)
                 .frame(width: 64, height: 34)
                 .background(Capsule().fill(on ? p.accent : p.glassFill))
                 .overlay(Capsule().strokeBorder(on ? .clear : p.edgeSoft, lineWidth: 1))
-        }.buttonStyle(.plain)
+                // The mode flipping is the feedback: fill and ink settle together.
+                .animation(Motion.press, value: on)
+        }.buttonStyle(.soft(press: Press.small))
+        .symbolButtonAccessibility(icon)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private var playingNextList: some View {
@@ -202,6 +210,7 @@ struct QueueView: View {
                         player.seek(fraction: min(1, max(0, v.location.x / g.size.width)))
                     })
                 }.frame(height: 16)
+                .accessibleSeekBar(player)
                 HStack {
                     Text(timeString(player.currentTime))
                     Spacer()
@@ -212,6 +221,7 @@ struct QueueView: View {
                 Button { player.prev() } label: { Image(systemName: "backward.fill").font(.system(size: 22)) }
                 Button { player.toggle() } label: {
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 30))
+                        .contentTransition(.symbolEffect(.replace))
                 }
                 Button { player.next() } label: { Image(systemName: "forward.fill").font(.system(size: 22)) }
             }.foregroundStyle(p.text).buttonStyle(.plain)
@@ -227,6 +237,7 @@ struct QueueView: View {
                         player.volume = min(1, max(0, v.location.x / g.size.width))
                     })
                 }.frame(height: 16)
+                .accessibleVolumeBar(player)
                 Image(systemName: "speaker.wave.3.fill").font(.system(size: 11)).foregroundStyle(p.text.opacity(0.6))
             }
         }
@@ -329,7 +340,7 @@ private struct QueueRow: View {
                 .fill(p.glassFill).opacity(isCurrent ? 1 : (hovering ? 0.6 : 0)))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.soft(hover: 1.0, press: 0.98, brighten: 0))
+        .buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0))
         .onHover { hovering = $0 }
     }
 
@@ -344,7 +355,7 @@ func trackCoverView(_ track: Track?, side: CGFloat, corner: CGFloat, p: Palette)
         .fill(LinearGradient(colors: [Color(white: g0), Color(white: g1)], startPoint: .topLeading, endPoint: .bottomTrailing))
         .frame(width: side, height: side)
         .overlay {
-            if let data = track?.artworkData, let img = PlatformImage(data: data) {
+            if let data = track?.artworkData, let img = ArtworkCache.image(data: data, maxPixel: 200) {
                 Image(platformImage: img).resizable().scaledToFill()
                     .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
             } else if let url = track?.artworkURL {

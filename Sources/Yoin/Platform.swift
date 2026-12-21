@@ -58,6 +58,30 @@ extension ImageRenderer {
     }
 }
 
+/// Presents the system share sheet for arbitrary items (e.g. a rendered poster file URL).
+enum PlatformShare {
+    @MainActor static func present(_ items: [Any]) {
+        #if canImport(UIKit)
+        guard let scene = UIApplication.shared.connectedScenes
+                .first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene,
+              var top = scene.keyWindow?.rootViewController else { return }
+        while let presented = top.presentedViewController { top = presented }
+        let vc = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        // iPad: anchor the popover to the screen centre so it isn't dismissed for lack of a source.
+        if let pop = vc.popoverPresentationController {
+            pop.sourceView = top.view
+            pop.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 0, height: 0)
+            pop.permittedArrowDirections = []
+        }
+        top.present(vc, animated: true)
+        #elseif canImport(AppKit)
+        guard let view = NSApp.keyWindow?.contentView else { return }
+        let picker = NSSharingServicePicker(items: items)
+        picker.show(relativeTo: .zero, of: view, preferredEdge: .minY)
+        #endif
+    }
+}
+
 /// Cross-platform clipboard, bridging `NSPasteboard` / `UIPasteboard`.
 enum PlatformPasteboard {
     static func copy(_ string: String) {

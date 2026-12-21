@@ -289,7 +289,7 @@ struct FilterList: View {
                     .contentShape(Rectangle())
                     .hoverHighlight(cornerRadius: 8, active: on)
                 }
-                .buttonStyle(.soft(hover: 1.0, press: 0.97, brighten: 0))
+                .buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0))
             }
         }
     }

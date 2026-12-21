@@ -5,7 +5,7 @@ extension AppState {
 
     /// Auto-enrich an album after import. No-ops if it already has credits (unless forced).
     func enrich(albumID: UUID, force: Bool = false) async {
-        guard let album = albums.first(where: { $0.id == albumID }) else { return }
+        guard let album = self.album(id: albumID) else { return }
         if !force && album.enriched { return }
         if !force && !MetadataPrefs.autoEnrich { return }
         let seed = seedQuery(for: album)

@@ -28,8 +28,13 @@ struct Album: Identifiable, Codable {
     /// When this album entered the library (Bandcamp purchase date, else first-seen). Drives
     /// "new arrival" detection + the unbox reveal.
     var dateAdded: Date? = nil
-    /// A followed fan's "why I love this" note — set only for non-persisted friend-collection
-    /// albums (never encoded; not in CodingKeys).
+    /// Set while a Bandcamp album is a pre-order: its release date and full tracklist (only some
+    /// tracks — the singles — are out). Cleared once it's released. nil for everything else.
+    var preorder: Preorder? = nil
+    /// A followed fan's "why I love this" note on their copy of the album. Encoded so the friends
+    /// cache keeps it — it used to be left out of CodingKeys, so after a relaunch every cached
+    /// friend album came back without its note until the 24 h cache expired. (Always nil for your
+    /// own library albums.)
     var friendReview: String? = nil
 
     // MARK: Enriched metadata (Discogs / iTunes)
@@ -91,8 +96,10 @@ struct Album: Identifiable, Codable {
     private enum CodingKeys: String, CodingKey {
         case id, title, artist, year, format, lossless, g0, g1
         case url, artworkData, artworkURL, source, bandcampItemURL, bandcampDownloadURL, localTracks, isFavourite, dateAdded
+        case preorder
         case label, genre, credits, trackCredits, geniusCredits, bcCredits, discogsReleaseID, musicbrainzID, history
         case origTitle, origArtist, origArtworkURL
+        case friendReview
     }
 
     /// Stable identity for collapsing duplicates: the source URL when we have one,
@@ -151,6 +158,37 @@ struct Credit: Codable, Hashable, Identifiable {
     var id: String { "\(role)—\(name)" }
 }
 
+/// A pre-ordered album that isn't out yet: when it lands and every track it will have, with
+/// the ones already released (the singles) marked.
+struct Preorder: Codable, Hashable {
+    struct ListedTrack: Codable, Hashable {
+        var title: String
+        var duration: TimeInterval?
+        var released: Bool
+    }
+    var releaseDate: Date
+    var tracks: [ListedTrack]
+
+    var releasedCount: Int { tracks.filter(\.released).count }
+    var isOutByNow: Bool { releaseDate <= Date() }
+    /// "6 Nov" (or "6 Nov 2027" when it's not this year).
+    var shortDate: String {
+        let sameYear = Calendar.current.isDate(releaseDate, equalTo: Date(), toGranularity: .year)
+        return releaseDate.formatted(sameYear ? .dateTime.day().month(.abbreviated)
+                                              : .dateTime.day().month(.abbreviated).year())
+    }
+    /// "in 32 days" / "tomorrow" / "today".
+    var countdown: String {
+        let days = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: Date()),
+                                                   to: Calendar.current.startOfDay(for: releaseDate)).day ?? 0
+        switch days {
+        case ..<1: return "today"
+        case 1: return "tomorrow"
+        default: return "in \(days) days"
+        }
+    }
+}
+
 /// The metadata fields an enrich/match/manual-edit can change. Stored in history so
 /// each change is reversible (including the cover, which a wrong match can wipe).
 struct AlbumMetadata: Codable {
@@ -200,6 +238,17 @@ struct Track: Identifiable, Sendable, Codable {
     var g1: Double = 0.08
 }
 
+extension Track {
+    /// The same song even across re-resolves: `id` is minted fresh every time a Track is built
+    /// (local/downloaded albums rebuild theirs on every call), so match on album + position.
+    func isSameSong(as other: Track) -> Bool {
+        if let a = albumID, let i = trackIndex, let b = other.albumID, let j = other.trackIndex {
+            return a == b && i == j
+        }
+        return id == other.id
+    }
+}
+
 /// Pseudo-random but stable waveform for the scrubber.
 enum Waveform {
     static let bars: [CGFloat] = (0..<100).map { i in
@@ -214,124 +263,11 @@ enum Waveform {
 
 import Foundation
 
-/// A listening "mood" for radio, mapped to genre-tag keywords (no audio features, so mood is
-/// inferred from the genres enriched onto albums).
-enum Mood: String, CaseIterable, Identifiable, Codable {
+/// Retired: mood stations guessed a mood from genre tags, which was too unreliable to trust.
+/// Kept only so stations saved back then still decode (they're dropped on load).
+enum Mood: String, Codable {
     case chill, energetic, focus, party, latenight
     case melancholy, dreamy, groovy, heavy, global, uplifting
-
-    var id: String { rawValue }
-
-    var label: String {
-        switch self {
-        case .chill: return "Chill"
-        case .energetic: return "Energetic"
-        case .focus: return "Focus"
-        case .party: return "Party"
-        case .latenight: return "Late night"
-        case .melancholy: return "Melancholy"
-        case .dreamy: return "Dreamy"
-        case .groovy: return "Groovy"
-        case .heavy: return "Heavy"
-        case .global: return "Global"
-        case .uplifting: return "Uplifting"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .chill: return "cloud.moon"
-        case .energetic: return "bolt.fill"
-        case .focus: return "brain.head.profile"
-        case .party: return "figure.dance"
-        case .latenight: return "moon.stars.fill"
-        case .melancholy: return "cloud.rain"
-        case .dreamy: return "sparkles"
-        case .groovy: return "music.quarternote.3"
-        case .heavy: return "flame.fill"
-        case .global: return "globe"
-        case .uplifting: return "sun.max.fill"
-        }
-    }
-
-    var keywords: [String] {
-        switch self {
-        case .chill:
-            return ["ambient", "downtempo", "chill", "chillout", "chillwave", "lo-fi", "lofi",
-                    "dream", "folk", "acoustic", "singer-songwriter", "soul", "jazz", "blues",
-                    "new age", "world", "reggae", "dub", "bossa", "mellow", "soft", "balearic",
-                    "field recording", "nature", "meditation", "relax", "calm", "shoegaze", "slowcore"]
-        case .energetic:
-            return ["techno", "house", "drum", "dnb", "d&b", "jungle", "punk", "rock", "metal",
-                    "hardcore", "hardstyle", "hard techno", "dance", "edm", "electro", "electronic",
-                    "breakbeat", "breaks", "dubstep", "bass", "trance", "garage", "grunge", "thrash",
-                    "indie", "alternative", "big beat", "gabber", "rave", "industrial", "noise",
-                    "speedcore", "acid", "footwork", "juke"]
-        case .focus:
-            return ["ambient", "classical", "modern classical", "contemporary classical", "neo-classical",
-                    "instrumental", "piano", "minimal", "drone", "post-rock", "soundtrack", "score",
-                    "stage & screen", "study", "meditation", "new age", "field recording", "generative",
-                    "idm", "glitch", "spacemusic", "textures"]
-        case .party:
-            return ["house", "disco", "funk", "pop", "hip hop", "hip-hop", "hiphop", "rap", "trap",
-                    "dance", "afro", "afrobeat", "reggaeton", "latin", "dancehall", "ska", "soca",
-                    "grime", "r&b", "rnb", "boogie", "electro-pop", "electropop", "synth-pop",
-                    "synthpop", "k-pop", "club", "party", "groove", "nu-disco"]
-        case .latenight:
-            return ["r&b", "rnb", "soul", "neo-soul", "jazz", "trip hop", "trip-hop",
-                    "downtempo", "ambient", "synth", "synthwave", "chillout", "smooth", "dub",
-                    "dream pop", "quiet storm", "lo-fi", "lofi", "sensual", "late night", "nocturnal",
-                    "slow", "sultry"]
-        case .melancholy:
-            return ["sad", "melancholy", "melancholic", "emo", "slowcore", "shoegaze", "doom",
-                    "dark", "darkwave", "post-punk", "gothic", "goth", "mournful", "sorrow",
-                    "somber", "blues", "drone", "ambient", "lament", "elegy", "ethereal wave",
-                    "coldwave", "dark ambient", "post-rock"]
-        case .dreamy:
-            return ["dream pop", "dreampop", "shoegaze", "ethereal", "ambient", "chillwave",
-                    "vaporwave", "dreamy", "atmospheric", "hypnagogic", "psychedelic", "space",
-                    "spacemusic", "gaze", "washed out", "hazy", "dream"]
-        case .groovy:
-            return ["funk", "disco", "groove", "groovy", "soul", "boogie", "nu-disco", "nu disco",
-                    "jazz-funk", "jazz funk", "acid jazz", "afrobeat", "funky", "g-funk", "neo-soul",
-                    "rare groove", "breaks", "beats", "hip hop", "hip-hop"]
-        case .heavy:
-            return ["metal", "hardcore", "punk", "thrash", "doom", "sludge", "death metal",
-                    "black metal", "grindcore", "noise", "industrial", "hard rock", "heavy",
-                    "metalcore", "post-hardcore", "screamo", "crust", "powerviolence", "gabber",
-                    "speedcore", "hard techno"]
-        case .global:
-            return ["afrobeat", "afro", "afrobeats", "latin", "reggae", "dub", "dancehall",
-                    "reggaeton", "cumbia", "highlife", "world", "bossa", "samba", "soca",
-                    "amapiano", "k-pop", "j-pop", "flamenco", "balkan", "gqom", "world music",
-                    "tropical", "salsa", "mbalax", "desert blues"]
-        case .uplifting:
-            return ["pop", "indie pop", "sunshine", "happy", "feel-good", "feelgood", "uplifting",
-                    "tropical", "sunny", "power pop", "jangle pop", "twee", "bubblegum",
-                    "surf", "indie", "summer", "joyful", "bright", "anthemic"]
-        }
-    }
-
-    func matches(_ genre: String?) -> Bool {
-        guard let g = genre?.lowercased(), !g.isEmpty else { return false }
-        return keywords.contains { g.contains($0) }
-    }
-
-    var lastfmTag: String {
-        switch self {
-        case .chill: return "chillout"
-        case .energetic: return "energetic"
-        case .focus: return "instrumental"
-        case .party: return "party"
-        case .latenight: return "late night"
-        case .melancholy: return "melancholy"
-        case .dreamy: return "dreamy"
-        case .groovy: return "funk"
-        case .heavy: return "heavy"
-        case .global: return "world"
-        case .uplifting: return "feel good"
-        }
-    }
 }
 
 /// Radio's optional Last.fm boost. The engine works fully without a key.
@@ -343,10 +279,6 @@ enum RadioPrefs {
             if let v = newValue, !v.isEmpty { Keychain.set(v, account: lastfmAccount) }
             else { Keychain.delete(account: lastfmAccount) }
         }
-    }
-    static var moodOnline: Bool {
-        get { UserDefaults.standard.bool(forKey: "yoin.moodOnline") }
-        set { UserDefaults.standard.set(newValue, forKey: "yoin.moodOnline") }
     }
 }
 
@@ -417,50 +349,34 @@ enum LastFMClient {
         guard text.count > 40, !text.hasPrefix("This artist") else { return nil }
         return (text, decoded.artist?.url)
     }
-
-    private struct TagArtistsResponse: Decodable {
-        struct Wrapper: Decodable { let artist: [Artist]? }
-        struct Artist: Decodable { let name: String }
-        let topartists: Wrapper?
-    }
-    static func topArtists(forTag tag: String, key: String, limit: Int = 200) async -> [String: Double] {
-        guard !tag.isEmpty, var comps = URLComponents(string: "https://ws.audioscrobbler.com/2.0/") else { return [:] }
-        comps.queryItems = [
-            .init(name: "method", value: "tag.gettopartists"),
-            .init(name: "tag", value: tag),
-            .init(name: "api_key", value: key),
-            .init(name: "limit", value: String(limit)),
-            .init(name: "format", value: "json")
-        ]
-        guard let url = comps.url else { return [:] }
-        var req = URLRequest(url: url); req.timeoutInterval = 8
-        do {
-            let (data, resp) = try await URLSession.shared.data(for: req)
-            guard (resp as? HTTPURLResponse)?.statusCode == 200 else { return [:] }
-            let decoded = try JSONDecoder().decode(TagArtistsResponse.self, from: data)
-            let names = decoded.topartists?.artist ?? []
-            var out: [String: Double] = [:]
-            for (i, a) in names.enumerated() {
-                out[a.name.lowercased()] = 1 - Double(i) / Double(max(1, names.count))
-            }
-            return out
-        } catch { return [:] }
-    }
 }
 
 /// What a saved radio station is seeded from — a recipe, regenerated fresh on play.
 enum RadioSeed: Codable, Equatable {
+    /// Retired (see `Mood`) — still decodes, never offered.
     case mood(Mood)
     case artist(String)
     case album(title: String, artist: String)
     case place(String)
+    /// Albums you've played before but not in the last few months.
+    case rediscovery
+    /// Albums you own but have never really listened to.
+    case neverPlayed
+    /// Your most-played albums of the last 30 days.
+    case heavyRotation
+    /// What you were playing in this calendar month, a year ago.
+    case lastYear
 
     var icon: String {
         switch self {
-        case .mood(let m): return m.symbol
+        case .mood: return "dot.radiowaves.left.and.right"
         case .artist: return "person.fill"
         case .album: return "square.stack"
         case .place: return "mappin.and.ellipse"
+        case .rediscovery: return "sparkles"
+        case .neverPlayed: return "shippingbox"
+        case .heavyRotation: return "flame"
+        case .lastYear: return "calendar"
         }
     }
     var kindLabel: String {
@@ -469,7 +385,87 @@ enum RadioSeed: Codable, Equatable {
         case .artist: return "Artist"
         case .album: return "Album"
         case .place: return "Place"
+        case .rediscovery: return "Rediscovery"
+        case .neverPlayed: return "Never played"
+        case .heavyRotation: return "Heavy rotation"
+        case .lastYear: return "A year ago"
         }
+    }
+}
+
+/// A ready-to-play station on the Radio row: what it's seeded from, the plain fact that explains
+/// it ("12 albums you haven't heard yet"), and a few covers from the albums it will actually play.
+struct RadioSuggestion: Identifiable {
+    let seed: RadioSeed
+    let title: String
+    let subtitle: String
+    let covers: [Album]
+    var id: String { seed.kindLabel + "|" + title }
+    /// Name to save it under — "A year ago" rather than a month that will roll over.
+    var savedName: String { seed == .lastYear ? seed.kindLabel : title }
+}
+
+/// The pools behind the history stations. Each is a plain rule over your own listening history
+/// (no guessing), so a station's subtitle is something you can check — and the station only ever
+/// plays from inside its pool. `albums` is expected to be the playable library.
+enum RadioPools {
+    /// Fewest albums a pool needs before it's offered as a station.
+    static let minPool = 3
+    static let rediscoveryAfter: TimeInterval = 90 * 86_400
+    static let heavyWindow: TimeInterval = 30 * 86_400
+    static let heavyCap = 25
+
+    struct Stats {
+        var plays: [UUID: Int] = [:]
+        var last: [UUID: Date] = [:]
+    }
+
+    static func stats(_ history: [PlayEvent]) -> Stats {
+        var s = Stats()
+        for e in history where e.isRealListen {
+            guard let id = e.albumID else { continue }
+            s.plays[id, default: 0] += 1
+            if e.date > s.last[id] ?? .distantPast { s.last[id] = e.date }
+        }
+        return s
+    }
+
+    /// Played before, but not in the last 3 months — longest-forgotten first.
+    static func rediscovery(_ albums: [Album], _ s: Stats, now: Date = Date()) -> [Album] {
+        albums.filter { a in s.last[a.id].map { now.timeIntervalSince($0) >= rediscoveryAfter } ?? false }
+            .sorted { s.last[$0.id]! < s.last[$1.id]! }
+    }
+
+    /// Owned but never really listened to — most recently bought first.
+    static func neverPlayed(_ albums: [Album], _ s: Stats) -> [Album] {
+        albums.filter { s.plays[$0.id] == nil }
+            .sorted { ($0.dateAdded ?? .distantPast) > ($1.dateAdded ?? .distantPast) }
+    }
+
+    /// Most-played albums of the last 30 days.
+    static func heavyRotation(_ albums: [Album], history: [PlayEvent], now: Date = Date()) -> [Album] {
+        ranked(albums, history.filter { now.timeIntervalSince($0.date) <= heavyWindow }, cap: heavyCap)
+    }
+
+    /// Albums you played during this calendar month, one year ago — most-played first.
+    static func lastYear(_ albums: [Album], history: [PlayEvent], now: Date = Date()) -> [Album] {
+        let cal = Calendar.current
+        guard let then = cal.date(byAdding: .year, value: -1, to: now),
+              let month = cal.dateInterval(of: .month, for: then) else { return [] }
+        return ranked(albums, history.filter { month.contains($0.date) }, cap: nil)
+    }
+
+    /// "October 2025" — the month the `lastYear` pool covers.
+    static func lastYearTitle(now: Date = Date()) -> String {
+        let then = Calendar.current.date(byAdding: .year, value: -1, to: now) ?? now
+        let f = DateFormatter(); f.setLocalizedDateFormatFromTemplate("MMMMyyyy")
+        return f.string(from: then)
+    }
+
+    private static func ranked(_ albums: [Album], _ events: [PlayEvent], cap: Int?) -> [Album] {
+        let plays = stats(events).plays
+        let hit = albums.filter { plays[$0.id] != nil }.sorted { plays[$0.id]! > plays[$1.id]! }
+        return cap.map { Array(hit.prefix($0)) } ?? hit
     }
 }
 
@@ -491,7 +487,8 @@ enum SavedRadioStore {
     static func load() -> [SavedRadio] {
         guard let data = try? Data(contentsOf: fileURL),
               let list = try? JSONDecoder().decode([SavedRadio].self, from: data) else { return [] }
-        return list
+        // Mood stations were retired — drop any saved before then.
+        return list.filter { if case .mood = $0.seed { return false } else { return true } }
     }
     static func save(_ list: [SavedRadio]) {
         guard let data = try? JSONEncoder().encode(list) else { return }

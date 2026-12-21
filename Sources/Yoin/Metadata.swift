@@ -136,8 +136,14 @@ enum FilenameCleaner {
     /// number ("01 ", "1. ", "03 - ") and tidy separators, but keep the rest of
     /// the title intact (no artist split, no junk-token removal). Used for the
     /// track list of multi-file albums, e.g. Apple Music exports named "01 …".
+    /// Also handles Bandcamp download zips, whose files are named
+    /// "Artist - Album - 01 Track Title" — only "Track Title" is the song's name.
     static func trackTitle(_ raw: String) -> String {
         var s = raw.replacingOccurrences(of: "_", with: " ")
+        // Bandcamp: drop the "Artist - Album - NN " prefix (first " - NN " after two segments, so a
+        // title like "Song - 02 Remix" survives).
+        s = s.replacingOccurrences(of: #"^.+? - .+? - (\d{1,3})\s+(?=\S)"#, with: "",
+                                   options: .regularExpression)
         s = s.replacingOccurrences(of: #"^\s*\d{1,3}\s*[-.\)]?\s+"#, with: "",
                                    options: .regularExpression)
         s = s.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
@@ -154,7 +160,7 @@ struct MetadataService {
     var token: String? = MetadataPrefs.discogsToken
 
     private static let session = URLSession(configuration: .default)
-    private static let userAgent = "Yoin/0.1 (+https://github.com/yoin-app)"
+    private static let userAgent = "Cabin/0.1 (+https://github.com/02-alt/bandcamp-player)"
 
     // MARK: Candidates for the manual picker
 
@@ -232,11 +238,10 @@ struct MetadataService {
         comps.queryItems = [
             .init(name: "q", value: query),
             .init(name: "type", value: "release"),
-            .init(name: "per_page", value: "6"),
-            .init(name: "token", value: token)
+            .init(name: "per_page", value: "6")
         ]
         guard let url = comps.url,
-              let res: DiscogsSearch = try? await Self.get(url) else { return [] }
+              let res: DiscogsSearch = try? await Self.get(url, discogsToken: token) else { return [] }
         return res.results.map { r in
             // Discogs titles are "Artist - Album".
             let parts = (r.title ?? "").components(separatedBy: " - ")
@@ -252,8 +257,8 @@ struct MetadataService {
     }
 
     private func discogsRelease(id: Int, token: String, fallback c: MatchCandidate) async -> EnrichedMeta? {
-        guard let url = URL(string: "https://api.discogs.com/releases/\(id)?token=\(token)"),
-              let r: DiscogsRelease = try? await Self.get(url) else { return nil }
+        guard let url = URL(string: "https://api.discogs.com/releases/\(id)"),
+              let r: DiscogsRelease = try? await Self.get(url, discogsToken: token) else { return nil }
 
         let credits: [Credit] = (r.extraartists ?? []).map {
             Credit(role: prettyRole($0.role ?? ""), name: ($0.name ?? "").trimmingCharacters(in: .whitespaces))
@@ -352,8 +357,8 @@ struct MetadataService {
     /// Matches by title first, then by track index among the actual tracks.
     func trackCredits(releaseID: Int, index: Int, title: String) async -> [Credit] {
         guard let token,
-              let url = URL(string: "https://api.discogs.com/releases/\(releaseID)?token=\(token)"),
-              let r: DiscogsRelease = try? await Self.get(url) else { return [] }
+              let url = URL(string: "https://api.discogs.com/releases/\(releaseID)"),
+              let r: DiscogsRelease = try? await Self.get(url, discogsToken: token) else { return [] }
 
         // Real tracks only (skip headings/index entries that have no position).
         let tracks = (r.tracklist ?? []).filter { !($0.position ?? "").isEmpty }
@@ -410,9 +415,12 @@ struct MetadataService {
         return try await get(url)
     }
 
-    private static func get<T: Decodable>(_ url: URL) async throws -> T {
+    /// `discogsToken` goes in the Authorization header — in the query string it ended up in the
+    /// on-disk HTTP cache and in error descriptions.
+    private static func get<T: Decodable>(_ url: URL, discogsToken: String? = nil) async throws -> T {
         var req = URLRequest(url: url)
         req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        if let discogsToken { req.setValue("Discogs token=\(discogsToken)", forHTTPHeaderField: "Authorization") }
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         let (data, resp) = try await session.data(for: req)
         if let http = resp as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {

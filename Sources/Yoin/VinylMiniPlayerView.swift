@@ -4,6 +4,8 @@ import SwiftUI
 /// vinyl protruding off its right end. Tap the disc to collapse the bar (disc-only mode);
 /// the ✕ returns to the full window. Panel is transparent so the record silhouette shows.
 struct VinylMiniPlayerView: View {
+    /// Shows the playhead — re-renders on position ticks.
+    @EnvironmentObject private var clock: PlaybackClock
     @EnvironmentObject var player: PlayerEngine
     @EnvironmentObject var state: AppState
     var onExpand: () -> Void

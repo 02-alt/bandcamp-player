@@ -8,9 +8,13 @@ struct Profile: Codable, Equatable {
     var about: String = ""
     /// Square PNG data for the avatar, already cropped. Nil = no photo set.
     var avatar: Data? = nil
+    /// Last local edit — the profile syncs last-writer-wins across devices (StatsSync).
+    var updatedAt: Date? = nil
 
-    var avatarImage: PlatformImage? { avatar.flatMap { PlatformImage(data: $0) } }
+    var avatarImage: PlatformImage? { avatar.flatMap { ArtworkCache.image(data: $0, maxPixel: 400) } }
     var hasName: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty }
+    /// Nothing set yet (no name, no photo).
+    var isBlank: Bool { !hasName && avatar == nil }
 
     init(name: String = "", about: String = "", avatar: Data? = nil) {
         self.name = name; self.about = about; self.avatar = avatar
@@ -22,6 +26,7 @@ struct Profile: Codable, Equatable {
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
         about = try c.decodeIfPresent(String.self, forKey: .about) ?? ""
         avatar = try c.decodeIfPresent(Data.self, forKey: .avatar)
+        updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt)
     }
 }
 

@@ -69,7 +69,7 @@ enum CloudSync {
     /// nil if the record can't be decoded.
     static func catalogItem(from record: CKRecord) -> CatalogItem? {
         guard let blob = record[Key.metadata] as? Data,
-              let album = try? JSONDecoder().decode(Album.self, from: blob),
+              let album = decodeAlbum(blob),
               let id = UUID(uuidString: record.recordID.recordName) else { return nil }
         var cover: Data? = nil
         if let asset = record[Key.cover] as? CKAsset, let f = asset.fileURL { cover = try? Data(contentsOf: f) }
@@ -77,6 +77,25 @@ enum CloudSync {
         let size = (record[Key.sizeBytes] as? Int64) ?? Int64((record[Key.sizeBytes] as? Int) ?? 0)
         return CatalogItem(id: id, title: album.title, artist: album.artist,
                            coverData: cover ?? album.artworkData, trackCount: count, sizeBytes: size)
+    }
+
+    /// Decode the metadata blob. The Mac and iPhone apps live on separate branches, so their
+    /// `Album` shapes drift; if the full decode fails, fall back to the few fields every
+    /// version has rather than silently dropping the album.
+    static func decodeAlbum(_ blob: Data) -> Album? {
+        if let a = try? JSONDecoder().decode(Album.self, from: blob) { return a }
+        struct Minimal: Decodable {
+            var title: String; var artist: String
+            var year: String?; var format: String?; var lossless: Bool?
+            var artworkData: Data?; var genre: String?; var label: String?
+        }
+        guard let m = try? JSONDecoder().decode(Minimal.self, from: blob) else { return nil }
+        var a = Album(title: m.title, artist: m.artist, year: m.year ?? "",
+                      format: m.format ?? "", lossless: m.lossless ?? false, g0: 0.2, g1: 0.08)
+        a.artworkData = m.artworkData
+        a.genre = m.genre
+        a.label = m.label
+        return a
     }
 
     /// Only imported content with backing files is eligible to sync.
@@ -109,12 +128,14 @@ enum CloudSync {
         var portable = album
         portable.url = nil
         portable.localTracks = nil
-        let blob = try JSONEncoder().encode(portable)
-        record[Key.metadata] = blob as NSData
-
+        // The cover travels as its own asset: inline it would count against CloudKit's 1 MB
+        // limit for a record's non-asset fields ("record too large" on big covers).
         if let art = album.artworkData {
             record[Key.cover] = try tempAsset(for: art, ext: "img")
+            portable.artworkData = nil
         }
+        let blob = try JSONEncoder().encode(portable)
+        record[Key.metadata] = blob as NSData
 
         let urls = audioURLs(of: album)
         record[Key.singleFile] = isSingleFile(album) as NSNumber
@@ -135,7 +156,8 @@ enum CloudSync {
         guard let blob = record[Key.metadata] as? Data else {
             throw CloudSyncError.malformedRecord
         }
-        var album = try JSONDecoder().decode(Album.self, from: blob)
+        guard var album = decodeAlbum(blob) else { throw CloudSyncError.malformedRecord }
+        if let id = UUID(uuidString: record.recordID.recordName) { album.id = id }
 
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
@@ -150,8 +172,13 @@ enum CloudSync {
         var written: [URL] = []
         for (i, asset) in assets.enumerated() {
             guard let src = asset.fileURL else { continue }
-            let name = i < names.count ? names[i] : "\(album.id.uuidString)-\(i)"
+            let fallback = "\(album.id.uuidString)-\(i)"
+            // The name comes from the iCloud record — keep only a plain file name so it can never
+            // point outside this album's folder ("../../library.json").
+            let raw = i < names.count ? (names[i] as NSString).lastPathComponent : fallback
+            let name = (raw.isEmpty || raw == "." || raw == ".." || raw.hasPrefix(".")) ? fallback : raw
             let dest = dir.appendingPathComponent(name)
+            guard dest.standardizedFileURL.path.hasPrefix(dir.standardizedFileURL.path + "/") else { continue }
             if FileManager.default.fileExists(atPath: dest.path) {
                 try? FileManager.default.removeItem(at: dest)
             }

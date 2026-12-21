@@ -13,11 +13,32 @@ enum ArtworkCache {
     nonisolated(unsafe) private static let cache: NSCache<NSString, PlatformImage> = {
         let c = NSCache<NSString, PlatformImage>()
         c.countLimit = 600
+        c.totalCostLimit = 150 * 1024 * 1024   // decoded bytes, not just a count
         return c
     }()
 
     private static func cached(_ key: NSString) -> PlatformImage? { cache.object(forKey: key) }
-    private static func put(_ img: PlatformImage, _ key: NSString) { cache.setObject(img, forKey: key) }
+    private static func put(_ img: PlatformImage, _ key: NSString) {
+        #if os(iOS)
+        let px = img.size.width * img.scale * img.size.height * img.scale
+        #else
+        let px = img.size.width * img.size.height
+        #endif
+        cache.setObject(img, forKey: key, cost: Int(px * 4))
+    }
+
+    /// Synchronous, cached decode of raw image bytes (embedded art, custom playlist covers,
+    /// avatars) for places that render straight from `Data`. The first call decodes (downsampled
+    /// to `maxPixel` px); every later render is a cache hit — instead of a full JPEG decode on the
+    /// main thread on every body pass.
+    static func image(data: Data, maxPixel: CGFloat) -> PlatformImage? {
+        let head = data.prefix(64).base64EncodedString(), tail = data.suffix(64).base64EncodedString()
+        let key = "raw:\(data.count):\(head):\(tail):\(Int(maxPixel))" as NSString
+        if let hit = cached(key) { return hit }
+        guard let img = downsample(data, maxPixel: maxPixel) else { return nil }
+        put(img, key)
+        return img
+    }
 
     /// Decoded + downsampled embedded artwork, cached by album id + a cheap fingerprint of the
     /// bytes. The decode runs OFF the main thread so scrolling a grid of fresh covers never hitches.
@@ -63,7 +84,9 @@ func downsample(_ data: Data, maxPixel: CGFloat) -> PlatformImage? {
         kCGImageSourceCreateThumbnailFromImageAlways: true,
         kCGImageSourceShouldCacheImmediately: true,          // decode now, on this background thread
         kCGImageSourceCreateThumbnailWithTransform: true,
-        kCGImageSourceThumbnailMaxPixelSize: Int(maxPixel * 3) // ~3x for retina
+        // `maxPixel` is already in pixels (longest edge). It used to be ×3 here, so the default
+        // 1200 became 3600 px — effectively no downsampling for 700–1200 px Bandcamp art.
+        kCGImageSourceThumbnailMaxPixelSize: Int(maxPixel)
     ]
     guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else {
         return PlatformImage(data: data)

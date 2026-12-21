@@ -1,12 +1,18 @@
 import SwiftUI
 import UniformTypeIdentifiers
+#if os(iOS)
+import PhotosUI
+#endif
 
 /// The Playlists screen: a rail of playlists on the left, the selected playlist's
 /// ordered tracks (drag to reorder, swipe/⌫ to remove) on the right.
 struct PlaylistsView: View {
+    /// Test-hook latch (YOIN_PLAYLIST): fire once per launch, not on every return to the list.
+    private static var playlistHookFired = false
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
+    @Namespace private var albumNS
 
     private var selected: Playlist? {
         state.playlists.first { $0.id == state.selectedPlaylistID } ?? state.playlists.first
@@ -39,12 +45,30 @@ struct PlaylistsView: View {
         #else
         // iOS: single column — a native list; tapping a row pushes its detail.
         iosRail
+            .task {
+                // Test hook: YOIN_PLAYLIST=<name> opens that playlist; YOIN_PLAYLIST_SHUFFLE also shuffles it.
+                // Once per launch — this list's .task re-runs every time you navigate back to it.
+                let env = ProcessInfo.processInfo.environment
+                guard !Self.playlistHookFired, let q = env["YOIN_PLAYLIST"],
+                      let pl = state.playlists.first(where: { $0.name.localizedCaseInsensitiveContains(q) }) else { return }
+                Self.playlistHookFired = true
+                try? await Task.sleep(nanoseconds: 600_000_000)
+                state.selectedPlaylistID = pl.id
+                if env["YOIN_PLAYLIST_SHUFFLE"] != nil { state.playPlaylist(pl, on: player, shuffled: true) }
+            }
             .navigationDestination(item: $state.selectedPlaylistID) { id in
-                if id == AppState.likedSongsID {
-                    PlaylistDetail(playlist: state.likedSongsPlaylist)
-                } else if let pl = state.playlists.first(where: { $0.id == id }) {
-                    PlaylistDetail(playlist: pl)
+                Group {
+                    if id == AppState.likedSongsID {
+                        PlaylistDetail(playlist: state.likedSongsPlaylist)
+                    } else if id == AppState.likedAlbumsID {
+                        PlaylistDetail(playlist: state.likedAlbumsSet)
+                    } else if let pl = state.playlists.first(where: { $0.id == id }) {
+                        PlaylistDetail(playlist: pl)
+                    }
                 }
+                // Opening an album from a Set pushes it on top of this detail (not from the root,
+                // which would clash with this playlist destination and bounce to the list).
+                .albumDetailDestination(p, ns: albumNS)
             }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -57,13 +81,10 @@ struct PlaylistsView: View {
                         }
                         Divider()
                         // Smart playlists — auto-generated, kept fresh as you listen.
-                        Button { state.createSmartPlaylist(.rarelyPlayed) } label: {
-                            Label("Rarely played", systemImage: "sparkles")
-                        }
                         Menu {
                             let cal = Calendar.current, now = Date()
                             let y = cal.component(.year, from: now), m = cal.component(.month, from: now)
-                            Button("This month") { state.createSmartPlaylist(.bestOf(year: y, month: m)) }
+                            Button("Best of \(SmartRule.monthName(m))") { state.createSmartPlaylist(.bestOf(year: y, month: m)) }
                             ForEach(RecapBuilder.years(), id: \.self) { yr in
                                 Button("Best of \(String(yr))") { state.createSmartPlaylist(.bestOf(year: yr, month: nil)) }
                             }
@@ -88,108 +109,372 @@ struct PlaylistsView: View {
     }
 
     #if os(iOS)
-    /// Native iOS list: a Radio row on top, then your playlists (swipe to delete, tap to open).
+    /// Cover-led playlists home: "Made for you" mixes, Radio as station cards, then the user's
+    /// records grouped by kind — "Made for you" (smart mixes) as wide cards, playlists as a cover
+    /// grid, and Sets as fanned record sleeves. Every card plays in place (▶) or long-presses for
+    /// Shuffle / Rename / Delete; tapping opens it.
     private var iosRail: some View {
-        List {
-            Section {
-                NavigationLink { RadioView().environment(\.palette, p) } label: {
-                    HStack(spacing: Space.s4) {
-                        Image(systemName: "antenna.radiowaves.left.and.right")
-                            .font(.system(size: 22, weight: .semibold)).foregroundStyle(p.accentInk)
-                            .frame(width: 56, height: 56)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(p.accent))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Radio").font(.system(size: 17, weight: .semibold)).foregroundStyle(p.text)
-                            Text("Moods, stations & endless mixes").font(.system(size: 14)).foregroundStyle(p.muted)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.vertical, 4).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .listRowBackground(Color.clear)
-
-                // Liked Songs — individually-liked tracks (distinct from album favourites).
-                Button { state.selectedPlaylistID = AppState.likedSongsID } label: {
-                    HStack(spacing: Space.s4) {
-                        Image(systemName: "heart.fill")
-                            .font(.system(size: 22, weight: .semibold)).foregroundStyle(p.accentInk)
-                            .frame(width: 56, height: 56)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(p.accent))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Liked Songs").font(.system(size: 17, weight: .semibold)).foregroundStyle(p.text)
-                            Text("\(state.likedTracks.count) song\(state.likedTracks.count == 1 ? "" : "s")")
-                                .font(.system(size: 14)).foregroundStyle(p.muted)
-                        }
-                        Spacer(minLength: 0)
-                        Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(p.muted2)
-                    }
-                    .padding(.vertical, 4).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .listRowBackground(Color.clear)
-            }
-
-            if state.playlists.isEmpty {
-                Section {
-                    Text("No playlists yet. Tap ✚ to create one, or long-press any album and choose “Add to playlist”.")
-                        .font(.system(size: 14)).foregroundStyle(p.muted)
-                        .listRowBackground(Color.clear)
-                }
-            } else {
-                Section("Playlists") {
-                    ForEach(state.playlists) { pl in
-                        Button { state.selectedPlaylistID = pl.id } label: {
-                            HStack(spacing: Space.s4) {
-                                PlaylistMosaic(tracks: pl.coverTracks, side: 56, custom: pl.coverImageData)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(pl.name).font(.system(size: 17, weight: .semibold))
-                                        .foregroundStyle(p.text).lineLimit(1)
-                                    HStack(spacing: 5) {
-                                        Image(systemName: pl.kind == .set ? "square.grid.2x2" : "music.note.list")
-                                            .font(.system(size: 11, weight: .semibold)).foregroundStyle(p.muted)
-                                        Text(pl.itemCountLabel)
-                                            .font(.system(size: 14)).foregroundStyle(p.muted)
-                                    }
+        GeometryReader { geo in
+            let pad = Space.s4
+            let gap = Space.s4
+            let cell = max(120, (geo.size.width - pad * 2 - gap) / 2)
+            let made = state.playlists.filter { $0.isSmart }
+            let mine = state.playlists.filter { !$0.isSmart && $0.kind == .playlist }
+            let sets = state.playlists.filter { $0.kind == .set }
+            ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: Space.s6) {
+                    if !made.isEmpty {
+                        VStack(alignment: .leading, spacing: Space.s3) {
+                            railHeader("Made for you")
+                            ScrollView(.horizontal) {
+                                HStack(spacing: Space.s3) {
+                                    ForEach(made) { mixCard($0, width: min(geo.size.width * 0.72, 300)) }
                                 }
-                                Spacer(minLength: 0)
-                                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(p.muted2)
                             }
-                            .padding(.vertical, 4)
-                            .contentShape(Rectangle())
+                            .scrollIndicators(.hidden)
+                            // Cards scroll out to the screen edges without widening the page
+                            // (a negative-padding bleed let the whole page drag sideways).
+                            .scrollClipDisabled()
                         }
-                        .buttonStyle(.plain)
-                        .listRowBackground(Color.clear)
-                        .swipeActions(edge: .trailing) {
-                            Button(role: .destructive) { state.deletePlaylist(pl.id) } label: {
-                                Label("Delete", systemImage: "trash")
+                    }
+
+                    VStack(alignment: .leading, spacing: Space.s3) {
+                        railHeader("Radio") {
+                            NavigationLink { RadioView().environment(\.palette, p) } label: {
+                                Text("All stations").font(.system(size: 14, weight: .semibold)).foregroundStyle(p.accent)
                             }
                         }
-                        .nativeContextMenu {
-                            var items: [AppMenuItem] = []
-                            if !pl.isEmpty {
-                                items.append(AppMenuItem(title: "Play", systemImage: "play.fill") {
-                                    state.playPlaylist(pl, on: player)
-                                })
-                            }
-                            items.append(AppMenuItem(title: "Rename", systemImage: "pencil") {
-                                state.renamingPlaylistID = pl.id; state.selectedPlaylistID = pl.id
-                            })
-                            items.append(.divider())
-                            items.append(AppMenuItem(title: "Delete", systemImage: "trash", role: .destructive) {
-                                state.deletePlaylist(pl.id)
-                            })
-                            return items
+                        stationCards
+                    }
+
+                    VStack(alignment: .leading, spacing: Space.s3) {
+                        railHeader("Your playlists")
+                        // Liked Songs leads the grid as an ordinary tile (not a hero) — then your
+                        // playlists, or a "New playlist" tile while you have none.
+                        LazyVGrid(columns: [GridItem(.fixed(cell), spacing: gap), GridItem(.fixed(cell))],
+                                  alignment: .leading, spacing: Space.s5) {
+                            likedCard(side: cell)
+                            ForEach(mine) { coverCard($0, side: cell) }
+                            if mine.isEmpty { newPlaylistCard(side: cell) }
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: Space.s3) {
+                        railHeader("Sets").id("sets")
+                        // Liked Albums (every hearted album) leads the row, then your own sets.
+                        LazyVGrid(columns: [GridItem(.fixed(cell), spacing: gap), GridItem(.fixed(cell))],
+                                  alignment: .leading, spacing: Space.s5) {
+                            setCard(state.likedAlbumsSet, side: cell)
+                            ForEach(sets) { setCard($0, side: cell) }
+                            if sets.isEmpty { newSetCard(side: cell) }
                         }
                     }
                 }
+                .padding(.horizontal, pad)
+                .padding(.top, Space.s2)
+                .padding(.bottom, 120)   // clear the floating mini-player + tab bar
+                .id("top")   // scroll anchor (a zero-height spacer row would add a section gap)
+            }
+            .scrollIndicators(.hidden)
+            // Content fades under the floating controls (no solid band), like Search and Wishlist.
+            .scrollEdgeEffectStyle(.soft, for: .top)
+            .task {
+                // Test hook: YOIN_PLAYLISTS_SCROLL=sets scrolls the home to the Sets row.
+                guard let target = ProcessInfo.processInfo.environment["YOIN_PLAYLISTS_SCROLL"], !Self.playlistHookFired else { return }
+                Self.playlistHookFired = true
+                state.selectedPlaylistID = nil   // stay on the home, not a restored playlist
+                try? await Task.sleep(nanoseconds: 800_000_000)
+                proxy.scrollTo(target == "sets" ? "sets" : "top", anchor: .top)
+            }
             }
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .task { await state.rebuildSmartPlaylistsIfStale() }
+        .task(id: state.albums.count) { await state.refreshRadioSuggestions() }
+    }
+
+    private func railHeader(_ title: String) -> some View { railHeader(title) { EmptyView() } }
+
+    private func railHeader<Trailing: View>(_ title: String, @ViewBuilder trailing: () -> Trailing) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title).font(.system(size: 22, weight: .bold)).kerning(-0.4).foregroundStyle(p.text)
+            Spacer()
+            trailing()
+        }
+    }
+
+    /// Liked Songs as a regular grid tile: a quiet heart cover, name and count, ▶ to play.
+    private func likedCard(side: CGFloat) -> some View {
+        let count = state.likedTracks.count
+        return VStack(alignment: .leading, spacing: Space.s2) {
+            Button { state.selectedPlaylistID = AppState.likedSongsID } label: {
+                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(p.glassFill)
+                    .overlay {
+                        Image(systemName: "heart.fill").font(.system(size: side * 0.26, weight: .semibold))
+                            .foregroundStyle(p.muted)
+                    }
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
+                    .frame(width: side, height: side)
+            }
+            .buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0))
+            .overlay(alignment: .bottomTrailing) {
+                if count > 0 {
+                    playBubble(dark: true) { player.shuffle = false; state.playPlaylist(state.likedSongsPlaylist, on: player) }
+                        .padding(Space.s2)
+                }
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Liked Songs").font(.system(size: 15, weight: .semibold)).foregroundStyle(p.text).lineLimit(1)
+                Text(count == 0 ? "Tap ♥ on a song" : "\(count) song\(count == 1 ? "" : "s")")
+                    .font(.system(size: 13)).foregroundStyle(p.muted).lineLimit(1)
+            }
+        }
+        .frame(width: side, alignment: .leading)
+    }
+
+    /// Dashed "New set" tile shown beside Liked Albums while you have no sets of your own.
+    private func newSetCard(side: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: Space.s2) {
+            Button { newKind = .set; newPlaylistName = ""; newPlaylistShown = true } label: {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(p.edgeSoft, style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
+                    .overlay {
+                        Image(systemName: "plus").font(.system(size: 28, weight: .semibold)).foregroundStyle(p.muted)
+                    }
+                    .frame(width: side, height: side)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0))
+            VStack(alignment: .leading, spacing: 1) {
+                Text("New set").font(.system(size: 15, weight: .semibold)).foregroundStyle(p.text)
+                Text("A box of whole albums").font(.system(size: 13)).foregroundStyle(p.muted).lineLimit(1)
+            }
+        }
+        .frame(width: side, alignment: .leading)
+    }
+
+    /// Dashed "New playlist" tile shown in the grid while you have no playlists yet.
+    private func newPlaylistCard(side: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: Space.s2) {
+            Button { newKind = .playlist; newPlaylistName = ""; newPlaylistShown = true } label: {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(p.edgeSoft, style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
+                    .overlay {
+                        Image(systemName: "plus").font(.system(size: 28, weight: .semibold)).foregroundStyle(p.muted)
+                    }
+                    .frame(width: side, height: side)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0))
+            VStack(alignment: .leading, spacing: 1) {
+                Text("New playlist").font(.system(size: 15, weight: .semibold)).foregroundStyle(p.text)
+                Text("Or long-press any song").font(.system(size: 13)).foregroundStyle(p.muted).lineLimit(1)
+            }
+        }
+        .frame(width: side, alignment: .leading)
+    }
+
+    /// Radio as cover cards — each station shows albums it will actually play and the plain fact
+    /// behind it. Until there's history to build on, a single Library radio card stands in.
+    private var stationCards: some View {
+        ScrollView(.horizontal) {
+            HStack(alignment: .top, spacing: Space.s3) {
+                if state.radioSuggestionsLoaded && state.radioSuggestions.isEmpty {
+                    emptyCard("Library radio", detail: "Endless mix from everything you own",
+                              symbol: "antenna.radiowaves.left.and.right") { state.startLibraryRadio(on: player) }
+                        .frame(width: 300)
+                }
+                ForEach(state.radioSuggestions) { stationCard($0, side: 148) }
+            }
+        }
+        .scrollIndicators(.hidden)
+        .scrollClipDisabled()   // cards reach the screen edges without widening the page
+    }
+
+    private func stationCard(_ s: RadioSuggestion, side: CGFloat) -> some View {
+        let live = state.radioActive && state.currentRadioSeed == s.seed
+        return Button { state.startStation(s.seed, on: player) } label: {
+            VStack(alignment: .leading, spacing: Space.s2) {
+                StationArt(covers: s.covers, side: side, live: live, starting: state.radioStarting == s.seed)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(s.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(p.text).lineLimit(1)
+                    Text(s.subtitle).font(.system(size: 12)).foregroundStyle(p.muted)
+                        .lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading)
+                }
+            }
+            .frame(width: side, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0))
+        .contextMenu {
+            Button { state.startStation(s.seed, on: player) } label: { Label("Play", systemImage: "play.fill") }
+            if !state.isStationSaved(s.seed) {
+                Button { state.saveStation(s.seed, name: s.savedName) } label: { Label("Save station", systemImage: "plus") }
+            }
+        }
+        .accessibilityLabel("\(s.title) radio, \(s.subtitle)\(live ? ", on air" : "")")
+    }
+
+    /// A "Made for you" smart mix: its covers blurred into a wash behind the title and blurb.
+    private func mixCard(_ pl: Playlist, width: CGFloat) -> some View {
+        let h: CGFloat = 150
+        return Button { state.selectedPlaylistID = pl.id } label: {
+            ZStack(alignment: .bottomLeading) {
+                PlaylistMosaic(tracks: pl.coverTracks, side: width, custom: pl.coverImageData)
+                    .frame(width: width, height: h).clipped()
+                    .blur(radius: 26).scaleEffect(1.25)
+                LinearGradient(colors: [.black.opacity(0.25), .black.opacity(0.05), .black.opacity(0.7)],
+                               startPoint: .top, endPoint: .bottom)
+                if let rule = pl.smart {
+                    Label(rule.blurb, systemImage: rule.symbol)
+                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(.white.opacity(0.85))
+                        .lineLimit(1)
+                        .padding(Space.s4)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                }
+                HStack(alignment: .bottom, spacing: Space.s3) {
+                    PlaylistMosaic(tracks: pl.coverTracks, side: 64, custom: pl.coverImageData)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .shadow(color: .black.opacity(0.4), radius: 8, y: 4)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(pl.name).font(.system(size: 18, weight: .bold)).foregroundStyle(.white)
+                            .lineLimit(2).multilineTextAlignment(.leading)
+                        Text(pl.itemCountLabel).font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.7))
+                    }
+                    Spacer(minLength: 44)
+                }
+                .padding(Space.s4)
+            }
+            .frame(width: width, height: h)
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        }
+        .buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0))
+        .overlay(alignment: .bottomTrailing) {
+            if !pl.isEmpty { playBubble(dark: false) { play(pl) }.padding(Space.s3) }
+        }
+        .nativeContextMenu { cardMenu(pl) }
+    }
+
+    /// A playlist as a big square cover with its name and count underneath.
+    private func coverCard(_ pl: Playlist, side: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: Space.s2) {
+            Button { state.selectedPlaylistID = pl.id } label: {
+                PlaylistMosaic(tracks: pl.coverTracks, side: side, custom: pl.coverImageData)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .shadow(color: .black.opacity(0.3), radius: 10, y: 6)
+            }
+            .buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0))
+            .overlay(alignment: .bottomTrailing) {
+                if !pl.isEmpty { playBubble(dark: true) { play(pl) }.padding(Space.s2) }
+            }
+            .nativeContextMenu { cardMenu(pl) }
+            cardCaption(pl)
+        }
+        .frame(width: side, alignment: .leading)
+    }
+
+    /// A set as fanned record sleeves (up to three covers) — reads as a box of albums.
+    private func setCard(_ pl: Playlist, side: CGFloat) -> some View {
+        let covers = Array(pl.coverTracks.prefix(3))
+        let sleeve = side * 0.66
+        return VStack(alignment: .leading, spacing: Space.s2) {
+            Button { state.selectedPlaylistID = pl.id } label: {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous).fill(p.glassFill)
+                    if covers.isEmpty {
+                        Image(systemName: pl.id == AppState.likedAlbumsID ? "heart.fill" : "square.stack.3d.up.fill")
+                            .font(.system(size: 34)).foregroundStyle(p.muted2)
+                    }
+                    ForEach(Array(covers.enumerated().reversed()), id: \.offset) { i, t in
+                        // Front sleeve centred and upright; the next ones peek out left and right behind it.
+                        let spread: Double = [0, -1, 1][i]
+                        PlaylistMosaic(tracks: [t], side: sleeve)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
+                            .rotationEffect(.degrees(spread * 9))
+                            .offset(x: spread * side * 0.13, y: abs(spread) * 4)
+                    }
+                }
+                .frame(width: side, height: side)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0))
+            .overlay(alignment: .bottomTrailing) {
+                if !pl.isEmpty { playBubble(dark: true) { play(pl) }.padding(Space.s2) }
+            }
+            .nativeContextMenu { cardMenu(pl) }
+            cardCaption(pl)
+        }
+        .frame(width: side, alignment: .leading)
+    }
+
+    private func cardCaption(_ pl: Playlist) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(pl.name).font(.system(size: 15, weight: .semibold)).foregroundStyle(p.text).lineLimit(1)
+            Text(pl.itemCountLabel).font(.system(size: 13)).foregroundStyle(p.muted).lineLimit(1)
+        }
+    }
+
+    /// Round ▶ that plays a record without opening it.
+    private func playBubble(dark: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: "play.fill").font(.system(size: 14, weight: .bold))
+                .foregroundStyle(dark ? .white : .black)
+                .frame(width: 38, height: 38)
+                .background(Circle().fill(dark ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(Color.white)))
+                .overlay(Circle().strokeBorder(.white.opacity(dark ? 0.25 : 0), lineWidth: 1))
+                .shadow(color: .black.opacity(0.3), radius: 6, y: 3)
+        }
+        .buttonStyle(.soft(hover: 1.0, press: Press.small, brighten: 0))
+        .accessibilityLabel("Play")
+    }
+
+    private func emptyCard(_ title: String, detail: String, symbol: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: Space.s4) {
+                Image(systemName: symbol).font(.system(size: 22, weight: .semibold)).foregroundStyle(p.accent)
+                    .frame(width: 52, height: 52)
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(p.accent.opacity(0.14)))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.system(size: 16, weight: .semibold)).foregroundStyle(p.text)
+                    Text(detail).font(.system(size: 13)).foregroundStyle(p.muted)
+                        .fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "plus").font(.system(size: 15, weight: .bold)).foregroundStyle(p.muted2)
+            }
+            .padding(Space.s4)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(p.edgeSoft, style: StrokeStyle(lineWidth: 1.5, dash: [6, 5])))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0))
+    }
+
+    private func play(_ pl: Playlist, shuffled: Bool = false) {
+        player.shuffle = false
+        if pl.kind == .set { state.playSet(pl, on: player, shuffled: shuffled) }
+        else { state.playPlaylist(pl, on: player, shuffled: shuffled) }
+    }
+
+    private func cardMenu(_ pl: Playlist) -> [AppMenuItem] {
+        var items: [AppMenuItem] = []
+        if !pl.isEmpty {
+            items.append(AppMenuItem(title: "Play", systemImage: "play.fill") { play(pl) })
+            items.append(AppMenuItem(title: "Shuffle", systemImage: "shuffle") { play(pl, shuffled: true) })
+            items.append(.divider())
+        }
+        if pl.id == AppState.likedAlbumsID { return items.dropLast() }   // virtual: nothing to rename/delete
+        if !pl.isSmart {
+            items.append(AppMenuItem(title: "Rename", systemImage: "pencil") {
+                state.renamingPlaylistID = pl.id; state.selectedPlaylistID = pl.id
+            })
+        }
+        items.append(AppMenuItem(title: pl.kind == .set ? "Delete set" : "Delete playlist", systemImage: "trash", role: .destructive) {
+            state.deletePlaylist(pl.id)
+        })
+        return items
     }
     #endif
 
@@ -290,7 +575,7 @@ private struct PlaylistRailRow: View {
                 .strokeBorder(selected ? p.edge : .clear, lineWidth: 1))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.soft(hover: 1.0, press: 0.98, brighten: 0))
+        .buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0))
         .onHover { hovering = $0 }
         .appContextMenu {
             [AppMenuItem(title: "Rename", systemImage: "pencil") { state.renamingPlaylistID = playlist.id; state.selectedPlaylistID = playlist.id },
@@ -324,39 +609,67 @@ private struct PlaylistDetail: View {
     /// The virtual Liked Songs list is read-only (edit via the heart on tracks).
     private var isLikedList: Bool { playlist.id == AppState.likedSongsID }
     /// Smart playlists are auto-generated, so they're read-only too.
-    private var isReadOnly: Bool { isLikedList || playlist.isSmart }
+    /// The virtual Liked Albums set (hearted albums) — edit via the heart on albums.
+    private var isLikedAlbums: Bool { playlist.id == AppState.likedAlbumsID }
+    private var isReadOnly: Bool { isLikedList || isLikedAlbums || playlist.isSmart }
 
     #if os(iOS)
     @State private var renameShown = false
     @State private var renameDraft = ""
+    @State private var coverPhotoItem: PhotosPickerItem?
+    @State private var addAlbumsShown = false
+
+    /// The record currently spinning, if it belongs to this set — drives the header takeover.
+    private var nowSpinning: SetAlbum? {
+        let id = state.nowPlayingAlbumID ?? player.current?.albumID
+        return playlist.albumRefs.first { $0.id == id }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s5) {
-            iosHeader
             if playlist.isEmpty {
+                iosHeader
                 VStack(spacing: Space.s2) {
                     Text(isLikedList ? "No liked songs yet"
+                         : isLikedAlbums ? "No liked albums yet"
                          : playlist.isSmart ? "Nothing here yet"
                          : playlist.kind == .set ? "This set is empty" : "This playlist is empty")
                         .font(.system(size: 15, weight: .medium)).foregroundStyle(p.muted)
                     Text(isLikedList ? "Tap the heart on any song to save it here."
+                         : isLikedAlbums ? "Tap the heart on any album to save it here."
                          : playlist.isSmart ? "It fills in automatically as you listen."
                          : playlist.kind == .set ? "Long-press an album → “Add to set”." : "Long-press an album → “Add to playlist”.")
                         .font(.system(size: 13)).foregroundStyle(p.muted2)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if playlist.kind == .set {
-                SetGrid(playlist: playlist)
+                // The header rides inside the grid's scroll view so the whole page scrolls
+                // (like the album page), not just the covers under a pinned header.
+                SetGrid(playlist: playlist, onAdd: isReadOnly ? nil : { addAlbumsShown = true },
+                        header: AnyView(iosHeader.padding(.bottom, Space.s3)))
             } else {
-                trackList
+                trackList { iosHeader.padding(.bottom, Space.s3) }
             }
         }
         .padding(.horizontal, Space.s4)
         .padding(.top, Space.s3)
         .navigationTitle(playlist.name)
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $addAlbumsShown) {
+            AddAlbumsToSetSheet(setID: playlist.id)
+                .environmentObject(state).environment(\.palette, p)
+        }
         .toolbar {
             if playlist.isSmart {
+                // "Best of <month>" playlists can re-open that month's listening receipt.
+                if case .bestOf(let y, let m?)? = playlist.smart {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { state.receiptMonth = ReceiptMonth(year: y, month: m) } label: {
+                            Image(systemName: "ticket")
+                        }
+                        .accessibilityLabel("Show the receipt for \(SmartRule.monthName(m)) \(y)")
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { Task { await state.rebuildSmartPlaylist(playlist.id) } } label: {
                         if state.rebuildingSmart.contains(playlist.id) { ProgressView() }
@@ -364,7 +677,7 @@ private struct PlaylistDetail: View {
                     }
                     .disabled(state.rebuildingSmart.contains(playlist.id))
                 }
-            } else if !isLikedList {
+            } else if !isLikedList && !isLikedAlbums {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button { renameDraft = playlist.name; renameShown = true } label: {
@@ -375,6 +688,13 @@ private struct PlaylistDetail: View {
                             Button { state.setPlaylistCover(playlist.id, data: nil) } label: {
                                 Label("Remove custom cover", systemImage: "photo.badge.arrow.down")
                             }
+                        }
+                        if playlist.kind == .set {
+                            Button { addAlbumsShown = true } label: { Label("Add albums…", systemImage: "plus") }
+                            Menu {
+                                Button { state.sortSet(playlist.id, by: .artist) } label: { Label("Artist", systemImage: "music.mic") }
+                                Button { state.sortSet(playlist.id, by: .album) } label: { Label("Album title", systemImage: "textformat") }
+                            } label: { Label("Sort by", systemImage: "arrow.up.arrow.down") }
                         }
                         Divider()
                         Button(role: .destructive) {
@@ -401,12 +721,16 @@ private struct PlaylistDetail: View {
             })
             .environment(\.palette, p)
         }
-        .fileImporter(isPresented: $pickingCover, allowedContentTypes: [.image]) { result in
-            guard case let .success(url) = result else { return }
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            if let img = PlatformImage.load(contentsOf: url) {
-                coverCrop = CoverCropRequest(image: img)
+        // Pick playlist covers from the Photos library (not the Files app).
+        .photosPicker(isPresented: $pickingCover, selection: $coverPhotoItem, matching: .images, photoLibrary: .shared())
+        .onChange(of: coverPhotoItem) { _, item in
+            guard let item else { return }
+            Task {
+                if let data = try? await item.loadTransferable(type: Data.self),
+                   let img = ArtworkCache.image(data: data, maxPixel: 600) {
+                    coverCrop = CoverCropRequest(image: img)
+                }
+                coverPhotoItem = nil
             }
         }
     }
@@ -414,39 +738,76 @@ private struct PlaylistDetail: View {
     /// Apple Music-style vertical header: centred cover, name, count, then Play / Shuffle.
     private var iosHeader: some View {
         VStack(spacing: Space.s4) {
-            PlaylistMosaic(tracks: playlist.coverTracks, side: 200, custom: playlist.coverImageData)
-                .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
-                .shadow(color: .black.opacity(0.4), radius: 20, y: 10)
-                .onTapGesture { pickCover() }
+            Group {
+                if let cur = nowSpinning {
+                    // While a record from this box is spinning, the header features it.
+                    recordCover(cur, side: 200)
+                        .overlay(alignment: .bottomLeading) {
+                            NowPlayingBars(color: .white).padding(8)
+                                .background(Circle().fill(.black.opacity(0.55))).padding(8)
+                        }
+                } else {
+                    PlaylistMosaic(tracks: playlist.coverTracks, side: 200, custom: playlist.coverImageData)
+                        .onTapGesture { pickCover() }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Playlist cover")
+                        .accessibilityHint("Choose a photo for the cover")
+                        .accessibilityAddTraits(.isButton)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+            .shadow(color: .black.opacity(0.4), radius: 20, y: 10)
+            .animation(.easeInOut(duration: 0.3), value: nowSpinning?.id)
+
             VStack(spacing: 4) {
                 Text(playlist.name).font(.system(size: 24, weight: .bold)).kerning(-0.4)
                     .foregroundStyle(p.text).multilineTextAlignment(.center).lineLimit(2)
-                Text(playlist.itemCountLabel)
-                    .font(.system(size: 14)).foregroundStyle(p.muted)
+                if let cur = nowSpinning {
+                    Label("\(cur.title) · \(cur.artist)", systemImage: "music.note")
+                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(p.accent)
+                        .lineLimit(1)
+                } else {
+                    Text(playlist.itemCountLabel)
+                        .font(.system(size: 14)).foregroundStyle(p.muted)
+                }
             }
             HStack(spacing: Space.s3) {
                 Button { play() } label: {
                     Label("Play", systemImage: "play.fill")
-                        .font(.system(size: 16, weight: .bold)).foregroundStyle(p.accentInk)
-                        .frame(maxWidth: .infinity).padding(.vertical, 12)
+                        .font(.system(size: 17, weight: .bold)).foregroundStyle(p.accentInk)
+                        .frame(maxWidth: .infinity).padding(.vertical, 15)
                         .background(Capsule().fill(p.accent))
                 }
                 .buttonStyle(.plain).disabled(playlist.isEmpty)
-                Button {
-                    player.shuffle = true
-                    play()
-                } label: {
-                    Label("Shuffle", systemImage: "shuffle")
-                        .font(.system(size: 16, weight: .bold)).foregroundStyle(p.text)
-                        .frame(maxWidth: .infinity).padding(.vertical, 12)
-                        .background(Capsule().fill(p.glassFill))
-                        .overlay(Capsule().strokeBorder(p.edgeSoft, lineWidth: 1))
+                Button { play(shuffled: true) } label: {
+                    Image(systemName: "shuffle")
+                        .font(.system(size: 17, weight: .bold)).foregroundStyle(p.text)
+                        .frame(width: 54, height: 54)
+                        .background(Circle().fill(p.glassFill))
+                        .overlay(Circle().strokeBorder(p.edgeSoft, lineWidth: 1))
                 }
                 .buttonStyle(.plain).disabled(playlist.isEmpty)
+                .accessibilityLabel("Shuffle")
             }
         }
         .frame(maxWidth: .infinity)
         .padding(.top, Space.s2)
+    }
+
+    private func recordCover(_ ref: SetAlbum, side: CGFloat) -> some View {
+        let gradient = LinearGradient(colors: [Color(white: ref.g0), Color(white: ref.g1)],
+                                      startPoint: .topLeading, endPoint: .bottomTrailing)
+        return RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
+            .fill(gradient)
+            .frame(width: side, height: side)
+            .overlay {
+                if let data = ref.artworkData, let img = ArtworkCache.image(data: data, maxPixel: 600) {
+                    Image(platformImage: img).resizable().scaledToFill()
+                } else if let url = ref.artworkURL {
+                    CachedRemoteImage(url: url) { Color.clear }
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
     }
     #else
     var body: some View {
@@ -490,9 +851,12 @@ private struct PlaylistDetail: View {
     private func pickCover() { pickingCover = true }
 
     /// Play this record, dispatching to the set or playlist queue builder.
-    private func play() {
-        if playlist.kind == .set { state.playSet(playlist, on: player) }
-        else { state.playPlaylist(playlist, on: player) }
+    /// Play this record, dispatching to the set or playlist queue builder. `shuffled` starts at a
+    /// random point with the order mixed up (sets shuffle their albums, keeping each album intact).
+    private func play(shuffled: Bool = false) {
+        player.shuffle = false   // the queue itself is shuffled; skips then walk it in order
+        if playlist.kind == .set { state.playSet(playlist, on: player, shuffled: shuffled) }
+        else { state.playPlaylist(playlist, on: player, shuffled: shuffled) }
     }
 
     #if os(macOS)
@@ -534,6 +898,7 @@ private struct PlaylistDetail: View {
                     Text(playlist.name).font(.system(size: 30, weight: .bold)).kerning(-0.5)
                         .foregroundStyle(p.text).lineLimit(2)
                         .onTapGesture(count: 2) { state.renamingPlaylistID = playlist.id }
+                        .accessibilityAction(named: "Rename") { state.renamingPlaylistID = playlist.id }
                 }
                 Text(playlist.itemCountLabel)
                     .font(.system(size: 13)).foregroundStyle(p.muted)
@@ -551,8 +916,7 @@ private struct PlaylistDetail: View {
                     .buttonStyle(.soft).disabled(playlist.isEmpty)
 
                     Button {
-                        player.shuffle = true
-                        play()
+                        play(shuffled: true)
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: "shuffle").font(.system(size: 12))
@@ -578,7 +942,7 @@ private struct PlaylistDetail: View {
                 state.playPlaylist(playlist, on: player, startAt: i)
             }
         ]
-        if let album = state.albums.first(where: { $0.id == track.albumID }) {
+        if let album = state.album(id: track.albumID) {
             items.append(AppMenuItem(title: "Go to album", systemImage: "square.stack") {
                 state.openedAlbumID = album.id
             })
@@ -597,8 +961,15 @@ private struct PlaylistDetail: View {
         return items
     }
 
-    private var trackList: some View {
+    private var trackList: some View { trackList { EmptyView() } }
+
+    /// The track list, with an optional header as its first row so it scrolls with the tracks.
+    private func trackList<Header: View>(@ViewBuilder header: () -> Header) -> some View {
         List {
+            header()
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             ForEach(Array(playlist.tracks.enumerated()), id: \.element.id) { i, track in
                 PlaylistTrackRow(index: i, track: track) {
                     state.playPlaylist(playlist, on: player, startAt: i)
@@ -655,6 +1026,11 @@ private struct PlaylistTrackRow: View {
                         .foregroundStyle(p.text).lineLimit(1)
                     Text("\(track.artist) · \(track.albumTitle)")
                         .font(.system(size: 11)).foregroundStyle(p.muted).lineLimit(1)
+                    if let reason = track.reason {
+                        Label(reason, systemImage: "sparkles")
+                            .font(.system(size: 10, weight: .medium)).foregroundStyle(p.accent)
+                            .labelStyle(.titleAndIcon).lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 0)
             }
@@ -664,7 +1040,7 @@ private struct PlaylistTrackRow: View {
                 .fill(p.glassFill).opacity(hovering ? 1 : 0))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.soft(hover: 1.0, press: 0.98, brighten: 0))
+        .buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0))
         .onHover { hovering = $0 }
     }
 }
@@ -675,6 +1051,9 @@ private struct PlaylistTrackRow: View {
 /// drag to reorder, and right-click / long-press to play-from-here or remove.
 private struct SetGrid: View {
     let playlist: Playlist
+    var onAdd: (() -> Void)? = nil
+    /// Optional page header scrolled with the grid (iOS) so the whole page scrolls together.
+    var header: AnyView? = nil
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
@@ -686,50 +1065,112 @@ private struct SetGrid: View {
     #endif
 
     var body: some View {
-        ScrollView {
-            LazyVGrid(columns: cols, alignment: .leading, spacing: Space.s4) {
-                ForEach(playlist.albumRefs) { ref in
-                    cover(ref)
+        ScrollViewReader { proxy in
+            ScrollView {
+                if let header { header }
+                LazyVGrid(columns: cols, alignment: .leading, spacing: Space.s4) {
+                    ForEach(playlist.albumRefs) { ref in
+                        cover(ref).id(ref.id)
+                    }
+                    if let onAdd {
+                        Button(action: onAdd) {
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(p.edgeSoft, style: StrokeStyle(lineWidth: 2, dash: [6, 5]))
+                                .aspectRatio(1, contentMode: .fit)
+                                .overlay {
+                                    Image(systemName: "plus").font(.system(size: 26, weight: .semibold))
+                                        .foregroundStyle(p.muted)
+                                }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Add albums to set")
+                    }
                 }
+                .padding(.top, Space.s2)
+                .padding(.bottom, Space.s6)
             }
-            .padding(.top, Space.s2)
-            .padding(.bottom, Space.s6)
+            .scrollIndicators(.hidden)
+            .onAppear { state.repairSet(playlist.id) }
+            // Follow playback: scroll the now-playing record into view.
+            .onChange(of: currentAlbumID) { _, id in
+                guard let id, playlist.albumRefs.contains(where: { $0.id == id }) else { return }
+                withAnimation(.easeInOut(duration: 0.35)) { proxy.scrollTo(id, anchor: .center) }
+            }
         }
-        .scrollIndicators(.hidden)
+    }
+
+    /// The album currently sounding, whether from single-album play (`nowPlayingAlbumID`) or set/
+    /// playlist play (the current track's `albumID`).
+    private var currentAlbumID: UUID? { state.nowPlayingAlbumID ?? player.current?.albumID }
+
+    /// Resolve a set's stored record to the *live* library album. Matches by id, falling back to
+    /// title+artist — a re-sync can hand albums fresh ids, orphaning the set's saved refs (their
+    /// covers still show from denormalized data, but the id no longer maps to a library album).
+    private func liveAlbum(_ ref: SetAlbum) -> Album? {
+        state.album(id: ref.id)
+            ?? state.albums.first {
+                $0.title.localizedCaseInsensitiveCompare(ref.title) == .orderedSame
+                    && $0.artist.localizedCaseInsensitiveCompare(ref.artist) == .orderedSame
+            }
+    }
+
+    private func openAlbum(_ ref: SetAlbum) {
+        if let a = liveAlbum(ref) { state.openedAlbumID = a.id }
+    }
+
+    /// Play just this album — the same reliable path as the album page's Play button. (Continuous
+    /// "play the rest of the set from here" lives in the long-press menu.)
+    private func playAlbum(_ ref: SetAlbum) {
+        guard let album = liveAlbum(ref) else { return }
+        player.shuffle = false
+        state.play(album, on: player)
     }
 
     @ViewBuilder
     private func cover(_ ref: SetAlbum) -> some View {
-        let view = SetCover(ref: ref)
+        let base = SetCover(ref: ref, nowPlaying: currentAlbumID == ref.id)
+        #if os(iOS)
+        base
             .contentShape(Rectangle())
-            .onTapGesture { state.openedAlbumID = ref.id }
-            .draggable(ref.id.uuidString)
-            .dropDestination(for: String.self) { items, _ in
-                guard let src = items.first,
-                      let from = playlist.albumRefs.firstIndex(where: { $0.id.uuidString == src }),
-                      let toIdx = playlist.albumRefs.firstIndex(where: { $0.id == ref.id }),
-                      from != toIdx else { return false }
-                // `.move(to:)` inserts *before* the destination offset.
-                state.moveInSet(playlist.id, from: IndexSet(integer: from), to: from < toIdx ? toIdx + 1 : toIdx)
-                return true
-            }
-        #if os(macOS)
-        view.appContextMenu { menu(ref) }
+            .onTapGesture { openAlbum(ref) }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(ref.title), \(ref.artist)")
+            .accessibilityAddTraits(.isButton)
+            .nativeContextMenu { menu(ref) }
         #else
-        view.nativeContextMenu { menu(ref) }
+        base
+            .contentShape(Rectangle())
+            .onTapGesture { openAlbum(ref) }
+            .draggable(ref.id.uuidString)
+            .dropDestination(for: String.self) { items, _ in reorder(items, before: ref) }
+            .appContextMenu { menu(ref) }
         #endif
     }
 
+    /// `.move(to:)` inserts *before* the destination offset.
+    private func reorder(_ items: [String], before ref: SetAlbum) -> Bool {
+        guard let src = items.first,
+              let from = playlist.albumRefs.firstIndex(where: { $0.id.uuidString == src }),
+              let toIdx = playlist.albumRefs.firstIndex(where: { $0.id == ref.id }),
+              from != toIdx else { return false }
+        state.moveInSet(playlist.id, from: IndexSet(integer: from), to: from < toIdx ? toIdx + 1 : toIdx)
+        return true
+    }
+
     private func menu(_ ref: SetAlbum) -> [AppMenuItem] {
-        [AppMenuItem(title: "Play from here", systemImage: "play.fill") { state.playSet(playlist, on: player, startAtAlbum: ref.id) },
-         AppMenuItem(title: "Open album", systemImage: "square.stack") { state.openedAlbumID = ref.id },
-         AppMenuItem(title: "Remove from set", systemImage: "trash", role: .destructive) { state.removeFromSet(playlist.id, albumID: ref.id) }]
+        [AppMenuItem(title: "Play album", systemImage: "play.fill") { playAlbum(ref) },
+         AppMenuItem(title: "Play from here", systemImage: "play.square.stack") { player.shuffle = false; state.playSet(playlist, on: player, startAtAlbum: ref.id) },
+         playlist.id == AppState.likedAlbumsID
+            ? AppMenuItem(title: "Remove from Liked Albums", systemImage: "heart.slash", role: .destructive) { state.toggleFavourite(ref.id) }
+            : AppMenuItem(title: "Remove from set", systemImage: "trash", role: .destructive) { state.removeFromSet(playlist.id, albumID: ref.id) }]
     }
 }
 
 /// One album spine in a set: a square cover that fills its grid cell, with title/artist below.
+/// The currently-playing record gets an accent ring + a live equalizer badge.
 private struct SetCover: View {
     let ref: SetAlbum
+    var nowPlaying: Bool = false
     @Environment(\.palette) private var p
 
     var body: some View {
@@ -740,21 +1181,110 @@ private struct SetCover: View {
                 .fill(gradient)
                 .aspectRatio(1, contentMode: .fit)
                 .overlay {
-                    if let data = ref.artworkData, let img = PlatformImage(data: data) {
+                    if let data = ref.artworkData, let img = ArtworkCache.image(data: data, maxPixel: 600) {
                         Image(platformImage: img).resizable().scaledToFill()
                     } else if let url = ref.artworkURL {
                         CachedRemoteImage(url: url) { Color.clear }
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
+                .overlay {
+                    if nowPlaying {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(p.accent, lineWidth: 3)
+                    }
+                }
+                .overlay(alignment: .bottomLeading) {
+                    if nowPlaying {
+                        NowPlayingBars(color: .white)
+                            .padding(6)
+                            .background(Circle().fill(.black.opacity(0.55)))
+                            .padding(6)
+                    }
+                }
+                .shadow(color: nowPlaying ? p.accent.opacity(0.45) : .black.opacity(0.35),
+                        radius: nowPlaying ? 12 : 8, y: 4)
             Text(ref.title).font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(p.text).lineLimit(1)
+                .foregroundStyle(nowPlaying ? p.accent : p.text).lineLimit(1)
             Text(ref.artist).font(.system(size: 11))
                 .foregroundStyle(p.muted).lineLimit(1)
         }
+        .animation(.easeInOut(duration: 0.25), value: nowPlaying)
     }
 }
+
+#if os(iOS)
+/// Pick albums from the library to add to a Set — tap toggles membership (checkmark = in the set).
+private struct AddAlbumsToSetSheet: View {
+    let setID: UUID
+    @EnvironmentObject var state: AppState
+    @Environment(\.palette) private var p
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+
+    private var inSet: Set<UUID> {
+        Set(state.playlists.first { $0.id == setID }?.albumRefs.map(\.id) ?? [])
+    }
+    private var albums: [Album] {
+        let all = state.albums
+        guard !query.isEmpty else { return all }
+        return all.filter { $0.title.localizedCaseInsensitiveContains(query)
+            || $0.artist.localizedCaseInsensitiveContains(query) }
+    }
+    private let cols = [GridItem(.adaptive(minimum: 104, maximum: 150), spacing: Space.s4)]
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVGrid(columns: cols, alignment: .leading, spacing: Space.s4) {
+                    ForEach(albums) { album in
+                        let added = inSet.contains(album.id)
+                        Button {
+                            if added { state.removeFromSet(setID, albumID: album.id) }
+                            else { state.addAlbum(album, toSet: setID) }
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                AlbumArt(album: album, corner: 8)
+                                    .aspectRatio(1, contentMode: .fit)
+                                    .overlay {
+                                        if added {
+                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                .strokeBorder(p.accent, lineWidth: 3)
+                                        }
+                                    }
+                                    .overlay(alignment: .topTrailing) {
+                                        Image(systemName: added ? "checkmark.circle.fill" : "plus.circle.fill")
+                                            .font(.system(size: 22)).symbolRenderingMode(.palette)
+                                            .foregroundStyle(.white, added ? p.accent : Color.black.opacity(0.5))
+                                            .padding(6)
+                                    }
+                                    .opacity(added ? 0.7 : 1)
+                                Text(album.title).font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(p.text).lineLimit(1)
+                                Text(album.artist).font(.system(size: 11))
+                                    .foregroundStyle(p.muted).lineLimit(1)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(Space.s4)
+            }
+            .scrollIndicators(.hidden)
+            .navigationTitle("Add to set")
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $query, prompt: "Albums & artists")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
+            }
+        }
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+    }
+}
+#endif
+
 
 // MARK: - Cover mosaic
 
@@ -771,7 +1301,7 @@ struct PlaylistMosaic: View {
             .fill(p.glassFill)
             .frame(width: side, height: side)
             .overlay {
-                if let custom, let img = PlatformImage(data: custom) {
+                if let custom, let img = ArtworkCache.image(data: custom, maxPixel: 600) {
                     Image(platformImage: img).resizable().scaledToFill().frame(width: side, height: side)
                 } else if covers.isEmpty {
                     Image(systemName: "music.note").font(.system(size: side * 0.34)).foregroundStyle(p.muted2)
@@ -793,7 +1323,7 @@ struct PlaylistMosaic: View {
                                       startPoint: .topLeading, endPoint: .bottomTrailing)
         Rectangle().fill(gradient)
             .overlay {
-                if let data = t.artworkData, let img = PlatformImage(data: data) {
+                if let data = t.artworkData, let img = ArtworkCache.image(data: data, maxPixel: 600) {
                     Image(platformImage: img).resizable().scaledToFill()
                 } else if let url = t.artworkURL {
                     CachedRemoteImage(url: url) { Color.clear }
@@ -878,17 +1408,89 @@ struct AddToChooserSheet: View {
 }
 
 #if os(iOS)
-/// The Radio screen: a quick library-radio start, a grid of mood stations, and your saved stations.
+/// Up to four covers from a station's pool (one fills the tile, four make a 2×2), with a radio
+/// badge that turns into ON AIR while the station plays.
+struct StationArt: View {
+    let covers: [Album]
+    let side: CGFloat
+    var live = false
+    var starting = false
+    var corner: CGFloat = 14
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
+        Group {
+            if covers.count >= 4 {
+                VStack(spacing: 0) {
+                    ForEach(0..<2, id: \.self) { r in
+                        HStack(spacing: 0) {
+                            ForEach(0..<2, id: \.self) { c in AlbumArt(album: covers[r * 2 + c], corner: 0) }
+                        }
+                    }
+                }
+            } else if let lead = covers.first {
+                AlbumArt(album: lead, corner: 0)
+            } else {
+                shape.fill(p.glassFill)
+            }
+        }
+        .frame(width: side, height: side)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(live ? p.accent : p.edgeSoft, lineWidth: live ? 2 : 1))
+        .overlay(alignment: .topLeading) {
+            if side >= 80 {
+                HStack(spacing: 4) {
+                    Image(systemName: "dot.radiowaves.left.and.right").font(.system(size: 10, weight: .bold))
+                        .symbolEffect(.variableColor.iterative, isActive: live)
+                    if live { Text("ON AIR").font(.system(size: 10, weight: .heavy)).kerning(0.6) }
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 7).padding(.vertical, 5)
+                .background(Capsule().fill(live ? AnyShapeStyle(p.accent) : AnyShapeStyle(.ultraThinMaterial)))
+                .padding(Space.s2)
+            }
+        }
+        .overlay {
+            if starting {
+                ZStack {
+                    shape.fill(.black.opacity(0.35))
+                    ProgressView().tint(.white)
+                }
+                .transition(.opacity)
+            }
+        }
+        // Going on air is the payoff after a wait: badge, ring and dimming settle together.
+        .animation(Motion.settle, value: live)
+        .animation(.easeOut(duration: 0.2), value: starting)
+    }
+}
+
+/// All stations: what's on air (save it), library radio, the history stations, every place in
+/// your collection, and the stations you've saved.
 struct RadioView: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
 
-    private let cols = [GridItem(.flexible(), spacing: Space.s3), GridItem(.flexible(), spacing: Space.s3)]
-
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Space.s6) {
+                // Now-playing station: save it.
+                if state.radioActive, let label = state.currentRadioLabel {
+                    HStack(spacing: Space.s3) {
+                        Image(systemName: "dot.radiowaves.left.and.right").foregroundStyle(p.accent)
+                            .symbolEffect(.variableColor.iterative)
+                        Text("On air: \(label)").font(.system(size: 14, weight: .semibold)).foregroundStyle(p.text).lineLimit(1)
+                        Spacer(minLength: 0)
+                        Button { state.saveCurrentRadio() } label: {
+                            Label(state.isCurrentRadioSaved ? "Saved" : "Save", systemImage: state.isCurrentRadioSaved ? "checkmark" : "plus")
+                                .font(.system(size: 13, weight: .semibold))
+                        }.buttonStyle(.soft).disabled(state.isCurrentRadioSaved)
+                    }
+                    .padding(.horizontal, Space.s2)
+                }
+
                 // Library radio — one tap, endless mix from everything you own.
                 Button { state.startLibraryRadio(on: player) } label: {
                     HStack(spacing: Space.s4) {
@@ -908,70 +1510,29 @@ struct RadioView: View {
                     .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
                 }.buttonStyle(.plain)
 
-                // Now-playing station: save it.
-                if state.radioActive, let label = state.currentRadioLabel {
-                    HStack(spacing: Space.s3) {
-                        Image(systemName: "dot.radiowaves.left.and.right").foregroundStyle(p.accent)
-                        Text("Playing: \(label)").font(.system(size: 14, weight: .semibold)).foregroundStyle(p.text).lineLimit(1)
-                        Spacer(minLength: 0)
-                        Button { state.saveCurrentRadio() } label: {
-                            Label(state.isCurrentRadioSaved ? "Saved" : "Save", systemImage: state.isCurrentRadioSaved ? "checkmark" : "plus")
-                                .font(.system(size: 13, weight: .semibold))
-                        }.buttonStyle(.soft).disabled(state.isCurrentRadioSaved)
-                    }
-                    .padding(.horizontal, Space.s2)
-                }
-
-                // Saved stations.
                 if !state.savedRadios.isEmpty {
-                    VStack(alignment: .leading, spacing: Space.s3) {
-                        Text("YOUR STATIONS").font(.system(size: 11, weight: .bold)).kerning(1).foregroundStyle(p.muted2)
+                    section("YOUR STATIONS") {
                         ForEach(state.savedRadios) { r in
-                            Button { state.playSavedRadio(r, on: player) } label: {
-                                HStack(spacing: Space.s3) {
-                                    Image(systemName: r.seed.icon).font(.system(size: 16))
-                                        .foregroundStyle(p.text).frame(width: 44, height: 44)
-                                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(p.glassFill))
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(r.name).font(.system(size: 15, weight: .semibold)).foregroundStyle(p.text).lineLimit(1)
-                                        Text(r.seed.kindLabel).font(.system(size: 12)).foregroundStyle(p.muted)
-                                    }
-                                    Spacer(minLength: 0)
-                                    if state.radioStarting == r.seed { ProgressView() }
-                                    else { Image(systemName: "play.fill").font(.system(size: 13)).foregroundStyle(p.muted2) }
+                            row(seed: r.seed, title: r.name, subtitle: r.seed.kindLabel, covers: state.stationCovers(for: r.seed))
+                                .contextMenu {
+                                    Button { state.playSavedRadio(r, on: player) } label: { Label("Play", systemImage: "play.fill") }
+                                    Divider()
+                                    Button(role: .destructive) { state.deleteSavedRadio(r.id) } label: { Label("Delete", systemImage: "trash") }
                                 }
-                                .padding(.vertical, 4).contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .contextMenu {
-                                Button { state.playSavedRadio(r, on: player) } label: { Label("Play", systemImage: "play.fill") }
-                                Divider()
-                                Button(role: .destructive) { state.deleteSavedRadio(r.id) } label: { Label("Delete", systemImage: "trash") }
-                            }
                         }
                     }
                 }
 
-                // Mood stations.
-                VStack(alignment: .leading, spacing: Space.s3) {
-                    Text("MOODS").font(.system(size: 11, weight: .bold)).kerning(1).foregroundStyle(p.muted2)
-                    LazyVGrid(columns: cols, spacing: Space.s3) {
-                        ForEach(Mood.allCases) { mood in
-                            Button { state.startRadioForMood(mood, on: player) } label: {
-                                HStack(spacing: Space.s3) {
-                                    Image(systemName: mood.symbol).font(.system(size: 18)).foregroundStyle(p.accent)
-                                        .frame(width: 26)
-                                    Text(mood.label).font(.system(size: 15, weight: .semibold)).foregroundStyle(p.text)
-                                        .lineLimit(1)
-                                    Spacer(minLength: 0)
-                                    if state.radioStarting == .mood(mood) { ProgressView().controlSize(.small) }
-                                }
-                                .padding(.vertical, 14).padding(.horizontal, Space.s4)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(p.glassFill))
-                                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
-                            }.buttonStyle(.plain)
-                        }
+                let history = state.radioSuggestions.filter { if case .place = $0.seed { return false } else { return true } }
+                if !history.isEmpty {
+                    section("FROM YOUR LISTENING") {
+                        ForEach(history) { s in stationRow(s) }
+                    }
+                }
+
+                if !state.placeStations.isEmpty {
+                    section("PLACES") {
+                        ForEach(state.placeStations) { s in stationRow(s) }
                     }
                 }
             }
@@ -981,6 +1542,51 @@ struct RadioView: View {
         .navigationTitle("Radio")
         .navigationBarTitleDisplayMode(.inline)
         .tint(p.accent)
+        .task { await state.refreshRadioSuggestions() }
+    }
+
+    private func section<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: Space.s3) {
+            Text(title).font(.system(size: 11, weight: .bold)).kerning(1).foregroundStyle(p.muted2)
+            content()
+        }
+    }
+
+    private func stationRow(_ s: RadioSuggestion) -> some View {
+        row(seed: s.seed, title: s.title, subtitle: s.subtitle, covers: s.covers)
+            .contextMenu {
+                Button { state.startStation(s.seed, on: player) } label: { Label("Play", systemImage: "play.fill") }
+                if !state.isStationSaved(s.seed) {
+                    Button { state.saveStation(s.seed, name: s.savedName) } label: { Label("Save station", systemImage: "plus") }
+                }
+            }
+    }
+
+    private func row(seed: RadioSeed, title: String, subtitle: String, covers: [Album]) -> some View {
+        let live = state.radioActive && state.currentRadioSeed == seed
+        return Button { state.startStation(seed, on: player) } label: {
+            HStack(spacing: Space.s3) {
+                if covers.isEmpty {
+                    Image(systemName: seed.icon).font(.system(size: 16))
+                        .foregroundStyle(p.text).frame(width: 48, height: 48)
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(p.glassFill))
+                } else {
+                    StationArt(covers: covers, side: 48, live: live, corner: 10)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(live ? p.accent : p.text).lineLimit(1)
+                    Text(subtitle).font(.system(size: 12)).foregroundStyle(p.muted).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                if state.radioStarting == seed { ProgressView() }
+                else if live {
+                    Image(systemName: "dot.radiowaves.left.and.right").font(.system(size: 13)).foregroundStyle(p.accent)
+                        .symbolEffect(.variableColor.iterative)
+                } else { Image(systemName: "play.fill").font(.system(size: 13)).foregroundStyle(p.muted2) }
+            }
+            .padding(.vertical, 4).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 #endif

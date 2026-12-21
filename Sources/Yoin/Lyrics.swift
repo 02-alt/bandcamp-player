@@ -63,7 +63,7 @@ enum LRC {
 /// misses — on disk so each track hits the network at most once.
 enum LyricsService {
     private static let session = URLSession(configuration: .default)
-    private static let userAgent = "Yoin (+https://github.com/02-alt/bandcamp-player)"
+    private static let userAgent = "Cabin (+https://github.com/02-alt/bandcamp-player)"
 
     /// Synced lyrics for a track, or nil if LRCLIB has none. `durationSec` sharpens the exact-match
     /// endpoint; a fuzzy search is used as a fallback. Results are memoised on disk via `LyricsStore`.

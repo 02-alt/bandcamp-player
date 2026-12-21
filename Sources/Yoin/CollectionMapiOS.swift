@@ -117,6 +117,7 @@ struct CollectionMapView: View {
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @ObservedObject private var geo = GeoStore.shared
     @ObservedObject private var artistLoc = ArtistLocationStore.shared
@@ -209,10 +210,24 @@ struct CollectionMapView: View {
                 .presentationBackground(.ultraThinMaterial)
                 .presentationDragIndicator(.visible)
         }
-        .task { await resolveData() }
+        .task {
+            await resolveData()
+            // QA hook: YOIN_MAP_PLACE opens the busiest place's sheet.
+            if let hook = ProcessInfo.processInfo.environment["YOIN_MAP_PLACE"] {
+                if hook == "friends" {   // the Friends layer, on a place where a friend left a note
+                    source = .friends
+                    await resolveData()
+                    try? await Task.sleep(nanoseconds: 2_500_000_000)
+                    selected = places.first { $0.albums.contains { !($0.friendReview ?? "").isEmpty } } ?? places.first
+                } else {
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    selected = places.first
+                }
+            }
+        }
         .onChange(of: source) { _, _ in
             selected = nil
-            withAnimation(.easeInOut(duration: 0.4)) { camera = .automatic }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.4)) { camera = .automatic }
             Task { await resolveData() }
         }
         .onAppear {
@@ -301,7 +316,7 @@ struct CollectionMapView: View {
         let lons = cluster.places.map(\.coordinate.longitude)
         let spanLat = max(1.2, ((lats.max() ?? 0) - (lats.min() ?? 0)) * 1.7)
         let spanLon = max(1.2, ((lons.max() ?? 0) - (lons.min() ?? 0)) * 1.7)
-        withAnimation(.easeInOut(duration: 0.5)) {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.5)) {
             camera = .region(MKCoordinateRegion(center: cluster.coordinate,
                                                 span: MKCoordinateSpan(latitudeDelta: spanLat, longitudeDelta: spanLon)))
         }
@@ -309,7 +324,7 @@ struct CollectionMapView: View {
 
     private func fly(to place: MapPlace) {
         selected = place
-        withAnimation(.easeInOut(duration: 0.6)) {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.6)) {
             camera = .region(MKCoordinateRegion(center: place.coordinate,
                                                 span: MKCoordinateSpan(latitudeDelta: 6, longitudeDelta: 6)))
         }
@@ -360,34 +375,40 @@ struct CollectionMapView: View {
 
     private func placeSheet(_ place: MapPlace) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: Space.s2) {
-                Text(place.name).font(.system(size: 20, weight: .bold)).foregroundStyle(p.text)
-                HStack(spacing: Space.s2) {
-                    if !place.friends.isEmpty {
-                        OwnersMacaron(friends: place.friends, size: 22)
-                        Text(friendsSummary(place.friends)).font(.system(size: 13))
-                            .foregroundStyle(p.muted).lineLimit(1)
-                    } else {
-                        Text("\(place.albums.count) album\(place.albums.count == 1 ? "" : "s")")
-                            .font(.system(size: 13)).foregroundStyle(p.muted)
+            // Header: Dynamic Type styles and a native glass button (≥44 pt, system press + focus).
+            HStack(alignment: .center, spacing: Space.s3) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(place.name).font(.title2.bold()).foregroundStyle(p.text)
+                        .accessibilityAddTraits(.isHeader)
+                    HStack(spacing: Space.s2) {
+                        if !place.friends.isEmpty {
+                            OwnersMacaron(friends: place.friends, size: 20).accessibilityHidden(true)
+                            Text(friendsSummary(place.friends))
+                        } else {
+                            Text("\(place.albums.count) album\(place.albums.count == 1 ? "" : "s")")
+                        }
                     }
-                    Spacer(minLength: 0)
-                    // Start a station from this place's playable music.
-                    Button { state.startRadioForPlace(place.name, albums: place.albums, on: player); dismiss() } label: {
-                        Label("Radio", systemImage: "dot.radiowaves.left.and.right")
-                            .font(.system(size: 13, weight: .semibold))
-                            .padding(.horizontal, 12).padding(.vertical, 7)
-                            .background(Capsule().fill(p.glassFill))
-                            .overlay(Capsule().strokeBorder(p.edge, lineWidth: 1))
-                    }.buttonStyle(.plain).foregroundStyle(p.text)
+                    .font(.subheadline).foregroundStyle(p.muted).lineLimit(1)
                 }
+                Spacer(minLength: 0)
+                // Start a station from this place's playable music.
+                Button { state.startRadioForPlace(place.name, albums: place.albums, on: player); selected = nil } label: {
+                    Label("Radio", systemImage: "dot.radiowaves.left.and.right")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .buttonStyle(.glass)
+                .controlSize(.large)
+                .tint(p.text)
+                .accessibilityHint("Starts a radio station from \(place.name)")
             }
-            .padding(.horizontal, Space.s5).padding(.top, Space.s5).padding(.bottom, Space.s3)
+            .padding(.horizontal, Space.s5).padding(.top, Space.s5).padding(.bottom, Space.s2)
 
             List {
                 ForEach(place.albums) { album in
-                    MapAlbumRow(album: album, owners: owners(of: album)) { dismiss() }
+                    MapAlbumRow(album: album, owners: owners(of: album),
+                                showOwnership: source != .owned) { dismiss() }
                         .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 0, leading: Space.s5, bottom: 0, trailing: Space.s3))
                 }
             }
             .listStyle(.plain)
@@ -484,87 +505,175 @@ struct CollectionMapView: View {
 struct MapAlbumRow: View {
     let album: Album
     let owners: [Friend]
+    /// Say "In your library" only where it's news (Wishlist / Friends layers) — on "Yours" every
+    /// album is owned, so a badge on each row was noise that truncated the titles.
+    var showOwnership = true
     let onNavigate: () -> Void
 
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
     @Environment(\.openURL) private var openURL
-    @State private var expanded = false
 
     private var owned: Album? {
-        state.libraryAlbum(forBandcampURL: album.bandcampItemURL) ?? state.albums.first { $0.id == album.id }
+        state.libraryAlbum(forBandcampURL: album.bandcampItemURL) ?? state.album(id: album.id)
     }
     private var bandcampURL: URL? { album.bandcampItemURL.flatMap(URL.init(string:)) }
 
+    @State private var expanded = false
+
+    /// One row = two targets, no overlap: the whole row (≥64 pt tall) expands the details, and a
+    /// single 44 pt play button sits beside it. (It used to be a 34 pt play glyph, a 28 pt chevron
+    /// button and a tap-to-expand row all competing for the same strip.) The chevron is now just
+    /// an indicator inside the row's target.
     var body: some View {
         let owned = owned
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: Space.s3) {
-                AlbumArt(album: album, corner: 8).frame(width: 48, height: 48)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: Space.s2) {
-                        Text(album.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(p.text).lineLimit(1)
-                        if owned != nil {
-                            Text("OWNED").font(.system(size: 9, weight: .bold)).kerning(0.5).foregroundStyle(p.accentInk)
-                                .padding(.horizontal, 5).padding(.vertical, 2).background(Capsule().fill(p.accent))
-                        }
-                    }
-                    Text(album.artist).font(.system(size: 13)).foregroundStyle(p.muted).lineLimit(1)
-                }
-                Spacer(minLength: 0)
-                // Play this album directly.
-                Button { state.play(album, on: player) } label: {
-                    Image(systemName: "play.fill").font(.system(size: 15)).foregroundStyle(p.text)
-                        .frame(width: 34, height: 34)
-                }.buttonStyle(.plain)
+        VStack(alignment: .leading, spacing: Space.s3) {
+            HStack(spacing: Space.s2) {
                 Button { withAnimation(Motion.settle) { expanded.toggle() } } label: {
-                    Image(systemName: "chevron.down").font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(p.muted2).rotationEffect(.degrees(expanded ? 180 : 0))
-                        .frame(width: 28, height: 34)
-                }.buttonStyle(.plain)
-            }
-            if expanded {
-                if !owners.isEmpty {
-                    HStack(spacing: Space.s2) {
-                        OwnersMacaron(friends: owners, size: 20)
-                        Text(owners.map(\.name).joined(separator: ", ")).font(.system(size: 12))
-                            .foregroundStyle(p.muted).lineLimit(2)
-                    }
-                }
-                let meta = [album.year, album.format, album.lossless ? "Lossless" : nil, album.genre]
-                    .compactMap { ($0?.isEmpty == false) ? $0 : nil }
-                if !meta.isEmpty {
-                    HStack(spacing: 6) {
-                        ForEach(meta, id: \.self) { m in
-                            Text(m).font(.system(size: 11, weight: .medium)).foregroundStyle(p.muted2)
-                                .padding(.horizontal, 7).padding(.vertical, 3)
-                                .background(Capsule().fill(p.glassFill))
+                    HStack(spacing: Space.s3) {
+                        AlbumArt(album: album, corner: 8).frame(width: 52, height: 52)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(album.title).font(.body.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
+                            Text(subtitle(owned: owned)).font(.subheadline).foregroundStyle(p.muted).lineLimit(1)
+                            // A friend's note on this album ("why I bought it") — the first one,
+                            // two lines; expanding shows all of them in full, signed.
+                            if !expanded, let first = notes.first {
+                                Text("“\(first.text)”").font(.subheadline).italic()
+                                    .foregroundStyle(p.muted2).lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                                    .padding(.top, 1)
+                            }
                         }
+                        Spacer(minLength: 0)
+                        if !owners.isEmpty && !expanded {
+                            OwnersMacaron(friends: owners, size: 22).accessibilityHidden(true)
+                        }
+                        Image(systemName: "chevron.down")
+                            .font(.footnote.weight(.semibold)).foregroundStyle(p.muted2)
+                            .rotationEffect(.degrees(expanded ? 180 : 0))
+                            .accessibilityHidden(true)
                     }
+                    .padding(.vertical, Space.s2)
+                    .frame(minHeight: 64)
+                    .contentShape(Rectangle())
                 }
-                if let owned {
-                    actionPill("Go to album", "square.stack") { state.openedAlbumID = owned.id; onNavigate() }
-                } else if let u = bandcampURL {
-                    actionPill("Buy on Bandcamp", "bag") { openURL(u) }
+                .buttonStyle(RowPressStyle())
+                .accessibilityElement(children: .combine)
+                .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+                .accessibilityHint(expanded ? "Hides details" : "Shows details")
+
+                Button { state.play(album, on: player) } label: {
+                    Image(systemName: "play.fill").font(.body).foregroundStyle(p.text)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.soft(press: Press.small))
+                .accessibilityLabel("Play \(album.title)")
+            }
+
+            if expanded {
+                details(owned: owned)
+                    .padding(.leading, 52 + Space.s3)   // align under the title, past the cover
+                    .padding(.trailing, Space.s2)
+                    .padding(.bottom, Space.s3)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(.vertical, 4).contentShape(Rectangle())
-        .onTapGesture { withAnimation(Motion.settle) { expanded.toggle() } }
+        // QA hook: YOIN_MAP_PLACE=expand opens the sheet with its rows expanded.
+        .onAppear { if ProcessInfo.processInfo.environment["YOIN_MAP_PLACE"] == "expand" { expanded = true } }
         .contextMenu {
             Button { state.play(album, on: player) } label: { Label("Play", systemImage: "play.fill") }
-            if let owned { Button { state.openedAlbumID = owned.id; onNavigate() } label: { Label("Go to album", systemImage: "square.stack") } }
-            if let u = bandcampURL { Button { openURL(u) } label: { Label("Open on Bandcamp", systemImage: "safari") } }
+            if let owned { Button { state.openedAlbumID = owned.id; onNavigate() } label: { Label("Go to Album", systemImage: "square.stack") } }
+            if let u = bandcampURL {
+                Button { openURL(u) } label: { Label(owned == nil ? "Buy on Bandcamp" : "Open on Bandcamp",
+                                                    systemImage: owned == nil ? "bag" : "safari") }
+            }
         }
     }
 
-    private func actionPill(_ title: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: icon).font(.system(size: 13, weight: .semibold)).foregroundStyle(p.accentInk)
-                .frame(maxWidth: .infinity).padding(.vertical, 8)
-                .background(Capsule().fill(p.accent))
-        }.buttonStyle(.plain)
+    /// Friends' notes on this album, signed: each owning friend's own copy carries their note.
+    private var notes: [(name: String, text: String)] {
+        var out: [(name: String, text: String)] = []
+        if let key = album.bandcampItemURL.map(AppState.normalizeBCURL) {
+            for f in owners {
+                if let copy = state.friendColl[f.id]?.albums.first(where: { $0.bandcampItemURL.map(AppState.normalizeBCURL) == key }),
+                   let r = copy.friendReview?.trimmingCharacters(in: .whitespacesAndNewlines), !r.isEmpty {
+                    out.append((f.name, r))
+                }
+            }
+        }
+        if out.isEmpty, let r = album.friendReview?.trimmingCharacters(in: .whitespacesAndNewlines), !r.isEmpty {
+            out.append((owners.count == 1 ? owners[0].name : "", r))
+        }
+        return out
     }
+
+    /// Everything the old expanded row showed: who else owns it, the album facts, and the next step.
+    @ViewBuilder private func details(owned: Album?) -> some View {
+        VStack(alignment: .leading, spacing: Space.s3) {
+            ForEach(Array(notes.enumerated()), id: \.offset) { _, note in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("“\(note.text)”").font(.subheadline).italic().foregroundStyle(p.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !note.name.isEmpty {
+                        Text("— \(note.name)").font(.footnote).foregroundStyle(p.muted)
+                    }
+                }
+                .padding(Space.s3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(p.glassFill))
+                .accessibilityElement(children: .combine)
+                .contextMenu {
+                    Button { UIPasteboard.general.string = note.text } label: { Label("Copy Note", systemImage: "doc.on.doc") }
+                }
+            }
+            if !owners.isEmpty {
+                HStack(spacing: Space.s2) {
+                    OwnersMacaron(friends: owners, size: 22).accessibilityHidden(true)
+                    Text("Also owned by \(owners.map(\.name).joined(separator: ", "))")
+                        .font(.subheadline).foregroundStyle(p.muted).lineLimit(2)
+                }
+                .accessibilityElement(children: .combine)
+            }
+            let meta = [album.year, album.format, album.lossless ? "Lossless" : nil, album.genre]
+                .compactMap { ($0?.isEmpty == false) ? $0 : nil }
+            if !meta.isEmpty {
+                // Wraps instead of overflowing on long genres / large text sizes.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) { ForEach(meta, id: \.self) { chip($0) } }
+                    VStack(alignment: .leading, spacing: 6) { ForEach(meta, id: \.self) { chip($0) } }
+                }
+                .accessibilityElement(children: .combine)
+            }
+            if let owned {
+                Button { state.openedAlbumID = owned.id; onNavigate() } label: {
+                    Label("Go to Album", systemImage: "square.stack").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.glassProminent).tint(p.accent).foregroundStyle(p.accentInk)
+                .controlSize(.large)
+            } else if let u = bandcampURL {
+                Button { openURL(u) } label: {
+                    Label("Buy on Bandcamp", systemImage: "bag").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.glassProminent).tint(p.accent).foregroundStyle(p.accentInk)
+                .controlSize(.large)
+            }
+        }
+    }
+
+    private func chip(_ text: String) -> some View {
+        Text(text).font(.footnote.weight(.medium)).foregroundStyle(p.muted)
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(Capsule().fill(p.glassFill))
+    }
+
+    private func subtitle(owned: Album?) -> String {
+        var parts = [album.artist]
+        if showOwnership, owned != nil { parts.append("In your library") }
+        return parts.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
 }
 #endif

@@ -15,6 +15,9 @@ struct PlaylistTrack: Identifiable, Codable, Equatable {
     var artworkData: Data?
     var g0: Double = 0.28
     var g1: Double = 0.08
+    /// A short "why this is here" note shown under the row (e.g. "Last played 2 years ago").
+    /// Only set by smart playlists like Rarely Played; optional so old records decode unchanged.
+    var reason: String? = nil
 }
 
 /// One album inside a Set — a "vinyl box" of whole albums you flip through and reorder.
@@ -87,14 +90,16 @@ enum PlaylistStore {
     }
 
     static func load() -> [Playlist] {
-        guard let data = try? Data(contentsOf: fileURL),
-              let lists = try? JSONDecoder().decode([Playlist].self, from: data) else { return [] }
+        guard let data = try? Data(contentsOf: fileURL) else { return [] }
+        guard let lists = try? JSONDecoder().decode([Playlist].self, from: data) else {
+            PersistenceSafety.quarantine(fileURL)   // keep an unreadable file instead of overwriting it
+            return []
+        }
         return lists
     }
 
     static func save(_ lists: [Playlist]) {
-        guard let data = try? JSONEncoder().encode(lists) else { return }
-        try? data.write(to: fileURL, options: .atomic)
+        DiskWriter.write(lists, to: fileURL)   // off-main, coalesced
     }
 }
 
@@ -102,7 +107,8 @@ enum PlaylistStore {
 /// listening history + the library instead of being hand-curated. (The macOS `.tempo` rule is
 /// omitted on iOS — it needs the BPM/tempo analyzers, which aren't ported yet.)
 enum SmartRule: Codable, Equatable {
-    /// Tracks from the albums you've played the least (never-played first) — buried treasure.
+    /// Retired — replaced by the Rediscovery and Never played radio stations. Still decodes so old
+    /// records load; such playlists are dropped on launch.
     case rarelyPlayed
     /// The most-played tracks in a calendar period. `month == nil` means the whole year.
     case bestOf(year: Int, month: Int?)
@@ -141,7 +147,8 @@ enum SmartRule: Codable, Equatable {
 @MainActor
 enum SmartPlaylistBuilder {
     static let trackLimit = 40
-    static let perAlbum = 3
+    /// "Best of <month>" is a tighter, one-month mix — capped shorter than the year list.
+    static let monthTrackLimit = 30
 
     static func build(_ rule: SmartRule,
                       albums: [Album],
@@ -149,34 +156,10 @@ enum SmartPlaylistBuilder {
                       resolve: (Album) async -> [Track]) async -> [PlaylistTrack] {
         switch rule {
         case .rarelyPlayed:
-            return await rarelyPlayed(albums: albums, history: history, resolve: resolve)
+            return []
         case .bestOf(let year, let month):
             return await bestOf(year: year, month: month, albums: albums, history: history, resolve: resolve)
         }
-    }
-
-    private static func rarelyPlayed(albums: [Album],
-                                     history: [PlayEvent],
-                                     resolve: (Album) async -> [Track]) async -> [PlaylistTrack] {
-        var plays: [UUID: Int] = [:]
-        for e in history where e.isRealListen {
-            if let id = e.albumID { plays[id, default: 0] += 1 }
-        }
-        let ranked = albums.filter { $0.isPlayable }.sorted {
-            let a = plays[$0.id] ?? 0, b = plays[$1.id] ?? 0
-            if a != b { return a < b }
-            return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
-        }
-        var result: [PlaylistTrack] = []
-        for album in ranked {
-            if result.count >= trackLimit { break }
-            let tracks = await resolve(album)
-            for (i, t) in tracks.prefix(perAlbum).enumerated() {
-                result.append(entry(album: album, index: i, title: t.title))
-                if result.count >= trackLimit { break }
-            }
-        }
-        return result
     }
 
     private static func bestOf(year: Int, month: Int?,
@@ -204,10 +187,11 @@ enum SmartPlaylistBuilder {
             let ca = counts[$0] ?? 0, cb = counts[$1] ?? 0
             return ca != cb ? ca > cb : (firstSeen[$0] ?? 0) < (firstSeen[$1] ?? 0)
         }
+        let limit = month == nil ? trackLimit : monthTrackLimit
         var resolvedCache: [UUID: [Track]] = [:]
         var result: [PlaylistTrack] = []
         for k in ranked {
-            if result.count >= trackLimit { break }
+            if result.count >= limit { break }
             guard let album = albums.first(where: { $0.id == k.album }) else { continue }
             let tracks: [Track]
             if let c = resolvedCache[k.album] { tracks = c }
@@ -249,13 +233,15 @@ enum LikedSongsStore {
     }
 
     static func load() -> [PlaylistTrack] {
-        guard let data = try? Data(contentsOf: fileURL),
-              let list = try? JSONDecoder().decode([PlaylistTrack].self, from: data) else { return [] }
+        guard let data = try? Data(contentsOf: fileURL) else { return [] }
+        guard let list = try? JSONDecoder().decode([PlaylistTrack].self, from: data) else {
+            PersistenceSafety.quarantine(fileURL)   // keep an unreadable file instead of overwriting it
+            return []
+        }
         return list
     }
 
     static func save(_ list: [PlaylistTrack]) {
-        guard let data = try? JSONEncoder().encode(list) else { return }
-        try? data.write(to: fileURL, options: .atomic)
+        DiskWriter.write(list, to: fileURL)   // off-main, coalesced
     }
 }

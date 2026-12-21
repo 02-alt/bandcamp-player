@@ -64,7 +64,7 @@ struct ArtistsView: View {
                     }
                     #if os(iOS)
                     Button { state.openedArtist = artist.name } label: { tile }
-                        .buttonStyle(.soft(hover: 1.0, press: 0.98, brighten: 0))
+                        .buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0))
                         .nativeContextMenu { artistMenu(artist.name) }
                     #else
                     tile

@@ -9,6 +9,7 @@ struct LibraryWheel: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Shared namespace so a tapped cover zooms into the album detail (Apple-Music hero).
     var coverNS: Namespace.ID? = nil
 
@@ -28,6 +29,26 @@ struct LibraryWheel: View {
     private var centered: Album? { albums.indices.contains(focusIndex) ? albums[focusIndex] : nil }
 
     var body: some View {
+        content
+            // A new filter is a new list: start it from the top, like the first open. Without this
+            // `pos` kept the old list's index (e.g. #40 of All → Imported has 5) and every cover was
+            // laid out off-screen until a drag pulled the wheel back into range.
+            .onChange(of: state.filter) { _, _ in
+                settleTask?.cancel()
+                drag = 0
+                pos = startPos
+            }
+            // The list shrank under us (sync, delete, un-favourite) — keep the focus on a real cover.
+            .onChange(of: albums.count) { _, n in
+                let maxIndex = CGFloat(max(0, n - 1))
+                if pos > maxIndex { settleTask?.cancel(); drag = 0; pos = maxIndex }
+            }
+    }
+
+    /// Open a few covers in so the wheel shows albums above *and* below the focus.
+    private var startPos: CGFloat { albums.count > 3 ? CGFloat(min(3, albums.count - 1)) : 0 }
+
+    @ViewBuilder private var content: some View {
         if albums.isEmpty {
             emptyState
         } else {
@@ -129,6 +150,7 @@ struct LibraryWheel: View {
                 }
             }
             .padding(.top, Space.s3)
+            if let pre = album.preorder { preorderPill(pre).padding(.top, Space.s2) }
 
             // Play / shuffle / favourite.
             HStack(spacing: Space.s3) {
@@ -159,6 +181,18 @@ struct LibraryWheel: View {
         .animation(.easeOut(duration: 0.2), value: album.id)
     }
 
+    /// "Out 6 Nov" for a pre-order — only its singles are out, so it isn't a full album yet.
+    private func preorderPill(_ pre: Preorder) -> some View {
+        Label("Pre-order · Out \(pre.shortDate)", systemImage: "clock.fill")
+            .font(.system(size: 11, weight: .bold))
+            .labelStyle(.titleAndIcon)
+            .foregroundStyle(p.text)
+            .padding(.horizontal, 10).padding(.vertical, 4)
+            .background(Capsule().fill(p.accent.opacity(0.18)))
+            .overlay(Capsule().strokeBorder(p.accent.opacity(0.45), lineWidth: 1))
+            .accessibilityLabel("Pre-order, out \(pre.countdown)")
+    }
+
     /// Small circular control used in the landscape info column.
     private func infoIcon(_ system: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -167,8 +201,10 @@ struct LibraryWheel: View {
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: 38, height: 38)
                 .background(Circle().fill(p.text.opacity(0.08)))
+                .contentShape(Rectangle().inset(by: -3))   // 44 pt touch target
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.soft(press: Press.small))
+        .symbolButtonAccessibility(system)
     }
 
     private var wheel: some View {
@@ -179,6 +215,7 @@ struct LibraryWheel: View {
                         .lineLimit(1).foregroundStyle(p.text)
                     Text(album.artist).font(.system(size: 14))
                         .lineLimit(1).foregroundStyle(p.muted)
+                    if let pre = album.preorder { preorderPill(pre).padding(.top, 4) }
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, Space.s5)
@@ -227,6 +264,26 @@ struct LibraryWheel: View {
                 .frame(width: geo.size.width, height: geo.size.height)
                 .clipped()                       // keep the column inside the wheel area
                 .contentShape(Rectangle())
+                // VoiceOver: the wheel is ONE adjustable element — the centred album is read out,
+                // swipe up/down moves one cover, double-tap opens it, and the rotor's actions play
+                // or like it. (Before, each cover was an unlabelled "Button" and only the ~10 near
+                // the start were ever reachable.)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(centered.map { "\($0.title), \($0.artist)" } ?? "Library")
+                .accessibilityValue(albums.isEmpty ? "" : "\(focusIndex + 1) of \(albums.count)")
+                .accessibilityHint("Swipe up or down to browse your albums.")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAdjustableAction { direction in
+                    let target = min(max(0, CGFloat(focusIndex) + (direction == .increment ? 1 : -1)),
+                                     CGFloat(max(0, albums.count - 1)))
+                    settleTask?.cancel()
+                    startSettle(to: target, velocity: 0)
+                }
+                .accessibilityAction { if let centered { state.openedAlbumID = centered.id } }
+                .accessibilityAction(named: "Play") { if let centered { state.play(centered, on: player) } }
+                .accessibilityAction(named: centered?.isFavourite == true ? "Unlike" : "Like") {
+                    if let centered { state.toggleFavourite(centered.id) }
+                }
                 // High-priority so a drag (finger movement) is claimed by the wheel and the
                 // cover's tap is cancelled — a scroll never opens an album. A pure tap (no
                 // movement past the threshold) still falls through to the cover Button.
@@ -243,10 +300,16 @@ struct LibraryWheel: View {
                         }
                 )
                 .onAppear {
-                    // Open a few covers in so the wheel shows albums above *and* below the focus.
                     if !started {
                         started = true
-                        if albums.count > 3 { pos = CGFloat(min(3, albums.count - 1)) }
+                        pos = startPos
+                        // Test hook: YOIN_WHEEL_REPRO=imported scrolls deep, then switches filter.
+                        if let f = ProcessInfo.processInfo.environment["YOIN_WHEEL_REPRO"] {
+                            pos = CGFloat(max(0, albums.count - 1))
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                                state.filter = f == "imported" ? .imported : .favourites
+                            }
+                        }
                     }
                 }
             }
@@ -275,6 +338,11 @@ struct LibraryWheel: View {
     private func startSettle(to target: CGFloat, velocity: CGFloat) {
         settleTask?.cancel()
         let maxIndex = CGFloat(max(0, albums.count - 1))
+        // Reduce Motion: snap straight to the landed cover instead of a momentum glide/overshoot.
+        if reduceMotion {
+            pos = min(max(0, target), maxIndex)
+            return
+        }
         settleTask = Task { @MainActor in
             var p = pos
             var v = velocity

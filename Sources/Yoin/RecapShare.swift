@@ -2,9 +2,9 @@ import Foundation
 
 /// Builds a self-contained share link for a recap's top albums. The whole payload
 /// lives in the URL *fragment* (after `#`), so it never reaches a server — the static
-/// page at yoin.fm/r decodes and renders it entirely client-side (nothing is logged).
+/// page at cabin.fm/r decodes and renders it entirely client-side (nothing is logged).
 enum RecapShare {
-    static let base = "https://yoin.fm/r"
+    static let base = "https://cabin.fm/r"
 
     /// Compact keys keep the link short (fine for ~10 items). The avatar is deliberately
     /// NOT included — an image would bloat the URL; only the name travels.

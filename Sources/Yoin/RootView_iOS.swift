@@ -7,23 +7,31 @@ import SwiftUI
 struct RootView_iOS: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
 
-    enum TabID: Hashable { case library, search, playlists, settings }
-    enum SearchScope: String, CaseIterable { case library = "Library", wishlist = "Wishlist" }
+    enum TabID: Hashable { case library, search, playlists, wishlist }
     @State private var tab: TabID = .library
     @State private var query = ""
-    @State private var searchScope: SearchScope = .library
+    @State private var wishlistQuery = ""
+    /// Whether each tab's search field is active. Opening a result deactivates it (the query
+    /// stays): an active search keeps its bar's height reserved, which pushed pages that hide the
+    /// navigation bar (album pages) showed as a big empty band at the top.
+    @State private var searchActive = false
+    /// QA hook target (YOIN_CREDIT): a credit profile pushed on the Search tab.
+    @State private var creditHookRoute: CreditPersonRoute?
+    @State private var wishlistSearchActive = false
     @Environment(\.openURL) private var openURL
-    @Environment(\.verticalSizeClass) private var vSize   // .compact == iPhone landscape
     @State private var mapShown = false
     @State private var artistShown = false
     @State private var recapShown = false
     @State private var importingSongs = false
+    @State private var settingsShown = false
     /// Shared namespace so the mini-player pill zooms into the Now Playing screen (Apple Music-style).
     @Namespace private var zoomNS
 
     var body: some View {
-        let p = Palette(scheme: state.scheme)
+        let p = Palette(scheme: state.scheme, highContrast: contrast == .increased)
         // The presentation chain is split across small `coverLayer` helpers so the Swift
         // type-checker isn't asked to infer one enormous modifier chain (it times out past a
         // certain length — even a dozen chained covers/sheets can trip it).
@@ -42,16 +50,34 @@ struct RootView_iOS: View {
         .sheet(item: $state.addToChooser) { chooser in
             AddToChooserSheet(chooser: chooser).environment(\.palette, p)
         }
-        .sheet(item: $state.previewWall) { wall in
-            PreviewWallView(wall: wall).environment(\.palette, p)
-        }
+        // The buy wall presents from whatever screen is on top: the root only when nothing covers
+        // it; Now Playing, the artist page, Friends, the recap and the map host their own (a
+        // sheet can't present from beneath a cover, so the 30s cap used to stop silently).
+        .previewWallHost(state, active: !player.expanded && !artistShown && !mapShown && !recapShown
+                                        && !settingsShown && !state.friendsBrowserOpen && !state.recapOpen)
         .sheet(isPresented: $state.cloudSyncOpen) {
             CloudSyncView().environmentObject(state).environment(\.palette, p)
         }
+        // "Connect Bandcamp" / "What's New" can be requested from inside Settings or Friends, but
+        // they present from the root, which can't present while a sheet is up — the flag stuck
+        // and the button did nothing. Close the covering sheet first, then present.
+        .onChange(of: state.showLogin) { _, open in
+            guard open, settingsShown || state.friendsBrowserOpen || recapShown || mapShown else { return }
+            state.showLogin = false
+            closeCoveringScreens()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { state.showLogin = true }
+        }
+        .onChange(of: state.showWhatsNew) { _, open in
+            guard open, settingsShown || state.friendsBrowserOpen || recapShown || mapShown else { return }
+            state.showWhatsNew = false
+            closeCoveringScreens()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { state.showWhatsNew = true }
+        }
         .overlay(alignment: .top) { noticeBanner(p) }
         .overlay { ContextMenuLayer().environment(\.palette, p) }
-        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: state.notice)
         .task { if state.isConnected { await state.buildFriendOwnership() } }
+        // Fill in missing credits (credit profiles) slowly — foreground, Wi-Fi, not Low Power.
+        .task { CreditBackfill.start(state: state) }
         .onAppear {
             state.startNetworkMonitoring()
             // One-time cleanup: drop the retired Apple Music metadata import (no playable files).
@@ -62,12 +88,41 @@ struct RootView_iOS: View {
                     state.persist()
                 }
             }
+            // Test hook: YOIN_SCHEME=light|dark forces the appearance for screenshots.
+            switch ProcessInfo.processInfo.environment["YOIN_SCHEME"] {
+            case "light": state.scheme = .light
+            case "dark": state.scheme = .dark
+            default: break
+            }
             // Test hook: SIMCTL_CHILD_YOIN_TAB=search jumps to a tab for screenshots.
             switch ProcessInfo.processInfo.environment["YOIN_TAB"] {
             case "search": tab = .search
             case "playlists": tab = .playlists
-            case "settings": tab = .settings
+            case "wishlist": tab = .wishlist
+            case "settings": settingsShown = true
             default: break
+            }
+            // Test hook: YOIN_CREDIT=1 opens the most-credited person's profile; =search shows them
+            // in Search's People section.
+            if let mode = ProcessInfo.processInfo.environment["YOIN_CREDIT"] {
+                tab = .search
+                DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                    let index = CreditIndex.shared
+                    let top = index.people.values
+                        .filter { index.profile(for: $0.name) != nil }
+                        .max { index.guestCredits($0).count < index.guestCredits($1).count }
+                    guard let top else { return }
+                    if mode == "search" { searchActive = true; query = String(top.name.prefix(5)) }
+                    else { creditHookRoute = CreditPersonRoute(key: top.key) }
+                }
+            }
+            // Test hook: YOIN_SEARCH=<text> types into Search, then opens the first matching album.
+            if let q = ProcessInfo.processInfo.environment["YOIN_SEARCH"] {
+                tab = .search
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { searchActive = true; query = q }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
+                    state.openedAlbumID = state.albums.first { $0.title.localizedCaseInsensitiveContains(q) }?.id
+                }
             }
             if ProcessInfo.processInfo.environment["YOIN_SEED"] != nil, state.albums.isEmpty {
                 state.albums = Album.sample
@@ -93,10 +148,12 @@ struct RootView_iOS: View {
                     state.openedArtist = a.isEmpty ? state.albums.first?.artist : a
                 }
             }
-            if ProcessInfo.processInfo.environment["YOIN_OPEN"] != nil {
+            if let q = ProcessInfo.processInfo.environment["YOIN_OPEN"] {
                 // Delay so the library has loaded (onAppear can fire before albums populate).
+                // YOIN_OPEN=1 opens the first album; any other value opens the first title match.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                    state.openedAlbumID = state.albums.first?.id
+                    let match = q == "1" ? nil : state.albums.first { $0.title.localizedCaseInsensitiveContains(q) }
+                    state.openedAlbumID = (match ?? state.albums.first)?.id
                 }
             }
             if ProcessInfo.processInfo.environment["YOIN_UNBOX"] != nil {
@@ -110,6 +167,16 @@ struct RootView_iOS: View {
                     state.firstListenAlbum = state.albums.first { $0.isPlayable } ?? state.albums.first
                 }
             }
+            // Test hooks: minimised First Listen mini-player (=1) and its end-of-record invite (=2).
+            if let m = ProcessInfo.processInfo.environment["YOIN_FL_MINI"] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                    guard let a = state.albums.first(where: { $0.isPlayable }) ?? state.albums.first else { return }
+                    state.firstListenSession = a
+                    state.nowPlayingAlbumID = a.id
+                    state.play(a, on: player)
+                    if m == "2" { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { state.firstListenDone = true } }
+                }
+            }
             if ProcessInfo.processInfo.environment["YOIN_MAP"] != nil {
                 let delay = Double(ProcessInfo.processInfo.environment["YOIN_MAP"] ?? "0.5") ?? 0.5
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) { mapShown = true }
@@ -117,9 +184,37 @@ struct RootView_iOS: View {
             if ProcessInfo.processInfo.environment["YOIN_RECAP"] != nil {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { recapShown = true }
             }
-            if ProcessInfo.processInfo.environment["YOIN_NP"] != nil {
+            // Test hook: seed last month's plays and show the monthly listening receipt.
+            if ProcessInfo.processInfo.environment["YOIN_RECEIPT"] != nil {
+                let cal = Calendar.current
+                if let prev = cal.date(byAdding: .month, value: -1, to: Date()) {
+                    let y = cal.component(.year, from: prev), m = cal.component(.month, from: prev)
+                    // Only seed synthetic data when explicitly asked (never pollute a real
+                    // device's library/history — YOIN_RECEIPT alone shows real prev-month data).
+                    let seed = ProcessInfo.processInfo.environment["YOIN_RECEIPT_SEED"] != nil
+                    if seed, state.albums.isEmpty { state.albums = Album.sample; state.persist() }
+                    let already = HistoryStore.load().contains {
+                        cal.component(.year, from: $0.date) == y && cal.component(.month, from: $0.date) == m
+                    }
+                    if seed, !already {
+                        var comps = DateComponents(); comps.year = y; comps.month = m; comps.day = 12; comps.hour = 21
+                        let when = cal.date(from: comps) ?? prev
+                        for (i, a) in state.albums.prefix(6).enumerated() {
+                            for _ in 0..<max(3, 24 - i * 4) {
+                                HistoryStore.append(PlayEvent(albumID: a.id, albumTitle: a.title, artist: a.artist,
+                                                              trackTitle: a.title, date: when, seconds: 200, duration: 220))
+                            }
+                        }
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                        state.receiptMonth = ReceiptMonth(year: y, month: m)
+                    }
+                }
+            }
+            if let np = ProcessInfo.processInfo.environment["YOIN_NP"] {
                 // Defer so the accessory's zoom source is laid out first (mimics a real tap).
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { player.expanded = true }
+                // A number delays it further (e.g. YOIN_NP=3 to expand over the recap/map).
+                DispatchQueue.main.asyncAfter(deadline: .now() + (Double(np) ?? 0.6)) { player.expanded = true }
             }
             if ProcessInfo.processInfo.environment["YOIN_WHATSNEW"] != nil {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { state.showWhatsNew = true }
@@ -133,17 +228,63 @@ struct RootView_iOS: View {
         }
     }
 
+    /// Force the light/dark toggle onto every window (so the native tab bar + accessory glass and
+    /// any UIKit-backed surface follow it, which `preferredColorScheme` alone doesn't guarantee).
+    /// When `animated`, cross-dissolve the whole window: snapshot the old appearance, flip the real
+    /// one underneath, then fade the snapshot out — a clean full-app fade between light and dark.
+    private func applyInterfaceStyle(_ scheme: ColorScheme, animated: Bool) {
+        let style: UIUserInterfaceStyle = scheme == .light ? .light : .dark
+        let windows = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+
+        // Set the style on every window AND on the presented-controller chain — a SwiftUI `.sheet`
+        // is a presented VC that does NOT inherit the window's override, so it would otherwise stay
+        // in the old appearance while it's open.
+        let apply = {
+            for w in windows {
+                w.overrideUserInterfaceStyle = style
+                var vc = w.rootViewController
+                while let presented = vc?.presentedViewController {
+                    presented.overrideUserInterfaceStyle = style
+                    vc = presented
+                }
+            }
+        }
+
+        // Cross-dissolve the whole app: snapshot the old appearance, flip the real one underneath,
+        // then fade the snapshot out.
+        if animated, let key = windows.first(where: \.isKeyWindow) ?? windows.first,
+           let snap = key.snapshotView(afterScreenUpdates: false) {
+            key.addSubview(snap)
+            apply()
+            UIView.animate(withDuration: 0.4, delay: 0, options: [.curveEaseInOut]) {
+                snap.alpha = 0
+            } completion: { _ in snap.removeFromSuperview() }
+        } else {
+            apply()
+        }
+    }
+
     // The presentation chain, split into small chunks. Each returns `some View` so the
     // type-checker infers a few modifiers at a time instead of one giant chain (which times out).
 
     private func coverLayerA<V: View>(_ base: V, _ p: Palette) -> some View {
         base
-        .fullScreenCover(isPresented: $player.expanded) {
+        // While the map (or the recap) is up, Now Playing presents from that screen instead (a full-screen
+        // cover can't stack on another from the root), so the map stays where you left it.
+        .fullScreenCover(isPresented: Binding(get: { player.expanded && !mapShown && !state.recapOpen },
+                                              set: { player.expanded = $0 })) {
             NowPlayingView().environment(\.palette, p)
                 .navigationTransition(.zoom(sourceID: "nowplaying", in: zoomNS))
         }
         .fullScreenCover(isPresented: $mapShown) {
             CollectionMapView().environment(\.palette, p)
+                // The cover hides the tab bar's mini-player, so pin one over the map.
+                .safeAreaInset(edge: .bottom) { pinnedMiniBar }
+                .fullScreenCover(isPresented: $player.expanded) {
+                    NowPlayingView().environment(\.palette, p)
+                }
+                .previewWallHost(state, active: !player.expanded)
         }
         // Any screen can request the map (album origin row, top-country stat card): dismiss a
         // presented album first, then open the map so the two full-screen covers don't clash.
@@ -151,6 +292,11 @@ struct RootView_iOS: View {
             guard open else { return }
             state.showCollectionMap = false
             state.openedAlbumID = nil
+            // Requested from Settings (or Friends/recap): close that first, or the cover can't
+            // present and `mapShown` sticks — which also blocked the mini-player.
+            settingsShown = false
+            state.friendsBrowserOpen = false
+            recapShown = false
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { mapShown = true }
         }
         .fullScreenCover(isPresented: $artistShown, onDismiss: { state.openedArtist = nil; state.openedArtistSourceURL = nil }) {
@@ -168,19 +314,23 @@ struct RootView_iOS: View {
             guard name != nil, !artistShown else { return }
             player.expanded = false
             state.openedAlbumID = nil
-            state.friendsBrowserOpen = false
+            closeCoveringScreens()   // Now Playing may be open over the map or the recap
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { artistShown = true }
         }
         // Keep an endless radio station fed as the queue advances.
         .onChange(of: player.index) { _, _ in state.radioTopUpIfNeeded(on: player) }
+        // A new queue can start at the same index (0 → 0): check on the track, too.
+        .onChange(of: player.current?.id) { _, _ in state.radioTopUpIfNeeded(on: player) }
         .sheet(isPresented: $state.friendsBrowserOpen) {
             FriendsRootView().environment(\.palette, p)
                 // The sheet covers the tab bar's mini-player, so pin one inside it too.
-                .safeAreaInset(edge: .bottom) { friendsSheetMiniBar }
+                .safeAreaInset(edge: .bottom) { pinnedMiniBar }
         }
-        // A friend-album row can close the sheet and open the owned copy in the tab beneath.
+        // Opening an album from inside a sheet (a friend-album row, or the recap opened from
+        // Settings) closes the sheet so the album page pushed in the tab beneath is visible.
         .onChange(of: state.openedAlbumID) { _, id in
-            if id != nil, state.friendsBrowserOpen { state.friendsBrowserOpen = false }
+            guard id != nil else { return }
+            closeCoveringScreens()   // friends, settings, recap, map — the album is pushed beneath
         }
         // Expanding Now Playing from the sheet's mini-player: close the sheet so the full-screen
         // player can present cleanly (you can't stack a full-screen cover over a sheet).
@@ -194,26 +344,48 @@ struct RootView_iOS: View {
         .fullScreenCover(isPresented: $recapShown) {
             RecapView().environment(\.palette, p)
         }
+        // The monthly receipt's "Full recap": once the receipt cover is gone, open the recap
+        // (RecapView consumes `recapFocusMonth` and lands on that month).
+        .onChange(of: state.recapFocusMonth) { _, focus in
+            guard focus != nil, !recapShown else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { recapShown = true }
+        }
         .fullScreenCover(isPresented: $state.showNewAlbumReveal) {
             UnboxRevealView(albums: state.unboxAlbums).environment(\.palette, p)
+        }
+        .fullScreenCover(item: $state.receiptMonth) { month in
+            ReceiptView(month: month).environment(\.palette, p)
         }
         .fullScreenCover(item: $state.firstListenAlbum) { album in
             FirstListenView(album: album).environment(\.palette, p)
         }
-    }
-
-    /// Mini-player pinned inside the friends sheet (which covers the tab bar's own accessory).
-    @ViewBuilder
-    private var friendsSheetMiniBar: some View {
-        if player.current != nil {
-            MiniNowPlayingBar().environment(\.palette, pal)
-                .padding(.horizontal, Space.s4)
-                .padding(.vertical, Space.s3)
-                .glass(radius: Radius.card, glow: true)
-                .padding(.horizontal, Space.s3)
-                .padding(.bottom, Space.s2)
+        // Settings left the tab bar (Wishlist took its slot); it opens from the Library gear.
+        .sheet(isPresented: $settingsShown) {
+            NavigationStack {
+                SettingsView()
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("Done") { settingsShown = false }
+                        }
+                    }
+            }
+            .environment(\.palette, p)
+            .preferredColorScheme(state.scheme)   // sheets don't inherit the app appearance — force it
         }
     }
+
+    /// Dismiss every screen that covers the tabs (sheets and full-screen covers), so something
+    /// presented from the root — or pushed in a tab — is actually visible.
+    private func closeCoveringScreens() {
+        if settingsShown { settingsShown = false }
+        if state.friendsBrowserOpen { state.friendsBrowserOpen = false }
+        if recapShown { recapShown = false }
+        if mapShown { mapShown = false }
+        state.recapOpen = false
+    }
+
+    /// Mini-player pinned inside screens that cover the tab bar's own accessory (friends sheet, map).
+    private var pinnedMiniBar: some View { PinnedMiniPlayer().environment(\.palette, pal) }
 
     /// The four tabs with the native system tab bar; the mini-player rides in the iOS 26
     /// bottom accessory (its own Liquid-Glass pill above the tab bar, Apple Music-style).
@@ -224,19 +396,30 @@ struct RootView_iOS: View {
                 NavigationStack {
                     LibraryWheel(coverNS: zoomNS)
                         .navigationBarTitleDisplayMode(.inline)
+                        // iPad/Files: drop audio files or folders onto the library to import them,
+                        // routing through the same security-scoped sink as the file picker.
+                        .dropDestination(for: URL.self) { urls, _ in
+                            var imported = false
+                            for url in urls { state.importSecurityScoped(url); imported = true }
+                            return imported
+                        }
                         .toolbar {
-                            // Hidden in landscape: presenting the map there re-lays-out the
-                            // library wheel and can trip a crash. The map is a portrait experience.
-                            ToolbarItem(placement: .topBarLeading) {
-                                if vSize != .compact {
-                                    Button { mapShown = true } label: { Image(systemName: "map") }
+                            // Signed out: Friends needs a Bandcamp account, and an empty library
+                            // has nothing to filter — keep just Settings + Connect.
+                            if state.isConnected {
+                                ToolbarItem(placement: .topBarLeading) {
+                                    Button { state.friendsBrowserOpen = true } label: { Image(systemName: "person.2") }
+                                        .accessibilityLabel("Friends")
+                                }
+                            }
+                            if !state.albums.isEmpty {
+                                ToolbarItem(placement: .principal) {
+                                    LibraryFilterMenu().environment(\.palette, p)
                                 }
                             }
                             ToolbarItem(placement: .topBarTrailing) {
-                                Button { state.friendsBrowserOpen = true } label: { Image(systemName: "person.2") }
-                            }
-                            ToolbarItem(placement: .principal) {
-                                LibraryFilterMenu().environment(\.palette, p)
+                                Button { settingsShown = true } label: { Image(systemName: "gearshape") }
+                                    .accessibilityLabel("Settings")
                             }
                             connectToolbarItem
                         }
@@ -245,12 +428,20 @@ struct RootView_iOS: View {
             }
             Tab("Search", systemImage: "magnifyingglass", value: TabID.search) {
                 NavigationStack {
-                    searchTab
+                    searchResults
+                        .creditDestinations()
+                        .navigationDestination(item: $creditHookRoute) { CreditProfileView(key: $0.key) }
                         .navigationTitle("Search")
-                        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
-                                    prompt: searchScope == .wishlist ? "Your wishlist" : "Albums & artists")
-                        .task(id: searchScope) { if searchScope == .wishlist { await state.syncWishlist() } }
+                        .searchable(text: $query, isPresented: $searchActive,
+                                    placement: .navigationBarDrawer(displayMode: .always),
+                                    prompt: "Albums & artists")
+                        .onChange(of: state.openedAlbumID) { _, id in if id != nil { searchActive = false } }
+                        .onDisappear { searchActive = false }   // any other push (artist, external album)
                         .toolbar {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Button { mapShown = true } label: { Image(systemName: "map") }
+                                    .accessibilityLabel("Collection map")
+                            }
                             ToolbarItem(placement: .topBarTrailing) {
                                 Menu {
                                     Button { importingSongs = true } label: {
@@ -278,16 +469,38 @@ struct RootView_iOS: View {
                 NavigationStack {
                     PlaylistsView()
                         .navigationTitle("Playlists")
-                        .navigationBarTitleDisplayMode(.inline)
-                        .albumDetailDestination(p, ns: zoomNS)
+                        .navigationBarTitleDisplayMode(.inline)   // centred, like Search + Wishlist
+                    // NOTE: albumDetailDestination is applied *inside* the playlist/set detail
+                    // (PlaylistsView), not here — at the root it would compete with the
+                    // selectedPlaylistID destination and pop back to the list.
                 }
             }
-            Tab("Settings", systemImage: "gearshape.fill", value: TabID.settings) {
-                NavigationStack { SettingsView() }
+            Tab("Wishlist", systemImage: "heart", value: TabID.wishlist) {
+                NavigationStack {
+                    wishlistBrowser(wishlistQuery)
+                        .navigationTitle("Wishlist")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .onDisappear { wishlistSearchActive = false }   // a wishlist album was pushed
+                        .searchable(text: $wishlistQuery, isPresented: $wishlistSearchActive,
+                                    placement: .navigationBarDrawer(displayMode: .always),
+                                    prompt: "Your wishlist")
+                        .task { await state.syncWishlist() }
+                        .toolbar {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Button { mapShown = true } label: { Image(systemName: "map") }
+                                    .accessibilityLabel("Collection map")
+                            }
+                        }
+                }
             }
         }
         .tint(p.text)
         .environment(\.palette, p)
+        // `preferredColorScheme` alone doesn't reliably re-tint the iOS 26 native tab bar + its
+        // bottom-accessory glass, so drive the window's interface style directly — every UIKit
+        // surface (tab bar, accessory, sheets) then follows the light/dark toggle.
+        .onChange(of: state.scheme) { _, s in applyInterfaceStyle(s, animated: true) }
+        .onAppear { applyInterfaceStyle(state.scheme, animated: false) }
         // Album detail is pushed inside the active tab (not presented), so the native tab
         // bar + mini-player accessory stay on screen. Clear it when switching tabs so a
         // stale push doesn't ride along to another tab.
@@ -298,8 +511,8 @@ struct RootView_iOS: View {
         // same size as the tab bar) and, with `.tabBarMinimizeBehavior(.onScrollDown)`, the tab
         // bar shrinks on scroll and the player inlines between the tab icons — Apple Music-style.
         .tabBarMinimizeBehavior(.onScrollDown)
-        .playerAccessory(show: player.current != nil) {
-            MiniNowPlayingBar().environment(\.palette, p)
+        .playerAccessory(show: player.current != nil || state.firstListenSession != nil) {
+            MiniNowPlayingBar(inTabBar: true).environment(\.palette, p)
                 .matchedTransitionSource(id: "nowplaying", in: zoomNS)
         }
     }
@@ -324,24 +537,10 @@ struct RootView_iOS: View {
         return base.filter { seen.insert($0.dedupeKey).inserted }
     }
 
-    /// Search tab: a Library / Wishlist scope, then either the library grid or the wishlist browser.
-    @ViewBuilder
-    private var searchTab: some View {
-        VStack(spacing: 0) {
-            Picker("Scope", selection: $searchScope) {
-                ForEach(SearchScope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, Space.s4).padding(.top, Space.s2).padding(.bottom, Space.s3)
-
-            if searchScope == .wishlist { wishlistBrowser } else { searchResults }
-        }
-    }
-
     /// Your Bandcamp wishlist — support the artists who made them. Tap to preview, buy on Bandcamp.
     @ViewBuilder
-    private var wishlistBrowser: some View {
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+    private func wishlistBrowser(_ filter: String) -> some View {
+        let q = filter.trimmingCharacters(in: .whitespaces).lowercased()
         let items = q.isEmpty ? state.wishlist : state.wishlist.filter {
             $0.title.lowercased().contains(q) || $0.artist.lowercased().contains(q)
         }
@@ -390,7 +589,7 @@ struct RootView_iOS: View {
         .refreshable { await state.syncWishlist(force: true) }
     }
 
-    private var pal: Palette { Palette(scheme: state.scheme) }
+    private var pal: Palette { Palette(scheme: state.scheme, highContrast: contrast == .increased) }
 
     /// Bandcamp Friday banner — shown atop the wishlist on the first Friday of the month.
     private var bandcampFridayBanner: some View {
@@ -413,6 +612,11 @@ struct RootView_iOS: View {
     private var searchResults: some View {
         let cols = [GridItem(.adaptive(minimum: 160), spacing: Space.s5)]
         ScrollView {
+            // People in your credits (producers, players, writers…) above the albums.
+            if !query.trimmingCharacters(in: .whitespaces).isEmpty {
+                CreditPeopleSearchSection(query: query)
+                    .padding(.horizontal, Space.s4).padding(.top, Space.s4)
+            }
             LazyVGrid(columns: cols, alignment: .leading, spacing: Space.s6) {
                 ForEach(searchHits) { album in
                     Button { state.openedAlbumID = album.id } label: {
@@ -436,19 +640,62 @@ struct RootView_iOS: View {
         .scrollIndicators(.hidden)
     }
 
-    @ViewBuilder
+    /// The toast. Its spring lives on this container — not on the whole app, where it used to
+    /// animate anything else that changed in the same update. Tap or swipe up to dismiss.
     private func noticeBanner(_ p: Palette) -> some View {
-        if let notice = state.notice {
-            Text(notice)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(p.text)
-                .padding(.horizontal, Space.s4).padding(.vertical, Space.s3)
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(Capsule().strokeBorder(p.text.opacity(0.12)))
-                .shadow(color: .black.opacity(0.2), radius: 12, y: 6)
-                .padding(.top, Space.s3)
-                .onTapGesture { withAnimation { state.notice = nil } }
-                .transition(.move(edge: .top).combined(with: .opacity))
+        VStack {
+            if let notice = state.notice {
+                Text(notice)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(p.text)
+                    .padding(.horizontal, Space.s4).padding(.vertical, Space.s3)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().strokeBorder(p.text.opacity(0.12)))
+                    .shadow(color: .black.opacity(0.2), radius: 12, y: 6)
+                    .padding(.top, Space.s3)
+                    .onTapGesture { state.notice = nil }
+                    .gesture(DragGesture(minimumDistance: 8).onEnded { v in
+                        if v.predictedEndTranslation.height < -20 { state.notice = nil }
+                    })
+                    // It lives at the top, so it arrives from and leaves to the top (a fade
+                    // under Reduce Motion).
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: state.notice)
+        // VoiceOver users never saw toasts ("Added to queue", "Session expired…"): speak them.
+        .onChange(of: state.notice) { _, n in
+            if let n { AccessibilityNotification.Announcement(n).post() }
+        }
+    }
+}
+
+/// Open Now Playing. If `expanded` is somehow already true (a presentation that never happened),
+/// flip it off first so the tap still opens the player instead of being a no-op.
+@MainActor func expandNowPlaying(_ player: PlayerEngine) {
+    guard player.expanded else { player.expanded = true; return }
+    player.expanded = false
+    DispatchQueue.main.async { player.expanded = true }
+}
+
+/// The mini-player as a floating glass bar, for full-screen covers and sheets that hide the tab
+/// bar's own accessory (map, recap, friends). Empty when nothing is loaded.
+struct PinnedMiniPlayer: View {
+    @EnvironmentObject var player: PlayerEngine
+
+    var body: some View {
+        if player.current != nil {
+            // Same shape as the native tab-bar accessory: a 48pt Liquid Glass capsule inset like
+            // the tab bar.
+            MiniNowPlayingBar()
+                .frame(height: 48)
+                // Whole capsule taps through to Now Playing (the play/next buttons still win).
+                // Not `.interactive()` glass: that grabs the touch for its own press effect.
+                .contentShape(Capsule())
+                .onTapGesture { expandNowPlaying(player) }
+                .glassEffect(.regular, in: .capsule)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 4)
         }
     }
 }
@@ -457,9 +704,16 @@ struct RootView_iOS: View {
 /// tab bar and inlines with it when the bar minimizes on scroll). The cover shows as a slowly
 /// spinning disc; tap to expand to Now Playing.
 private struct MiniNowPlayingBar: View {
+    /// Shows the playhead — re-renders on position ticks (nothing else in the tree does).
+    @EnvironmentObject private var clock: PlaybackClock
+    /// The tab-bar accessory instance (vs. a pinned copy inside the map / recap / friends).
+    var inTabBar = false
+    @State private var localQueueShown = false
     @EnvironmentObject var player: PlayerEngine
     @EnvironmentObject var state: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.palette) private var p
+    @Environment(\.openURL) private var openURL
 
     private var track: Track? { player.current }
 
@@ -470,35 +724,17 @@ private struct MiniNowPlayingBar: View {
     private let degPerSecond = 12.0   // ~30s per revolution, matching the Now Playing disc
 
     var body: some View {
-        HStack(spacing: Space.s4) {
-            spinningDisc(38)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(track?.title ?? "").font(.system(size: 15, weight: .semibold))
-                    .lineLimit(1).foregroundStyle(p.text)
-                Text(track?.artist ?? "").font(.system(size: 13))
-                    .lineLimit(1).foregroundStyle(p.muted)
-            }
-            Spacer(minLength: Space.s3)
-
-            Button { player.toggle() } label: {
-                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 22, weight: .bold)).foregroundStyle(p.text)
-            }
-            Button { player.next() } label: {
-                Image(systemName: "forward.fill")
-                    .font(.system(size: 20, weight: .bold)).foregroundStyle(p.text)
+        Group {
+            if let session = state.firstListenSession, state.firstListenDone {
+                feedbackBar(session)
+            } else if let session = state.firstListenSession {
+                firstListenBar(session)
+            } else {
+                normalBar
             }
         }
-        .padding(.horizontal, Space.s2)
+        .padding(.horizontal, Space.s4)
         .contentShape(Rectangle())
-        // Tap grows to the full Now Playing screen (the .zoom navigationTransition owns the animation);
-        // long-press opens the Up Next queue directly, with a light haptic.
-        .onTapGesture { player.expanded = true }
-        .onLongPressGesture(minimumDuration: 0.35) {
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            state.queueOpen = true
-        }
         .onAppear { if player.isPlaying, spinStart == nil { spinStart = Date() } }
         .onChange(of: player.isPlaying) { _, playing in
             if playing {
@@ -515,10 +751,136 @@ private struct MiniNowPlayingBar: View {
         }
     }
 
+    private func expand() {
+        // The tab bar is only reachable when no cover/sheet is over the root, so the root must
+        // host Now Playing — clear a recap flag a dismissed sheet may have left set.
+        if inTabBar { state.recapOpen = false }
+        expandNowPlaying(player)
+    }
+
+    /// Standard now-playing bar. Tap grows to Now Playing; long-press opens the queue.
+    private var normalBar: some View {
+        HStack(spacing: Space.s4) {
+            HStack(spacing: Space.s4) {
+                spinningDisc(38)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(track?.title ?? "").font(.system(size: 15, weight: .semibold))
+                        .lineLimit(1).foregroundStyle(p.text)
+                    Text(track?.artist ?? "").font(.system(size: 13))
+                        .lineLimit(1).foregroundStyle(p.muted)
+                }
+            }
+            // VoiceOver: "Song, Artist — button: opens Now Playing", with Up Next as an action
+            // (the long-press that opens the queue has no other spoken route).
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint("Opens Now Playing")
+            .accessibilityAction { expand() }
+            .accessibilityAction(named: "Show Up Next") {
+                if inTabBar { state.queueOpen = true } else { localQueueShown = true }
+            }
+            Spacer(minLength: Space.s3)
+            Button { player.toggle() } label: {
+                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 22, weight: .bold)).foregroundStyle(p.text)
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            Button { player.next() } label: {
+                Image(systemName: "forward.fill")
+                    .font(.system(size: 20, weight: .bold)).foregroundStyle(p.text)
+            }
+        }
+        // The whole bar is the tap target — not just the disc/labels — including the gap
+        // between the title and the buttons and the bar's full height.
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onTapGesture { expand() }
+        .onLongPressGesture(minimumDuration: 0.35) {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            // A pinned bar (map, recap, friends) sits inside a cover the root can't present over —
+            // show the queue from the bar itself there.
+            if inTabBar { state.queueOpen = true } else { localQueueShown = true }
+        }
+        .sheet(isPresented: $localQueueShown) { QueueView() }
+    }
+
+    /// A minimised First Listen — same clean single row as the normal bar (so it fits the compact
+    /// accessory), but the disc carries an accent album-progress ring, the second line is a
+    /// sparkles "First listen · Track N of M" kicker, and there's no skip (commit-to-it rule).
+    /// Tapping reopens the ceremony.
+    private func firstListenBar(_ session: Album) -> some View {
+        HStack(spacing: Space.s4) {
+            firstListenDisc(38)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(track?.title ?? session.title).font(.system(size: 15, weight: .semibold))
+                    .lineLimit(1).foregroundStyle(p.text)
+                HStack(spacing: 4) {
+                    Image(systemName: "sparkles").font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(p.accent)
+                    Text("First listen · Track \(player.index + 1) of \(max(1, player.queue.count))")
+                        .font(.system(size: 13)).foregroundStyle(p.muted)
+                }
+                .lineLimit(1)
+            }
+            Spacer(minLength: Space.s3)
+            Button { player.toggle() } label: {
+                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 22, weight: .bold)).foregroundStyle(p.text)
+                    .contentTransition(.symbolEffect(.replace))
+            }
+        }
+        .onTapGesture { state.reopenFirstListen() }
+    }
+
+    /// The spinning disc framed by a static album-progress ring (accent, filling clockwise).
+    private func firstListenDisc(_ size: CGFloat) -> some View {
+        ZStack {
+            spinningDisc(size - 6)
+            Circle().stroke(p.text.opacity(0.18), lineWidth: 2.5)
+            Circle().trim(from: 0, to: albumProgress)
+                .stroke(p.accent, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .animation(.linear(duration: 0.3), value: albumProgress)
+        }
+        .frame(width: size, height: size)
+    }
+
+    /// After the record finishes: invite the listener to thank the artist on Bandcamp. Tap opens
+    /// the album's Bandcamp page; the ✕ ends the session.
+    private func feedbackBar(_ session: Album) -> some View {
+        HStack(spacing: Space.s4) {
+            ZStack {
+                Circle().fill(.pink.opacity(0.18))
+                Image(systemName: "heart.fill").font(.system(size: 15)).foregroundStyle(.pink)
+            }
+            .frame(width: 38, height: 38)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("That's the record").font(.system(size: 15, weight: .semibold))
+                    .lineLimit(1).foregroundStyle(p.text)
+                Text("Tap to thank \(session.artist) on Bandcamp")
+                    .font(.system(size: 12)).lineLimit(1).foregroundStyle(p.muted)
+            }
+            Spacer(minLength: Space.s3)
+            Button { state.endFirstListen() } label: {
+                Image(systemName: "xmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(p.muted)
+            }
+        }
+        .onTapGesture {
+            if let url = session.bandcampItemURL.flatMap(URL.init) { openURL(url) }
+        }
+    }
+
+    private var albumProgress: Double {
+        let n = player.queue.count
+        guard n > 0 else { return 0 }
+        return (Double(player.index) + player.progress) / Double(n)
+    }
+
     /// Circular album disc that turns slowly while playing (paused when stopped/scrubbing away).
     private func spinningDisc(_ size: CGFloat) -> some View {
-        TimelineView(.animation(paused: !player.isPlaying)) { tl in
-            let live = spinStart.map { tl.date.timeIntervalSince($0) * degPerSecond } ?? 0
+        // A small, slow disc: 30fps is indistinguishable; Reduce Motion holds it still.
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !player.isPlaying || reduceMotion)) { tl in
+            let live = reduceMotion ? 0 : (spinStart.map { tl.date.timeIntervalSince($0) * degPerSecond } ?? 0)
             artwork
                 .frame(width: size, height: size)
                 .clipShape(Circle())
@@ -530,7 +892,9 @@ private struct MiniNowPlayingBar: View {
 
     @ViewBuilder
     private var artwork: some View {
-        if let data = track?.artworkData, let img = PlatformImage(data: data) {
+        // Cached, downsampled decode — this is drawn inside the disc's per-frame timeline.
+        if let t = track, let data = t.artworkData,
+           let img = ArtworkCache.image(for: t.albumID ?? t.id, data: data, maxPixel: 240) {
             Image(platformImage: img).resizable().scaledToFill()
         } else if let url = track?.artworkURL {
             CachedRemoteImage(url: url) { coverFallback }
@@ -604,12 +968,26 @@ private struct AlbumDetailHost: View {
     let p: Palette
     let ns: Namespace.ID
 
+    private static var windowTopInset: CGFloat {
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first?.keyWindow?.safeAreaInsets.top ?? 0
+    }
+
     var body: some View {
         Group {
             if let album = state.openedAlbum {
                 AlbumDetailView(album: album)
                     .environment(\.palette, p)
-                    .toolbar(.hidden, for: .navigationBar)   // use AlbumDetailView's own header
+                    // Use AlbumDetailView's own header. `toolbarVisibility` (vs the deprecated
+                    // `toolbar(.hidden,…)`) actually collapses the bar so it reclaims its height —
+                    // otherwise iOS 26 leaves an empty band + a glass back button at the top.
+                    .toolbarVisibility(.hidden, for: .navigationBar)
+                    .navigationBarBackButtonHidden(true)
+                    // Pin the page's top to the window's real safe area (status bar / island).
+                    // Pushed from an active search, the hidden bar still reserves the search
+                    // drawer's height, which showed as a big empty band above the controls.
+                    .safeAreaPadding(.top, Self.windowTopInset)
+                    .ignoresSafeArea(.container, edges: .top)
                     // NB: a `.navigationTransition(.zoom(sourceID:in:))` here silently drops the
                     // push whenever the opened album has no matching `matchedTransitionSource` in
                     // the current view — which is every entry point except the library wheel's
@@ -622,7 +1000,15 @@ private struct AlbumDetailHost: View {
     }
 }
 
-private extension View {
+extension View {
+    /// Host the preview "buy" wall here while `active` (this screen is the one on top).
+    func previewWallHost(_ state: AppState, active: Bool) -> some View {
+        sheet(item: Binding(get: { active ? state.previewWall : nil },
+                            set: { if $0 == nil { state.previewWall = nil } })) { wall in
+            PreviewWallView(wall: wall)
+        }
+    }
+
     func albumDetailDestination(_ p: Palette, ns: Namespace.ID) -> some View {
         modifier(AlbumDetailDestination(p: p, ns: ns))
     }
@@ -851,4 +1237,5 @@ struct PreviewWallView: View {
         .presentationDragIndicator(.visible)
     }
 }
+
 #endif

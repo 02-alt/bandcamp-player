@@ -117,7 +117,7 @@ struct UnboxRevealView: View {
                 .frame(maxWidth: .infinity).padding(.vertical, 15)
                 .background(Capsule().fill(p.accent))
             }
-            .buttonStyle(.soft)
+            .buttonStyle(.soft(press: Press.large))
             .opacity(current.isPlayable ? 1 : 0.4).disabled(!current.isPlayable)
 
             HStack(spacing: Space.s3) {

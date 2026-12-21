@@ -73,15 +73,36 @@ struct BandcampWebView {
                 parent.onProgress("Log in with your Bandcamp account.")
                 return
             }
-            guard host.contains("bandcamp.com") else { return }
+            guard Self.isBandcamp(host) else { return }
             parent.onProgress("Finishing up…")
             checkCookies(webView)
+        }
+
+        /// bandcamp.com or a real subdomain — not "bandcamp.com.evil.net" (the old `contains` check).
+        static func isBandcamp(_ host: String) -> Bool {
+            let h = host.lowercased()
+            return h == "bandcamp.com" || h.hasSuffix(".bandcamp.com")
+        }
+
+        /// Keep the login sheet on Bandcamp over HTTPS; other links open outside the app.
+        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                     decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
+            guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
+            if url.scheme == "about" { decisionHandler(.allow); return }
+            let host = url.host ?? ""
+            // Bandcamp's login uses its own pages plus captcha/consent frames (subframes).
+            if navigationAction.targetFrame?.isMainFrame == false { decisionHandler(.allow); return }
+            if url.scheme == "https", Self.isBandcamp(host) { decisionHandler(.allow); return }
+            decisionHandler(.cancel)
         }
 
         private func checkCookies(_ webView: WKWebView) {
             guard !done else { return }
             webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
-                guard let identity = cookies.first(where: { $0.name == "identity" })?.value,
+                // Only Bandcamp's own cookie — any site the sheet wandered to could set an "identity".
+                guard let identity = cookies.first(where: {
+                          $0.name == "identity" && Self.isBandcamp($0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")))
+                      })?.value,
                       identity.count > 20 else { return }
                 self.done = true
                 DispatchQueue.main.async { self.parent.onIdentity(identity) }

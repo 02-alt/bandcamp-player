@@ -4,6 +4,8 @@ import AppKit
 #endif
 
 struct PlayerBar: View {
+    /// Shows the playhead — re-renders on position ticks.
+    @EnvironmentObject private var clock: PlaybackClock
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
@@ -37,7 +39,7 @@ struct PlayerBar: View {
                     }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.soft(hover: 1.0, press: 0.98, brighten: 0))
+                .buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 

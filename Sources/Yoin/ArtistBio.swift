@@ -19,7 +19,7 @@ struct ArtistBio: Codable, Equatable {
 ///      That album-title corroboration is what rules out a same-named non-music page.
 /// If neither passes we return nil (a caller can fall back to the Bandcamp band-page bio).
 enum ArtistBioService {
-    private static let ua = "Yoin (+https://github.com/02-alt/bandcamp-player)"
+    private static let ua = "Cabin (+https://github.com/02-alt/bandcamp-player)"
     private static let musicWords = ["musician", "band", "singer", "rapper", "producer", "dj",
         "musical", "songwriter", "record producer", "duo", "composer", "instrumentalist",
         "recording artist", "girl group", "boy band", "rock group"]
@@ -172,12 +172,19 @@ enum ArtistBioService {
 final class BioStore {
     static let shared = BioStore()
     private var map: [String: ArtistBio]
-    private let key = "yoin.artistBios.v1"
+    private let key = "yoin.artistBios.v2"
 
     init() {
         if let d = UserDefaults.standard.data(forKey: key),
            let m = try? JSONDecoder().decode([String: ArtistBio].self, from: d) {
             map = m
+        } else if let d = UserDefaults.standard.data(forKey: "yoin.artistBios.v1"),
+                  let m = try? JSONDecoder().decode([String: ArtistBio].self, from: d) {
+            // v1 Genius bios were name-matched by substring ("Ciarán" got Ciara's bio) — drop them
+            // (and cached misses) so they're re-resolved with the strict matcher; keep the rest.
+            map = m.filter { $0.value.sourceName != "Genius" && !$0.value.text.isEmpty }
+            if let d = try? JSONEncoder().encode(map) { UserDefaults.standard.set(d, forKey: key) }
+            UserDefaults.standard.removeObject(forKey: "yoin.artistBios.v1")
         } else { map = [:] }
     }
 

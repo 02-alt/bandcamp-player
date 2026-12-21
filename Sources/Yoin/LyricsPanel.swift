@@ -4,9 +4,13 @@ import SwiftUI
 /// centred; tapping any line seeks to it. Driven by `PlayerEngine.currentTime`, so it re-highlights
 /// at the player's tick rate.
 struct LyricsPanel: View {
+    /// Shows the playhead — re-renders on position ticks (nothing else in the tree does).
+    @EnvironmentObject private var clock: PlaybackClock
     let lyrics: SyncedLyrics
     /// Seek to a timestamp (seconds) when a line is tapped.
     let onSeek: (Double) -> Void
+    /// Line size — smaller where the panel stands in for the cover (First Listen).
+    var fontSize: CGFloat = 28
 
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
@@ -19,7 +23,7 @@ struct LyricsPanel: View {
                 VStack(alignment: .leading, spacing: 24) {
                     ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { i, line in
                         Text(line.text.isEmpty ? "• • •" : line.text)
-                            .font(.system(size: 28, weight: .bold))
+                            .font(.system(size: fontSize, weight: .bold))
                             .kerning(-0.4)
                             .foregroundStyle(p.text)
                             // Tidal look: one cream colour throughout, the current line full-bright,
@@ -28,6 +32,8 @@ struct LyricsPanel: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .contentShape(Rectangle())
                             .onTapGesture { onSeek(line.time) }
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityHint("Plays from this line")
                             .id(i)
                     }
                 }

@@ -5,17 +5,32 @@ import Security
 enum Keychain {
     private static let service = "com.vinyl.bandcamp"
 
-    static func set(_ value: String, account: String) {
+    /// Readable after the first unlock (so a background wake while locked still has the session)
+    /// and never migrated to another device via backup — a session cookie / API token is per-device.
+    private static var accessibility: CFString { kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly }
+
+    /// Store or replace a value. Updates in place (the old delete-then-add lost the value if the
+    /// add failed); status codes are checked and logged instead of silently ignored.
+    @discardableResult
+    static func set(_ value: String, account: String) -> Bool {
         let data = Data(value.utf8)
         let base: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account
         ]
-        SecItemDelete(base as CFDictionary)
-        var add = base
-        add[kSecValueData as String] = data
-        SecItemAdd(add as CFDictionary, nil)
+        let attrs: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: accessibility
+        ]
+        var status = SecItemUpdate(base as CFDictionary, attrs as CFDictionary)
+        if status == errSecItemNotFound {
+            var add = base
+            add.merge(attrs) { _, new in new }
+            status = SecItemAdd(add as CFDictionary, nil)
+        }
+        if status != errSecSuccess { NSLog("Cabin: Keychain write failed for \(account): \(status)") }
+        return status == errSecSuccess
     }
 
     static func get(account: String) -> String? {

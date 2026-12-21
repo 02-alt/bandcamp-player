@@ -5,7 +5,17 @@ struct AlbumDetailView: View {
     let album: Album
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
-    @Environment(\.palette) private var p
+    @Environment(\.palette) private var basePalette
+    /// Over a bespoke album skin (teal/ocean/black wash) the app's normal muted greys drown out;
+    /// swap in high-contrast inks so the tracklist, numbers and section headers stay legible.
+    private var p: Palette { AlbumTheme.ink(over: basePalette, for: live) ?? basePalette }
+    /// Over a bespoke skin the circular controls + Play button ride on real Liquid Glass so they
+    /// read on any background. Dark skins → dark glass + white glyphs; the light-sky skin → a
+    /// light see-through glass + dark navy glyphs (readable on both the blue sky and white halo).
+    private var themedControls: Bool { AlbumTheme.hasBackground(live) }
+    private var controlInk: Color { themedControls ? .white : p.text }
+    /// Glass backing tint override for themed controls — nil = the app's default Liquid Glass.
+    private var controlGlassTint: Color? { nil }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     #if os(iOS)
@@ -16,6 +26,8 @@ struct AlbumDetailView: View {
 
     @State private var tracks: [Track] = []
     @State private var loading = true
+    /// Cover-derived palette for the bespoke album skin (empty → the skin's built-in ramp).
+    @State private var themePalette: [Color] = []
     @State private var creditsShown = false          // read-only album-wide credits
     @State private var editCreditsShown = false      // editable credits (Manage ▸ Album credits…)
     @State private var editShown = false
@@ -23,6 +35,14 @@ struct AlbumDetailView: View {
     @State private var coverZoomed = false
     @State private var extras: BandcampClient.Extras?
     @State private var showArtist = false
+    /// Cached per-album listening rollup (count + first/last), computed once on open.
+    @State private var albumHist = AlbumHistory()
+    #if os(iOS)
+    /// One-time bottom sheet telling people Play can start a First Listen.
+    @State private var firstListenTipShown = false
+    @AppStorage("cabin.firstListenHoldTipSeen") private var firstListenTipSeen = false
+    @MainActor private static var tipReplayed = false
+    #endif
     @Namespace private var coverNS
 
     /// Other albums by this artist already in the library.
@@ -38,53 +58,106 @@ struct AlbumDetailView: View {
 
     private var isCurrentAlbum: Bool { state.nowPlayingAlbumID == album.id }
     /// The live album from state, so cover/title/credits update as enrichment lands.
-    private var live: Album { state.albums.first { $0.id == album.id } ?? album }
+    private var live: Album { state.album(id: album.id) ?? album }
     /// Public Bandcamp page to share (nil for imported albums with no online page).
     private var shareURL: URL? { live.bandcampItemURL.flatMap { URL(string: $0) } }
 
     var body: some View {
         ZStack(alignment: .top) {
-            // Ambient cover wash (the Apple Music look), shared with Now Playing. Stronger page
-            // tint here so the tracklist stays readable. Falls back to a flat page when off.
-            AmbientBackdrop(
-                active: state.ambientPlayerBG && !reduceMotion && scenePhase == .active,
-                page: p.page,
-                wash: 0.72
-            ) { AlbumArt(album: live, corner: 0) }
-            .ignoresSafeArea()
+            // Bespoke per-album skin (e.g. Honestly Nevermind / Forever Alone) overrides the
+            // ambient wash with its own living background; otherwise the Apple-Music cover wash.
+            if AlbumTheme.hasBackground(live) {
+                AlbumTheme.background(for: live, colors: themePalette).ignoresSafeArea()
+                    .task(id: live.id) { themePalette = await AlbumTheme.palette(for: live) }
+            } else {
+                // Solid page base so the screen (esp. the bottom, behind the tab bar) is never the
+                // bare ambient. The ambient is a hero wash masked to the top only, fading into the
+                // page — matching Apple, which keeps colour behind the art and the rest solid.
+                p.page.ignoresSafeArea()
+                AmbientBackdrop(
+                    active: state.ambientPlayerBG && !reduceMotion && scenePhase == .active,
+                    page: p.page,
+                    wash: 0.72
+                ) { AlbumArt(album: live, corner: 0) }
+                .ignoresSafeArea()
+                .mask(
+                    LinearGradient(stops: [
+                        .init(color: .black, location: 0),
+                        .init(color: .black, location: 0.40),
+                        .init(color: .clear, location: 0.62)
+                    ], startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea()
+                )
+            }
 
             content
 
             // Tap-to-zoom cover lightbox.
             if coverZoomed { lightbox }
         }
+        #if os(iOS)
+        .task(id: album.id) {
+            // Test hook: YOIN_FLTIP=1 replays the tip — once per launch, not every time the page reappears.
+            if !Self.tipReplayed, ProcessInfo.processInfo.environment["YOIN_FLTIP"] != nil {
+                Self.tipReplayed = true
+                firstListenTipSeen = false
+            }
+            guard !firstListenTipSeen, live.isPlayable else { return }
+            try? await Task.sleep(nanoseconds: 700_000_000)   // let the page settle first
+            firstListenTipShown = true
+        }
+        #endif
         #if os(macOS)
         .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
         #endif
         .task(id: album.id) { await load() }
+        .task(id: album.id) { albumHist = state.albumHistory(for: album) }
         .sheet(isPresented: $creditsShown) {
+            #if os(iOS)
+            // Credited names push their credit profile inside the sheet; opening an album or an
+            // artist from a profile closes the sheet first.
+            NavigationStack {
+                CreditsSheet(albumID: album.id, readOnly: true)
+                    .toolbarVisibility(.hidden, for: .navigationBar)
+                    .creditDestinations()
+            }
+            .environment(\.palette, basePalette).environmentObject(state)
+            .environment(\.creditLeave) { action in
+                creditsShown = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { action() }
+            }
+            #else
             CreditsSheet(albumID: album.id, readOnly: true)
-                .environment(\.palette, p).environmentObject(state)
+                .environment(\.palette, basePalette).environmentObject(state)
+            #endif
         }
         .sheet(isPresented: $editCreditsShown) {
             CreditsSheet(albumID: album.id, readOnly: false)
-                .environment(\.palette, p).environmentObject(state)
+                .environment(\.palette, basePalette).environmentObject(state)
         }
         .sheet(item: $trackRef) { ref in
             TrackCreditsSheet(albumID: album.id, title: ref.title, index: ref.index)
-                .environment(\.palette, p).environmentObject(state)
+                .environment(\.palette, basePalette).environmentObject(state)
         }
         .sheet(isPresented: $editShown) {
             EditDetailsSheet(albumID: album.id)
-                .environment(\.palette, p).environmentObject(state)
+                .environment(\.palette, basePalette).environmentObject(state)
         }
         #if os(iOS)
         .sheet(isPresented: $showArtist) {
             // The full artist page (avatar, Play, bio, discography) as a bottom sheet.
             ArtistDetailView(artist: live.artist)
-                .environment(\.palette, p)
+                .environment(\.palette, basePalette)
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $firstListenTipShown, onDismiss: { firstListenTipSeen = true }) {
+            firstListenTip
+                .presentationDetents([.height(360)])
+                .presentationDragIndicator(.visible)
+                // Solid (see-through glass made it unreadable) and a step lighter than the page in
+                // dark mode, like iOS's elevated sheets, so its edge reads against the album behind.
+                .presentationBackground(basePalette.scheme == .dark ? Color(white: 0.14) : .white)
         }
         #endif
         .onAppear { consumeEditRequest() }
@@ -101,6 +174,9 @@ struct AlbumDetailView: View {
             if vSize == .compact {
                 landscapeContent(size: geo.size)
             } else {
+                // Content extends under the status bar; SwiftUI's automatic top safe-area inset
+                // keeps the first row clear, and the native scroll-edge effect frosts whatever
+                // scrolls up into that band.
                 portraitContent
             }
         }
@@ -120,11 +196,10 @@ struct AlbumDetailView: View {
         HStack {
             Button { state.openedAlbumID = nil } label: {
                 Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(p.text)
+                    .foregroundStyle(controlInk)
                     .frame(width: 40, height: 40)
-                    .background(Circle().fill(p.glassFill))
-                    .overlay(Circle().strokeBorder(p.edgeSoft, lineWidth: 1))
-            }.buttonStyle(.soft)
+                    .modifier(SkinControlChip(glass: themedControls, glassFill: p.glassFill, edgeSoft: p.edgeSoft, tint: controlGlassTint, top: true))
+            }.pressStyle(onInteractiveGlass: true)
             Spacer()
             headerActions
         }
@@ -140,6 +215,21 @@ struct AlbumDetailView: View {
         }
         #endif
     }
+
+    #if os(iOS)
+    /// Solid page behind the tracklist/extras/receipt (so grey text stays legible), fading up out
+    /// of the ambient hero over the top ~90pt. Scrolls with the content, so the list is legible at
+    /// any scroll offset. Skipped over bespoke skins, which supply their own high-contrast inks.
+    private var listBackdrop: some View {
+        VStack(spacing: 0) {
+            LinearGradient(colors: [.clear, p.page], startPoint: .top, endPoint: .bottom)
+                .frame(height: 90)
+            Rectangle().fill(p.page)
+        }
+        .allowsHitTesting(false)
+    }
+
+    #endif
 
     @ViewBuilder private var coverInfo: some View {
                 #if os(iOS)
@@ -160,7 +250,7 @@ struct AlbumDetailView: View {
                                 .shadow(color: .black.opacity(0.16), radius: 14, y: 5)
                                 .modifier(LinkCursor())
                                 .onTapGesture {
-                                    withAnimation(Motion.zoom) {
+                                    withAnimation(reduceMotion ? nil : Motion.zoom) {
                                         coverZoomed = true
                                     }
                                 }
@@ -170,8 +260,11 @@ struct AlbumDetailView: View {
                     VStack(alignment: .leading, spacing: Space.s3) {
                         Text(live.source == .bandcamp ? "BANDCAMP ALBUM" : "IN YOUR LIBRARY")
                             .font(.system(size: 11)).kerning(1).foregroundStyle(p.muted2)
-                        Text(live.title).font(.system(size: 34, weight: .bold)).kerning(-0.6)
-                            .lineLimit(2).truncationMode(.tail)
+                        ShimmerTitle(active: AlbumTheme.titleShimmer(for: live) != nil, colors: AlbumTheme.titleShimmer(for: live) ?? []) {
+                            Text(live.title).font(.system(size: 34, weight: .bold)).kerning(-0.6)
+                                .foregroundStyle(AlbumTheme.titleStyle(for: live) ?? AnyShapeStyle(p.text))
+                                .lineLimit(2).truncationMode(.tail)
+                        }
                         Text(live.year.isEmpty ? live.artist : "\(live.artist) · \(live.year)")
                             .font(.system(size: 15)).foregroundStyle(p.muted)
 
@@ -186,9 +279,9 @@ struct AlbumDetailView: View {
                                     Image(systemName: "play.fill").font(.system(size: 12))
                                     Text("Play").font(.system(size: 13, weight: .bold))
                                 }
-                                .foregroundStyle(p.accentInk)
+                                .foregroundStyle(AlbumTheme.playInk(for: live) ?? p.accentInk)
                                 .padding(.vertical, 11).padding(.horizontal, Space.s5)
-                                .background(Capsule().fill(p.accent))
+                                .background(Capsule().fill(AlbumTheme.playFill(for: live) ?? AnyShapeStyle(p.accent)))
                             }
                             .buttonStyle(.soft)
                             .opacity(live.isPlayable ? 1 : 0.4).disabled(!live.isPlayable)
@@ -217,24 +310,40 @@ struct AlbumDetailView: View {
     #if os(iOS)
     // MARK: - iOS layouts (portrait stack / landscape poster columns)
 
-    /// Vertical stack: header pinned, cover + tracks + extras scroll below.
+    /// Apple-Music-style: the back/⋯ controls float over the artwork (no solid bar), and the
+    /// cover + tracks scroll up and dissolve beneath the system's native top scroll-edge blur —
+    /// correct strength, neutral (no colour cast from the ambient art wash).
     private var portraitContent: some View {
-        VStack(spacing: 0) {
+        ScrollView {
+            VStack(spacing: 0) {
+                coverInfo
+                    .padding(.horizontal, Space.s4)
+                    .padding(.top, 44 + Space.s2)   // clear the floating controls
+                    .padding(.bottom, Space.s6)
+                // The tracklist/extras/receipt ride on a solid page so grey text stays legible
+                // (HIG: don't set detail text over vibrant artwork) — the ambient stays a hero
+                // backdrop behind the cover, fading into the solid list below.
+                VStack(alignment: .leading, spacing: Space.s6) {
+                    trackListContent
+                    playedLine
+                    extrasSection
+                    receiptStrip
+                }
+                .padding(.horizontal, Space.s4)
+                .padding(.top, Space.s5)
+                .padding(.bottom, 48)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(alignment: .top) {
+                    if !AlbumTheme.hasBackground(live) { listBackdrop }
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
+        .scrollEdgeEffectStyle(.soft, for: .top)
+        .overlay(alignment: .top) {
             header
                 .padding(.horizontal, Space.s4)
                 .padding(.top, Space.s2)
-                .padding(.bottom, Space.s3)
-            ScrollView {
-                VStack(alignment: .leading, spacing: Space.s6) {
-                    coverInfo
-                    Divider().overlay(p.edgeSoft)
-                    trackListContent
-                    extrasSection
-                }
-                .padding(.horizontal, Space.s4)
-                .padding(.bottom, 48)
-            }
-            .scrollIndicators(.hidden)
         }
     }
 
@@ -286,11 +395,10 @@ struct AlbumDetailView: View {
         HStack(spacing: Space.s4) {
             Button { state.openedAlbumID = nil } label: {
                 Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(p.text)
+                    .foregroundStyle(controlInk)
                     .frame(width: 40, height: 40)
-                    .background(Circle().fill(p.glassFill))
-                    .overlay(Circle().strokeBorder(p.edgeSoft, lineWidth: 1))
-            }.buttonStyle(.soft)
+                    .modifier(SkinControlChip(glass: themedControls, glassFill: p.glassFill, edgeSoft: p.edgeSoft, tint: controlGlassTint, top: true))
+            }.pressStyle(onInteractiveGlass: true)
             Spacer()
             circleButton("person.2.fill", size: 44) { creditsShown = true }
             Button { state.play(live, on: player) } label: {
@@ -298,9 +406,9 @@ struct AlbumDetailView: View {
                     Image(systemName: "play.fill").font(.system(size: 14, weight: .bold))
                     Text("Play").font(.system(size: 16, weight: .bold))
                 }
-                .foregroundStyle(p.accentInk)
+                .foregroundStyle(AlbumTheme.playInk(for: live) ?? p.accentInk)
                 .padding(.vertical, 12).padding(.horizontal, Space.s6)
-                .background(Capsule().fill(p.accent))
+                .background(Capsule().fill(AlbumTheme.playFill(for: live) ?? AnyShapeStyle(p.accent)))
             }
             .buttonStyle(.soft)
             .opacity(live.isPlayable ? 1 : 0.4).disabled(!live.isPlayable)
@@ -347,19 +455,27 @@ struct AlbumDetailView: View {
             .matchedGeometryEffect(id: "albumCover", in: coverNS)
             .shadow(color: .black.opacity(0.16), radius: 14, y: 5)
             .onTapGesture {
-                withAnimation(Motion.zoom) { coverZoomed = true }
+                withAnimation(reduceMotion ? nil : Motion.zoom) { coverZoomed = true }
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Album cover, \(live.title)")
+            .accessibilityHint("Shows the artwork full screen")
+            .accessibilityAddTraits([.isButton, .isImage])
     }
 
     /// Title, artist/year, and the "friends own this" line — centred.
     private var iosMeta: some View {
         VStack(spacing: Space.s2) {
-            Text(live.title).font(.system(size: 26, weight: .bold)).kerning(-0.4)
-                .multilineTextAlignment(.center).lineLimit(3)
+            ShimmerTitle(active: AlbumTheme.titleShimmer(for: live) != nil, colors: AlbumTheme.titleShimmer(for: live) ?? []) {
+                Text(live.title).font(.system(size: 26, weight: .bold)).kerning(-0.4)
+                    .foregroundStyle(AlbumTheme.titleStyle(for: live) ?? AnyShapeStyle(p.text))
+                    .multilineTextAlignment(.center).lineLimit(3)
+            }
             Button { showArtist = true } label: {
                 Text(live.year.isEmpty ? live.artist : "\(live.artist) · \(live.year)")
                     .font(.system(size: 15, weight: .medium)).foregroundStyle(p.muted)
             }.buttonStyle(.plain)
+            if let pre = live.preorder { preorderBanner(pre).padding(.top, 2) }
             let owners = state.owners(of: live)
             if !owners.isEmpty {
                 HStack(spacing: Space.s2) {
@@ -369,31 +485,151 @@ struct AlbumDetailView: View {
                 }
                 .padding(.top, 2)
             }
+            metaRibbons
         }
     }
+
+    /// The compact "your history" line + the occasional anniversary / first-listen ribbon, shown
+    /// under the title. All derived from cached history + the Bandcamp purchase date.
+    @ViewBuilder private var metaRibbons: some View {
+        if let years = anniversaryYears {
+            ribbon("party.popper.fill",
+                   "\(years) year\(years == 1 ? "" : "s") in your library today",
+                   tint: .pink)
+                .padding(.top, 4)
+        }
+    }
+
+    /// "Played N× · first listen … · last …" — sits under the tracklist, with the other metadata.
+    @ViewBuilder private var playedLine: some View {
+        if albumHist.hasPlayed {
+            Label(historySummary, systemImage: "clock.arrow.circlepath")
+                .font(.system(size: 13, weight: .medium)).foregroundStyle(p.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func ribbon(_ icon: String, _ text: String, tint: Color) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: icon).font(.system(size: 11, weight: .semibold))
+            Text(text).font(.system(size: 12, weight: .semibold))
+        }
+        .foregroundStyle(tint)
+        .padding(.vertical, 5).padding(.horizontal, 10)
+        .background(Capsule().fill(tint.opacity(0.12)))
+    }
+
+    /// e.g. "Played 12× · first listen Mar 2024 · last night".
+    private var historySummary: String {
+        var parts = ["Played \(albumHist.count)×"]
+        if let first = albumHist.first {
+            parts.append("first listen \(Self.monthYear.string(from: first))")
+        }
+        if let last = albumHist.last {
+            parts.append("last \(Self.relative.localizedString(for: last, relativeTo: Date()))")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    /// Whole years since the Bandcamp purchase, but only when today is that anniversary date.
+    private var anniversaryYears: Int? {
+        guard let added = live.dateAdded else { return nil }
+        let cal = Calendar.current
+        let now = Date()
+        guard cal.component(.month, from: added) == cal.component(.month, from: now),
+              cal.component(.day, from: added) == cal.component(.day, from: now) else { return nil }
+        let years = cal.dateComponents([.year], from: added, to: now).year ?? 0
+        return years >= 1 ? years : nil
+    }
+
+    private static let monthYear: DateFormatter = {
+        let f = DateFormatter(); f.dateFormat = "MMM yyyy"; return f
+    }()
+    private static let relative = RelativeDateTimeFormatter()
 
     /// Apple-Music-style action row: Credits · big Play pill · Download.
     private var iosActions: some View {
         HStack(spacing: Space.s4) {
             circleButton("person.2.fill", size: 52) { creditsShown = true }
 
-            Button { state.play(live, on: player) } label: {
-                HStack(spacing: Space.s2) {
-                    Image(systemName: "play.fill").font(.system(size: 15, weight: .bold))
-                    Text("Play").font(.system(size: 17, weight: .bold))
-                }
-                .foregroundStyle(p.accentInk)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 15)
-                .background(Capsule().fill(p.accent))
-            }
-            .buttonStyle(.soft)
-            .opacity(live.isPlayable ? 1 : 0.4).disabled(!live.isPlayable)
+            // Tap plays; hold shows the standard iOS context menu — the pill lifts in place and
+            // Play / Shuffle / First Listen appear beneath it (system haptic included). A Menu with
+            // a primary action instead morphed the pill into a left-aligned panel.
+            // A pre-order only has its singles so far — say so on the button.
+            let playLabel = live.preorder.map { "Play \($0.releasedCount) available" } ?? "Play"
+            Button { state.play(live, on: player) } label: { playPill(playLabel) }
+                .buttonStyle(.soft(press: Press.large))
+                .contentShape(.contextMenuPreview, Capsule())   // lift as a clean pill
+                .contextMenu { playMenuItems(playLabel) }
+                .opacity(live.isPlayable ? 1 : 0.4).disabled(!live.isPlayable)
+                .accessibilityHint("Hold for Shuffle and First Listen")
 
             circleButton(live.isFavourite ? "heart.fill" : "heart",
                          bounce: live.isFavourite, size: 52) { state.toggleFavourite(live.id) }
         }
         .padding(.top, Space.s2)
+    }
+
+    @ViewBuilder private func playMenuItems(_ playLabel: String) -> some View {
+        Button { state.play(live, on: player) } label: { Label(playLabel, systemImage: "play.fill") }
+        Button { state.play(live, on: player, shuffled: true) } label: { Label("Shuffle", systemImage: "shuffle") }
+        Button { state.startFirstListen(live) } label: { Label("First Listen", systemImage: "sparkles") }
+    }
+
+    private func playPill(_ title: String) -> some View {
+        HStack(spacing: Space.s2) {
+            Image(systemName: "play.fill").font(.system(size: 15, weight: .bold))
+            Text(title)
+                .font(.system(size: 17, weight: .bold))
+                .lineLimit(1).minimumScaleFactor(0.8)
+        }
+        .foregroundStyle(AlbumTheme.isLightSkin(live) ? controlInk : (AlbumTheme.playInk(for: live) ?? p.accentInk))
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 15)
+        .modifier(PlayBackground(glass: AlbumTheme.isLightSkin(live),
+                                 fill: AlbumTheme.playFill(for: live) ?? AnyShapeStyle(p.accent),
+                                 tint: controlGlassTint))
+    }
+
+    /// One-time bottom sheet (first album page opened) explaining tap-vs-hold on Play.
+    private var firstListenTip: some View {
+        VStack(spacing: Space.s5) {
+            // A small eyebrow, not an icon — a big play glyph up here read as a tappable button.
+            VStack(spacing: 6) {
+                Text("TIP").font(.system(size: 12, weight: .bold)).kerning(1.5)
+                    .foregroundStyle(basePalette.muted)
+                Text("Two ways to press Play").font(.title2.bold())
+                    .foregroundStyle(basePalette.text)
+            }
+            .padding(.top, Space.s5)
+
+            VStack(alignment: .leading, spacing: Space.s4) {
+                firstListenTipRow("hand.tap.fill", "**Tap** to play the album as usual.")
+                firstListenTipRow("sparkles", "**Hold** for a First Listen — just you and the record, start to finish, nothing else on screen.")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Spacer(minLength: 0)
+            Button { firstListenTipShown = false } label: {
+                Text("Got it").font(.headline).frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .tint(basePalette.accent)
+            .foregroundStyle(basePalette.accentInk)
+        }
+        .padding(.horizontal, Space.s5)
+        .padding(.bottom, Space.s4)
+    }
+
+    private func firstListenTipRow(_ symbol: String, _ text: LocalizedStringKey) -> some View {
+        HStack(spacing: Space.s3) {
+            Image(systemName: symbol)
+                .font(.system(size: 20, weight: .semibold))
+                .frame(width: 32)
+            Text(text).font(.body)
+        }
+        .foregroundStyle(basePalette.text)
     }
     #endif
 
@@ -412,8 +648,15 @@ struct AlbumDetailView: View {
             .frame(width: geo.size.width, height: geo.size.height)
             .contentShape(Rectangle())
             .onTapGesture {
-                withAnimation(Motion.zoom) { coverZoomed = false }
+                withAnimation(reduceMotion ? nil : Motion.zoom) { coverZoomed = false }
             }
+            // Full-screen artwork: VoiceOver stays inside it, and a tap or the escape gesture closes.
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Album artwork, \(live.title)")
+            .accessibilityHint("Double-tap to close")
+            .accessibilityAddTraits([.isModal, .isImage, .isButton])
+            .accessibilityAction { withAnimation(reduceMotion ? nil : Motion.zoom) { coverZoomed = false } }
+            .accessibilityAction(.escape) { withAnimation(reduceMotion ? nil : Motion.zoom) { coverZoomed = false } }
         }
         .zIndex(10)
     }
@@ -467,7 +710,7 @@ struct AlbumDetailView: View {
     }
     #endif
 
-    private func trackRow(_ i: Int, _ track: Track) -> some View {
+    private func trackRow(_ i: Int, _ track: Track, number: Int? = nil) -> some View {
         // Match on identity OR title/index — the detail list and the player queue are
         // resolved separately, so their Track UUIDs differ even for the same song.
         let isCurrentTrack = player.current?.id == track.id
@@ -475,23 +718,32 @@ struct AlbumDetailView: View {
             || (player.current != nil && player.index == i)
         let playing = isCurrentAlbum && isCurrentTrack
         #if os(iOS)
-        return HStack(spacing: Space.s4) {
-            ZStack {
-                if playing && player.isPlaying {
-                    NowPlayingBars(color: p.accent)
-                } else if playing {
-                    Image(systemName: "pause.fill").font(.system(size: 12)).foregroundStyle(p.accent)
-                } else {
-                    Text("\(i + 1)").font(.system(size: 15)).foregroundStyle(p.muted2)
+        return HStack(spacing: 0) {
+            Button { state.nowPlayingAlbumID = album.id; player.play(tracks, startAt: i) } label: {
+                HStack(spacing: Space.s4) {
+                    ZStack {
+                        if playing && player.isPlaying {
+                            NowPlayingBars(color: p.accent)
+                        } else if playing {
+                            Image(systemName: "pause.fill").font(.system(size: 12)).foregroundStyle(p.accent)
+                        } else {
+                            Text("\(number ?? i + 1)").font(.system(size: 15)).foregroundStyle(p.muted2)
+                        }
+                    }.frame(width: 24)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(track.title).font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(playing ? p.accent : p.text).lineLimit(1)
+                        Text(track.artist).font(.system(size: 14))
+                            .foregroundStyle(p.muted).lineLimit(1)
+                    }
+                    Spacer(minLength: Space.s2)
                 }
-            }.frame(width: 24)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(track.title).font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(playing ? p.accent : p.text).lineLimit(1)
-                Text(track.artist).font(.system(size: 14))
-                    .foregroundStyle(p.muted).lineLimit(1)
+                .padding(.vertical, Space.s3)
+                .contentShape(Rectangle())
             }
-            Spacer(minLength: Space.s2)
+            .buttonStyle(RowPressStyle())
+            // The bars/accent colour that mark the playing song aren't spoken — say it.
+            .accessibilityValue(playing ? (player.isPlaying ? "Now playing" : "Paused") : "")
             Menu {
                 ForEach(trackMenuItems(i, track)) { item in
                     if item.isDivider {
@@ -518,9 +770,6 @@ struct AlbumDetailView: View {
                     .frame(width: 40, height: 44).contentShape(Rectangle())
             }
         }
-        .padding(.vertical, Space.s3)
-        .contentShape(Rectangle())
-        .onTapGesture { state.nowPlayingAlbumID = album.id; player.play(tracks, startAt: i) }
         .nativeContextMenu { trackMenuItems(i, track) }
         #else
         return Button {
@@ -546,7 +795,7 @@ struct AlbumDetailView: View {
             .contentShape(Rectangle())
             .hoverHighlight(cornerRadius: 10, active: playing)
         }
-        .buttonStyle(.soft(hover: 1.0, press: 0.995, brighten: 0))
+        .buttonStyle(.soft(hover: 1.0, press: Press.surface, brighten: 0))
         .appContextMenu {
             [
                 AppMenuItem(title: "Play", systemImage: "play.fill") {
@@ -577,6 +826,8 @@ struct AlbumDetailView: View {
                 Text("Couldn't load tracks for this album.")
                     .font(.system(size: 13)).foregroundStyle(p.muted)
                     .frame(maxWidth: .infinity, minHeight: 120)
+            } else if let pre = live.preorder, pre.releasedCount == tracks.count {
+                preorderTrackList(pre)
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(tracks.enumerated()), id: \.element.id) { i, track in
@@ -586,14 +837,88 @@ struct AlbumDetailView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        // Loading row → tracklist crossfades (and the page below settles) instead of jumping.
+        .animation(.easeOut(duration: 0.22), value: loading)
+    }
+
+    /// "Pre-order · Out 6 Nov" with how much of it you can already hear — so a pre-order reads as
+    /// a coming album, not a broken 3-track one.
+    private func preorderBanner(_ pre: Preorder) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "clock.fill").font(.system(size: 11, weight: .bold))
+            Text("Pre-order · Out \(pre.shortDate)").font(.system(size: 12, weight: .bold))
+            Text("· \(pre.releasedCount) of \(pre.tracks.count) out").font(.system(size: 12, weight: .medium))
+                .foregroundStyle(controlInk.opacity(0.7))
+        }
+        .foregroundStyle(controlInk)
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .background(Capsule().fill(p.accent.opacity(0.18)))
+        .overlay(Capsule().strokeBorder(p.accent.opacity(0.45), lineWidth: 1))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Pre-order, out \(pre.countdown). \(pre.releasedCount) of \(pre.tracks.count) tracks are out now.")
+    }
+
+    /// A pre-order's whole tracklist in album order: the released singles play as usual, the rest
+    /// are listed dimmed with the release date, so it doesn't read as a 3-track album.
+    private func preorderTrackList(_ pre: Preorder) -> some View {
+        var playable = 0
+        let rows: [(number: Int, listed: Preorder.ListedTrack, playIndex: Int?)] = pre.tracks.enumerated().map { n, t in
+            defer { if t.released { playable += 1 } }
+            return (n + 1, t, t.released ? playable : nil)
+        }
+        let waiting = pre.tracks.count - pre.releasedCount
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(rows, id: \.number) { row in
+                if let i = row.playIndex, tracks.indices.contains(i) {
+                    trackRow(i, tracks[i], number: row.number)
+                } else {
+                    unreleasedRow(number: row.number, title: row.listed.title, date: pre.shortDate)
+                }
+            }
+            if waiting > 0 {
+                Label("\(waiting) more track\(waiting == 1 ? "" : "s") arrive\(waiting == 1 ? "s" : "") \(pre.countdown) (\(pre.shortDate)).",
+                      systemImage: "calendar")
+                    .font(.system(size: 13)).foregroundStyle(p.muted2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, Space.s3)
+            }
+        }
+    }
+
+    /// A pre-order track that isn't out yet: same rhythm as a playable row, dimmed and not
+    /// tappable, with a clock and the release date where the ••• menu would be.
+    private func unreleasedRow(number: Int, title: String, date: String) -> some View {
+        HStack(spacing: Space.s4) {
+            Text("\(number)").font(.system(size: 15)).foregroundStyle(p.muted2.opacity(0.6))
+                .frame(width: 24)
+            Text(title).font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(p.text.opacity(0.6)).lineLimit(1)
+            Spacer(minLength: Space.s2)
+            Label(date, systemImage: "clock")
+                .font(.system(size: 12, weight: .semibold)).foregroundStyle(p.muted2)
+                .labelStyle(.titleAndIcon)
+        }
+        .frame(minHeight: 44)
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Track \(number), \(title), not released yet — out on \(date)")
     }
 
     #if os(iOS)
-    /// Top-right actions: download + an "…" menu, as separate native glass circles
-    /// (matching the back button) rather than a grouped capsule.
+    /// True when the download/checkmark control is showing, so the top-right pair renders as a
+    /// merged capsule (else the ⋯ sits alone as a circle).
+    private var showsDownload: Bool {
+        (album.canDownload && state.downloads[album.id] != .done) || album.isDownloaded
+    }
+
+    /// Top-right actions: download + an "…" menu, sharing one Liquid Glass capsule so they merge
+    /// into a single Apple-style pill (with a hairline divider) rather than two separate circles.
     private var headerActions: some View {
-        HStack(spacing: Space.s2) {
-            downloadButton(size: 40)
+        HStack(spacing: 0) {
+            if showsDownload {
+                downloadButton(size: 40, bare: true)
+                Rectangle().fill(controlInk.opacity(0.18)).frame(width: 1, height: 20)
+            }
             Menu {
                 Button { creditsShown = true } label: { Label("Credits", systemImage: "person.2.fill") }
                 if let url = shareURL {
@@ -625,43 +950,88 @@ struct AlbumDetailView: View {
                 } label: { Label("Remove from library", systemImage: "trash") }
             } label: {
                 Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(p.text)
+                    .foregroundStyle(controlInk)
                     .frame(width: 40, height: 40)
-                    .background(Circle().fill(p.glassFill))
-                    .overlay(Circle().strokeBorder(p.edgeSoft, lineWidth: 1))
             }
         }
+        // Several buttons share this capsule: plain (non-interactive) glass, so each button
+        // presses on its own instead of the whole capsule lighting up.
+        .topControlGlass(in: Capsule(), interactive: false)
     }
     #endif
 
     @ViewBuilder
-    private func downloadButton(size: CGFloat = 40) -> some View {
-        if album.canDownload, state.downloads[album.id] != .done {
-            if state.downloads[album.id] == .downloading {
-                circleProgress(size: size)
-            } else {
-                circleButton("arrow.down", size: size) { state.download(album) }
+    private func downloadButton(size: CGFloat = 40, top: Bool = false, bare: Bool = false) -> some View {
+        // One stable slot that crossfades arrow → orb → checkmark, instead of three views that
+        // snap. The checkmark is a status, not a button (it used to be a press-able no-op).
+        let phase = downloadPhase
+        ZStack {
+            switch phase {
+            case 1:
+                circleProgress(size: size, bare: bare).transition(.opacity.combined(with: .scale(scale: 0.85)))
+            case 2:
+                doneBadge(size: size, top: top, bare: bare).transition(.opacity.combined(with: .scale(scale: 0.85)))
+            case 0:
+                circleButton("arrow.down", size: size, top: top, bare: bare) { state.download(album) }
+                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
+            default:
+                EmptyView()
             }
-        } else if album.isDownloaded {
-            circleButton("checkmark", size: size) {}
         }
+        .animation(Motion.settle, value: phase)
+        // Success haptic when THIS album finishes while you're looking at it (not per album
+        // during a bulk "Prep for trip" download).
+        .sensoryFeedback(.success, trigger: phase) { old, new in old == 1 && new == 2 }
     }
 
-    private func circleProgress(size: CGFloat = 40) -> some View {
-        ZStack { Circle().fill(p.glassFill); OrbLoader(size: 64) }
+    /// 0 = can download, 1 = downloading, 2 = downloaded, -1 = nothing to show.
+    private var downloadPhase: Int {
+        if album.canDownload, state.downloads[album.id] != .done {
+            return state.downloads[album.id] == .downloading ? 1 : 0
+        }
+        return album.isDownloaded ? 2 : -1
+    }
+
+    /// "Downloaded" — same footprint as the round buttons, but inert.
+    private func doneBadge(size: CGFloat, top: Bool, bare: Bool) -> some View {
+        let icon = Image(systemName: "checkmark").font(.system(size: size * 0.36, weight: .semibold))
+            .foregroundStyle(controlInk)
             .frame(width: size, height: size)
-            .overlay(Circle().strokeBorder(p.edgeSoft, lineWidth: 1))
+        return Group {
+            if bare { icon }
+            else { icon.modifier(SkinControlChip(glass: themedControls, glassFill: p.glassFill, edgeSoft: p.edgeSoft, tint: controlGlassTint, top: top)) }
+        }
+        .accessibilityLabel("Downloaded")
     }
 
-    private func circleButton(_ system: String, bounce: Bool = false, size: CGFloat = 40, _ action: @escaping () -> Void) -> some View {
+    /// The orb sits inside the button's footprint; `bare` drops the chip inside a merged glass capsule.
+    private func circleProgress(size: CGFloat = 40, bare: Bool = false) -> some View {
+        OrbLoader(size: size * 0.62)
+            .frame(width: size, height: size)
+            .background {
+                if !bare {
+                    Circle().fill(p.glassFill).overlay(Circle().strokeBorder(p.edgeSoft, lineWidth: 1))
+                }
+            }
+            .accessibilityElement()
+            .accessibilityLabel("Downloading")
+    }
+
+    /// `bare` skips the per-button glass chip — used when several controls share one merged
+    /// Liquid Glass capsule (e.g. the top-right download + ⋯ group), Apple-style.
+    private func circleButton(_ system: String, bounce: Bool = false, size: CGFloat = 40, top: Bool = false, bare: Bool = false, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: system).font(.system(size: size * 0.36)).foregroundStyle(p.text)
+            let icon = Image(systemName: system).font(.system(size: size * 0.36)).foregroundStyle(controlInk)
                 .contentTransition(.symbolEffect(.replace))
                 .symbolEffect(.bounce, value: bounce)
                 .frame(width: size, height: size)
-                .background(Circle().fill(p.glassFill))
-                .overlay(Circle().strokeBorder(p.edgeSoft, lineWidth: 1))
-        }.buttonStyle(.soft)
+            if bare {
+                icon
+            } else {
+                icon.modifier(SkinControlChip(glass: themedControls, glassFill: p.glassFill, edgeSoft: p.edgeSoft, tint: controlGlassTint, top: top))
+            }
+        }.pressStyle(onInteractiveGlass: !bare && (top || themedControls))
+        .symbolButtonAccessibility(system)
     }
 
     private func load() async {
@@ -673,7 +1043,7 @@ struct AlbumDetailView: View {
             loading = false
             // A persisted (stale) page has expired stream URLs, and extras may still be missing —
             // refresh in the background. The display already showed instantly above.
-            if state.isStalePage(album) || extras == nil {
+            if state.isStalePage(album) || extras == nil || (live.preorder?.isOutByNow ?? false) {
                 let page = await state.resolveAlbumPage(for: album)
                 tracks = page.tracks
                 extras = page.extras
@@ -748,6 +1118,76 @@ struct AlbumDetailView: View {
         .padding(.top, Space.s5)
         }
     }
+
+    /// A receipt/ticket at the foot of the page: how this record entered your library. For a
+    /// Bandcamp purchase it records the date, format and that you paid the artist directly —
+    /// something a streaming catalog page can never show. (Bandcamp doesn't expose the price paid.)
+    @ViewBuilder private var receiptStrip: some View {
+        let bought = live.source == .bandcamp
+        VStack(alignment: .leading, spacing: Space.s3) {
+            // Perforated ticket edge — a dashed rule that fits any width (no fixed dot count).
+            DashedRule().stroke(p.edgeSoft, style: StrokeStyle(lineWidth: 3, lineCap: .round, dash: [3, 7]))
+                .frame(height: 3).frame(maxWidth: .infinity)
+
+            HStack {
+                Text(bought ? "RECEIPT" : "IN YOUR LIBRARY")
+                    .font(.system(size: 11, weight: .bold)).kerning(1.5).foregroundStyle(p.muted2)
+                Spacer()
+                Image(systemName: bought ? "bag.fill" : "tray.full.fill")
+                    .font(.system(size: 12)).foregroundStyle(p.muted2)
+            }
+
+            receiptRow("Source", bought ? "Bandcamp" : (live.format == "Apple Music" ? "Apple Music" : "Imported"))
+            if let added = live.dateAdded {
+                receiptRow(bought ? "Purchased" : "Added", Self.longDate.string(from: added))
+            }
+            receiptRow("Format", formatLine)
+            if albumHist.hasPlayed {
+                receiptRow("Listens", "\(albumHist.count)")
+            }
+
+            if bought {
+                HStack(spacing: 6) {
+                    Image(systemName: "heart.fill").font(.system(size: 11)).foregroundStyle(.pink)
+                    Text("You bought this directly from the artist.")
+                        .font(.system(size: 12, weight: .medium)).foregroundStyle(p.muted)
+                }
+                .padding(.top, 2)
+                if let url = shareURL {
+                    Link(destination: url) {
+                        HStack(spacing: 5) {
+                            Text("View on Bandcamp").font(.system(size: 12, weight: .semibold))
+                            Image(systemName: "arrow.up.right").font(.system(size: 10, weight: .semibold))
+                        }.foregroundStyle(p.text)
+                    }
+                }
+            }
+        }
+        .padding(Space.s4)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(p.glassFill))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, Space.s6)
+    }
+
+    private func receiptRow(_ label: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(label).font(.system(size: 13)).foregroundStyle(p.muted)
+            Spacer(minLength: Space.s4)
+            Text(value).font(.system(size: 13, weight: .semibold)).foregroundStyle(p.text)
+                .multilineTextAlignment(.trailing)
+        }
+    }
+
+    /// e.g. "FLAC · offline", "Lossless", or the raw stored format.
+    private var formatLine: String {
+        if live.lossless { return live.isDownloaded ? "FLAC · offline" : "Lossless" }
+        return live.format.isEmpty ? "—" : live.format
+    }
+
+    private static let longDate: DateFormatter = {
+        let f = DateFormatter(); f.dateStyle = .long; return f
+    }()
     #endif
 }
 
@@ -853,6 +1293,65 @@ private struct ArtistSheet: View {
 
 /// Wraps content in a vertical ScrollView on iOS (so the whole album page scrolls),
 /// and leaves it untouched on macOS (which scrolls the tracklist independently).
+/// A circular control's backdrop: real Liquid Glass over a bespoke skin (legible on any
+/// background), the subtle app chip otherwise.
+private struct SkinControlChip: ViewModifier {
+    let glass: Bool
+    let glassFill: Color
+    let edgeSoft: Color
+    var tint: Color? = nil
+    /// Top nav controls (back / ⋯ / download) always ride on clean native Liquid Glass — the
+    /// same depth Apple gives its album-page controls — regardless of skin.
+    var top: Bool = false
+    func body(content: Content) -> some View {
+        if top {
+            content.topControlGlass(in: Circle())
+        } else if glass {
+            content.glass(in: Circle(), interactive: true, tint: tint)
+        } else {
+            content.background(Circle().fill(glassFill))
+                .overlay(Circle().strokeBorder(edgeSoft, lineWidth: 1))
+        }
+    }
+}
+
+extension View {
+    /// Clean Apple Liquid Glass for the floating top controls (iOS 26). On macOS it falls back to
+    /// the app's own glass surface, which already gates `glassEffect` behind availability.
+    @ViewBuilder func topControlGlass<S: Shape>(in shape: S, interactive: Bool = true) -> some View {
+        #if os(iOS)
+        self.glassEffect(.regular.interactive(interactive), in: shape)
+        #else
+        self.glass(in: shape, interactive: interactive)
+        #endif
+    }
+}
+
+/// The Play button's backdrop: Liquid Glass over a light-sky skin (so it reads on the bright
+/// clouds), else the album's normal accent / bespoke fill capsule.
+private struct PlayBackground: ViewModifier {
+    let glass: Bool
+    let fill: AnyShapeStyle
+    var tint: Color? = nil
+    func body(content: Content) -> some View {
+        if glass {
+            content.glass(in: Capsule(), interactive: true, tint: tint)
+        } else {
+            content.background(Capsule().fill(fill))
+        }
+    }
+}
+
+/// A single horizontal line, dashed via the caller's stroke style — fits whatever width it's given.
+private struct DashedRule: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: 0, y: rect.midY))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+        return p
+    }
+}
+
 private struct ScrollIfIOS: ViewModifier {
     func body(content: Content) -> some View {
         #if os(iOS)
@@ -863,23 +1362,38 @@ private struct ScrollIfIOS: ViewModifier {
     }
 }
 
-/// A tiny animated equalizer shown next to the currently-playing track.
+/// A tiny equalizer shown next to the currently-playing track. It moves only while audio is
+/// actually playing (paused = still bars) and holds still under Reduce Motion.
 struct NowPlayingBars: View {
     var color: Color
-    @State private var animating = false
+    @EnvironmentObject private var player: PlayerEngine
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(0..<3) { i in
-                Capsule().fill(color)
-                    .frame(width: 3, height: 13)
-                    // Animate a transform (scaleY), not the frame height — a height change
-                    // re-lays-out every frame; a scale runs on the GPU.
-                    .scaleEffect(y: animating ? 1 : 0.3, anchor: .bottom)
-                    .animation(.easeInOut(duration: 0.5).repeatForever().delay(Double(i) * 0.15), value: animating)
+        // Separate identities so the looping animation restarts cleanly when playback resumes.
+        if player.isPlaying && !reduceMotion { Bars(color: color, live: true) } else { Bars(color: color, live: false) }
+    }
+
+    private struct Bars: View {
+        let color: Color
+        let live: Bool
+        @State private var animating = false
+        private let rest: [CGFloat] = [0.55, 1, 0.4]
+
+        var body: some View {
+            HStack(spacing: 2) {
+                ForEach(0..<3) { i in
+                    Capsule().fill(color)
+                        .frame(width: 3, height: 13)
+                        // Animate a transform (scaleY), not the frame height — a height change
+                        // re-lays-out every frame; a scale runs on the GPU.
+                        .scaleEffect(y: live ? (animating ? 1 : 0.3) : rest[i], anchor: .bottom)
+                        .animation(live ? .easeInOut(duration: 0.5).repeatForever().delay(Double(i) * 0.15) : nil,
+                                   value: animating)
+                }
             }
+            .frame(height: 13)
+            .onAppear { if live { animating = true } }
         }
-        .frame(height: 13)
-        .onAppear { animating = true }
     }
 }

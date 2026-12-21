@@ -30,21 +30,18 @@ enum WhatsNew {
 
     /// The highlights of the latest update. Keep it short — three or four lines.
     static let items: [Feature] = [
-        Feature(symbol: "person.2.fill",
-                title: "Friends",
-                detail: "See what the people you follow own and wishlist, jump into their collections, and spot a little macaron on any cover a friend already owns."),
-        Feature(symbol: "map.fill",
-                title: "Collection map",
-                detail: "A world map of where your music comes from — every album pinned to its artist's hometown, with your top country at a glance."),
-        Feature(symbol: "quote.bubble",
-                title: "Lyrics & credits",
-                detail: "Now Playing shows time-synced lyrics that scroll with the song, plus the credits for whatever's playing — tap the buttons up top."),
-        Feature(symbol: "square.stack.fill",
-                title: "Playlists & Sets",
-                detail: "Native playlists, plus Sets — a vinyl box of whole albums you can reorder and play front to back."),
-        Feature(symbol: "circle.circle",
-                title: "New Library wheel",
-                detail: "Your covers now curve around a real 3D cylinder you can spin — flick through the whole collection with one thumb."),
+        Feature(symbol: "lock.shield.fill",
+                title: "Your library is safe",
+                detail: "If your Bandcamp session expires, Cabin now just asks you to sign in again — your albums, playlists and liked songs stay put."),
+        Feature(symbol: "bolt.fill",
+                title: "Faster and smoother",
+                detail: "Less work while music plays, quicker albums and covers, and downloads that no longer freeze the app."),
+        Feature(symbol: "hand.tap.fill",
+                title: "Feels better in the hand",
+                detail: "Snappier buttons, haptics when you like a song or a download finishes, and Shuffle in Play's long-press menu."),
+        Feature(symbol: "accessibility",
+                title: "More accessible",
+                detail: "VoiceOver can now browse the library, scrub songs and leave First Listen, with clearer contrast in light mode."),
     ]
 
     /// True when these notes haven't been seen on this build yet — and advances the marker so
@@ -130,7 +127,7 @@ struct WhatsNewView: View {
                     .padding(.vertical, 11)
                     .background(Capsule().fill(p.accent))
             }
-            .buttonStyle(.soft)
+            .buttonStyle(.soft(press: Press.large))
             .keyboardShortcut(.defaultAction)
             .accessibilityLabel("Continue")
         }

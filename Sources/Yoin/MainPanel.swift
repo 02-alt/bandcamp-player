@@ -163,6 +163,6 @@ struct ScreenSwitch: View {
                 .contentShape(Capsule())
                 .hoverHighlight(active: on)
         }
-        .buttonStyle(.soft(hover: 1.0, press: 0.94, brighten: 0))
+        .buttonStyle(.soft(hover: 1.0, press: Press.small, brighten: 0))
     }
 }
