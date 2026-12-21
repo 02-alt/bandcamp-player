@@ -12,6 +12,7 @@ struct PlaylistsView: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
+    @Environment(\.pageMargin) private var pageMargin
     @Namespace private var albumNS
 
     private var selected: Playlist? {
@@ -115,9 +116,11 @@ struct PlaylistsView: View {
     /// Shuffle / Rename / Delete; tapping opens it.
     private var iosRail: some View {
         GeometryReader { geo in
-            let pad = Space.s4
-            let gap = Space.s4
-            let cell = max(120, (geo.size.width - pad * 2 - gap) / 2)
+            // The shared page margin and cover columns: two across on a phone, the Mac's on iPad.
+            let pad = pageMargin
+            let tile = CoverGrid.tile(for: geo.size.width - pad * 2)
+            let cell = max(100, tile.side)
+            let gridCols = Array(repeating: GridItem(.fixed(cell), spacing: tile.spacing, alignment: .top), count: tile.count)
             let made = state.playlists.filter { $0.isSmart }
             let mine = state.playlists.filter { !$0.isSmart && $0.kind == .playlist }
             let sets = state.playlists.filter { $0.kind == .set }
@@ -142,7 +145,7 @@ struct PlaylistsView: View {
                     VStack(alignment: .leading, spacing: Space.s3) {
                         railHeader("Radio") {
                             NavigationLink { RadioView().environment(\.palette, p) } label: {
-                                Text("All stations").font(.system(size: 14, weight: .semibold)).foregroundStyle(p.accent)
+                                Text("All stations").font(.uiSubheadline.weight(.semibold)).foregroundStyle(p.accent)
                             }
                         }
                         stationCards
@@ -152,8 +155,7 @@ struct PlaylistsView: View {
                         railHeader("Your playlists")
                         // Liked Songs leads the grid as an ordinary tile (not a hero) — then your
                         // playlists, or a "New playlist" tile while you have none.
-                        LazyVGrid(columns: [GridItem(.fixed(cell), spacing: gap), GridItem(.fixed(cell))],
-                                  alignment: .leading, spacing: Space.s5) {
+                        LazyVGrid(columns: gridCols, alignment: .leading, spacing: Space.s5) {
                             likedCard(side: cell)
                             ForEach(mine) { coverCard($0, side: cell) }
                             if mine.isEmpty { newPlaylistCard(side: cell) }
@@ -163,8 +165,7 @@ struct PlaylistsView: View {
                     VStack(alignment: .leading, spacing: Space.s3) {
                         railHeader("Sets").id("sets")
                         // Liked Albums (every hearted album) leads the row, then your own sets.
-                        LazyVGrid(columns: [GridItem(.fixed(cell), spacing: gap), GridItem(.fixed(cell))],
-                                  alignment: .leading, spacing: Space.s5) {
+                        LazyVGrid(columns: gridCols, alignment: .leading, spacing: Space.s5) {
                             setCard(state.likedAlbumsSet, side: cell)
                             ForEach(sets) { setCard($0, side: cell) }
                             if sets.isEmpty { newSetCard(side: cell) }
@@ -197,7 +198,7 @@ struct PlaylistsView: View {
 
     private func railHeader<Trailing: View>(_ title: String, @ViewBuilder trailing: () -> Trailing) -> some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(title).font(.system(size: 22, weight: .bold)).kerning(-0.4).foregroundStyle(p.text)
+            SectionTitle(title)
             Spacer()
             trailing()
         }
@@ -208,12 +209,12 @@ struct PlaylistsView: View {
         let count = state.likedTracks.count
         return VStack(alignment: .leading, spacing: Space.s2) {
             Button { state.selectedPlaylistID = AppState.likedSongsID } label: {
-                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(p.glassFill)
+                RoundedRectangle(cornerRadius: CoverGrid.corner, style: .continuous).fill(p.glassFill)
                     .overlay {
                         Image(systemName: "heart.fill").font(.system(size: side * 0.26, weight: .semibold))
                             .foregroundStyle(p.muted)
                     }
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: CoverGrid.corner, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
                     .frame(width: side, height: side)
             }
             .buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0))
@@ -224,9 +225,9 @@ struct PlaylistsView: View {
                 }
             }
             VStack(alignment: .leading, spacing: 1) {
-                Text("Liked Songs").font(.system(size: 15, weight: .semibold)).foregroundStyle(p.text).lineLimit(1)
+                Text("Liked Songs").font(.uiSubheadline.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
                 Text(count == 0 ? "Tap ♥ on a song" : "\(count) song\(count == 1 ? "" : "s")")
-                    .font(.system(size: 13)).foregroundStyle(p.muted).lineLimit(1)
+                    .font(.uiSubheadline).foregroundStyle(p.muted).lineLimit(1)
             }
         }
         .frame(width: side, alignment: .leading)
@@ -236,7 +237,7 @@ struct PlaylistsView: View {
     private func newSetCard(side: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: Space.s2) {
             Button { newKind = .set; newPlaylistName = ""; newPlaylistShown = true } label: {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: CoverGrid.corner, style: .continuous)
                     .strokeBorder(p.edgeSoft, style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
                     .overlay {
                         Image(systemName: "plus").font(.system(size: 28, weight: .semibold)).foregroundStyle(p.muted)
@@ -257,7 +258,7 @@ struct PlaylistsView: View {
     private func newPlaylistCard(side: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: Space.s2) {
             Button { newKind = .playlist; newPlaylistName = ""; newPlaylistShown = true } label: {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: CoverGrid.corner, style: .continuous)
                     .strokeBorder(p.edgeSoft, style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
                     .overlay {
                         Image(systemName: "plus").font(.system(size: 28, weight: .semibold)).foregroundStyle(p.muted)
@@ -361,7 +362,7 @@ struct PlaylistsView: View {
         VStack(alignment: .leading, spacing: Space.s2) {
             Button { state.selectedPlaylistID = pl.id } label: {
                 PlaylistMosaic(tracks: pl.coverTracks, side: side, custom: pl.coverImageData)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: CoverGrid.corner, style: .continuous))
                     .shadow(color: .black.opacity(0.3), radius: 10, y: 6)
             }
             .buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0))
@@ -381,7 +382,7 @@ struct PlaylistsView: View {
         return VStack(alignment: .leading, spacing: Space.s2) {
             Button { state.selectedPlaylistID = pl.id } label: {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous).fill(p.glassFill)
+                    RoundedRectangle(cornerRadius: CoverGrid.corner, style: .continuous).fill(p.glassFill)
                     if covers.isEmpty {
                         Image(systemName: pl.id == AppState.likedAlbumsID ? "heart.fill" : "square.stack.3d.up.fill")
                             .font(.system(size: 34)).foregroundStyle(p.muted2)
@@ -397,7 +398,7 @@ struct PlaylistsView: View {
                     }
                 }
                 .frame(width: side, height: side)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: CoverGrid.corner, style: .continuous))
             }
             .buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0))
             .overlay(alignment: .bottomTrailing) {
@@ -411,8 +412,8 @@ struct PlaylistsView: View {
 
     private func cardCaption(_ pl: Playlist) -> some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(pl.name).font(.system(size: 15, weight: .semibold)).foregroundStyle(p.text).lineLimit(1)
-            Text(pl.itemCountLabel).font(.system(size: 13)).foregroundStyle(p.muted).lineLimit(1)
+            Text(pl.name).font(.uiSubheadline.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
+            Text(pl.itemCountLabel).font(.uiSubheadline).foregroundStyle(p.muted).lineLimit(1)
         }
     }
 
@@ -596,6 +597,7 @@ private struct PlaylistDetail: View {
     let playlist: Playlist
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
+    @Environment(\.pageMargin) private var pageMargin
     @Environment(\.palette) private var p
     @State private var coverCrop: CoverCropRequest?
     @State private var pickingCover = false
@@ -651,8 +653,9 @@ private struct PlaylistDetail: View {
                 trackList { iosHeader.padding(.bottom, Space.s3) }
             }
         }
-        .padding(.horizontal, Space.s4)
+        .padding(.horizontal, pageMargin)
         .padding(.top, Space.s3)
+        .cabinPage()
         .navigationTitle(playlist.name)
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $addAlbumsShown) {
@@ -1061,7 +1064,9 @@ private struct SetGrid: View {
     #if os(macOS)
     private let cols = [GridItem(.adaptive(minimum: 130, maximum: 190), spacing: Space.s4)]
     #else
-    private let cols = [GridItem(.adaptive(minimum: 108, maximum: 160), spacing: Space.s4)]
+    /// The shared cover columns (two across on a phone, the Mac's on iPad).
+    @State private var gridWidth: CGFloat = 0
+    private var cols: [GridItem] { CoverGrid.columns(for: gridWidth).columns }
     #endif
 
     var body: some View {
@@ -1074,7 +1079,7 @@ private struct SetGrid: View {
                     }
                     if let onAdd {
                         Button(action: onAdd) {
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            RoundedRectangle(cornerRadius: CoverGrid.corner, style: .continuous)
                                 .strokeBorder(p.edgeSoft, style: StrokeStyle(lineWidth: 2, dash: [6, 5]))
                                 .aspectRatio(1, contentMode: .fit)
                                 .overlay {
@@ -1088,6 +1093,9 @@ private struct SetGrid: View {
                 }
                 .padding(.top, Space.s2)
                 .padding(.bottom, Space.s6)
+                #if os(iOS)
+                .measureWidth { gridWidth = $0 }
+                #endif
             }
             .scrollIndicators(.hidden)
             .onAppear { state.repairSet(playlist.id) }
@@ -1177,7 +1185,7 @@ private struct SetCover: View {
         VStack(alignment: .leading, spacing: 6) {
             let gradient = LinearGradient(colors: [Color(white: ref.g0), Color(white: ref.g1)],
                                           startPoint: .topLeading, endPoint: .bottomTrailing)
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: CoverGrid.corner, style: .continuous)
                 .fill(gradient)
                 .aspectRatio(1, contentMode: .fit)
                 .overlay {
@@ -1187,10 +1195,10 @@ private struct SetCover: View {
                         CachedRemoteImage(url: url) { Color.clear }
                     }
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: CoverGrid.corner, style: .continuous))
                 .overlay {
                     if nowPlaying {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        RoundedRectangle(cornerRadius: CoverGrid.corner, style: .continuous)
                             .strokeBorder(p.accent, lineWidth: 3)
                     }
                 }
@@ -1202,11 +1210,11 @@ private struct SetCover: View {
                             .padding(6)
                     }
                 }
-                .shadow(color: nowPlaying ? p.accent.opacity(0.45) : .black.opacity(0.35),
-                        radius: nowPlaying ? 12 : 8, y: 4)
-            Text(ref.title).font(.system(size: 12, weight: .semibold))
+                .shadow(color: nowPlaying ? p.accent.opacity(0.45) : p.shadow(0.3),
+                        radius: nowPlaying ? 12 : 14, y: nowPlaying ? 4 : 10)
+            Text(ref.title).font(.uiSubheadline.weight(.semibold))
                 .foregroundStyle(nowPlaying ? p.accent : p.text).lineLimit(1)
-            Text(ref.artist).font(.system(size: 11))
+            Text(ref.artist).font(.uiSubheadline)
                 .foregroundStyle(p.muted).lineLimit(1)
         }
         .animation(.easeInOut(duration: 0.25), value: nowPlaying)
@@ -1272,6 +1280,7 @@ private struct AddAlbumsToSetSheet: View {
                 .padding(Space.s4)
             }
             .scrollIndicators(.hidden)
+            .cabinPage()
             .navigationTitle("Add to set")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, prompt: "Albums & artists")
@@ -1471,6 +1480,7 @@ struct StationArt: View {
 struct RadioView: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
+    @Environment(\.pageMargin) private var pageMargin
     @Environment(\.palette) private var p
 
     var body: some View {
@@ -1506,12 +1516,11 @@ struct RadioView: View {
                         Image(systemName: "play.fill").font(.system(size: 15)).foregroundStyle(p.muted2)
                     }
                     .padding(Space.s4)
-                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(p.glassFill))
-                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
+                    .cardSurface()
                 }.buttonStyle(.plain)
 
                 if !state.savedRadios.isEmpty {
-                    section("YOUR STATIONS") {
+                    section("Your stations") {
                         ForEach(state.savedRadios) { r in
                             row(seed: r.seed, title: r.name, subtitle: r.seed.kindLabel, covers: state.stationCovers(for: r.seed))
                                 .contextMenu {
@@ -1525,20 +1534,21 @@ struct RadioView: View {
 
                 let history = state.radioSuggestions.filter { if case .place = $0.seed { return false } else { return true } }
                 if !history.isEmpty {
-                    section("FROM YOUR LISTENING") {
+                    section("From your listening") {
                         ForEach(history) { s in stationRow(s) }
                     }
                 }
 
                 if !state.placeStations.isEmpty {
-                    section("PLACES") {
+                    section("Places") {
                         ForEach(state.placeStations) { s in stationRow(s) }
                     }
                 }
             }
-            .padding(Space.s4)
+            .padding(.horizontal, pageMargin)
+            .padding(.vertical, Space.s4)
         }
-        .scrollContentBackground(.hidden)
+        .cabinPage()
         .navigationTitle("Radio")
         .navigationBarTitleDisplayMode(.inline)
         .tint(p.accent)
@@ -1547,7 +1557,7 @@ struct RadioView: View {
 
     private func section<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: Space.s3) {
-            Text(title).font(.system(size: 11, weight: .bold)).kerning(1).foregroundStyle(p.muted2)
+            SectionTitle(title)
             content()
         }
     }

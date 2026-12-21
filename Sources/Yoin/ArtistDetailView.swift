@@ -19,7 +19,7 @@ struct ArtistDetailView: View {
     @State private var discoLoading = false
     @State private var route: ExternalRoute?
 
-    private let columns = [GridItem(.adaptive(minimum: 150), spacing: Space.s4)]
+    @Environment(\.pageMargin) private var pageMargin
 
     private func matches(_ name: String) -> Bool {
         name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -61,16 +61,16 @@ struct ArtistDetailView: View {
                         .font(.system(size: 14)).foregroundStyle(p.muted)
                 }
                 bioSection
-                if !albums.isEmpty { albumsSection(albums, title: "IN YOUR LIBRARY", owned: true) }
+                if !albums.isEmpty { albumsSection(albums, title: "In your library", owned: true) }
                 discoSection
             }
-            .padding(.horizontal, Space.s5)
+            .padding(.horizontal, pageMargin)
             .padding(.bottom, 120)   // clear the mini-player
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollIndicators(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(p.page.ignoresSafeArea())
+        .cabinPage()
         .overlay(alignment: .topTrailing) { closeButton }
         // A tapped discography album opens the external album page as a cover over this one
         // (a NavigationStack here rendered at a constrained width inside the full-screen cover).
@@ -107,8 +107,8 @@ struct ArtistDetailView: View {
             hero
                 .frame(width: 128, height: 128)
                 .clipShape(Circle())
-                .shadow(color: .black.opacity(0.35), radius: 18, y: 12)
-            Text(artist).font(.system(size: 30, weight: .bold)).kerning(-0.5)
+                .heroShadow()
+            Text(artist).font(.uiPageTitle.weight(.bold)).kerning(-0.6)
                 .fixedSize(horizontal: false, vertical: true)
             if !albums.isEmpty {
                 HStack(spacing: Space.s3) {
@@ -161,7 +161,7 @@ struct ArtistDetailView: View {
     @ViewBuilder private var bioSection: some View {
         if let bio, !bio.text.isEmpty {
             VStack(alignment: .leading, spacing: Space.s2) {
-                Text(bio.text).font(.system(size: 15)).foregroundStyle(p.text.opacity(0.9))
+                Text(bio.text).font(.uiBody).foregroundStyle(p.text.opacity(0.9))
                     .fixedSize(horizontal: false, vertical: true)
                 if let src = bio.sourceURL, let url = URL(string: src) {
                     Link("Read more on \(bio.sourceName)", destination: url)
@@ -181,30 +181,19 @@ struct ArtistDetailView: View {
     /// Owned library albums (open the library page) or Bandcamp discography (push the external page).
     private func albumsSection(_ list: [Album], title: String, owned: Bool) -> some View {
         VStack(alignment: .leading, spacing: Space.s3) {
-            Text(title).font(.system(size: 13, weight: .bold)).kerning(1).foregroundStyle(p.muted2)
-            LazyVGrid(columns: columns, alignment: .leading, spacing: Space.s5) {
-                ForEach(list) { album in
-                    Button { owned ? openOwned(album) : (route = ExternalRoute(album: album)) } label: {
-                        VStack(alignment: .leading, spacing: Space.s2) {
-                            AlbumArt(album: album)
-                                .aspectRatio(1, contentMode: .fit)
-                                .shadow(color: .black.opacity(0.25), radius: 10, y: 6)
-                            Text(album.title).font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(p.text).lineLimit(1)
-                            if !album.year.isEmpty {
-                                Text(album.year).font(.system(size: 12)).foregroundStyle(p.muted)
-                            }
-                        }
-                    }.buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0))
-                    .nativeContextMenu { albumMenuItems(for: album, state: state, player: player) }
-                }
+            SectionTitle(title)
+            CoverGridStack(list) { album in
+                Button { owned ? openOwned(album) : (route = ExternalRoute(album: album)) } label: {
+                    GridCover(album: album, subtitle: album.year)
+                }.buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0))
+                .nativeContextMenu { albumMenuItems(for: album, state: state, player: player) }
             }
         }
     }
 
     @ViewBuilder private var discoSection: some View {
         if !discography.isEmpty {
-            albumsSection(discography, title: "DISCOGRAPHY", owned: false)
+            albumsSection(discography, title: "Discography", owned: false)
         } else if discoLoading {
             OrbLoadingRow(text: "Loading discography…", size: 48)
         }
@@ -242,7 +231,6 @@ private struct ExternalAlbumCover: View {
         ExternalAlbumDetailView(album: album, note: "On Bandcamp")
             .environment(\.palette, p)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(p.page.ignoresSafeArea())
             .overlay(alignment: .topLeading) {
                 Button { dismiss() } label: {
                     Image(systemName: "chevron.left").font(.system(size: 15, weight: .semibold))

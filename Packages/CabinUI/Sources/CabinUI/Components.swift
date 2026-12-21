@@ -9,7 +9,7 @@ public struct SectionTitle: View {
     public init(_ text: String) { self.text = text }
 
     public var body: some View {
-        Text(text).font(.system(size: 18, weight: .bold)).kerning(-0.3)
+        Text(text).font(.uiSection.weight(.bold)).kerning(-0.3)
             .foregroundStyle(p.text).lineLimit(1)
             .accessibilityAddTraits(.isHeader)
     }
@@ -24,8 +24,13 @@ public struct GroupTitle: View {
     public init(_ text: String) { self.text = text }
 
     public var body: some View {
+        #if os(macOS)
         Text(text).font(.uiBody.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
             .accessibilityAddTraits(.isHeader)
+        #else
+        Text(text).font(.uiSubheadline.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
+            .accessibilityAddTraits(.isHeader)
+        #endif
     }
 }
 

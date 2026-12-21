@@ -95,3 +95,41 @@ struct IconButton: View {
     }
 }
 
+
+/// A cover in a page's grid (search, wishlist, an artist's albums): the shared corner and shadow,
+/// title and artist below in Dynamic Type. `owners` puts the friends-who-own-it macaron on the cover.
+struct GridCover<Badge: View>: View {
+    let album: Album
+    var subtitle: String? = nil
+    @ViewBuilder var badge: () -> Badge
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.s2) {
+            AlbumArt(album: album, corner: CoverGrid.corner)
+                .aspectRatio(1, contentMode: .fit)
+                .overlay(alignment: .bottomTrailing) { badge() }
+                .tileShadow()
+            VStack(alignment: .leading, spacing: 2) {
+                Text(album.title).font(.uiSubheadline.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
+                Text(subtitle ?? album.artist).font(.uiSubheadline).foregroundStyle(p.muted).lineLimit(1)
+            }
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+extension GridCover where Badge == EmptyView {
+    init(album: Album, subtitle: String? = nil) {
+        self.init(album: album, subtitle: subtitle, badge: { EmptyView() })
+    }
+}
+
+extension GridCover where Badge == AnyView {
+    /// With the macaron of friends who also own it, when there are any.
+    init(album: Album, owners: [Friend], subtitle: String? = nil) {
+        self.init(album: album, subtitle: subtitle) {
+            AnyView(Group { if !owners.isEmpty { OwnersMacaron(friends: owners, size: 33).padding(Space.s2) } })
+        }
+    }
+}
