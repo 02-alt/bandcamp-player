@@ -6,8 +6,7 @@
          it writes downloads to arbitrary user-chosen locations. -->
     <key>com.apple.security.network.client</key>          <true/>
     <key>com.apple.security.files.user-selected.read-write</key> <true/>
-    <!-- WKWebView / JIT for the embedded Bandcamp login page. -->
-    <key>com.apple.security.cs.allow-jit</key>            <true/>
+    <!-- No allow-jit: WKWebView JITs in WebKit's own processes, so the app doesn't need it. -->
     <!-- CloudKit: upload IMPORTED (.local) albums to one shared private-database container
          so the iOS app can pull them. Must match CloudSync.containerID + the iOS target.
          Only exercised once signed with a provisioning profile carrying this container. -->

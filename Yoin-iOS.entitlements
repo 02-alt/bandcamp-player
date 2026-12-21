@@ -16,6 +16,11 @@
 	<array>
 		<string>CloudKit</string>
 	</array>
+	<!-- Always use the Production CloudKit database, even in Xcode-installed debug builds:
+	     the Mac app (Developer ID / App Store) is Production-only, so a Development-env
+	     phone never sees what the Mac sends. -->
+	<key>com.apple.developer.icloud-container-environment</key>
+	<string>Production</string>
 	<!-- Silent push so the phone pulls when the Mac uploads. -->
 	<key>aps-environment</key>
 	<string>development</string>
