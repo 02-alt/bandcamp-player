@@ -120,8 +120,9 @@ struct WishlistView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, Space.s5)
             }
-            BottomRoom(height: Space.s5)
+            BottomRoom(height: Space.s5 + state.playerBarHeight)
         }
+        .runsUnderPlayer()
         .scrollIndicators(.never)
         .pageBleed()
         .measureWidth { gridWidth = $0 }

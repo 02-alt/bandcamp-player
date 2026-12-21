@@ -480,6 +480,12 @@ final class PlayerEngine: ObservableObject {
         pushNowPlaying()
     }
 
+    /// Jump `seconds` forward (or back, negative) within the current song.
+    func skip(by seconds: Double) {
+        guard duration > 0 else { return }
+        seek(fraction: (currentTime + seconds) / duration)
+    }
+
     // MARK: Rate (DJ speed / play-pause)
 
     /// The AVPlayer rate: DJ speed when playing (else 1.0), 0 when paused. Only ever pushed

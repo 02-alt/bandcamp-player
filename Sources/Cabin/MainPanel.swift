@@ -80,7 +80,7 @@ struct MainPanel: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipShape(OpenTopRect())
+        .clipShape(OpenTopRect(bottomRun: state.playerBarHeight))
     }
 
     /// Tabs truly centred when there's room (a hidden copy of the right-hand cluster balances the
@@ -176,8 +176,8 @@ struct MainPanel: View {
         .animation(state.searchFlying || leavingSearch ? nil : pageAnimation, value: state.searchOpen)
         // Clip at the panel's bottom so nothing (e.g. the crate's filter list in a short window)
         // bleeds down over the transparent player bar below — but not the top, so detail pages can
-        // run up under the (bar-less) title bar.
-        .clipShape(OpenTopRect())
+        // run up under the (bar-less) title bar. Scrolling screens run on under the floating player.
+        .clipShape(OpenTopRect(bottomRun: scrollsToBar ? state.playerBarHeight : 0))
     }
 
     // MARK: Header (replaces the sidebar)
@@ -693,9 +693,12 @@ struct HeaderGlass<S: Shape>: ViewModifier {
 
 
 /// A clip rectangle with no top edge: clips the sides and bottom, lets content run up past the top.
+/// `bottomRun` lets it run on under the floating player too, so scrolling pages pass beneath the
+/// capsule to the window's edge instead of stopping in a band at its top.
 private struct OpenTopRect: Shape {
+    var bottomRun: CGFloat = 0
     func path(in rect: CGRect) -> Path {
-        Path(CGRect(x: rect.minX, y: rect.minY - 10_000, width: rect.width, height: rect.height + 10_000))
+        Path(CGRect(x: rect.minX, y: rect.minY - 10_000, width: rect.width, height: rect.height + 10_000 + bottomRun))
     }
 }
 

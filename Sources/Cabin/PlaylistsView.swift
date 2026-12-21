@@ -122,8 +122,9 @@ struct PlaylistsView: View {
                 }
             }
             .padding(.top, Space.s4)
-            .padding(.bottom, Space.s5)
+            .padding(.bottom, Space.s5 + state.playerBarHeight)
         }
+        .runsUnderPlayer()
         .scrollIndicators(.never)
         .pageBleed()
         .measureWidth { homeWidth = $0 }
@@ -839,8 +840,9 @@ private struct PlaylistDetail: View {
                 }
             }
             .padding(.horizontal, Space.page)
-            .padding(.bottom, Space.s7)
+            .padding(.bottom, Space.s7 + state.playerBarHeight)
         }
+        .runsUnderPlayer()
         .scrollIndicators(.never)
         .task(id: playlist.tracks.map(\.id)) { await loadMissingDurations() }
     }
@@ -1048,8 +1050,9 @@ private struct SetGrid: View {
                     }
                 }
                 .padding(.top, Space.s2)
-                .padding(.bottom, Space.s6)
+                .padding(.bottom, Space.s6 + state.playerBarHeight)
             }
+            .runsUnderPlayer()
             .scrollIndicators(.never)
             .pageBleed()
             .measureWidth { width = $0 }

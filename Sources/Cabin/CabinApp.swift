@@ -318,6 +318,12 @@ struct CabinApp: App {
                 Button("Previous") { player.prev() }
                     .keyboardShortcut(.leftArrow, modifiers: [.command])
                     .disabled(player.current == nil)
+                Button("Skip Ahead 10 Seconds") { player.skip(by: 10) }
+                    .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
+                    .disabled(player.current == nil)
+                Button("Skip Back 10 Seconds") { player.skip(by: -10) }
+                    .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+                    .disabled(player.current == nil)
                 Button("Go to Current Song") {
                     if let id = (state.nowPlayingAlbum ?? player.current?.albumID.flatMap { state.album(id: $0) })?.id {
                         player.expanded = false

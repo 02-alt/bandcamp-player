@@ -311,6 +311,13 @@ struct LightPill: View {
 
 /// The gap after a scrolling page's last row. Space in the content, not a bottom `contentMargins`:
 /// with a margin the system draws its scroll edge that much above the player bar, as a hard line.
+extension View {
+    /// A page's scroll view runs on under the floating player to the window's edge (the player is a
+    /// plain bottom inset, so a scroll view otherwise stops at its top). Give the content's end
+    /// `state.playerBarHeight` of extra room so the last row still scrolls clear of the capsule.
+    func runsUnderPlayer() -> some View { ignoresSafeArea(.container, edges: .bottom) }
+}
+
 struct BottomRoom: View {
     var height: CGFloat
     var body: some View { Color.clear.frame(height: height) }

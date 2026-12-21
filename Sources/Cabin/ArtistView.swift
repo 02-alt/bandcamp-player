@@ -63,8 +63,9 @@ struct ArtistView: View {
                         if library.isEmpty && wished.isEmpty && moreAlbums.isEmpty && !discoLoading { empty }
                     }
                     .padding(.top, Space.s2)
-                    BottomRoom(height: Space.s7)
+                    BottomRoom(height: Space.s7 + state.playerBarHeight)
                 }
+                .runsUnderPlayer()
                 .scrollIndicators(.never)
                 // Runs to the player bar and scrolls behind it, like every other page.
                 .pageBleed()

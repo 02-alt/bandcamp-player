@@ -254,7 +254,6 @@ struct CrateView: View {
         return ZStack(alignment: .topLeading) {
             StackDeck().frame(width: deck.width, height: deck.height)
             VStack(alignment: .leading, spacing: Space.s2) {
-                NowPlayingLabel(on: playingID == a.id)
                 titleView(a)
                     .font(.system(size: 34, weight: .bold)).kerning(-0.8)
                     .multilineTextAlignment(.leading).lineLimit(3)
@@ -303,15 +302,13 @@ struct CrateView: View {
 
     @State private var ringMoreFrame: CGRect = .zero
 
-    /// Caption under the Ring's front cover: NOW PLAYING (only when it is), title, artist · year, tags + owners,
+    /// Caption under the Ring's front cover: title, artist · year, tags + owners,
     /// then Play / favourite / more — all on the row's centre line. The title block always
     /// reserves two lines so the buttons don't jump as you flip between short and long titles.
     private func ringCaption(detail: FeatureDetail) -> some View {
         let a = state.current
         let owners = state.owners(of: a)
         return VStack(spacing: 0) {
-            NowPlayingLabel(on: playingID == a.id)
-                .padding(.bottom, Space.s3)
             ZStack(alignment: .top) {
                 // Two-line placeholder keeps the height fixed.
                 Text("X\nX").font(.uiLargeTitle.weight(.bold)).hidden().accessibilityHidden(true)
@@ -334,7 +331,6 @@ struct CrateView: View {
             if detail >= .tags {
                 // Tags + owners on one line; the owners note fades in/out in a fixed slot.
                 HStack(spacing: Space.s2) {
-                    if NowPlayingLabel.variant == "pill" && playingID == a.id { Pill(text: player.isPlaying ? "Playing" : "Paused", filled: true) }
                     if a.lossless && a.source != .bandcamp { Pill(text: "LOSSLESS", filled: true) }
                     Pill(text: a.format)
                     if let pre = a.preorder { Pill(text: "Out \(pre.shortDate)", filled: true).help("Pre-order — out \(pre.countdown)") }
@@ -352,7 +348,12 @@ struct CrateView: View {
                 HStack(spacing: Space.s3) {
                     if crateArrows { flipButton("chevron.left", tip: "Previous album") { state.flip(-1) } }
                     flipButton(a.isFavourite ? "heart.fill" : "heart", tip: a.isFavourite ? "Remove favourite" : "Favourite", bounce: a.isFavourite) { state.toggleFavourite(a.id) }
-                    primaryButton(for: a, firstListen: firstListen)
+                    // The album in front is the one playing: play/pause lives in the player below,
+                    // so the row doesn't show a second play button.
+                    if playingID != a.id {
+                        primaryButton(for: a, firstListen: firstListen)
+                            .transition(.blurReplace.combined(with: .opacity))
+                    }
                     flipButton("ellipsis", tip: "More") {
                         state.showMenu(albumMenuItems(for: a, state: state, player: player),
                                        at: CGPoint(x: ringMoreFrame.minX, y: ringMoreFrame.maxY + 4))
@@ -365,6 +366,7 @@ struct CrateView: View {
                     if crateArrows { flipButton("chevron.right", tip: "Next album") { state.flip(1) } }
                 }
                 .padding(.top, Space.s5)
+                .animation(Motion.fluid, value: playingID == a.id)
             }
         }
         .animation(.easeInOut(duration: 0.35), value: a.id)
@@ -377,7 +379,7 @@ struct CrateView: View {
     /// (the two non-negotiable elements at the minimum window size).
     enum FeatureDetail: Int, Comparable {
         case hidden = 0   // nothing — the carousel spans the whole content area
-        case title        // NOW PLAYING slot + title + artist
+        case title        // title + artist
         case controls     // + Play / favourite / prev-next row
         case tags         // + LOSSLESS/format pills + "owns this" note
         case full         // + filter list (all / favourites / …)
@@ -779,16 +781,14 @@ struct CrateView: View {
         let a = state.current
         let owners = state.owners(of: a)
         return VStack(alignment: .leading, spacing: 0) {
-            // NOW PLAYING + title + artist + tags form one tight block, top-anchored so NOW PLAYING
-            // sits level with the top of the front cover. The block always takes the height of the
+            // Title + artist + tags form one tight block, top-anchored so the title sits level
+            // with the top of the front cover. The block always takes the height of the
             // LONGEST allowed title (a hidden placeholder with `titleLines` lines), so Play and
             // Favourite below stay FIXED as you flip albums — a shorter title just leaves slack under
             // the tags instead of pulling the buttons up (which misleads clicks).
             let titleLines = state.sizeBand >= .laptop ? 3 : 2
             ZStack(alignment: .topLeading) {
                 VStack(alignment: .leading, spacing: 0) {
-                    NowPlayingLabel(on: false)
-                        .padding(.bottom, Space.s3)
                     Text(Array(repeating: "X", count: titleLines).joined(separator: "\n"))
                         .font(.uiLargeTitle.weight(.bold)).kerning(-0.5)
                         .fixedSize(horizontal: false, vertical: true)
@@ -801,8 +801,6 @@ struct CrateView: View {
                 .hidden()
                 .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 0) {
-                    NowPlayingLabel(on: playingID == a.id)
-                        .padding(.bottom, Space.s3)
                     // Title + artist blur-swap as you flip albums (keyed on the album id so SwiftUI
                     // treats each album's text as a fresh view and runs the transition).
                     VStack(alignment: .leading, spacing: 0) {
@@ -826,7 +824,6 @@ struct CrateView: View {
                         HStack(spacing: Space.s2) {
                             // Every Bandcamp album is lossless — the tag only says something for
                             // imports, and in this narrow column it crowds the others.
-                            if NowPlayingLabel.variant == "pill" && playingID == a.id { Pill(text: player.isPlaying ? "Playing" : "Paused", filled: true) }
                             if a.lossless && a.source != .bandcamp { Pill(text: "LOSSLESS", filled: true) }
                             Pill(text: a.format)
                             if let pre = a.preorder { Pill(text: "Out \(pre.shortDate)", filled: true).help("Pre-order — out \(pre.countdown)") }
@@ -856,7 +853,10 @@ struct CrateView: View {
                 // identical across the shelf — no reflow while flipping.
                 let firstListen = state.filter == .new && a.isPlayable && state.isNewArrival(a)
                 HStack(spacing: Space.s2) {
-                    primaryButton(for: a, firstListen: firstListen)
+                    if playingID != a.id {   // play/pause for the playing album lives in the player
+                        primaryButton(for: a, firstListen: firstListen)
+                            .transition(.blurReplace.combined(with: .opacity))
+                    }
 
                     flipButton(a.isFavourite ? "heart.fill" : "heart", tip: a.isFavourite ? "Remove favourite" : "Favourite", bounce: a.isFavourite) { state.toggleFavourite(a.id) }
                     if crateArrows {
@@ -1003,18 +1003,8 @@ enum CrateStyle: String, CaseIterable, Identifiable {
 
 // MARK: - Now-playing mark
 
-/// The record that's actually playing is marked wherever it sits in the crate (a Dock-style light
-/// under its cover), and the caption only says NOW PLAYING when that record
-/// is the one in front — never just because a cover happens to be focused.
-enum NowPlayingMark {
-    /// The label's red in dark mode.
-    static let red = Color(red: 1.0, green: 0.353, blue: 0.306)
-    /// Caption text: the bright red is ~2.9:1 on the light page, so light mode uses a deeper red
-    /// (≈5:1) to stay above WCAG AA.
-    static func ink(_ p: Palette) -> Color {
-        p.scheme == .dark ? red : Color(red: 0.74, green: 0.12, blue: 0.10)
-    }
-}
+// The record that's actually playing is marked wherever it sits in the crate (a Dock-style light
+// under its cover). The caption doesn't repeat it: the floating player already says what's playing.
 
 extension PlayerEngine {
     /// The library album the current track belongs to. Playlist, set and radio queues mix albums
@@ -1051,55 +1041,6 @@ struct PlayingCoverMark: ViewModifier {
     }
 }
 
-/// "▮▮▮ NOW PLAYING" over the caption — only when the front album is the one playing. Always
-/// reserves its line so the title and buttons never jump as you flip on and off the playing record.
-struct NowPlayingLabel: View {
-    var on: Bool
-    @Environment(\.palette) private var p
-    @EnvironmentObject private var player: PlayerEngine
-
-    /// TEMP design exploration: CABIN_NPLABEL=track|pill|button (default: red label).
-    static let variant = ProcessInfo.processInfo.environment["CABIN_NPLABEL"] ?? "label"
-
-    var body: some View {
-        switch Self.variant {
-        case "track": trackLine
-        case "pill", "button": Color.clear.frame(height: 0)
-        default: redLabel
-        }
-    }
-
-    private var trackLine: some View {
-        ZStack {
-            Text("X").font(.uiCallout).hidden().accessibilityHidden(true)
-            if on, let t = player.current?.title {
-                Text(player.isPlaying ? "Playing \u{201C}\(t)\u{201D}" : "Paused on \u{201C}\(t)\u{201D}")
-                    .font(.uiCallout).foregroundStyle(p.muted).lineLimit(1)
-                    .transition(.opacity)
-            }
-        }
-        .animation(.easeInOut(duration: 0.25), value: on)
-    }
-
-    private var redLabel: some View {
-        ZStack(alignment: .leading) {
-            Text("NOW PLAYING").font(.uiSubheadline.weight(.semibold)).kerning(1)
-                .hidden().accessibilityHidden(true)
-            if on {
-                HStack(spacing: 6) {
-                    NowPlayingBars(color: NowPlayingMark.ink(p))
-                        .scaleEffect(0.85)
-                    Text("NOW PLAYING").font(.uiSubheadline.weight(.semibold)).kerning(1)
-                        .foregroundStyle(NowPlayingMark.ink(p))
-                }
-                .transition(.opacity)
-                .accessibilityElement(children: .combine)
-            }
-        }
-        .frame(height: 14)
-        .animation(.easeInOut(duration: 0.25), value: on)
-    }
-}
 
 
 /// The classic deck's last layout inputs (a reference, so recording them doesn't re-render).

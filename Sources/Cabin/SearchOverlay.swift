@@ -147,8 +147,9 @@ struct SearchOverlay: View {
                     // ones come up beneath it as it lands.
                     .opacity(state.searchFlying ? 0 : 1)
                     .animation(state.searchFlying ? nil : .easeOut(duration: 0.15), value: state.searchFlying)
-                    BottomRoom(height: Space.s7)
+                    BottomRoom(height: Space.s7 + state.playerBarHeight)
                 }
+                .runsUnderPlayer()
                 .scrollIndicators(.never)
                 .pageBleed()
                 .measureWidth { gridWidth = $0 }

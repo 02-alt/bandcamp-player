@@ -64,8 +64,9 @@ struct GridView: View {
                     .padding(.top, Space.s2)
                     .padding(.bottom, state.selecting ? 72 : 0)   // room for the action bar
                 }
-                BottomRoom(height: Space.s5)
+                BottomRoom(height: Space.s5 + state.playerBarHeight)
             }
+            .runsUnderPlayer()
             .scrollIndicators(.never)
             .modifier(TracksScrolling())
             .pageBleed()

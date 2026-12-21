@@ -24,222 +24,172 @@ struct AirPlayButton: NSViewRepresentable {
     }
 }
 
-/// Liquid Glass background for the docked player bar (macOS 26+), so scrolling content lenses
-/// through it; a translucent material on earlier systems.
-private struct GlassBarBackground: ViewModifier {
-    @Environment(\.palette) private var p
-    func body(content: Content) -> some View {
-        if p.scheme == .light {
-            content
-                // White mode: a white sheet laid over the bottom of the page.
-                .background {
-                    Rectangle().fill(.white.opacity(0.94)).background(.ultraThinMaterial)
-                        .overlay(alignment: .top) { Rectangle().fill(.black.opacity(0.05)).frame(height: 1) }
-                        .shadow(color: .black.opacity(0.08), radius: 18, y: -4)
-                }
-        } else if #available(macOS 26.0, *) {
-            content.glassEffect(.regular, in: .rect)
-        } else {
-            content.background(.ultraThinMaterial)
-        }
-    }
-}
-
+/// The floating player: one Liquid Glass capsule over the albums, detached from the window edges.
+///
+/// Two states, driven by one `Motion.fluid` spring so a change can turn round mid-way:
+///   • full — disc + song + album line · ◀ ▶︎ ▶ on the window's centre line · favourite, volume, AirPlay, Up Next
+///   • small — shrinks when you scroll down a page (Apple's minimise-on-scroll, never on a timer);
+///     grows back on scroll up or a click. Always small in a window too narrow for the full one.
+/// Seeking: point at the playing song on the album line and it widens in place (`AlbumLine`).
+/// Spacing and motion rules: Cabin Design Guidelines ▸ Organisms ▸ Floating player.
 struct PlayerBar: View {
     /// Re-render on live window resizes (this view reads the raw size) — see AppState.window.
     @EnvironmentObject private var windowMetrics: WindowMetrics
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @StateObject private var float = FloatState()
 
-    // What the bar displays: the playing track, else the now-playing album, else the crate's
-    // front album — the shared NowPlayingSubject precedence (previously this bar diverged by
-    // reading state.current directly, ignoring nowPlayingAlbum).
     private var np: NowPlayingSubject { state.nowPlaying(player.current) }
     private var album: Album { np.album }
-    private var title: String { np.title }
-    private var artist: String { np.artist }
-    private var coverGradient: LinearGradient { album.cover }
     private var coverImage: NSImage? {
-        // Cached: a fresh NSImage(data:) per body re-decoded the full cover on every redraw.
         if let d = player.current?.artworkData { return ArtworkCache.image(data: d) }
         return album.artwork
     }
-    private var coverURL: URL? { np.coverURL }
 
-    /// Progressive collapse, driven by the real NSWindow size (a GeometryReader can't be trusted —
-    /// the full bar overflows/clips when the window is smaller than its natural minimum):
-    ///   • `compact` — a narrow window → just the transport (◀ / play / ▶).
-    ///   • `reduced` — a short window → single row (no waveform), so the bar never overflows the
-    ///     window's bottom edge. Shrink further and RootView drops the bar entirely.
-    private var compact: Bool { state.windowWidth < 520 }
-    private var reduced: Bool { state.windowHeight < 440 }
+    /// The capsule spans the three middle cover columns of the grid below it (666 pt in a 1180 pt window).
+    private var width: CGFloat {
+        let content = max(0, state.windowWidth - 2 * Space.page)
+        let t = CoverGrid.tile(for: content)
+        return min(content, max(FloatGeometry.minFull, min(760, t.side * 3 + t.spacing * 2)))
+    }
+    /// Too narrow for the full capsule: stay small.
+    private var forcedSmall: Bool { state.windowWidth - 2 * Space.page < FloatGeometry.minFull }
+    private var small: Bool { float.small || forcedSmall }
+    /// Only pages that scroll vertically shrink the player — not the crate, whose covers move sideways.
+    private var scrollPage: Bool { state.screen != .crate || state.anyDetailOpen }
 
     var body: some View {
-        Group {
-            if compact { compactBar } else { fullBar }
-        }
-        // Consistent inset from the Space scale: md (Space.s4) vertical, the window margin horizontal.
-        .padding(.vertical, Space.s4).padding(.horizontal, Space.page)
-        // The whole bar must swallow clicks so taps on its empty areas don't fall through the
-        // translucent material to the tracklist scrolling behind it.
-        .contentShape(Rectangle())
-        .onTapGesture { }
-        // Docked bar in Liquid Glass: the content fills the window and scrolls behind it, lensing
-        // through the glass. Falls back to a translucent material pre-macOS 26, where a hairline
-        // separates it from the content above (on 26 the safe-area bar's scroll edge does that).
-        .modifier(GlassBarBackground())
-        .overlay(alignment: .top) {
-            if #unavailable(macOS 26.0) { Rectangle().fill(p.edgeSoft).frame(height: 1) }
-        }
-        // Publish the measured bar height so the album tracklist can clear it when scrolling behind.
-        .background(GeometryReader { g in
-            Color.clear
-                .onAppear { state.playerBarHeight = g.size.height }
-                .onChange(of: g.size.height) { _, h in state.playerBarHeight = h }
-        })
-    }
-
-    /// Narrow window: a compact stack — title/artist, transport, and a volume slider. Spacing follows
-    /// the Space scale: a 2xs (2) pair for title/artist, an md (Space.s4) stack between the three
-    /// related-but-distinct groups.
-    private var compactBar: some View {
-        VStack(spacing: Space.s4) {
-            Button { openNowPlayingAlbum() } label: {
-                VStack(spacing: 2) {
-                    Text(title).font(.uiBody.weight(.bold)).lineLimit(1).help(title)
-                        .foregroundStyle(p.text)
-                    Text(artist).font(.uiSubheadline).foregroundStyle(p.muted).lineLimit(1).help(artist)
-                }
-                .frame(maxWidth: .infinity)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0))
-            .appContextMenu {
-                player.current.map { nowPlayingTrackMenuItems(for: $0, state: state, player: player, includeEffects: true) } ?? []
-            }
-            transportControls
-            VolumeControl().frame(maxWidth: 220)
-        }
-        .frame(maxWidth: .infinity)
-    }
-
-    /// Previous · Play/Pause · Next — the transport shared by both layouts.
-    private var transportControls: some View {
-        HStack(spacing: Space.s5) {
-            Button { player.prev() } label: {
-                Image(systemName: "backward.fill").font(.uiTitle3)
-                    .foregroundStyle(player.current == nil ? p.muted2 : p.muted)
-                    .hitPadding()
-            }.buttonStyle(.soft).disabled(player.current == nil).tip("Previous track")
-            Button { playOrToggle() } label: {
-                ZStack {
-                    if player.isLoading {
-                        ButtonSpinner()
-                    } else {
-                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.uiBody)
-                            .contentTransition(.symbolEffect(.replace))
-                    }
-                }
-                .frame(width: 24, height: 24)
-            }.modifier(GlassButton(prominent: true, shape: .circle)).controlSize(.large)
-            .tip(player.isLoading ? "Loading…" : player.isPlaying ? "Pause" : "Play")
-            .accessibilityValue(player.isLoading ? "Loading" : "")
-            Button { player.next() } label: {
-                Image(systemName: "forward.fill").font(.uiTitle3)
-                    .foregroundStyle(player.hasNext ? p.muted : p.muted2)
-                    .hitPadding()
-            }.buttonStyle(.soft).disabled(!player.hasNext).tip("Next track")
-        }
-    }
-
-    private var fullBar: some View {
-        HStack(spacing: Space.s5) {
-            // Now playing — click the title/artist to open its album.
-            HStack(spacing: Space.s4) {
-                Button {
-                    withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { player.expanded = true }
-                } label: {
-                    Vinyl(cover: coverGradient, artwork: coverImage, artworkURL: coverURL, spinning: player.isPlaying)
-                }.buttonStyle(.soft).tip("Open now playing")
-                Button { openNowPlayingAlbum() } label: {
-                    VStack(alignment: .leading, spacing: 1) {
-                        if state.radioActive {
-                            HStack(spacing: 3) {
-                                Image(systemName: "dot.radiowaves.left.and.right").font(.system(size: 8, weight: .bold))
-                                Text("RADIO · \(state.currentRadioLabel ?? "")").font(.uiCaption.weight(.bold)).kerning(0.5).lineLimit(1)
-                            }
-                            .foregroundStyle(p.accent)
-                        }
-                        Text(title).font(.uiBody.weight(.bold)).lineLimit(1).help(title)
-                        Text(artist).font(.uiCallout).foregroundStyle(p.muted).lineLimit(1).help(artist)
-                    }
-                    .id(title + artist)                 // new track → fresh views → run the transition
-                    .transition(.blurReplace)
-                    .contentShape(Rectangle())
-                    .animation(.easeInOut(duration: 0.3), value: title + artist)
-                }
-                .buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0))
-                .appContextMenu {
-                    player.current.map { nowPlayingTrackMenuItems(for: $0, state: state, player: player, includeEffects: true) } ?? []
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            // Center: controls + waveform. A short window drops the waveform to a single row so the
-            // bar never spills past the window's bottom edge.
-            VStack(spacing: Space.s2) {
-                transportControls
-                if !reduced { WaveformView() }
-            }
+        let g = FloatGeometry(width: width)
+        let m: CGFloat = small ? 1 : 0
+        let h: CGFloat = float.hovering && small ? 1 : 0
+        FloatStage(m: m, h: h, g: g, canExpand: !forcedSmall,
+                   disc: AnyView(disc), title: AnyView(titleView), artist: AnyView(artistView),
+                   time: AnyView(PlayerTime()), line: AnyView(AlbumLine(width: g.columnWidth, float: float)),
+                   ring: AnyView(ProgressRing()), prev: AnyView(prevButton), play: AnyView(playButton),
+                   next: AnyView(nextButton), utilities: AnyView(utilities), expand: AnyView(expandButton),
+                   onExpand: { expand() }, onHover: { float.hovering = $0 })
+            .id(reduceMotion ? "\(m)" : "stage")          // Reduce Motion: nothing travels; the states cross-fade
+            .transition(.opacity)
+            .animation(reduceMotion ? .easeOut(duration: 0.2) : Motion.fluid, value: m)
+            .animation(Motion.hover, value: h)
+            .frame(width: g.width, height: FloatGeometry.fullHeight)
             .frame(maxWidth: .infinity)
-
-            // Right
-            HStack(spacing: Space.s4) {
-                Button { if let t = player.current { state.toggleLikedSong(t) } } label: {
-                    let liked = player.current.map { state.isLiked($0) } ?? false
-                    Image(systemName: liked ? "heart.fill" : "heart")
-                        .font(.system(size: 14))
-                        .foregroundStyle(liked ? p.text : p.muted)
-                        .contentTransition(.symbolEffect(.replace))
-                        .bounceOnLike(liked, item: player.current?.id)
-                        .hitPadding()
-                }.buttonStyle(.soft).disabled(player.current == nil).tip("Favourite song")
-                    .accessibilityValue((player.current.map { state.isLiked($0) } ?? false) ? "On" : "Off")
-
-                VolumeControl()
-
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) { state.queueOpen.toggle() }
-                } label: {
-                    Image(systemName: "list.bullet").font(.uiBody)
-                        .foregroundStyle(state.queueOpen ? p.text : p.muted)
-                        .hitPadding()
-                }.buttonStyle(.soft).tip("Up Next")
-                    .accessibilityValue(state.queueOpen ? "Shown" : "Hidden")
-
-                AirPlayButton(color: NSColor(p.muted), activeColor: NSColor(p.text))
-                    .frame(width: 18, height: 18)
-                    .help("AirPlay / output device")
-                    .accessibilityLabel("AirPlay and output device")
-
-                Button { MiniPlayerController.shared.toggle() } label: {
-                    Image(systemName: "pip").font(.uiBody)
-                        .foregroundStyle(p.muted)
-                        .hitPadding()
-                }.buttonStyle(.soft).tip("Mini player").accessibilityLabel("Toggle mini player")
-
-                Button { NSApp.keyWindow?.toggleFullScreen(nil) } label: {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right").font(.uiBody)
-                        .foregroundStyle(p.muted)
-                        .hitPadding()
-                }.buttonStyle(.soft).accessibilityLabel("Toggle full screen").tip("Full screen")
+            // Floats 24 pt above the window edge, the page margin. The bar keeps one height in every
+            // state, so the content behind never jumps while it morphs.
+            .padding(.top, Space.s2).padding(.bottom, Space.page)
+            .onAppear { float.install() }
+            .onDisappear { float.uninstall() }
+            .onChange(of: scrollPage, initial: true) { _, on in
+                float.shrinksOnScroll = on
+                if !on { float.small = false }
             }
-            .frame(maxWidth: .infinity, alignment: .trailing)
+            .background(GeometryReader { geo in
+                Color.clear
+                    .onAppear { state.playerBarHeight = geo.size.height }
+                    .onChange(of: geo.size.height) { _, h in state.playerBarHeight = h }
+            })
+    }
+
+    // MARK: Parts
+
+    private var disc: some View {
+        Button {
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { player.expanded = true }
+        } label: {
+            Vinyl(cover: album.cover, artwork: coverImage, artworkURL: np.coverURL, spinning: player.isPlaying)
+        }
+        .buttonStyle(.soft).tip("Open now playing")
+    }
+
+    private var titleView: some View {
+        Button { openNowPlayingAlbum() } label: {
+            Text(np.title).font(.uiBody.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+        }
+        .buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0)).help(np.title)
+        .appContextMenu {
+            player.current.map { nowPlayingTrackMenuItems(for: $0, state: state, player: player, includeEffects: true) } ?? []
         }
     }
 
-    /// Open the album of the track shown in the bar.
+    private var artistView: some View {
+        HStack(spacing: Space.s1) {
+            if state.radioActive {
+                Image(systemName: "dot.radiowaves.left.and.right").font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(p.accent)
+            }
+            Text(state.radioActive ? "\(np.artist) · \(state.currentRadioLabel ?? "Radio")" : np.artist)
+                .font(.uiSubheadline).foregroundStyle(p.muted).lineLimit(1)
+        }
+        .help(np.artist)
+    }
+
+    /// ◀ ▶︎ ▶ are bare glyphs (no disc behind play): the transport reads as one quiet group on the
+    /// glass and play stands out by size alone. Pointing still shows a soft well.
+    private func transportButton(_ symbol: String, size: CGFloat, frame: CGFloat, enabled: Bool,
+                                 tip: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: size))
+                .foregroundStyle(enabled ? p.text : p.muted2)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: frame, height: frame).contentShape(Circle())
+        }
+        .buttonStyle(.soft(press: Press.small)).disabled(!enabled).tip(tip)
+    }
+
+    private var prevButton: some View {
+        transportButton("backward.fill", size: 17, frame: 32, enabled: player.current != nil, tip: "Previous track") { player.prev() }
+    }
+
+    private var nextButton: some View {
+        transportButton("forward.fill", size: 17, frame: 32, enabled: player.hasNext, tip: "Next track") { player.next() }
+    }
+
+    @ViewBuilder private var playButton: some View {
+        if player.isLoading {
+            ButtonSpinner().frame(width: 36, height: 36)
+                .accessibilityElement().accessibilityLabel("Loading")
+        } else {
+            transportButton(player.isPlaying ? "pause.fill" : "play.fill", size: 22, frame: 36, enabled: true,
+                            tip: player.isPlaying ? "Pause" : "Play") { playOrToggle() }
+        }
+    }
+
+    private var utilities: some View {
+        HStack(spacing: Space.s2) {
+            Button { if let t = player.current { state.toggleLikedSong(t) } } label: {
+                let liked = player.current.map { state.isLiked($0) } ?? false
+                Image(systemName: liked ? "heart.fill" : "heart").font(.system(size: 14))
+                    .foregroundStyle(liked ? p.text : p.muted)
+                    .contentTransition(.symbolEffect(.replace))
+                    .bounceOnLike(liked, item: player.current?.id)
+                    .frame(width: 32, height: 32).contentShape(Circle())
+            }.buttonStyle(.soft(press: Press.small)).disabled(player.current == nil).tip("Favourite song")
+                .accessibilityValue((player.current.map { state.isLiked($0) } ?? false) ? "On" : "Off")
+            VolumeControl()
+            AirPlayButton(color: NSColor(p.muted), activeColor: NSColor(p.text))
+                .frame(width: 18, height: 18).frame(width: 32, height: 32)
+                .help("AirPlay / output device").accessibilityLabel("AirPlay and output device")
+            Button { withAnimation(.easeInOut(duration: 0.2)) { state.queueOpen.toggle() } } label: {
+                Image(systemName: "list.bullet").font(.uiBody).foregroundStyle(state.queueOpen ? p.text : p.muted)
+                    .frame(width: 32, height: 32).contentShape(Circle())
+            }.buttonStyle(.soft(press: Press.small)).tip("Up Next")
+                .accessibilityValue(state.queueOpen ? "Shown" : "Hidden")
+        }
+        .fixedSize()
+    }
+
+    private var expandButton: some View {
+        Button { expand() } label: {
+            Image(systemName: "chevron.up").font(.system(size: 12, weight: .semibold)).foregroundStyle(p.text)
+                .frame(width: 32, height: 32).contentShape(Circle())
+        }.buttonStyle(.soft(press: Press.small)).tip("Show full player")
+    }
+
+    private func expand() { float.small = false; float.scrollRun = 0 }
+
     private func openNowPlayingAlbum() {
         withAnimation(.easeInOut(duration: 0.2)) {
             state.openedAlbumID = (state.nowPlayingAlbum ?? state.current).id
@@ -248,13 +198,389 @@ struct PlayerBar: View {
 
     private func playOrToggle() {
         guard player.current == nil else { player.toggle(); return }
-        // Nothing loaded yet: play what the bar is showing — the fronted crate album (state.current)
-        // — not just the first album in the library. Fall back to the first playable one only if the
-        // shown album can't stream.
+        // Nothing loaded yet: play what the bar is showing — the fronted crate album (state.current).
         if state.current.isPlayable {
             state.play(state.current, on: player)
         } else if let first = state.albums.first(where: { $0.isPlayable }) {
             state.play(first, on: player)
+        }
+    }
+}
+
+/// What the floating player is doing, and the scroll watcher that shrinks it.
+@MainActor final class FloatState: ObservableObject {
+    @Published var small = false
+    @Published var hovering = false
+    /// A seek drag is in progress — the player doesn't shrink under it.
+    var dragging = false
+    /// Off on screens that don't scroll vertically (the crate).
+    var shrinksOnScroll = true
+    var scrollRun: CGFloat = 0
+    private var monitor: Any?
+
+    func install() {
+        guard monitor == nil else { return }
+        // QA hook for captures: CABIN_PLAYER=small | hover | tip (a song name) | mag (magnifier).
+        switch ProcessInfo.processInfo.environment["CABIN_PLAYER"] {
+        case "small": small = true
+        case "hover": small = true; hovering = true
+        default: break
+        }
+        // Scrolling a page down shrinks the player, scrolling up brings it back (Apple's
+        // minimise-on-scroll). Not while the pointer is on the player or mid-drag.
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] e in
+            self?.scrolled(e); return e
+        }
+    }
+    func uninstall() { monitor.map(NSEvent.removeMonitor); monitor = nil }
+
+    private func scrolled(_ e: NSEvent) {
+        guard shrinksOnScroll, !hovering, !dragging, !(e.window is NSPanel),
+              abs(e.scrollingDeltaY) > abs(e.scrollingDeltaX) else { return }
+        let dy = e.scrollingDeltaY * (e.hasPreciseScrollingDeltas ? 1 : 8)
+        if dy < 0 {                         // moving down the page
+            scrollRun = max(0, scrollRun) - dy
+            if scrollRun > 24, !small { small = true }
+        } else if dy > 0 {
+            scrollRun = min(0, scrollRun) - dy
+            if scrollRun < -8, small { small = false }
+        }
+    }
+}
+
+/// Fixed geometry of the capsule, in points (Cabin Design Guidelines ▸ Floating player).
+struct FloatGeometry {
+    static let fullHeight: CGFloat = 56, smallHeight: CGFloat = 44, smallWidth: CGFloat = 288
+    static let minFull: CGFloat = 620
+    static let utilitiesWidth: CGFloat = 224
+    let width: CGFloat
+
+    /// The left column (disc + song) mirrors the right one so play sits on the centre line.
+    var side: CGFloat { (width - 8 - 12 - 116 - 2 * 20) / 2 }
+    var columnX: CGFloat { 60 }
+    var columnWidth: CGFloat { side - 52 }
+    var smallX: CGFloat { (width - Self.smallWidth) / 2 }
+    var smallY: CGFloat { Self.fullHeight - Self.smallHeight }
+}
+
+@inline(__always) private func mix(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat { a + (b - a) * t }
+/// 0 → 1 between `e0` and `e1` (either order), eased at both ends.
+@inline(__always) private func smoothstep(_ e0: CGFloat, _ e1: CGFloat, _ x: CGFloat) -> CGFloat {
+    let t = min(1, max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t)
+}
+
+/// Fading *into* the glass, not just fading: opacity, a little blur and scale together.
+private struct Materialize: ViewModifier {
+    let v: CGFloat
+    func body(content: Content) -> some View {
+        content.opacity(v).blur(radius: (1 - v) * 5).scaleEffect(0.9 + 0.1 * v)
+            .allowsHitTesting(v > 0.5)
+            .accessibilityHidden(v < 0.5)
+    }
+}
+
+/// Places every part of the player from two spring values: `m` small, `h` pointer on the small
+/// player. SwiftUI interpolates them, so the whole capsule morphs as one.
+private struct FloatStage: View, Animatable {
+    var m: CGFloat, h: CGFloat
+    let g: FloatGeometry
+    let canExpand: Bool
+    let disc, title, artist, time, line: AnyView
+    let ring, prev, play, next, utilities, expand: AnyView
+    let onExpand: () -> Void
+    let onHover: (Bool) -> Void
+    @Environment(\.palette) private var p
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    nonisolated var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(m, h) }
+        set { m = newValue.first; h = newValue.second }
+    }
+
+    var body: some View {
+        let W = g.width, sx = g.smallX, sy = g.smallY
+        let lift = -2 * h
+        let fullOnly = smoothstep(0.45, 0.05, m), column = smoothstep(0.4, 0.05, m)
+        let smallOnly = smoothstep(0.55, 0.9, m)
+        // Shared parts travel.
+        let disc = mix(40, 28, m), discX = mix(8, sx + 8, m), discY = mix(8, sy + 8, m) + lift
+        let play = mix(36, 32, m), playX = mix(W / 2 - 18, sx + 214, m), playY = mix(10, sy + 6, m) + lift
+        let nextX = mix(W / 2 + 26, sx + 250, m), nextY = mix(12, sy + 6, m) + lift, nextR = nextX + 32
+        let titleX = discX + disc + mix(12, 14, m), titleY = mix(8, sy + 14, m) + lift
+        // The glass hugs what's inside: 8 pt before the disc, just past the last visible button.
+        let gh = mix(FloatGeometry.fullHeight, FloatGeometry.smallHeight, m)
+        let gx = discX - 8, gy = FloatGeometry.fullHeight - gh + lift
+        let right = mix(W, nextR + 6, smoothstep(0, 0.6, m)) + 36 * h * (canExpand ? 1 : 0)
+        let gw = right - gx
+        let morphing = m > 0.002 && m < 0.998
+
+        ZStack(alignment: .topLeading) {
+            glass
+                .frame(width: gw, height: gh).offset(x: gx, y: gy)
+                .onTapGesture { if m > 0.5 { onExpand() } }
+            Group {
+                ring.modifier(Materialize(v: smallOnly)).frame(width: 36, height: 36)
+                    .offset(x: discX + disc / 2 - 18, y: discY + disc / 2 - 18)
+                self.disc.scaleEffect(disc / 48).frame(width: disc, height: disc).offset(x: discX, y: discY)
+                    .allowsHitTesting(m < 0.5)
+                title.frame(width: max(0, mix(g.columnWidth, 152, m)), height: 16, alignment: .leading)
+                    .offset(x: titleX, y: titleY)
+                    .allowsHitTesting(m < 0.5)
+                // Leaves room for the time on its right (up to "88:88 / 88:88").
+                artist.frame(width: max(0, g.columnWidth - 80), height: 13, alignment: .leading)
+                    .modifier(Materialize(v: column)).offset(x: titleX, y: 26)
+                time.frame(width: 120, height: 13, alignment: .trailing).modifier(Materialize(v: column))
+                    .offset(x: titleX + g.columnWidth - 120, y: 26)
+                line.frame(width: g.columnWidth, height: 13, alignment: .leading).modifier(Materialize(v: column))
+                    .offset(x: titleX, y: 39)
+                prev.modifier(Materialize(v: fullOnly)).frame(width: 32, height: 32)
+                    .offset(x: playX - 8 - 32, y: playY + (play - 32) / 2)
+                self.play.frame(width: play, height: play).offset(x: playX, y: playY)
+                next.frame(width: 32, height: 32).offset(x: nextX, y: nextY)
+                utilities.frame(width: FloatGeometry.utilitiesWidth, height: 32, alignment: .trailing)
+                    .modifier(Materialize(v: fullOnly))
+                    .offset(x: mix(W - 12 - FloatGeometry.utilitiesWidth, nextR + 20, m), y: mix(12, sy + 6, m) + lift)
+                if canExpand {
+                    expand.modifier(Materialize(v: h * smallOnly)).frame(width: 32, height: 32)
+                        .offset(x: nextR + 4 + 18 * (1 - h), y: nextY)
+                }
+            }
+            // Mid-morph nothing may poke outside the glass.
+            .mask(alignment: .topLeading) {
+                if morphing { Capsule().frame(width: gw, height: gh).offset(x: gx, y: gy) }
+                else { Rectangle().frame(width: W + 400, height: 400).offset(x: -200, y: -300) }
+            }
+        }
+        .frame(width: W, height: FloatGeometry.fullHeight, alignment: .topLeading)
+        .onContinuousHover { phase in
+            switch phase {
+            case .active(let pt): onHover(CGRect(x: gx, y: gy, width: gw, height: gh).contains(pt))
+            case .ended: onHover(false)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(m > 0.5 ? "Player, small" : "Player")
+        // The expand button only shows under the pointer; VoiceOver and keyboard users get it here.
+        .accessibilityActions {
+            if m > 0.5 && canExpand { Button("Show full player", action: onExpand) }
+        }
+    }
+
+    /// Regular glass alone let busy covers show straight through the controls. A frosted,
+    /// page-tinted layer under it keeps them legible over anything (HIG: legibility first) while
+    /// the glass keeps its edge light and press response. Reduce Transparency: a solid capsule.
+    @ViewBuilder private var glass: some View {
+        let lit = Capsule().fill(.white.opacity(0.07 * h))
+        if reduceTransparency {
+            Capsule().fill(p.page).overlay(Capsule().strokeBorder(p.edgeSoft, lineWidth: 1)).overlay(lit)
+        } else if #available(macOS 26.0, *) {
+            Color.clear.glassEffect(.regular.interactive(), in: Capsule())
+                .background(Capsule().fill(.thickMaterial))
+                .background(Capsule().fill(p.page.opacity(p.scheme == .dark ? 0.55 : 0.5)))
+                .overlay(lit)
+        } else {
+            Capsule().fill(.thickMaterial).overlay(lit)
+        }
+    }
+}
+
+/// A song's name and length (or just a time), floating just above the capsule.
+private struct SongTip: View {
+    let text: String, time: String?
+    @Environment(\.palette) private var p
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(text).lineLimit(1).monospacedDigit()
+            if let time { Text(time).monospacedDigit().opacity(0.65) }
+        }
+        .font(.system(size: 11.5, weight: .medium))
+        .foregroundStyle(p.accentInk)
+        .padding(.horizontal, 9).padding(.vertical, 5)
+        .background(Capsule().fill(p.accent))
+        .fixedSize()
+    }
+}
+
+/// Elapsed / total time, beside the artist.
+private struct PlayerTime: View {
+    @EnvironmentObject var player: PlayerEngine
+    @EnvironmentObject var clock: PlaybackClock
+    @Environment(\.palette) private var p
+    var body: some View {
+        if player.current != nil {
+            Text("\(PlayerControls.timeString(clock.time)) / \(PlayerControls.timeString(clock.duration))")
+                .font(.system(size: 10.5).monospacedDigit()).foregroundStyle(p.muted).lineLimit(1)
+        }
+    }
+}
+
+/// The song's progress round the disc of the small player.
+private struct ProgressRing: View {
+    @EnvironmentObject var clock: PlaybackClock
+    @Environment(\.palette) private var p
+    var body: some View {
+        ZStack {
+            Circle().stroke(p.text.opacity(0.16), lineWidth: 2)
+            Circle().trim(from: 0, to: clock.progress).stroke(p.text, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+        }
+        .padding(1).accessibilityHidden(true)
+    }
+}
+
+/// The album line: one piece per song at its real length. Pointing names each song; clicking
+/// another song plays it. Pointing at the playing song widens it in place, like the Dock — it takes
+/// 60 % of the line, the others squeeze, the line thickens 3 → 5 pt with a playhead — and a click or
+/// drag on it jumps there, with the time shown above the player.
+private struct AlbumLine: View {
+    let width: CGFloat
+    @ObservedObject var float: FloatState
+    @EnvironmentObject var player: PlayerEngine
+    @EnvironmentObject var clock: PlaybackClock
+    @Environment(\.palette) private var p
+    @State private var hoverPiece: Int?
+    /// The playing song is widened, and `magX` is the pointer along the line while it is.
+    @State private var mag = false
+    @State private var magX: CGFloat?
+
+    /// The run of queued songs from the playing one's album (the whole queue when it has no album).
+    private var run: (tracks: [Track], current: Int, offset: Int)? {
+        guard let cur = player.current else { return nil }
+        let queue = player.queue, i = player.index
+        guard let id = cur.albumID else { return ([cur], 0, i) }
+        var lo = i, hi = i
+        while lo > 0, queue[lo - 1].albumID == id { lo -= 1 }
+        while hi + 1 < queue.count, queue[hi + 1].albumID == id { hi += 1 }
+        return (Array(queue[lo...hi]), i - lo, lo)
+    }
+
+    var body: some View {
+        if let run {
+            let known = run.tracks.compactMap(\.duration).filter { $0 > 0 }
+            // Songs without a known length take the average; with none known, all pieces are equal.
+            let fallback = known.isEmpty ? 1 : known.reduce(0, +) / Double(known.count)
+            let lengths = run.tracks.enumerated().map { i, t in
+                CGFloat(i == run.current && clock.duration > 0 && !known.isEmpty ? clock.duration : (t.duration ?? fallback))
+            }
+            let mg: CGFloat = mag ? 1 : 0
+            let pieces = AlbumPieces.layout(lengths, current: run.current, width: width, mg: mg)
+            let cur = pieces[run.current]
+            let curLength = clock.duration > 0 ? clock.duration : Double(lengths[run.current])
+            ZStack(alignment: .topLeading) {
+                ForEach(Array(run.tracks.enumerated()), id: \.offset) { i, t in
+                    let f = pieces[i]
+                    Button { if i != run.current { player.jump(to: run.offset + i) } } label: {
+                        piece(i: i, current: run.current, thick: mix(3, 5, mg))
+                            .frame(width: max(0, f.w), height: 13).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Song \(i + 1), \(t.title)\(i == run.current ? ", playing" : "")")
+                    .offset(x: f.x)
+                }
+                if mag {
+                    Circle().fill(p.text).frame(width: 9, height: 9)
+                        .shadow(color: .black.opacity(0.25), radius: 1.5, y: 1)
+                        .offset(x: cur.x + cur.w * clock.progress - 4.5, y: 2)
+                        .transition(.scale(scale: 0.4).combined(with: .opacity))
+                        .allowsHitTesting(false)
+                    if let x = magX {
+                        Capsule().fill(p.text.opacity(0.9)).frame(width: 1.5, height: 13)
+                            .offset(x: x - 0.75).allowsHitTesting(false)
+                    }
+                    // Click or drag anywhere on the widened song to jump there.
+                    Color.clear.contentShape(Rectangle())
+                        .frame(width: cur.w + 16, height: 13)
+                        .offset(x: cur.x - 8)
+                        .gesture(DragGesture(minimumDistance: 0)
+                            .onChanged { v in
+                                float.dragging = true
+                                let x = min(cur.x + cur.w, max(cur.x, v.location.x + cur.x - 8))
+                                magX = x
+                                player.seek(fraction: Double((x - cur.x) / max(1, cur.w)))
+                            }
+                            .onEnded { _ in float.dragging = false })
+                        .accessibilityHidden(true)
+                }
+                // Keyboard and VoiceOver seek here (and in Controls ▸ Skip Ahead / Back).
+                Color.clear.frame(width: 1, height: 1)
+                    .accessibilityElement()
+                    .accessibilityLabel("Playback position")
+                    .accessibilityValue(PlayerControls.timeString(clock.time))
+                    .accessibilityAdjustableAction { direction in
+                        player.skip(by: direction == .increment ? 5 : -5)
+                    }
+            }
+            .frame(width: width, height: 13, alignment: .topLeading)
+            .animation(.spring(response: 0.32, dampingFraction: 1), value: mag)
+            // Over the player: the time under the pointer on the widened song, else the name of
+            // the song pointed at (instant, not a delayed tooltip).
+            .overlay(alignment: .topLeading) {
+                if mag, let x = magX {
+                    SongTip(text: PlayerControls.timeString(Double((x - cur.x) / max(1, cur.w)) * curLength), time: nil)
+                        .alignmentGuide(.leading) { d in d.width / 2 - x }
+                        .offset(y: -67)
+                        .allowsHitTesting(false)
+                } else if let i = hoverPiece, run.tracks.indices.contains(i) {
+                    let f = pieces[i]
+                    SongTip(text: "\(i + 1). \(run.tracks[i].title)", time: PlayerControls.timeString(Double(lengths[i])))
+                        .alignmentGuide(.leading) { d in d.width / 2 - (f.x + f.w / 2) }
+                        .offset(y: -67)
+                        .transition(.opacity)
+                        .allowsHitTesting(false)
+                        .id(i)
+                }
+            }
+            .animation(Motion.hover, value: hoverPiece)
+            .onAppear {
+                switch ProcessInfo.processInfo.environment["CABIN_PLAYER"] {
+                case "tip": hoverPiece = min(2, run.tracks.count - 1)
+                case "mag":
+                    mag = true
+                    let wide = AlbumPieces.layout(lengths, current: run.current, width: width, mg: 1)[run.current]
+                    magX = wide.x + wide.w * 0.7
+                default: break
+                }
+            }
+            .onContinuousHover { phase in
+                guard !float.dragging else { return }
+                guard case .active(let pt) = phase else { hoverPiece = nil; mag = false; magX = nil; return }
+                hoverPiece = pieces.firstIndex { pt.x >= $0.x - 1 && pt.x <= $0.x + $0.w + 1 }
+                // Widen on reaching the playing song; stay widened while the pointer is on it
+                // (with a little slack at its ends so the edges don't flicker).
+                let slack: CGFloat = mag ? 8 : 1
+                if pt.x >= cur.x - slack, pt.x <= cur.x + cur.w + slack, !float.small {
+                    mag = true
+                    magX = min(cur.x + cur.w, max(cur.x, pt.x))
+                } else { mag = false; magX = nil }
+            }
+        }
+    }
+
+    private func piece(i: Int, current: Int, thick: CGFloat) -> some View {
+        Capsule().fill(i < current ? p.text : p.text.opacity(0.16))
+            .overlay(alignment: .leading) {
+                if i == current {
+                    GeometryReader { g in Capsule().fill(p.text).frame(width: g.size.width * clock.progress) }
+                }
+            }
+            .frame(height: thick).frame(maxHeight: .infinity)
+    }
+}
+
+/// Where each song's piece sits along the album line (2 pt apart, widths by song length).
+/// Magnified (`mg` 1), the playing song takes 60 % of the line and the others share the rest.
+enum AlbumPieces {
+    static func layout(_ lengths: [CGFloat], current: Int, width: CGFloat, mg: CGFloat) -> [(x: CGFloat, w: CGFloat)] {
+        let gap: CGFloat = 2
+        let avail = max(1, width - gap * CGFloat(lengths.count - 1))
+        let total = max(1, lengths.reduce(0, +))
+        let curW = lengths.count == 1 ? avail : mix(lengths[current] / total * avail, avail * 0.6, mg)
+        let others = max(1, total - lengths[current]), rest = avail - curW
+        var x: CGFloat = 0
+        return lengths.enumerated().map { i, d in
+            let w = i == current ? curW : d / others * rest
+            defer { x += w + gap }
+            return (x, w)
         }
     }
 }
@@ -455,76 +781,6 @@ private struct VolumeControl: View {
             }
         }
     }
-}
-
-private struct WaveformView: View {
-    @EnvironmentObject var state: AppState
-    @EnvironmentObject var player: PlayerEngine
-    @EnvironmentObject var clock: PlaybackClock
-    @Environment(\.palette) private var p
-
-    var body: some View {
-        HStack(alignment: .center, spacing: Space.s3) {
-            Text(timeString(clock.time))
-                .font(.uiSubheadline.monospacedDigit()).foregroundStyle(p.muted)
-                .frame(minWidth: 34).fixedSize()   // grows for h:mm:ss instead of clipping
-                // No `.numericText()` roll here: it re-ran a blurred transition (rasterised on the
-                // CPU) plus a whole-window layout every second for as long as music plays (~30% CPU).
-            GeometryReader { geo in
-                // Real per-track waveform when we've analysed it (local files); else placeholder.
-                let src = state.nowPlayingWaveform ?? Waveform.bars
-                // Fit the bar count to the available width so bars never collapse to nothing.
-                let count = max(20, min(src.count, Int(geo.size.width / 4)))
-                let bars = (0..<count).map { src[$0 * src.count / count] }
-                let prog = player.current != nil ? clock.progress : Waveform.progress
-                let onCount = Int(Double(count) * prog)
-                HStack(alignment: .center, spacing: 2) {
-                    ForEach(0..<count, id: \.self) { i in
-                        Capsule()
-                            .fill(i < onCount ? p.text : p.text.opacity(0.22))
-                            .frame(height: max(2, bars[i] * geo.size.height))
-                    }
-                }
-                .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
-                .contentShape(Rectangle())
-                .accessibilityHidden(true)
-                .gesture(
-                    DragGesture(minimumDistance: 0).onEnded { v in
-                        player.seek(fraction: v.location.x / geo.size.width)
-                    }
-                )
-            }
-            // Low min so the full bar can compress far enough for the window to reach the narrow
-            // ("solo") threshold, at which point the bar swaps to its minimal transport.
-            .frame(minWidth: 32, maxWidth: 340)
-            .frame(height: 26)
-            .task(id: player.current?.id) { state.ensureWaveform(for: player.current) }
-            .accessibilityElement()
-            .accessibilityLabel("Playback position")
-            .accessibilityValue(timeString(clock.time))
-            .accessibilityAdjustableAction { direction in
-                guard player.current != nil, player.duration > 0 else { return }
-                let step = 5.0 / player.duration
-                switch direction {
-                case .increment: player.seek(fraction: min(1, player.progress + step))
-                case .decrement: player.seek(fraction: max(0, player.progress - step))
-                @unknown default: break
-                }
-            }
-            .onScrollWheel { dx, dy, precise, _ in
-                guard player.current != nil, player.duration > 0 else { return }
-                let raw = abs(dx) >= abs(dy) ? dx : -dy
-                player.seek(fraction: PlayerControls.scrollNudge(base: player.progress, raw: raw, precise: precise, divisor: PlayerControls.seekDivisor))
-            }
-            Text(player.current != nil ? timeString(clock.duration) : "2:26")
-                .font(.uiSubheadline.monospacedDigit()).foregroundStyle(p.muted)
-                .contentTransition(.numericText())
-                .animation(.snappy(duration: 0.2), value: Int(clock.duration))
-                .frame(minWidth: 34).fixedSize()
-        }
-    }
-
-    private func timeString(_ t: Double) -> String { PlayerControls.timeString(t) }
 }
 
 /// A small spinner for inside a prominent (light-filled) button while playback is loading. The
