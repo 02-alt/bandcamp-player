@@ -4,106 +4,18 @@ import Network
 import SafariServices
 #endif
 
-// MARK: - Model
-//
-// Ported from the Mac app (CreditPeople.swift on macos---yoin): everyone credited across your
-// library, so a credited name can open a page of everything they worked on that you own.
+// Everyone credited across your library, so a credited name can open a page of everything they
+// worked on that you own. The model and the index builder are CabinCore's (shared with the Mac);
+// this file has the iPhone's published index, background fill-in and views.
 
-/// One credit a person holds in the library: a role on a song (or on the whole album when the
-/// source isn't per-track, e.g. the artist's Bandcamp credits).
-struct PersonCredit: Hashable, Sendable {
-    let albumID: UUID
-    /// Song title (lowercased), or nil for an album-wide credit.
-    let track: String?
-    let role: String
-}
-
-/// Everyone credited across the library, keyed by a normalised name.
-struct CreditPerson: Identifiable, Sendable {
-    let key: String
-    var name: String
-    var credits: [PersonCredit]
-    var id: String { key }
-
+extension CreditPerson {
     /// Distinct songs (album-wide credits count once per album).
-    var songCount: Int { Set(credits.map { "\($0.albumID)|\($0.track ?? "")" }).count }
-    var albumIDs: [UUID] {
-        var seen = Set<UUID>(), out: [UUID] = []
-        for c in credits where seen.insert(c.albumID).inserted { out.append(c.albumID) }
-        return out
-    }
+    var songCount: Int { Set(credits.map(\.unit)).count }
     /// Most frequent roles first.
-    var topRoles: [String] {
-        var counts: [String: Int] = [:]
-        for c in credits { counts[c.role, default: 0] += 1 }
-        return counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map(\.key)
-    }
+    var topRoles: [String] { CreditPerson.roles(credits) }
 }
 
-/// Name handling shared by the index and the views.
-enum CreditNames {
-    /// Normalised identity: case/diacritic-folded, Discogs "(2)" suffixes dropped, spaces collapsed.
-    static func key(_ name: String) -> String {
-        var s = name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-        s = s.replacingOccurrences(of: #"\s*\(\d+\)$"#, with: "", options: .regularExpression)
-        s = s.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-        return s.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    /// Split a joined list ("A, B & C") into names.
-    static func split(_ joined: String) -> [String] {
-        joined.replacingOccurrences(of: " & ", with: ", ")
-            .replacingOccurrences(of: " and ", with: ", ")
-            .split(separator: ",")
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-    }
-
-    private static let companyRoles = ["label", "copyright", "phonographic", "distribut", "publish",
-                                       "marketing", "management", "a&r administration", "licens"]
-    private static let companyWords = ["records", "recordings", "music group", "entertainment", " ltd",
-                                       " llc", " inc", "gmbh", "publishing", "music publishing", "label",
-                                       " studios", " studio", "mastering", "productions"]
-
-    /// Labels, publishers and other companies don't get a profile — they're not collaborators.
-    static func isCompany(role: String, name: String) -> Bool {
-        let r = role.lowercased(), n = " " + name.lowercased()
-        return companyRoles.contains { r.contains($0) } || companyWords.contains { n.contains($0) }
-            || n.contains("℗") || n.contains("©")
-    }
-
-    /// People out of the artist's free-text Bandcamp credits. Only the common, unambiguous shapes:
-    /// "Role: Name, Name" and "Role by Name (at Place)". Lines that don't match are skipped.
-    static func parseBandcamp(_ text: String) -> [(role: String, name: String)] {
-        var out: [(String, String)] = []
-        for raw in text.components(separatedBy: .newlines) {
-            let line = raw.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: ".;"))
-            guard !line.isEmpty, line.count < 160 else { continue }
-            var role: String?, names: String?
-            if let r = line.range(of: " by:? ", options: [.regularExpression, .caseInsensitive]) {
-                role = String(line[..<r.lowerBound]); names = String(line[r.upperBound...])
-            } else if let c = line.firstIndex(of: ":") {
-                role = String(line[..<c]); names = String(line[line.index(after: c)...])
-            }
-            guard var role = role?.trimmingCharacters(in: .whitespaces), let names,
-                  !role.isEmpty, role.count <= 50, role.rangeOfCharacter(from: .decimalDigits) == nil else { continue }
-            role = role.prefix(1).uppercased() + role.dropFirst()
-            // Drop trailing places / platforms: "Bo Kondren at Calyx Mastering, Berlin".
-            let cleaned = names.replacingOccurrences(of: #"\s+(at|on|for|in|with|@)\s.*$"#, with: "",
-                                                     options: [.regularExpression, .caseInsensitive])
-            for n in split(cleaned) where looksLikeName(n) { out.append((role, n)) }
-        }
-        return out
-    }
-
-    private static func looksLikeName(_ s: String) -> Bool {
-        let words = s.split(separator: " ")
-        guard (1...4).contains(words.count), s.count <= 40,
-              s.rangeOfCharacter(from: .decimalDigits) == nil,
-              s.first?.isLetter == true else { return false }
-        return !["the", "a", "an"].contains(s.lowercased())
-    }
-
+extension CreditNames {
     static func initials(_ name: String) -> String {
         name.split(separator: " ").prefix(2).compactMap { $0.first.map(String.init) }.joined().uppercased()
     }
@@ -120,25 +32,17 @@ final class CreditIndex: ObservableObject {
     @Published private(set) var people: [String: CreditPerson] = [:]
     /// Library artists (normalised) — for "also an artist" links.
     private(set) var artistKeys: [String: String] = [:]   // key → display name
-    /// Album artist per album (normalised), to separate someone's own records from guest credits.
-    private(set) var albumArtistKey: [UUID: String] = [:]
     private var generation = 0
     private var pending: Task<Void, Never>?
 
     /// A person's credits on *other* artists' records (their own albums live on the artist page).
-    func guestCredits(_ p: CreditPerson) -> [PersonCredit] {
-        p.credits.filter { albumArtistKey[$0.albumID].map { !artistMatches($0, p.key) } ?? true }
-    }
-    private func artistMatches(_ albumArtist: String, _ person: String) -> Bool {
-        albumArtist == person || albumArtist.components(separatedBy: ", ").contains(person)
-    }
+    func guestCredits(_ p: CreditPerson) -> [PersonCredit] { p.guest }
 
     /// The person behind a credited name when they're worth a profile: credited on 2+ songs of
     /// other artists' records in the library.
     func profile(for name: String) -> CreditPerson? {
-        guard let p = people[CreditNames.key(name)] else { return nil }
-        let guest = guestCredits(p)
-        return Set(guest.map { "\($0.albumID)|\($0.track ?? "")" }).count >= 2 ? p : nil
+        guard let p = people[CreditNames.key(name)], p.hasProfile else { return nil }
+        return p
     }
 
     func artistName(for key: String) -> String? { artistKeys[key] }
@@ -148,29 +52,21 @@ final class CreditIndex: ObservableObject {
         let q = CreditNames.key(query)
         guard q.count >= 2 else { return [] }
         return people.values
-            .filter { $0.key.contains(q) && profile(for: $0.name) != nil }
+            .filter { $0.key.contains(q) && $0.hasProfile }
             .sorted { $0.songCount != $1.songCount ? $0.songCount > $1.songCount : $0.name < $1.name }
             .prefix(limit).map { $0 }
     }
 
     /// The people who share the most songs with `p`.
     func collaborators(of p: CreditPerson, limit: Int = 12) -> [(person: CreditPerson, shared: Int)] {
-        let mine = Set(p.credits.map { "\($0.albumID)|\($0.track ?? "")" })
+        let mine = Set(p.credits.map(\.unit))
         var counts: [String: Int] = [:]
         for (k, other) in people where k != p.key {
-            let n = Set(other.credits.map { "\($0.albumID)|\($0.track ?? "")" }).intersection(mine).count
+            let n = Set(other.credits.map(\.unit)).intersection(mine).count
             if n > 0 { counts[k] = n }
         }
         return counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
             .prefix(limit).compactMap { k, n in people[k].map { ($0, n) } }
-    }
-
-    private struct Snapshot: Sendable {
-        let id: UUID, artist: String
-        let genius: [String: [GeniusCredit]]
-        let track: [String: [Credit]]
-        let album: [Credit]
-        let bandcamp: String?
     }
 
     /// Coalesced rebuild: the library changes in bursts (a sync, an enrichment pass) — wait for it
@@ -178,59 +74,19 @@ final class CreditIndex: ObservableObject {
     func scheduleRebuild(from albums: [Album]) {
         pending?.cancel()
         let snaps = albums.map {
-            Snapshot(id: $0.id, artist: $0.artist, genius: $0.geniusCredits ?? [:], track: $0.trackCredits ?? [:],
-                     album: $0.credits ?? [], bandcamp: $0.bcCredits)
+            CreditIndexBuilder.Snapshot(id: $0.id, artist: $0.artist, genius: $0.geniusCredits ?? [:],
+                                        track: $0.trackCredits ?? [:], album: $0.credits ?? [], bandcamp: $0.bcCredits)
         }
         generation += 1
         let gen = generation
         pending = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 600_000_000)
             guard !Task.isCancelled else { return }
-            let built = await Task.detached(priority: .utility) { Self.build(snaps) }.value
+            let built = await Task.detached(priority: .utility) { CreditIndexBuilder.build(snaps) }.value
             guard let self, gen == self.generation else { return }
             self.artistKeys = built.artists
-            self.albumArtistKey = built.albumArtist
             self.people = built.people
         }
-    }
-
-    nonisolated private static func build(_ snaps: [Snapshot])
-        -> (people: [String: CreditPerson], artists: [String: String], albumArtist: [UUID: String]) {
-        var people: [String: CreditPerson] = [:]
-        var nameVotes: [String: [String: Int]] = [:]
-        var artists: [String: String] = [:], albumArtist: [UUID: String] = [:]
-        func add(_ name: String, _ role: String, _ album: UUID, _ track: String?) {
-            let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !name.isEmpty, !CreditNames.isCompany(role: role, name: name) else { return }
-            let k = CreditNames.key(name)
-            guard !k.isEmpty else { return }
-            let c = PersonCredit(albumID: album, track: track, role: role)
-            people[k, default: CreditPerson(key: k, name: name, credits: [])].credits.append(c)
-            nameVotes[k, default: [:]][name, default: 0] += 1
-        }
-        for s in snaps {
-            let ak = CreditNames.key(s.artist)
-            albumArtist[s.id] = ak
-            for part in CreditNames.split(s.artist) { artists[CreditNames.key(part)] = part }
-            artists[ak] = s.artist
-            for (title, list) in s.genius {
-                for g in list { for n in CreditNames.split(g.names) { add(n, g.role, s.id, title.lowercased()) } }
-            }
-            for (key, list) in s.track {
-                let title = key.split(separator: "|", maxSplits: 1).last.map(String.init) ?? key
-                for c in list { add(c.name, c.role, s.id, title.lowercased()) }
-            }
-            for c in s.album { add(c.name, c.role, s.id, nil) }
-            if let bc = s.bandcamp { for (r, n) in CreditNames.parseBandcamp(bc) { add(n, r, s.id, nil) } }
-        }
-        // De-duplicate identical credits and settle on the most common spelling.
-        for (k, var p) in people {
-            var seen = Set<PersonCredit>()
-            p.credits = p.credits.filter { seen.insert($0).inserted }
-            if let best = nameVotes[k]?.max(by: { $0.value < $1.value })?.key { p.name = best }
-            people[k] = p
-        }
-        return (people, artists, albumArtist)
     }
 }
 

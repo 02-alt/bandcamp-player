@@ -1,11 +1,14 @@
 import CloudKit
 import Foundation
+#if os(macOS)
+import AppKit
+#endif
 
 /// Shares the listening history (what every stat, recap and history station is computed from)
 /// and the profile (name + avatar) between your Macs and iPhone through the private CloudKit
 /// database — the same container as the imported-song transfer (`CloudSync.containerID`).
 ///
-/// SHARED CONTRACT — the iOS app must use exactly these names (keep `StatsSync.swift` identical):
+/// SHARED CONTRACT — both apps use this one implementation, so the names below can't drift:
 ///   zone   `CabinSync`
 ///   record `CabinProfile`  (name "profile")          name: String · avatar: Asset · updatedAt: Date
 ///   record `HistoryChunk`  (name "<deviceID>|<day>") deviceID: String · deviceName: String ·
@@ -17,37 +20,52 @@ import Foundation
 /// per device per UTC day); other devices' chunks are pulled and replace that device+day in the
 /// local log. The profile is last-writer-wins on `updatedAt`. All work is best-effort and quiet —
 /// with no iCloud account (or an unsigned dev build) it simply does nothing.
-actor StatsSync {
-    static let shared = StatsSync()
+///
+/// The app owns the play log and the CloudKit container: it creates the one instance with its
+/// container id and a `StatsSyncHistory` over its log (e.g. `extension StatsSync { static let shared = … }`).
+public actor StatsSync {
+    private let containerID: String
+    private let history: any StatsSyncHistory
+    /// Whether iCloud can be used at all in this build (e.g. a signed build with the entitlement).
+    private let isAvailable: @Sendable () -> Bool
 
-    static let zoneName = "CabinSync"
-    static let profileType = "CabinProfile"
-    static let chunkType = "HistoryChunk"
+    public init(containerID: String, history: any StatsSyncHistory,
+                isAvailable: @escaping @Sendable () -> Bool = { true }) {
+        self.containerID = containerID
+        self.history = history
+        self.isAvailable = isAvailable
+    }
+
+    public static let zoneName = "CabinSync"
+    public static let profileType = "CabinProfile"
+    public static let chunkType = "HistoryChunk"
     enum Key {
         static let name = "name", avatar = "avatar", updatedAt = "updatedAt"
         static let deviceID = "deviceID", deviceName = "deviceName", day = "day", events = "events", count = "count"
     }
 
-    /// Mirrors the Settings toggle (on by default).
-    static var isEnabled: Bool { UserDefaults.standard.object(forKey: "cabin.statsSync") as? Bool ?? true }
+    /// The Settings toggle (on by default).
+    public static var isToggledOn: Bool { UserDefaults.standard.object(forKey: "cabin.statsSync") as? Bool ?? true }
+    /// The toggle, and iCloud usable in this build.
+    public nonisolated var isEnabled: Bool { isAvailable() && Self.isToggledOn }
 
     /// This install's stable device id — every local play is tagged with it.
-    static let deviceID: String = {
+    public static let deviceID: String = {
         let k = "cabin.deviceID"
         if let id = UserDefaults.standard.string(forKey: k) { return id }
         let id = UUID().uuidString
         UserDefaults.standard.set(id, forKey: k)
         return id
     }()
-    #if os(iOS)
+    #if os(macOS)
+    public static let deviceName: String = Host.current().localizedName ?? "Mac"
+    #else
     // UIDevice is main-actor only (reading it here, off the main thread, trapped) and since
     // iOS 16 just returns the model name anyway.
-    static let deviceName: String = "iPhone"
-    #else
-    static let deviceName: String = Host.current().localizedName ?? "Mac"
+    public static let deviceName: String = "iPhone"
     #endif
 
-    private let container = CKContainer(identifier: CloudSync.containerID)
+    private lazy var container = CKContainer(identifier: containerID)
     private var db: CKDatabase { container.privateCloudDatabase }
     private let zoneID = CKRecordZone.ID(zoneName: zoneName, ownerName: CKCurrentUserDefaultName)
     private var zoneReady = false
@@ -58,21 +76,22 @@ actor StatsSync {
     private static let tokenKey = "cabin.statsSync.token"
     private static func pushedKey(_ day: String) -> String { "cabin.statsSync.pushed.\(day)" }
 
-    static let dayFormat: DateFormatter = {
+    public static let dayFormat: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.timeZone = TimeZone(identifier: "UTC")
         f.dateFormat = "yyyy-MM-dd"
         return f
     }()
-    static func day(_ d: Date) -> String { dayFormat.string(from: d) }
+    /// The UTC day a play is chunked under ("yyyy-MM-dd").
+    public static func day(_ d: Date) -> String { dayFormat.string(from: d) }
 
     // MARK: Entry points
 
     /// Pull the other devices' changes, then push ours. Returns what changed locally so the app
     /// can refresh (`history` = merged in remote plays, `profile` = a newer remote profile).
-    func sync(localProfile: Profile) async -> (history: Bool, profile: Profile?) {
-        guard Self.isEnabled, !running else { return (false, nil) }
+    public func sync(localProfile: Profile) async -> (history: Bool, profile: Profile?) {
+        guard isEnabled, !running else { return (false, nil) }
         running = true; defer { running = false }
         guard (try? await container.accountStatus()) == .available else { return (false, nil) }
         do {
@@ -99,8 +118,8 @@ actor StatsSync {
     }
 
     /// Upload the profile now (after the user edits it).
-    func pushProfile(_ profile: Profile) async {
-        guard Self.isEnabled, (try? await container.accountStatus()) == .available else { return }
+    public func pushProfile(_ profile: Profile) async {
+        guard isEnabled, (try? await container.accountStatus()) == .available else { return }
         do { try await ensureZone(); try await saveProfile(profile) }
         catch { NSLog("StatsSync profile: \(error)") }
     }
@@ -125,7 +144,7 @@ actor StatsSync {
                           let day = r[Key.day] as? String, let data = r[Key.events] as? Data,
                           var events = try? JSONDecoder().decode([PlayEvent].self, from: data) else { continue }
                     for i in events.indices { events[i].device = device }
-                    HistoryStore.replaceRemote(device: device, day: day, with: events)
+                    history.replaceRemote(device: device, day: day, with: events)
                     historyChanged = true
                 case Self.profileType:
                     sawRemoteProfile = true
@@ -153,7 +172,7 @@ actor StatsSync {
 
     /// Upload one chunk per UTC day of THIS device's plays whose content changed since last push.
     private func pushHistory() async throws {
-        let mine = HistoryStore.load().filter { $0.device == nil || $0.device == Self.deviceID }
+        let mine = history.load().filter { $0.device == nil || $0.device == Self.deviceID }
         let byDay = Dictionary(grouping: mine) { Self.day($0.date) }
         var records: [CKRecord] = []
         var marks: [(String, String)] = []
@@ -218,4 +237,12 @@ actor StatsSync {
         let res = try await db.modifyRecords(saving: records, deleting: [], savePolicy: .allKeys, atomically: false)
         for (_, r) in res.saveResults { if case .failure(let e) = r { throw e } }
     }
+}
+
+/// The app's play log, as `StatsSync` needs it.
+public protocol StatsSyncHistory: Sendable {
+    /// Every logged play (this device's and other devices' already merged in).
+    func load() -> [PlayEvent]
+    /// Replace one other device's plays for one UTC day (`StatsSync.day`) with `events`.
+    func replaceRemote(device: String, day: String, with events: [PlayEvent])
 }

@@ -2,27 +2,25 @@ import Foundation
 import Security
 
 /// Minimal Keychain wrapper for the Bandcamp session cookie.
-enum Keychain {
+public enum Keychain {
     private static let service = "com.vinyl.bandcamp"
 
-    /// Readable after the first unlock (so a background wake while locked still has the session)
-    /// and never migrated to another device via backup — a session cookie / API token is per-device.
-    private static var accessibility: CFString { kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly }
-
-    /// Store or replace a value. Updates in place (the old delete-then-add lost the value if the
-    /// add failed); status codes are checked and logged instead of silently ignored.
+    /// Store or replace a value. Updates in place (delete-then-add lost the value if the add
+    /// failed); status codes are checked and logged instead of silently ignored.
     @discardableResult
-    static func set(_ value: String, account: String) -> Bool {
+    public static func set(_ value: String, account: String) -> Bool {
         let data = Data(value.utf8)
         let base: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account
         ]
-        let attrs: [String: Any] = [
-            kSecValueData as String: data,
-            kSecAttrAccessible as String: accessibility
-        ]
+        var attrs: [String: Any] = [kSecValueData as String: data]
+        #if os(iOS)
+        // Readable after the first unlock (so a background wake while locked still has the
+        // session) and never migrated to another device via backup — the cookie is per-device.
+        attrs[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        #endif
         var status = SecItemUpdate(base as CFDictionary, attrs as CFDictionary)
         if status == errSecItemNotFound {
             var add = base
@@ -33,7 +31,7 @@ enum Keychain {
         return status == errSecSuccess
     }
 
-    static func get(account: String) -> String? {
+    public static func get(account: String) -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -47,7 +45,7 @@ enum Keychain {
         return String(data: data, encoding: .utf8)
     }
 
-    static func delete(account: String) {
+    public static func delete(account: String) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

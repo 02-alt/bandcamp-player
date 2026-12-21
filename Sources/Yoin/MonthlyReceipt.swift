@@ -1,12 +1,6 @@
 import Foundation
 
-/// Identifies the month a listening receipt summarises (used to drive the sheet).
-struct ReceiptMonth: Identifiable, Equatable {
-    let year: Int
-    let month: Int
-    var id: Int { year * 100 + month }
-    var name: String { "\(SmartRule.monthName(month)) \(year)" }
-}
+// ReceiptMonth comes from CabinUI (shared with the Mac).
 
 /// Decides when to auto-show the monthly listening receipt — once per month, for the month
 /// that just ended, mirroring `WhatsNew.shouldAutoShow()`'s "advance the marker either way"

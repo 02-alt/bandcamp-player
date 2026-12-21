@@ -151,12 +151,7 @@ struct Album: Identifiable, Codable {
     ]
 }
 
-/// One personnel credit — e.g. role "Producer", name "Rick Rubin".
-struct Credit: Codable, Hashable, Identifiable {
-    var role: String
-    var name: String
-    var id: String { "\(role)—\(name)" }
-}
+// Credit (a personnel credit, role → name) comes from CabinCore.
 
 /// A pre-ordered album that isn't out yet: when it lands and every track it will have, with
 /// the ones already released (the singles) marked.

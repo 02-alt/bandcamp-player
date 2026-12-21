@@ -1,10 +1,27 @@
 import Foundation
 
 /// A fetched artist description with its provenance (for attribution).
-struct ArtistBio: Codable, Equatable {
-    let text: String
-    let sourceName: String    // e.g. "Wikipedia"
-    let sourceURL: String?
+public struct ArtistBio: Codable, Equatable, Sendable {
+    public let text: String
+    public let sourceName: String    // e.g. "Wikipedia"
+    public let sourceURL: String?
+    public init(text: String, sourceName: String, sourceURL: String?) {
+        self.text = text; self.sourceName = sourceName; self.sourceURL = sourceURL
+    }
+}
+
+/// Extra bio sources an app can plug into `ArtistBioService.bio` — ones that need app types
+/// (a signed-in Bandcamp client, a user API key) and so can't live in this package.
+public struct BioSources: Sendable {
+    /// The artist's own page (e.g. their Bandcamp band-page bio): tried after Wikipedia, before
+    /// Genius. Also tried on a cached miss, since an earlier lookup may have run without it.
+    public var own: (@Sendable () async -> ArtistBio?)?
+    /// Tried last, after Genius (e.g. Last.fm).
+    public var lastResort: (@Sendable () async -> ArtistBio?)?
+    public init(own: (@Sendable () async -> ArtistBio?)? = nil,
+                lastResort: (@Sendable () async -> ArtistBio?)? = nil) {
+        self.own = own; self.lastResort = lastResort
+    }
 }
 
 /// Disk-cached artist descriptions.
@@ -18,7 +35,7 @@ struct ArtistBio: Codable, Equatable {
 ///      contains music words, or it mentions an album the user actually owns by that artist.
 ///      That album-title corroboration is what rules out a same-named non-music page.
 /// If neither passes we return nil (a caller can fall back to the Bandcamp band-page bio).
-enum ArtistBioService {
+public enum ArtistBioService {
     private static let ua = "Cabin (+https://github.com/02-alt/bandcamp-player)"
     private static let musicWords = ["musician", "band", "singer", "rapper", "producer", "dj",
         "musical", "songwriter", "record producer", "duo", "composer", "instrumentalist",
@@ -26,55 +43,101 @@ enum ArtistBioService {
 
     /// Cached-or-fetched bio for an artist. `ownedAlbumTitles` are album titles the user owns by
     /// this artist — used to corroborate a name-based Wikipedia match.
-    /// `bandcampItemURL`/`identity`: pass any owned album's Bandcamp URL + the signed-in identity so
-    /// the artist's own Bandcamp band-page bio can be used (best source for self-released artists).
     @MainActor
-    static func bio(artist: String, ownedAlbumTitles: [String],
-                    bandcampItemURL: String? = nil, identity: String? = nil) async -> ArtistBio? {
+    public static func bio(artist: String, ownedAlbumTitles: [String],
+                           sources: BioSources = BioSources()) async -> ArtistBio? {
         let key = artist.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { return nil }
         if let hit = BioStore.shared.cached(key) {
             if !hit.text.isEmpty { return hit }
-            // Cached miss. Earlier lookups may have run without a Bandcamp URL (e.g. the artist page
-            // opened before we knew one) and cached an empty result. If we now have a URL to try,
-            // fetch just the band-page bio rather than trusting the stale miss.
-            if let itemURL = bandcampItemURL, let identity,
-               let text = await BandcampClient(identity: identity).artistBio(fromItemURL: itemURL) {
-                let b = ArtistBio(text: text, sourceName: "Bandcamp", sourceURL: itemURL)
+            // Cached miss — but the artist's own page may not have been available back then.
+            if let own = sources.own, let b = await own() {
                 BioStore.shared.store(b, for: key)
                 return b
             }
             return nil
         }
-        let bio = await fetch(artist: artist, owned: ownedAlbumTitles,
-                              bandcampItemURL: bandcampItemURL, identity: identity)
+        let bio = await fetch(artist: artist, owned: ownedAlbumTitles, sources: sources)
         BioStore.shared.store(bio ?? ArtistBio(text: "", sourceName: "", sourceURL: nil), for: key)
         return bio
     }
 
+    /// Cached-or-fetched description for an *album*: MusicBrainz release-group → Wikipedia, then a
+    /// guarded Wikipedia name lookup, then Genius. Used by the "About this album" panel when the
+    /// source (e.g. Bandcamp) has no about text — so mainstream albums like Yeezus still get a blurb.
+    @MainActor
+    public static func albumDescription(artist: String, album: String) async -> ArtistBio? {
+        let a = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        let t = album.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !a.isEmpty, !t.isEmpty else { return nil }
+        let key = "album::\(a.lowercased())::\(t.lowercased())"
+        if let hit = BioStore.shared.cached(key) { return hit.text.isEmpty ? nil : hit }
+        let bio = await fetchAlbum(artist: a, album: t)
+        BioStore.shared.store(bio ?? ArtistBio(text: "", sourceName: "", sourceURL: nil), for: key)
+        return bio
+    }
+
+    private static func fetchAlbum(artist: String, album: String) async -> ArtistBio? {
+        // Tier 1: authoritative ID chain (MusicBrainz release-group → Wikipedia).
+        if let title = await wikipediaTitleViaMusicBrainz(album: album, artist: artist),
+           let s = await summary(title: title), s.type != "disambiguation", !s.extract.isEmpty {
+            return ArtistBio(text: s.extract, sourceName: "Wikipedia", sourceURL: s.page)
+        }
+        // Tier 2: guarded name lookup, using Wikipedia's "(… album)" disambiguation convention.
+        for cand in ["\(album) (\(artist) album)", "\(album) (album)", album] {
+            if let s = await summary(title: cand), s.type == "standard", !s.extract.isEmpty {
+                let hay = (s.description + " " + s.extract).lowercased()
+                if hay.contains("album") || hay.contains(" ep") || s.extract.localizedCaseInsensitiveContains(artist) {
+                    return ArtistBio(text: s.extract, sourceName: "Wikipedia", sourceURL: s.page)
+                }
+            }
+        }
+        // Tier 3: Genius album description.
+        return await GeniusService.albumDescription(artist: artist, album: album)
+    }
+
+    /// The enwiki article title for an album, resolved through MusicBrainz release-group ID links.
+    private static func wikipediaTitleViaMusicBrainz(album: String, artist: String) async -> String? {
+        guard let qa = artist.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let qr = album.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let j = await getJSON("https://musicbrainz.org/ws/2/release-group/?query=releasegroup:%22\(qr)%22%20AND%20artist:%22\(qa)%22&fmt=json") as? [String: Any],
+              let groups = j["release-groups"] as? [[String: Any]] else { return nil }
+        func creditMatches(_ g: [String: Any]) -> Bool {
+            (g["artist-credit"] as? [[String: Any]] ?? []).contains {
+                let n = ($0["name"] as? String) ?? (($0["artist"] as? [String: Any])?["name"] as? String)
+                return n?.caseInsensitiveCompare(artist) == .orderedSame
+            }
+        }
+        guard let match = groups.first(where: { ($0["title"] as? String)?.caseInsensitiveCompare(album) == .orderedSame && creditMatches($0) })
+                ?? groups.first(where: creditMatches),
+              let id = match["id"] as? String,
+              let g = await getJSON("https://musicbrainz.org/ws/2/release-group/\(id)?inc=url-rels&fmt=json") as? [String: Any],
+              let rels = g["relations"] as? [[String: Any]] else { return nil }
+        for r in rels where (r["type"] as? String) == "wikipedia" {
+            if let res = (r["url"] as? [String: Any])?["resource"] as? String, let t = wikiTitle(from: res) { return t }
+        }
+        for r in rels where (r["type"] as? String) == "wikidata" {
+            if let res = (r["url"] as? [String: Any])?["resource"] as? String,
+               let qid = res.split(separator: "/").last.map(String.init),
+               let t = await enwikiTitle(fromWikidata: qid) { return t }
+        }
+        return nil
+    }
+
     // MARK: Fetch pipeline
 
-    private static func fetch(artist: String, owned: [String],
-                             bandcampItemURL: String?, identity: String?) async -> ArtistBio? {
-        // 1. Wikipedia — MusicBrainz-verified, then guarded by-name.
+    private static func fetch(artist: String, owned: [String], sources: BioSources) async -> ArtistBio? {
         if let b = await resolveOne(artist, owned: owned) { return b }
         // Collaboration string ("A & B", "A, B x C") → try each member; return the first notable one.
         let parts = splitArtists(artist)
         if parts.count > 1 {
             for name in parts { if let b = await resolveOne(name, owned: owned) { return b } }
         }
-        // 2. Bandcamp — the artist's own bio on their band page (best for underground/self-released).
-        if let itemURL = bandcampItemURL, let identity,
-           let text = await BandcampClient(identity: identity).artistBio(fromItemURL: itemURL) {
-            return ArtistBio(text: text, sourceName: "Bandcamp", sourceURL: itemURL)
-        }
-        // 3. Genius artist description.
+        // The artist's own page, when the app supplies one (best for self-released artists).
+        if let own = sources.own, let b = await own() { return b }
+        // Tier 3: Genius artist description (broader indie coverage than Wikipedia).
         if let g = await GeniusService.artistDescription(artist: artist) { return g }
-        // 4. Last.fm — strong indie/underground coverage (needs the user's API key).
-        if let lfmKey = RadioPrefs.lastfmKey,
-           let r = await LastFMClient.artistBio(artist, key: lfmKey) {
-            return ArtistBio(text: r.text, sourceName: "Last.fm", sourceURL: r.url)
-        }
+        if let last = sources.lastResort, let b = await last() { return b }
         return nil
     }
 
@@ -169,28 +232,36 @@ enum ArtistBioService {
 /// UserDefaults-backed cache of artist bios. Stores misses (empty text) too, so a fruitless
 /// lookup isn't repeated every time.
 @MainActor
-final class BioStore {
-    static let shared = BioStore()
+public final class BioStore {
+    public static let shared = BioStore()
     private var map: [String: ArtistBio]
-    private let key = "yoin.artistBios.v2"
+    private let key = "cabin.artistBios.v1"
 
-    init() {
+    public init() {
         if let d = UserDefaults.standard.data(forKey: key),
            let m = try? JSONDecoder().decode([String: ArtistBio].self, from: d) {
             map = m
-        } else if let d = UserDefaults.standard.data(forKey: "yoin.artistBios.v1"),
+        } else if let d = UserDefaults.standard.data(forKey: "yoin.artistBios.v2"),
                   let m = try? JSONDecoder().decode([String: ArtistBio].self, from: d) {
-            // v1 Genius bios were name-matched by substring ("Ciarán" got Ciara's bio) — drop them
-            // (and cached misses) so they're re-resolved with the strict matcher; keep the rest.
-            map = m.filter { $0.value.sourceName != "Genius" && !$0.value.text.isEmpty }
+            // The iPhone app's older cache. Its Genius bios were already whole-name matched.
+            map = m
             if let d = try? JSONEncoder().encode(map) { UserDefaults.standard.set(d, forKey: key) }
-            UserDefaults.standard.removeObject(forKey: "yoin.artistBios.v1")
+            UserDefaults.standard.removeObject(forKey: "yoin.artistBios.v2")
+            UserDefaults.standard.set(true, forKey: "cabin.artistBios.geniusRecheck.v1")
         } else { map = [:] }
+        // One-time: Genius bios were matched by substring (Ciara's bio for "Ciarán"); drop them
+        // so they're looked up again with whole-name matching.
+        let recheck = "cabin.artistBios.geniusRecheck.v1"
+        if !UserDefaults.standard.bool(forKey: recheck) {
+            map = map.filter { $0.value.sourceName != "Genius" }
+            if let d = try? JSONEncoder().encode(map) { UserDefaults.standard.set(d, forKey: key) }
+            UserDefaults.standard.set(true, forKey: recheck)
+        }
     }
 
-    func cached(_ k: String) -> ArtistBio? { map[k] }
+    public func cached(_ k: String) -> ArtistBio? { map[k] }
 
-    func store(_ bio: ArtistBio, for k: String) {
+    public func store(_ bio: ArtistBio, for k: String) {
         map[k] = bio
         if let d = try? JSONEncoder().encode(map) { UserDefaults.standard.set(d, forKey: key) }
     }

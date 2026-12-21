@@ -665,7 +665,7 @@ struct NowPlayingView: View {
                                 Text(c.role).font(.system(size: 13)).foregroundStyle(p.muted2)
                                 Spacer(minLength: Space.s4)
                                 VStack(alignment: .trailing, spacing: 4) {
-                                    ForEach(Array(CreditNames.split(c.names).enumerated()), id: \.offset) { _, n in
+                                    ForEach(Array(CreditNames.splitList(c.names).enumerated()), id: \.offset) { _, n in
                                         CreditName(name: n, font: .system(size: 15, weight: .medium))
                                     }
                                 }
@@ -1294,7 +1294,7 @@ struct NowPlayingInfoPanel: View {
                     Text(c.role).font(.system(size: 12)).foregroundStyle(p.muted2)
                     Spacer(minLength: Space.s3)
                     VStack(alignment: .trailing, spacing: 2) {
-                        ForEach(Array(CreditNames.split(c.names).enumerated()), id: \.offset) { _, n in
+                        ForEach(Array(CreditNames.splitList(c.names).enumerated()), id: \.offset) { _, n in
                             // No NavigationStack in the panel: a credited name opens its page in a sheet.
                             CreditName(name: n, font: .system(size: 13, weight: .medium)) { personSheet = $0 }
                         }
