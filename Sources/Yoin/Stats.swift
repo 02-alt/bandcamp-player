@@ -1,11 +1,6 @@
 import Foundation
 
-/// An artist or genre with a play tally — one bar in the stats breakdown.
-struct NamedCount: Identifiable {
-    var name: String
-    var plays: Int
-    var id: String { name }
-}
+// NamedCount comes from CabinUI (shared with the Mac).
 
 /// One day's listen count, for the contribution-style heatmap.
 struct DayTally: Identifiable {
