@@ -6,6 +6,31 @@
     <description>Yoin auto-update feed.</description>
     <language>en</language>
     <item>
+      <title>Cabin 1.12.26.13</title>
+      <pubDate>Mon, 21 Dec 2026 13:11:23 GMT</pubDate>
+      <sparkle:version>67</sparkle:version>
+      <sparkle:shortVersionString>1.12.26.13</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[
+        <h2>Cabin 1.12.26.13 &mdash; A floating player</h2>
+        <ul>
+          <li><b>A floating player</b> &mdash; a frosted glass capsule over your albums. Pages scroll on underneath it, and it shrinks as you scroll down a page and comes back when you scroll up or click it.</li>
+          <li><b>Find the moment</b> &mdash; point at the playing song on the album line and it widens like the Dock, so you can click or drag to the exact moment. Skip Ahead / Back 10 Seconds: &#8997;&#8984;&rarr; / &#8997;&#8984;&larr;.</li>
+          <li><b>A true white mode</b> &mdash; its own light design, washed in the main colour of the cover you&rsquo;re playing.</li>
+          <li><b>One Now Playing screen</b> &mdash; First Listen; Tube Warmth, Old Radio and Through a Wall stay, and the vinyl crackle is back.</li>
+          <li><b>A calmer crate</b> &mdash; no &ldquo;Now playing&rdquo; label under the covers, and no second Play button for the album already playing.</li>
+          <li><b>Less to carry</b> &mdash; the iPod tab, live shows, tempo tools and the Flat disc are gone.</li>
+          <li><b>Fixes</b> &mdash; the collection map no longer freezes on Wishlist; covers fly to their album page without lag.</li>
+        </ul>
+      ]]></description>
+      <enclosure url="https://github.com/02-alt/bandcamp-player/releases/download/v1.12.26.13/Cabin.dmg"
+                 sparkle:version="67"
+                 sparkle:shortVersionString="1.12.26.13"
+                 length="14911658"
+                 type="application/octet-stream"
+                 sparkle:edSignature="M2BWJyoZTEJ5Y6jPXdPihvgITtIq2gSNf7SGIQHXiw8ZxRTQMZVgDRu5Z6M6a8880Zvf+Dn4eWwaZwVxzvnOAw==" />
+    </item>
+    <item>
       <title>Cabin 1.12.26.12</title>
       <pubDate>Sat, 19 Dec 2026 10:34:07 GMT</pubDate>
       <sparkle:version>66</sparkle:version>
