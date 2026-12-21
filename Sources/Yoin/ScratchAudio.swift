@@ -111,6 +111,9 @@ final class ScratchAudio {
 
     func isLoaded(_ url: URL?) -> Bool { url != nil && url == loadedURL }
 
+    /// Longest track we'll decode into memory for scratching (~10.6 MB per stereo minute).
+    nonisolated static let maxSeconds: Double = 12 * 60
+
     /// Decode a track into memory and wire up the source node. Local files decode directly;
     /// remote streams (Bandcamp) are downloaded to a temp file first so they can be scratched too.
     func preload(_ url: URL) async {
@@ -134,12 +137,18 @@ final class ScratchAudio {
         let box: BufferBox? = await Task.detached(priority: .utility) {
             guard let file = try? AVAudioFile(forReading: localURL) else { return nil }
             let fmt = file.processingFormat
+            // Backstop for the caller's duration check: never decode a huge file into RAM.
+            guard Double(file.length) / fmt.sampleRate <= ScratchAudio.maxSeconds else { return nil }
             let frames = AVAudioFrameCount(file.length)
             guard frames > 0, let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: frames) else { return nil }
             do { try file.read(into: buf) } catch { return nil }
             return BufferBox(buffer: buf, format: fmt)
         }.value
-        guard let box else { return }
+        // Skipped to another song while decoding: don't wire up the old one.
+        guard let box, !Task.isCancelled else {
+            if localURL != url { try? FileManager.default.removeItem(at: localURL) }
+            return
+        }
         configure(box)
         loadedURL = url
         // Drop the previous stream's temp file, keep the current one alive.

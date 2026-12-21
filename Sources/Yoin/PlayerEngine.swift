@@ -8,13 +8,27 @@ private let djReverbKey = "yoin.djReverb"
 /// Audio playback over a track queue. Normal playback uses AVPlayer (handles local files
 /// and remote streams). In DJ mode, local tracks play through `VarispeedPlayer`
 /// (AVAudioEngine) so the speed/pitch can be bent live with no dropouts.
+/// Holds just the moving playhead (position + track length). Split out of `PlayerEngine` so the
+/// 5–10 Hz position updates only invalidate views that actually show progress — not the root
+/// TabView and every screen that observes `PlayerEngine` for other reasons (they all used to
+/// re-render on every tick while music played).
+@MainActor
+final class PlaybackClock: ObservableObject {
+    @Published var time: Double = 0
+    @Published var duration: Double = 0
+}
+
 @MainActor
 final class PlayerEngine: ObservableObject {
     @Published var queue: [Track] = []
     @Published var index = 0
     @Published var isPlaying = false
-    @Published var currentTime: Double = 0
-    @Published var duration: Double = 0
+    /// The playhead lives on `clock`; these proxy to it so every call site keeps working, but the
+    /// engine itself no longer republishes at the position-update rate. Views that DISPLAY the
+    /// position observe the clock (`@EnvironmentObject var clock: PlaybackClock`).
+    let clock = PlaybackClock()
+    var currentTime: Double { get { clock.time } set { clock.time = newValue } }
+    var duration: Double { get { clock.duration } set { clock.duration = newValue } }
     @Published var volume: Double = 0.8 {
         didSet { player?.volume = Float(volume); vari.volume = Float(volume) }
     }
@@ -46,15 +60,43 @@ final class PlayerEngine: ObservableObject {
 
     // MARK: Equalizer (10-band, applied via an MTAudioProcessingTap on the AVPlayer path)
     @Published var eqEnabled: Bool = UserDefaults.standard.bool(forKey: "yoin.eqEnabled") {
-        didSet { UserDefaults.standard.set(eqEnabled, forKey: "yoin.eqEnabled"); refreshEQ() }
+        didSet { UserDefaults.standard.set(eqEnabled, forKey: "yoin.eqEnabled"); refreshDSP() }
     }
     @Published var eqPresetName: String = UserDefaults.standard.string(forKey: "yoin.eqPreset") ?? EQ.flat.name {
-        didSet { UserDefaults.standard.set(eqPresetName, forKey: "yoin.eqPreset"); refreshEQ() }
+        didSet { UserDefaults.standard.set(eqPresetName, forKey: "yoin.eqPreset"); refreshDSP() }
     }
     /// The user's hand-tuned band gains (dB), used when the preset is "Custom".
     @Published var eqCustomGains: [Float] = PlayerEngine.loadCustomGains()
     /// Supplies the now-playing album's genre for the "Auto" EQ preset.
     var currentGenre: (@MainActor () -> String?)?
+
+    // MARK: Room / vinyl DSP (muffle + tube warmth + tape wow, on the same tap as the EQ)
+    @Published var roomEnabled: Bool = UserDefaults.standard.bool(forKey: "yoin.roomEnabled") {
+        didSet { UserDefaults.standard.set(roomEnabled, forKey: "yoin.roomEnabled"); refreshDSP() }
+    }
+    @Published var roomPresetName: String = UserDefaults.standard.string(forKey: "yoin.roomPreset") ?? Room.off.name {
+        didSet { UserDefaults.standard.set(roomPresetName, forKey: "yoin.roomPreset"); refreshDSP() }
+    }
+    /// Effect strength for the room DSP, 0 (barely there) … 1 (full). Applied as a wet/dry mix.
+    @Published var roomAmount: Double = PlayerEngine.loadRoomAmount() {
+        didSet {
+            let v = min(1, max(0, roomAmount))
+            UserDefaults.standard.set(v, forKey: "yoin.roomAmount")
+            let m = roomActive ? Float(v) : 1
+            activeEQs.removeAll { $0.eq == nil }
+            for box in activeEQs { box.eq?.setAmount(m) }
+        }
+    }
+    private static func loadRoomAmount() -> Double {
+        UserDefaults.standard.object(forKey: "yoin.roomAmount") == nil
+            ? 1 : min(1, max(0, UserDefaults.standard.double(forKey: "yoin.roomAmount")))
+    }
+    /// The room profile actually in effect (Off when the feature is disabled).
+    var currentRoom: RoomProfile { roomEnabled ? Room.preset(named: roomPresetName) : Room.off }
+    private var roomActive: Bool { !currentRoom.isNeutral }
+    private var roomMix: Float { roomActive ? Float(min(1, max(0, roomAmount))) : 1 }
+    /// True when the EQ is on and actually shaping the sound (a non-flat curve).
+    private var eqActive: Bool { eqEnabled && eqGains.contains { abs($0) > 0.01 } }
 
     private var eqAttached = false
     private final class WeakEQ { weak var eq: AudioEQ?; init(_ e: AudioEQ) { eq = e } }
@@ -83,25 +125,40 @@ final class PlayerEngine: ObservableObject {
         eqCustomGains[index] = max(-12, min(12, db))
         UserDefaults.standard.set(eqCustomGains.map { String($0) }.joined(separator: ","), forKey: "yoin.eqCustom")
         if !eqEnabled { eqEnabled = true }
-        if eqPresetName != "Custom" { eqPresetName = "Custom" } else { refreshEQ() }
+        if eqPresetName != "Custom" { eqPresetName = "Custom" } else { refreshDSP() }
     }
 
-    /// A fresh EQ audio mix for `item`, or nil when EQ is off / flat (leave the item untouched).
-    private func makeEQMix(for item: AVPlayerItem) -> AVAudioMix? {
-        guard eqEnabled, eqGains.contains(where: { abs($0) > 0.01 }) else { return nil }
-        let eq = AudioEQ(gains: eqGains)
+    /// Result of trying to attach the EQ/room DSP to an item: no FX wanted, attached synchronously,
+    /// or the track wasn't ready so it must be loaded before the tap can go on.
+    private enum DSPAttach { case none; case attached; case pending(AudioEQ, AVAsset) }
+
+    /// Build the EQ/room tap and set it on `item` if possible. Returns `.pending` when the item's
+    /// audio track hasn't loaded yet (the tap can't be built inline) — the caller must load the
+    /// track and attach BEFORE playback starts, because a tap set after an item begins playing is
+    /// ignored (this is why FX was silent — or stalled the item — on instant-start files).
+    private func prepareDSP(for item: AVPlayerItem) -> DSPAttach {
+        guard eqActive || roomActive else { return .none }
+        let eq = AudioEQ(gains: eqActive ? eqGains : EQ.flat.gains,
+                         room: roomActive ? currentRoom : Room.off, amount: roomMix)
         activeEQs.removeAll { $0.eq == nil }
         activeEQs.append(WeakEQ(eq))
-        return eq.audioMix(for: item)
+        if let mix = eq.audioMix(for: item) {
+            item.audioMix = mix
+            return .attached
+        }
+        return .pending(eq, item.asset)
     }
 
-    /// Push new gains live if the tap is already (un)attached as needed, else re-cue to (de)attach.
-    private func refreshEQ() {
-        let want = eqEnabled && eqGains.contains { abs($0) > 0.01 }
+    /// Apply an EQ or room change: push new coefficients live if the tap is already (un)attached
+    /// as needed, else re-cue to (de)attach.
+    private func refreshDSP() {
+        let want = eqActive || roomActive
         if want == eqAttached {
             let g = eqGains
+            let r = roomActive ? currentRoom : Room.off
+            let m = roomMix
             activeEQs.removeAll { $0.eq == nil }
-            for box in activeEQs { box.eq?.setGains(g) }
+            for box in activeEQs { box.eq?.set(gains: g, room: r); box.eq?.setAmount(m) }
         } else if !djActive, let track = activeTrack, player != nil {
             let pos = currentTime, was = isPlaying
             teardownAV()
@@ -138,6 +195,8 @@ final class PlayerEngine: ObservableObject {
 
     // DJ playback (local files only).
     private let vari = VarispeedPlayer()
+    /// Set when an interruption stops playback that was running, so it can resume afterwards.
+    var resumeAfterInterruption = false
     private var djActive = false
     private var positionTimer: Timer?
     private var scrubbing = false
@@ -164,7 +223,16 @@ final class PlayerEngine: ObservableObject {
         startCurrent()
     }
 
+    init() {
+        #if os(iOS)
+        observeAudioSession()
+        #endif
+    }
+
     func toggle() {
+        #if os(iOS)
+        if !isPlaying { Self.activateAudioSession() }   // a call/Siri may have deactivated it
+        #endif
         if djActive {
             if isPlaying { vari.pause(); isPlaying = false }
             else { isPlaying = true; vari.resume() }
@@ -195,6 +263,16 @@ final class PlayerEngine: ObservableObject {
         guard !tracks.isEmpty else { return }
         if queue.isEmpty || current == nil { play(tracks); return }
         queue.append(contentsOf: tracks)
+    }
+
+    /// Swap in a fuller queue around the track that's already playing, without restarting it —
+    /// used when a playlist starts on its first track and the rest resolves in the background.
+    /// No-op if `tracks[i]` isn't the current track anymore (the user moved on meanwhile).
+    func replaceQueue(_ tracks: [Track], currentAt i: Int) {
+        guard tracks.indices.contains(i), let cur = current, tracks[i].id == cur.id else { return }
+        queue = tracks
+        index = i
+        prewarmNextItem()
     }
 
     /// Jump straight to a queue position and start it.
@@ -336,6 +414,9 @@ final class PlayerEngine: ObservableObject {
     // MARK: Engine setup / switching
 
     private func startCurrent() {
+        #if os(iOS)
+        Self.activateAudioSession()
+        #endif
         finalizeActive()
         teardownAV()
         vari.stop()
@@ -398,9 +479,11 @@ final class PlayerEngine: ObservableObject {
         }
         // DJ mode bends pitch with tempo (turntable feel); otherwise keep audio natural.
         item.audioTimePitchAlgorithm = djMode ? .varispeed : .timeDomain
-        // Attach the 10-band EQ tap when enabled + non-flat (leaves the item untouched otherwise).
-        if let mix = makeEQMix(for: item) { item.audioMix = mix }
-        eqAttached = item.audioMix != nil
+        // Attach the EQ/room tap. `.pending` when the track hasn't loaded yet — playback is deferred
+        // (below) until it's on, because a tap set after an item begins playing is ignored.
+        let attach = prepareDSP(for: item)
+        // Intent, not `item.audioMix != nil`: a pending tap attaches after the track loads.
+        eqAttached = eqActive || roomActive
         let p = player ?? AVPlayer()
         // Remote streams need to buffer before a rate is applied; local files start instantly.
         p.automaticallyWaitsToMinimizeStalling = !track.streamURL.isFileURL
@@ -439,14 +522,32 @@ final class PlayerEngine: ObservableObject {
         // no-change rate — so seeding 1.0 here made the first play() a no-op (needed play→pause→
         // play to start). -1 guarantees the first applyRate() actually pushes the rate.
         lastAppliedRate = -1
-        if playing {
-            if track.streamURL.isFileURL {
-                applyRate()          // local files are ready instantly — apply DJ speed now
+        // Starting playback is deferred until any pending tap is on: a tap set after the item begins
+        // playing is silently ignored (and, mid-track, re-cueing without this stalled the audio).
+        let begin = { [weak self] in
+            guard let self, self.player === p, p.currentItem === item else { return }
+            if playing {
+                if track.streamURL.isFileURL {
+                    self.applyRate()     // local files are ready instantly — apply DJ speed now
+                } else {
+                    p.play()             // stream: start at 1.0× and buffer; DJ speed applied when ready
+                }
             } else {
-                p.play()             // stream: start at 1.0× and buffer; DJ speed applied when ready
+                p.pause()
             }
-        } else {
-            p.pause()
+        }
+        switch attach {
+        case .none, .attached:
+            begin()
+        case .pending(let eq, let asset):
+            Task { @MainActor [weak item] in
+                if let tracks = try? await asset.loadTracks(withMediaType: .audio),
+                   let atrack = tracks.first, let item, item.audioMix == nil,
+                   let mix = eq.audioMix(for: atrack) {
+                    item.audioMix = mix
+                }
+                begin()   // start playback even if the tap couldn't be built, so audio never stalls
+            }
         }
         prewarmNextItem()            // get a head start on the next track's asset
     }
@@ -513,3 +614,59 @@ final class PlayerEngine: ObservableObject {
         player?.replaceCurrentItem(with: nil)
     }
 }
+
+#if os(iOS)
+// MARK: - Audio session interruptions (calls, Siri, other apps, unplugged headphones)
+//
+// iOS stops our audio itself when something interrupts it — but nothing told the player, so it
+// still believed it was playing: the lock screen kept a stale state, and its Play button did
+// nothing (`playCommand` only acts when the player thinks it's paused). Mirror the system here.
+extension PlayerEngine {
+    /// Re-activate the playback session before starting/resuming — an interruption deactivates it.
+    static func activateAudioSession() {
+        try? AVAudioSession.sharedInstance().setActive(true)
+    }
+
+    fileprivate func observeAudioSession() {
+        let nc = NotificationCenter.default
+        let session = AVAudioSession.sharedInstance()
+        nc.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: .main) { [weak self] note in
+            let info = note.userInfo ?? [:]
+            let typeRaw = info[AVAudioSessionInterruptionTypeKey] as? UInt
+            let optsRaw = info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            MainActor.assumeIsolated { self?.handleInterruption(typeRaw: typeRaw, optionsRaw: optsRaw) }
+        }
+        nc.addObserver(forName: AVAudioSession.routeChangeNotification, object: session, queue: .main) { [weak self] note in
+            let reasonRaw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+            MainActor.assumeIsolated { self?.handleRouteChange(reasonRaw: reasonRaw) }
+        }
+    }
+
+    private func handleInterruption(typeRaw: UInt?, optionsRaw: UInt) {
+        guard let typeRaw, let type = AVAudioSession.InterruptionType(rawValue: typeRaw) else { return }
+        switch type {
+        case .began:
+            // The system has already silenced us — record that, so Play (in the app, on the lock
+            // screen, in Control Center) resumes instead of being ignored.
+            resumeAfterInterruption = isPlaying
+            if isPlaying { toggle() }
+        case .ended:
+            // A call or Siri hands the audio back with "should resume": pick up where we were,
+            // like Apple Music. (Another app that took over doesn't — the user presses Play.)
+            let options = AVAudioSession.InterruptionOptions(rawValue: optionsRaw)
+            if resumeAfterInterruption, options.contains(.shouldResume), !isPlaying { toggle() }
+            resumeAfterInterruption = false
+        @unknown default:
+            break
+        }
+    }
+
+    private func handleRouteChange(reasonRaw: UInt?) {
+        // Headphones unplugged / AirPods out / Bluetooth gone: iOS pauses the player — follow it,
+        // and never blast the song out of the speaker when Play is pressed again by surprise.
+        guard let reasonRaw, AVAudioSession.RouteChangeReason(rawValue: reasonRaw) == .oldDeviceUnavailable,
+              isPlaying else { return }
+        toggle()
+    }
+}
+#endif
