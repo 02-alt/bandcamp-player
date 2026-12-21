@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Full-window Now Playing screen. Flat and disc-centric (no skeuomorphism):
-/// a circular album disc with a progress ring, ambient blurred cover, clean transport.
+/// Full-window Now Playing screen: flat square cover (lyrics can take its place), ambient
+/// blurred backdrop, clean transport. First Listen replaces it in a later step.
 struct NowPlayingView: View {
     /// Shows the playhead — re-renders on position ticks (nothing else in the tree does).
     @EnvironmentObject private var clock: PlaybackClock
@@ -15,35 +15,15 @@ struct NowPlayingView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
 
-    @State private var baseAngle = 0.0
-    @State private var spinStart: Date? = nil
-    @State private var dragOffset: CGFloat = 0
-
-    // Jog-wheel scrub state.
-    @State private var scrubbing = false
-    @State private var lastAngle: Double? = nil
-    @State private var scrubStartTime = 0.0
-    @State private var scrubAccumDeg = 0.0
-    @State private var scrubTarget = 0.0     // where the last scrub pointed — the release lands here
-    @State private var wasPlaying = false
-
-    // Turntable scratch audio (local files only; streams keep the silent jog).
-    @State private var scratch = ScratchAudio()
-    @State private var scratchActive = false
-
-    // Whether the DJ pitch fader is shown (toggled by the icon next to the volume bar).
+    @State private var dragOffset: CGFloat = 0   // swipe-down-to-dismiss
 
     // Top-right actions.
     @State private var creditsShown = false
-    @State private var fxShown = false               // Effects (room/vinyl, crackle, slowed + reverb)
-    @AppStorage("vinylCrackle") private var vinylCrackle = true
-    @State private var crackle = CrackleAudio()
+    @State private var fxShown = false               // Effects (room, crackle, slowed + reverb)
     @State private var showQueue = false            // Up Next — presented locally (a root-level
                                                     // sheet would open UNDER this full-screen cover)
     @State private var addChooser: AppState.AddToChooser?    // Add-to-playlist chooser, likewise local
-    @State private var showLyrics = false          // lyrics replace the disc when true
-    @State private var heroPage = 1                 // panels mode: 0 Info · 1 Cover · 2 Lyrics
-    @State private var landIndex = 2                // landscape right-block page: 0 Info · 1 Lyrics · 2 Player
+    @State private var showLyrics = false          // lyrics replace the cover when true
     @State private var lyrics: SyncedLyrics? = nil
     @State private var lyricsLoading = false
     @State private var lyricsTrackKey = ""
@@ -51,9 +31,6 @@ struct NowPlayingView: View {
     @State private var songCreditsLoading = false
     /// Cover-derived palette for the bespoke album skin (empty → the skin's built-in ramp).
     @State private var themePalette: [Color] = []
-
-    private let degPerSecond = 12.0   // ~30s per revolution — a slow turn
-    private let secPerRevolution = 18.0   // drag sensitivity: one full turn = 18s of audio
 
     /// The album of the track that's actually playing. Prefer the current track's own `albumID`
     /// (correct even for playlist/mix/set contexts, where `nowPlayingAlbumID` is deliberately nil);
@@ -71,13 +48,8 @@ struct NowPlayingView: View {
         guard let id = player.current?.albumID else { return true }   // nothing playing → show `album`
         return album.id == id
     }
-    /// Re-evaluate the scratch preload once the new track's duration is known.
-    private var scratchPreloadKey: String {
-        "\(player.current?.streamURL.absoluteString ?? "")|\(player.duration > 0)"
-    }
-
     private var coverImage: PlatformImage? {
-        // Cached decode — this is read inside the disc's per-frame timeline and the backdrop.
+        // Cached decode — read by the cover and the backdrop.
         if let t = player.current, let d = t.artworkData { return ArtworkCache.image(for: t.albumID ?? t.id, data: d) }
         return albumMatchesTrack ? album.artwork : nil
     }
@@ -88,36 +60,20 @@ struct NowPlayingView: View {
     private var isPreview: Bool { player.current?.isPreview ?? false }
     private var buyURL: URL? { player.current?.previewSourceURL.flatMap { URL(string: $0) } }
 
-    /// Panels mode swaps the disc for a swipeable Info / Cover / Lyrics hero (iOS only).
-    private var usePanels: Bool {
-        #if os(iOS)
-        state.nowPlayingStyle == .panels
-        #else
-        false
-        #endif
-    }
-
     var body: some View {
         GeometryReader { geo in
             #if os(iOS)
-            // Phone: a large disc and near-full-width controls (the macOS half-width layout
+            // Phone: a large cover and near-full-width controls (the macOS half-width layout
             // leaves huge side gutters on a narrow screen).
-            let disc = min(min(geo.size.width * 0.72, geo.size.height * 0.42), 440)
+            let art = min(min(geo.size.width * 0.72, geo.size.height * 0.42), 440)
             let content = geo.size.width - Space.s5 * 2
             let pagePad = Space.s5
             #else
-            let disc = min(min(geo.size.width * 0.5, geo.size.height * 0.44), 420)
-            let content = disc + 120
+            let art = min(min(geo.size.width * 0.5, geo.size.height * 0.44), 420)
+            let content = art + 120
             let pagePad = Space.s7
             #endif
-            // Landscape + panels mode → the desktop-style three columns (Info · Player · Lyrics).
-            let threeCol = usePanels && geo.size.width > geo.size.height
             ZStack {
-                if threeCol {
-                    landscapeLayout
-                        .padding(pagePad)
-                        .frame(width: geo.size.width, height: geo.size.height)
-                } else {
                 VStack(spacing: Space.s6) {
                     VStack(spacing: Space.s3) {
                         // Drag grabber — signals swipe-down to dismiss (Apple-Music-style).
@@ -127,28 +83,11 @@ struct NowPlayingView: View {
 
                     // No top Spacer → the cover rides high like Apple Music; the single bottom
                     // Spacer lets the title/scrubber/controls fill the lower half.
-                    // Hero: swipeable panels, the disc, or lyrics in the disc's place.
-                    if usePanels {
-                        // Match the disc's exact footprint: the panel + dots together occupy
-                        // `disc + 28`, so panels mode shares the disc's top/bottom rhythm
-                        // instead of standing taller by the dots' height.
-                        VStack(spacing: Space.s3) {
-                            swipeHero.frame(width: content)
-                            pageDots            // under the panel, so the cover never hides it
-                        }
-                        .frame(width: content, height: disc + 28)
-                    } else if showLyrics {
-                        lyricsHero.frame(width: content, height: disc + 28)
+                    // Hero: the cover, or lyrics in its place (same footprint).
+                    if showLyrics {
+                        lyricsHero.frame(width: content, height: art + 28)
                     } else {
-                        ZStack {
-                            Circle().stroke(p.text.opacity(0.12), lineWidth: 4)
-                            Circle()
-                                .trim(from: 0, to: player.progress)
-                                .stroke(p.text, style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                                .rotationEffect(.degrees(-90))
-                            spinningDisc(disc)
-                        }
-                        .frame(width: disc + 28, height: disc + 28)
+                        coverPage.frame(width: art + 28, height: art + 28)
                     }
 
                     titleBlock.frame(maxWidth: content)
@@ -163,7 +102,7 @@ struct NowPlayingView: View {
 
                     Spacer(minLength: 0)
                 }
-                // Extra bottom inset lifts the whole player (disc → volume row) off the
+                // Extra bottom inset lifts the whole player (cover → volume row) off the
                 // home-indicator edge so the volume slider isn't awkward to hit; the header
                 // stays put via the equal top padding.
                 .padding(.horizontal, pagePad)
@@ -172,7 +111,6 @@ struct NowPlayingView: View {
                 .padding(.top, pagePad + geo.safeAreaInsets.top)
                 .padding(.bottom, pagePad + 36)
                 .frame(width: geo.size.width, height: geo.size.height)
-                }
             }
             .offset(y: dragOffset)
             .gesture(
@@ -198,35 +136,11 @@ struct NowPlayingView: View {
                 .clipped()
                 .ignoresSafeArea()
         }
-        .task(id: scratchPreloadKey) {
-            // Decode the track up-front so scratching starts with no lag — but only songs short
-            // enough to hold in memory decoded (a 60-min mix would be ~640 MB and get the app
-            // killed). Longer tracks just play; the disc still turns by hand without scratch audio.
-            guard let url = player.current?.streamURL,
-                  player.duration > 0, player.duration <= ScratchAudio.maxSeconds else { return }
-            await scratch.preload(url)
-        }
-        .onChange(of: player.isPlaying, initial: true) { _, playing in
-            if playing {
-                if spinStart == nil { spinStart = Date() }
-            } else if let s = spinStart {
-                baseAngle += Date().timeIntervalSince(s) * degPerSecond
-                spinStart = nil
-            }
-        }
         .onChange(of: player.current?.id) { _, _ in
             // New track: refresh whatever's currently open.
             if showLyrics { Task { await loadLyrics() } }
             if creditsShown { Task { await loadSongCredits() } }
         }
-        // Vinyl crackle: on whenever a track is playing and the setting is on; thickness tracks
-        // play-count "wear". Volume rides the player volume.
-        .onChange(of: player.isPlaying) { _, _ in syncCrackle() }
-        .onChange(of: vinylCrackle) { _, _ in syncCrackle() }
-        .onChange(of: player.volume) { _, v in crackle.setVolume(v) }
-        .onChange(of: album.id) { _, _ in crackle.setIntensity(crackleWear) }
-        .onAppear { syncCrackle() }
-        .onDisappear { crackle.stop() }
         #if os(iOS)
         .previewWallHost(state, active: true)   // Now Playing is the top screen when shown
         #endif
@@ -260,16 +174,16 @@ struct NowPlayingView: View {
         }
     }
 
-    // MARK: Effects (FX) bottom sheet — room/vinyl, crackle, slowed + reverb
+    // MARK: Effects (FX) bottom sheet — room, crackle, slowed + reverb
 
     private var roomActive: Bool { player.roomEnabled && !Room.preset(named: player.roomPresetName).isNeutral }
 
     /// The full effects card, opened from the cover's press menu or a customizable player button:
-    /// room/vinyl DSP presets + strength, the vinyl-crackle toggle, and the slowed + reverb chain.
+    /// room effect presets + strength, the vinyl-crackle toggle, and the slowed + reverb chain.
     @ViewBuilder private var fxSheet: some View {
         NavigationStack {
             Form {
-                // ── Room & vinyl DSP ──
+                // ── Room effects ──
                 Section {
                     let cols = [GridItem(.adaptive(minimum: 104), spacing: Space.s2)]
                     LazyVGrid(columns: cols, alignment: .leading, spacing: Space.s2) {
@@ -285,16 +199,16 @@ struct NowPlayingView: View {
                             .accessibilityLabel("Effect amount")
                     }
                 } header: {
-                    Text("Room & vinyl")
+                    Text("Room effects")
                 } footer: {
-                    Text("Reshape the space the music plays in — “Through a Wall” muffles it like it's next door; “Tube Warmth” adds analog saturation. Stacks on top of the EQ.")
+                    Text("“Tube Warmth” adds analog saturation, “Old Radio” squeezes the music through a small speaker, “Through a Wall” makes it come from the next apartment. Amount sets the strength. They stack on top of the EQ.")
                 }
 
                 // ── Vinyl crackle ──
                 Section {
-                    Toggle("Vinyl crackle", isOn: $vinylCrackle)
+                    Toggle("Vinyl crackle", isOn: $player.vinylCrackle)
                 } footer: {
-                    Text("A faint record surface-noise loop under playback, thicker on albums you've played a lot.")
+                    Text("A faint recording of a record’s surface under everything you play. It works on its own or with the effects above.")
                 }
 
                 // ── Slowed + reverb ──
@@ -377,24 +291,7 @@ struct NowPlayingView: View {
         .accessibilityAddTraits(on ? [.isSelected] : [])
     }
 
-    /// Ease this album's play count into a 0…1 crackle "wear" (saturates around ~60 plays).
-    private var crackleWear: Double {
-        let count = state.playCount(for: album)
-        guard count > 0 else { return 0 }
-        return min(1, 1 - pow(1 - min(1, Double(count) / 60), 1.6))
-    }
-
-    /// Bring the crackle loop in line with the current state: on whenever a track is playing and
-    /// the surface-noise setting is on. Thickness tracks play-count wear.
-    private func syncCrackle() {
-        if vinylCrackle, player.isPlaying, !isPreview {
-            crackle.start(volume: player.volume, wear: crackleWear)
-        } else {
-            crackle.stop()
-        }
-    }
-
-    // MARK: Lyrics (inline, in place of the disc)
+    // MARK: Lyrics (inline, in place of the cover)
 
     private func toggleLyrics() {
         withAnimation(Motion.screen) { showLyrics.toggle() }
@@ -428,99 +325,6 @@ struct NowPlayingView: View {
                     .font(.system(size: 14, weight: .medium)).foregroundStyle(p.muted)
             }
         }
-    }
-
-    // MARK: Swipeable hero (Info / Cover / Lyrics) — panels mode
-
-    /// Only the hero area pages; the title, scrubber and transport below stay fixed.
-    private var swipeHero: some View {
-        TabView(selection: $heroPage) {
-            NowPlayingInfoPanel(album: album, title: title, artist: artist)
-                .environmentObject(state).environmentObject(player).environmentObject(player.clock)
-                .padding(.horizontal, 2)
-                .tag(0)
-
-            coverPage.tag(1)
-
-            lyricsHero.tag(2)
-        }
-        // Side panels (info / lyrics) read `@Environment(\.palette)` directly — hand them the
-        // skin's ink-adjusted palette so their text stays legible over a bespoke background.
-        .environment(\.palette, p)
-        #if os(iOS)
-        .tabViewStyle(.page(indexDisplayMode: .never))
-        #endif
-        .onChange(of: heroPage, initial: true) { _, page in
-            if page == 2 { Task { await loadLyrics() } }
-        }
-    }
-
-    // MARK: Landscape three-column (Info · Player · Lyrics) — the desktop layout
-
-    private var landscapeLayout: some View {
-        VStack(spacing: Space.s4) {
-            // Back button pinned top-left, in its own bar above the blocks.
-            HStack {
-                circleButton("chevron.down") { collapse() }
-                Spacer()
-            }
-            HStack(alignment: .center, spacing: Space.s6) {
-                // Left block: the cover, sized square to the row height.
-                coverSquare.frame(maxHeight: .infinity)
-
-                // Right block: one panel with three tabs (Info / Lyrics / Player).
-                landscapePanel.frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-    }
-
-    private var landscapePanel: some View {
-        VStack(spacing: Space.s3) {
-            // Swipeable pages (Info · Lyrics · Player) — a fixed-size TabView, so switching
-            // pages never nudges the cover or dots.
-            TabView(selection: $landIndex) {
-                NowPlayingInfoPanel(album: album, title: title, artist: artist)
-                    .environmentObject(state).environmentObject(player).environmentObject(player.clock)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .tag(0)
-
-                lyricsHero
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .tag(1)
-
-                VStack(spacing: Space.s5) {
-                    titleBlock
-                    scrubber
-                    transport
-                    bottomBar
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .tag(2)
-            }
-            .environment(\.palette, p)
-            #if os(iOS)
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            #endif
-            .onChange(of: landIndex, initial: true) { _, i in
-                if i == 1 { Task { await loadLyrics() } }
-            }
-
-            dots(current: landIndex)
-        }
-    }
-
-    /// Cover art sized square to its container height (for the landscape left column).
-    private var coverSquare: some View {
-        Button { openAlbum() } label: {
-            Color.clear
-                .aspectRatio(1, contentMode: .fit)
-                .overlay { cover.scaledToFill() }
-                .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
-                    .strokeBorder(.white.opacity(0.08), lineWidth: 1))
-                .shadow(color: .black.opacity(0.16), radius: 14, y: 5)
-        }.buttonStyle(.soft(hover: 1.0, press: Press.surface, brighten: 0))
-        .contextMenu { coverMenu }
     }
 
     /// Long-press menu on the cover: quick transport-adjacent actions plus jumps and the
@@ -599,19 +403,6 @@ struct NowPlayingView: View {
         }
     }
 
-    private var pageDots: some View { dots(current: heroPage) }
-
-    private func dots(current: Int) -> some View {
-        HStack(spacing: 7) {
-            ForEach(0..<3, id: \.self) { i in
-                Circle().fill(current == i ? p.text : p.text.opacity(0.25))
-                    .frame(width: 6, height: 6)
-            }
-        }
-        .padding(.bottom, 2)
-        .allowsHitTesting(false)
-    }
-
     // MARK: Credits (current song only, via Genius)
 
     private func openCredits() {
@@ -688,139 +479,18 @@ struct NowPlayingView: View {
         }
     }
 
-    /// Album disc that turns slowly while playing, driven by a clock so the
-    /// progress ticks (every 0.2s) don't stutter or reset the rotation.
-    private func spinningDisc(_ size: CGFloat) -> some View {
-        // Reduce Motion: the disc holds still (scrubbing still turns it by hand).
-        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !player.isPlaying || scrubbing || reduceMotion)) { tl in
-            // Auto-spin freezes while scrubbing; the finger drives rotation instead.
-            let live = scrubbing || reduceMotion ? 0 : (spinStart.map { tl.date.timeIntervalSince($0) * degPerSecond } ?? 0)
-            cover
-                .scaledToFill()
-                .frame(width: size, height: size)
-                .clipShape(Circle())
-                .overlay(Circle().strokeBorder(.white.opacity(0.08), lineWidth: 1))
-                .overlay(Circle().fill(p.page).frame(width: size * 0.06)) // spindle
-                .rotationEffect(.degrees(baseAngle + live))
-                .contentShape(Circle())
-                .modifier(LinkCursor())
-                .highPriorityGesture(scrubGesture(size))
-        }
-        .accessibleSeekBar(player)   // the disc scrubs too — same adjustable element for VoiceOver
-        // A round disc casts the same shadow at any angle — draw it once, outside the timeline,
-        // instead of re-rendering a radius-30 shadow on every frame.
-        .background(Circle().fill(.black).shadow(color: .black.opacity(0.4), radius: 30, y: 16))
-    }
-
-    /// Rotational drag on the disc → scrub the track (rewind / fast-forward).
-    private func scrubGesture(_ size: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 2)
-            .onChanged { v in
-                let c = CGPoint(x: size / 2, y: size / 2)
-                let ang = atan2(Double(v.location.y - c.y), Double(v.location.x - c.x)) * 180 / .pi
-                if !scrubbing {
-                    // Begin: bake the current auto-spin into baseAngle, silence AVPlayer.
-                    if let s = spinStart { baseAngle += Date().timeIntervalSince(s) * degPerSecond }
-                    if player.current == nil {
-                        // First launch: nothing queued. Spinning starts the shown album —
-                        // there's nothing to scrub until it's actually playing.
-                        if album.isPlayable { state.play(album, on: player) }
-                        else if let first = state.albums.first(where: { $0.isPlayable }) { state.play(first, on: player) }
-                        wasPlaying = true
-                    } else {
-                        wasPlaying = player.isPlaying
-                        if wasPlaying { player.beginScrub() }
-                    }
-                    scrubStartTime = player.currentTime
-                    scrubAccumDeg = 0
-                    lastAngle = ang
-                    scrubbing = true
-                    // Engage real scratch audio when this is a loaded local track.
-                    scratchActive = scratch.isLoaded(player.current?.streamURL)
-                    if scratchActive { scratch.begin(atSeconds: player.currentTime, volume: player.volume) }
-                    return
-                }
-                var d = ang - (lastAngle ?? ang)
-                if d > 180 { d -= 360 } else if d < -180 { d += 360 }   // unwrap across ±180°
-                lastAngle = ang
-                scrubAccumDeg += d
-                baseAngle += d                                          // disc follows the finger
-                let target = scrubStartTime + (scrubAccumDeg / 360.0) * secPerRevolution
-                scrubTarget = target
-                if scratchActive { scratch.update(toSeconds: target) }  // authentic scratch sound
-                player.scrub(to: target)                                // keep position + UI synced
-            }
-            .onEnded { _ in
-                guard scrubbing else { return }
-                scrubbing = false
-                lastAngle = nil
-                if scratchActive { scratch.end(); scratchActive = false }   // stop the scratch sound
-                // Land exactly where the user scrubbed to — not the scratch read-head, which
-                // drifts on partially-buffered streams and snapped the position back.
-                player.scrub(to: scrubTarget)
-                spinStart = wasPlaying ? Date() : nil  // resume the auto-spin cleanly
-                player.endScrub(resumePlaying: wasPlaying)
-            }
-    }
-
     // MARK: Sections
 
     private var header: some View {
         HStack(spacing: Space.s2) {
             circleButton("chevron.down") { collapse() }
             Spacer()
-            // In panels mode, Lyrics & Credits are swipe pages, so the header stays clean —
-            // the corner instead carries the user's chosen quick action (if any).
-            if !usePanels {
-                circleButton("quote.bubble", active: showLyrics) { toggleLyrics() }   // Lyrics — matches macOS
-                circleButton("person.2.fill") { openCredits() }   // Credits (current song)
-            } else {
-                cornerActionButton
-            }
+            circleButton("quote.bubble", active: showLyrics) { toggleLyrics() }   // Lyrics — matches macOS
+            circleButton("person.2.fill") { openCredits() }   // Credits (current song)
         }
     }
 
-    /// The customizable top-right button in Panels mode (see `NPCornerAction`).
-    @ViewBuilder private var cornerActionButton: some View {
-        switch state.npCornerAction {
-        case .none:
-            EmptyView()
-        case .fx:
-            circleButton("slider.horizontal.3") { fxShown = true }
-        case .slowedReverb:
-            circleButton("dial.medium") { fxShown = true }
-        case .queue:
-            circleButton("list.bullet") { showQueue = true }
-        case .addToPlaylist:
-            // Can't add a not-owned sample to a playlist — offer to buy it instead.
-            if isPreview {
-                if let url = buyURL { circleButton("bag.fill") { openURL(url) } }
-            } else {
-                circleButton("music.note.list") { addChooser = AppState.AddToChooser(album: album, kind: .playlist) }
-            }
-        case .share:
-            if let url = shareURL {
-                ShareLink(item: url) {
-                    Image(systemName: "square.and.arrow.up").font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(p.text)
-                        .frame(width: 44, height: 44)
-                        .background(Circle().fill(p.glassFill))
-                        .overlay(Circle().strokeBorder(p.edgeSoft, lineWidth: 1))
-                }.buttonStyle(.soft)
-            }
-        case .airplay:
-            #if os(iOS)
-            AirPlayRoutePicker(tint: UIColor(p.text))
-                .frame(width: 44, height: 44)
-                .background(Circle().fill(p.glassFill))
-                .overlay(Circle().strokeBorder(p.edgeSoft, lineWidth: 1))
-            #else
-            EmptyView()
-            #endif
-        }
-    }
-
-    /// The current album's public Bandcamp link, for the Share corner action (nil if imported).
+    /// The current album's public Bandcamp link, for the Share quick action (nil if imported).
     private var shareURL: URL? { album.bandcampItemURL.flatMap { URL(string: $0) } }
 
     private func circleButton(_ system: String, active: Bool = false, action: @escaping () -> Void) -> some View {
@@ -1048,20 +718,8 @@ struct NowPlayingView: View {
 }
 
 
-/// How the Now Playing screen presents its hero area.
-enum NowPlayingStyle: String, CaseIterable, Identifiable {
-    case disc     // spinning jog-wheel disc (default)
-    case panels   // swipeable Info / Cover / Lyrics hero
-    var id: String { rawValue }
-    var label: String { self == .disc ? "Disc" : "Panels" }
-    var blurb: String {
-        self == .disc ? "Spinning vinyl you can scratch to scrub."
-                      : "Swipe the cover between artist info, art, and lyrics."
-    }
-}
-
-/// What the customizable top-right button does on the Now Playing screen in Panels style
-/// (where the header corner is otherwise unused). Persisted via AppState.
+/// What the customizable button right of the volume bar does on the Now Playing screen.
+/// Persisted via AppState (`npVolumeAction`).
 enum NPCornerAction: String, CaseIterable, Identifiable {
     case none, fx, slowedReverb, queue, airplay, share, addToPlaylist
     var id: String { rawValue }
@@ -1109,8 +767,7 @@ struct AirPlayRoutePicker: UIViewRepresentable {
 
 /// The left "column" of the desktop Now Playing, adapted to a single swipeable panel:
 /// an ARTIST / ALBUM / CREDITS segmented switcher over a Wikipedia bio, the album's
-/// tracklist (tap to jump), and the current song's Genius credits. Sits in the hero
-/// area when `nowPlayingStyle == .panels`.
+/// tracklist (tap to jump), and the current song's Genius credits. Used by First Listen.
 struct NowPlayingInfoPanel: View {
     let album: Album
     let title: String

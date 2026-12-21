@@ -62,7 +62,7 @@ struct LibraryWheel: View {
                         // spans only the space it's given, so the carousel shrinks to make
                         // room and the title/artist read cleanly off the artwork.
                         HStack(spacing: Space.s5) {
-                            CrateView(deckOnly: true)
+                            CrateView()
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                             landscapeInfo
                                 .frame(width: min(300, geo.size.width * 0.30))

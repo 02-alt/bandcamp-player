@@ -70,11 +70,13 @@ final class PlayerEngine: ObservableObject {
     /// Supplies the now-playing album's genre for the "Auto" EQ preset.
     var currentGenre: (@MainActor () -> String?)?
 
-    // MARK: Room / vinyl DSP (muffle + tube warmth + tape wow, on the same tap as the EQ)
+    // MARK: Room DSP (muffle + tube warmth, on the same tap as the EQ) + vinyl crackle
     @Published var roomEnabled: Bool = UserDefaults.standard.bool(forKey: "yoin.roomEnabled") {
         didSet { UserDefaults.standard.set(roomEnabled, forKey: "yoin.roomEnabled"); refreshDSP() }
     }
-    @Published var roomPresetName: String = UserDefaults.standard.string(forKey: "yoin.roomPreset") ?? Room.off.name {
+    /// A saved preset that no longer exists (Living Room, Boombox, Basement Show, Worn Tape,
+    /// Warped Cassette) reads as Off.
+    @Published var roomPresetName: String = Room.preset(named: UserDefaults.standard.string(forKey: "yoin.roomPreset") ?? "").name {
         didSet { UserDefaults.standard.set(roomPresetName, forKey: "yoin.roomPreset"); refreshDSP() }
     }
     /// Effect strength for the room DSP, 0 (barely there) … 1 (full). Applied as a wet/dry mix.
@@ -95,6 +97,21 @@ final class PlayerEngine: ObservableObject {
     var currentRoom: RoomProfile { roomEnabled ? Room.preset(named: roomPresetName) : Room.off }
     private var roomActive: Bool { !currentRoom.isNeutral }
     private var roomMix: Float { roomActive ? Float(min(1, max(0, roomAmount))) : 1 }
+    /// Record surface noise under the music, whatever is playing and whichever effect is on.
+    /// Mixed into the track by the EQ tap, so it follows volume, pause and AirPlay.
+    @Published var vinylCrackle: Bool = UserDefaults.standard.bool(forKey: "vinylCrackle") {
+        didSet { UserDefaults.standard.set(vinylCrackle, forKey: "vinylCrackle"); applyCrackle() }
+    }
+    /// The recording to mix in, once it's wanted and decoded.
+    private var crackle: CrackleLoop? { vinylCrackle ? CrackleLoop.loaded : nil }
+    /// Decodes the recording the first time it's needed (here and at launch), then applies it.
+    func applyCrackle() {
+        if vinylCrackle, CrackleLoop.loaded == nil {
+            Task { if await CrackleLoop.load() != nil { refreshDSP() } }
+        } else { refreshDSP() }
+    }
+    /// Anything to process at all? If not, the track plays without our tap.
+    private var dspActive: Bool { eqActive || roomActive || crackle != nil }
     /// True when the EQ is on and actually shaping the sound (a non-flat curve).
     private var eqActive: Bool { eqEnabled && eqGains.contains { abs($0) > 0.01 } }
 
@@ -137,9 +154,10 @@ final class PlayerEngine: ObservableObject {
     /// track and attach BEFORE playback starts, because a tap set after an item begins playing is
     /// ignored (this is why FX was silent — or stalled the item — on instant-start files).
     private func prepareDSP(for item: AVPlayerItem) -> DSPAttach {
-        guard eqActive || roomActive else { return .none }
+        guard dspActive else { return .none }
         let eq = AudioEQ(gains: eqActive ? eqGains : EQ.flat.gains,
                          room: roomActive ? currentRoom : Room.off, amount: roomMix)
+        eq.setCrackle(crackle)
         activeEQs.removeAll { $0.eq == nil }
         activeEQs.append(WeakEQ(eq))
         if let mix = eq.audioMix(for: item) {
@@ -152,13 +170,13 @@ final class PlayerEngine: ObservableObject {
     /// Apply an EQ or room change: push new coefficients live if the tap is already (un)attached
     /// as needed, else re-cue to (de)attach.
     private func refreshDSP() {
-        let want = eqActive || roomActive
+        let want = dspActive
         if want == eqAttached {
-            let g = eqGains
+            let g = eqActive ? eqGains : EQ.flat.gains
             let r = roomActive ? currentRoom : Room.off
             let m = roomMix
             activeEQs.removeAll { $0.eq == nil }
-            for box in activeEQs { box.eq?.set(gains: g, room: r); box.eq?.setAmount(m) }
+            for box in activeEQs { box.eq?.set(gains: g, room: r); box.eq?.setAmount(m); box.eq?.setCrackle(crackle) }
         } else if !djActive, let track = activeTrack, player != nil {
             let pos = currentTime, was = isPlaying
             teardownAV()
@@ -199,12 +217,7 @@ final class PlayerEngine: ObservableObject {
     var resumeAfterInterruption = false
     private var djActive = false
     private var positionTimer: Timer?
-    private var scrubbing = false
     private var lastAppliedRate: Float = -1
-    /// Target of an in-flight AVPlayer seek. While set, the periodic time observer must not
-    /// overwrite `currentTime` — a remote seek is async, so the player still reports the OLD
-    /// position for a moment, which would snap a just-scrubbed position back.
-    private var pendingSeek: Double?
 
     var current: Track? { queue.indices.contains(index) ? queue[index] : nil }
     var hasPrev: Bool { index > 0 }
@@ -375,42 +388,6 @@ final class PlayerEngine: ObservableObject {
         if isPlaying { p.rate = target } else { p.pause() }
     }
 
-    // MARK: Jog-wheel scrub (drag the disc to rewind / fast-forward)
-
-    /// Silence the active engine while the user drags the disc (the scratch engine makes
-    /// the sound). `isPlaying` is left unchanged so playback resumes cleanly on release.
-    func beginScrub() {
-        scrubbing = true
-        if djActive { vari.pause() } else { player?.pause(); lastAppliedRate = -1 }
-    }
-
-    /// Update the playback position during a scrub (UI + engines follow on release).
-    func scrub(to time: Double) {
-        guard duration > 0 else { return }
-        let t = max(0, min(duration, time))
-        currentTime = t
-        if !djActive, let p = player {
-            pendingSeek = t
-            p.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] done in
-                Task { @MainActor in
-                    // Only the latest seek clears the guard; earlier (cancelled) ones don't.
-                    guard let self, done, let ps = self.pendingSeek, abs(ps - t) < 0.05 else { return }
-                    self.pendingSeek = nil
-                }
-            }
-        }
-    }
-
-    /// Resume (only if it was playing) once the disc is released.
-    func endScrub(resumePlaying: Bool) {
-        scrubbing = false
-        if djActive {
-            if resumePlaying { vari.play(fromSeconds: currentTime) } else { vari.play(fromSeconds: currentTime); vari.pause() }
-        } else if resumePlaying {
-            applyRate()
-        }
-    }
-
     // MARK: Engine setup / switching
 
     private func startCurrent() {
@@ -483,7 +460,7 @@ final class PlayerEngine: ObservableObject {
         // (below) until it's on, because a tap set after an item begins playing is ignored.
         let attach = prepareDSP(for: item)
         // Intent, not `item.audioMix != nil`: a pending tap attaches after the track loads.
-        eqAttached = eqActive || roomActive
+        eqAttached = dspActive
         let p = player ?? AVPlayer()
         // Remote streams need to buffer before a rate is applied; local files start instantly.
         p.automaticallyWaitsToMinimizeStalling = !track.streamURL.isFileURL
@@ -495,7 +472,7 @@ final class PlayerEngine: ObservableObject {
         timeObserver = p.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             Task { @MainActor in
                 guard let self, !self.djActive else { return }
-                if !self.scrubbing && self.pendingSeek == nil { self.currentTime = time.seconds.isFinite ? time.seconds : 0 }
+                self.currentTime = time.seconds.isFinite ? time.seconds : 0
                 // Preview cap: stop at the limit and hand off to the buy wall (once per track).
                 if !self.cappedCurrent, let track = self.activeTrack,
                    let cap = self.previewCap?(track), self.currentTime >= cap {
@@ -589,7 +566,7 @@ final class PlayerEngine: ObservableObject {
         stopPositionTimer()
         positionTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                guard let self, self.djActive, self.isPlaying, !self.scrubbing else { return }
+                guard let self, self.djActive, self.isPlaying else { return }
                 self.currentTime = min(self.duration, self.vari.currentSeconds)
             }
         }

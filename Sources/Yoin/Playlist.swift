@@ -104,8 +104,7 @@ enum PlaylistStore {
 }
 
 /// The recipe behind an auto-generated ("smart") playlist: its track list is recomputed from
-/// listening history + the library instead of being hand-curated. (The macOS `.tempo` rule is
-/// omitted on iOS — it needs the BPM/tempo analyzers, which aren't ported yet.)
+/// listening history + the library instead of being hand-curated.
 enum SmartRule: Codable, Equatable {
     /// Retired — replaced by the Rediscovery and Never played radio stations. Still decodes so old
     /// records load; such playlists are dropped on launch.

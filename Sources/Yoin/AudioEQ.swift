@@ -52,17 +52,14 @@ struct RoomProfile: Equatable, Identifiable, Sendable {
     let highpassHz: Double  // 0 = no high-pass (keep the lows)
     let drive: Float        // tube saturation, 0 = clean; ~1–2.5 is musical
     let trim: Float         // linear output gain to recover lost energy
-    /// Tape wow & flutter depth, 0 = off … ~1 = heavily warped. Drives a modulated delay line that
-    /// wobbles the pitch (slow "wow" + fast "flutter"), like a worn cassette or a warped record.
-    let wow: Float
     var id: String { name }
     var isNeutral: Bool {
-        lowpassHz == 0 && highpassHz == 0 && drive == 0 && wow == 0 && abs(trim - 1) < 0.001
+        lowpassHz == 0 && highpassHz == 0 && drive == 0 && abs(trim - 1) < 0.001
     }
 
-    init(name: String, lowpassHz: Double, highpassHz: Double, drive: Float, trim: Float, wow: Float = 0) {
+    init(name: String, lowpassHz: Double, highpassHz: Double, drive: Float, trim: Float) {
         self.name = name; self.lowpassHz = lowpassHz; self.highpassHz = highpassHz
-        self.drive = drive; self.trim = trim; self.wow = wow
+        self.drive = drive; self.trim = trim
     }
 }
 
@@ -72,13 +69,8 @@ enum Room {
     static let off = RoomProfile(name: "Off", lowpassHz: 0, highpassHz: 0, drive: 0, trim: 1)
     static let presets: [RoomProfile] = [
         RoomProfile(name: "Tube Warmth",    lowpassHz: 0,    highpassHz: 0,   drive: 2.2, trim: 0.92),
-        RoomProfile(name: "Living Room",    lowpassHz: 9000, highpassHz: 0,   drive: 1.0, trim: 1.0),
-        RoomProfile(name: "Boombox",        lowpassHz: 6000, highpassHz: 220, drive: 1.6, trim: 1.25),
         RoomProfile(name: "Old Radio",      lowpassHz: 3200, highpassHz: 400, drive: 1.2, trim: 1.4),
         RoomProfile(name: "Through a Wall", lowpassHz: 1500, highpassHz: 120, drive: 0,   trim: 1.7),
-        RoomProfile(name: "Basement Show",  lowpassHz: 5000, highpassHz: 90,  drive: 1.8, trim: 1.1),
-        RoomProfile(name: "Worn Tape",      lowpassHz: 12000, highpassHz: 0,  drive: 1.2, trim: 1.0, wow: 0.5),
-        RoomProfile(name: "Warped Cassette", lowpassHz: 7000, highpassHz: 60, drive: 1.5, trim: 1.1, wow: 1.0),
     ]
 
     static func preset(named name: String) -> RoomProfile {
@@ -94,7 +86,14 @@ enum Room {
 /// leaves the normal AVPlayer path completely untouched.
 final class AudioEQ: @unchecked Sendable {
     private var gains: [Float]
-    private var lock = os_unfair_lock_s()
+    /// Heap-allocated so the lock has a stable address: `&lock` on a stored class property isn't
+    /// guaranteed to point at the same memory each time (undefined behaviour for os_unfair_lock).
+    /// A raw lock (not OSAllocatedUnfairLock) keeps the render callback free of closures.
+    private let lock: os_unfair_lock_t = {
+        let l = os_unfair_lock_t.allocate(capacity: 1)
+        l.initialize(to: os_unfair_lock_s())
+        return l
+    }()
 
     // Set in prepare(), used in process().
     private var sampleRate: Double = 44_100
@@ -127,16 +126,13 @@ final class AudioEQ: @unchecked Sendable {
     private var scratch: [[Float]] = []
     private var maxFrames: Int = 4096
 
-    // Tape wow & flutter: a per-channel delay line whose read head is modulated by a slow "wow"
-    // LFO plus a faster "flutter" LFO, producing pitch wobble. Buffers/phases allocated in prepare;
-    // `wowIntensity` is the render-thread snapshot (0 = bypassed).
-    private var wowIntensity: Float = 0
-    private var tapeBuf: [[Float]] = []       // per-channel ring buffer
-    private var tapeWrite: [Int] = []         // per-channel write index
-    private var tapeN = 0                      // ring length (samples)
-    private var modBuf: [Double] = []          // per-frame delay (samples), shared across channels
-    private var wowPhase = 0.0
-    private var flutPhase = 0.0
+    /// Record surface noise, mixed in before everything else so the room effects shape it along with
+    /// the music (nil = off). `crackleAt` is the render thread's place in the loop; it starts somewhere
+    /// random so two tracks don't open on the same click.
+    private var crackle: CrackleLoop?
+    private var crackleAt: Double = -1
+    /// Same level as the Mac: faint on purpose.
+    static let crackleGain: Float = 0.28
 
     init(gains: [Float], room: RoomProfile = Room.off, amount: Float = 1) {
         self.gains = gains
@@ -147,37 +143,44 @@ final class AudioEQ: @unchecked Sendable {
     }
 
     func setGains(_ g: [Float]) {
-        os_unfair_lock_lock(&lock)
+        os_unfair_lock_lock(lock)
         gains = g
         let sr = sampleRate
-        os_unfair_lock_unlock(&lock)
+        os_unfair_lock_unlock(lock)
         buildSetup(sampleRate: sr)
     }
 
     func setRoom(_ r: RoomProfile) {
-        os_unfair_lock_lock(&lock)
+        os_unfair_lock_lock(lock)
         room = r
         let sr = sampleRate
-        os_unfair_lock_unlock(&lock)
+        os_unfair_lock_unlock(lock)
         buildSetup(sampleRate: sr)
     }
 
     /// Update gains + room together with a single coefficient rebuild (the live EQ/room path changes
     /// both at once; calling setGains then setRoom would build the biquad cascade twice).
     func set(gains g: [Float], room r: RoomProfile) {
-        os_unfair_lock_lock(&lock)
+        os_unfair_lock_lock(lock)
         gains = g
         room = r
         let sr = sampleRate
-        os_unfair_lock_unlock(&lock)
+        os_unfair_lock_unlock(lock)
         buildSetup(sampleRate: sr)
     }
 
     /// Live-update the wet/dry amount (0…1). Cheap — no coefficient rebuild.
     func setAmount(_ a: Float) {
-        os_unfair_lock_lock(&lock)
+        os_unfair_lock_lock(lock)
         wetMix = max(0, min(1, a))
-        os_unfair_lock_unlock(&lock)
+        os_unfair_lock_unlock(lock)
+    }
+
+    /// Turn the surface noise on (with its recording) or off. Live, like the amount.
+    func setCrackle(_ loop: CrackleLoop?) {
+        os_unfair_lock_lock(lock)
+        crackle = loop
+        os_unfair_lock_unlock(lock)
     }
 
     // MARK: Tap
@@ -214,35 +217,28 @@ final class AudioEQ: @unchecked Sendable {
     // MARK: Called from the tap callbacks (fromOpaque)
 
     fileprivate func prepare(sampleRate sr: Double, channels ch: Int, maxFrames mf: Int) {
-        os_unfair_lock_lock(&lock)
+        os_unfair_lock_lock(lock)
         sampleRate = sr
         channels = max(1, ch)
-        // Allocate the dry/mod scratch with generous headroom over the reported max frames, so a
-        // later format/route change delivering a bigger render buffer still gets blend + tape
+        // Allocate the dry scratch with generous headroom over the reported max frames, so a
+        // later format/route change delivering a bigger render buffer still gets the blend
         // (rather than silently jumping to full-wet). Allocation only happens here, never on the RT
         // thread; `count <= maxFrames` in process() stays as the final overflow guard.
         maxFrames = max(mf, 8192)
         delays = Array(repeating: [Float](repeating: 0, count: 2 * sections + 2), count: channels)
         // Pre-allocated dry-signal scratch (one contiguous buffer per channel) for the wet/dry mix.
         scratch = Array(repeating: [Float](repeating: 0, count: maxFrames), count: channels)
-        // Tape delay line: ~30 ms is plenty for the wow/flutter centre (~6 ms) plus modulation.
-        tapeN = max(1024, Int(0.03 * sr))
-        tapeBuf = Array(repeating: [Float](repeating: 0, count: tapeN), count: channels)
-        tapeWrite = Array(repeating: 0, count: channels)
-        modBuf = [Double](repeating: 0, count: maxFrames)
-        wowPhase = 0; flutPhase = 0
-        os_unfair_lock_unlock(&lock)
+        os_unfair_lock_unlock(lock)
         buildSetup(sampleRate: sr)
     }
 
     fileprivate func unprepareTap() {
-        os_unfair_lock_lock(&lock)
+        os_unfair_lock_lock(lock)
         let s = setup, p = pendingSetup, r = retiredSetup
         setup = nil; pendingSetup = nil; retiredSetup = nil
         delays = []
         scratch = []
-        tapeBuf = []; tapeWrite = []; tapeN = 0; modBuf = []
-        os_unfair_lock_unlock(&lock)
+        os_unfair_lock_unlock(lock)
         if let s { vDSP_biquad_DestroySetup(s) }
         if let p { vDSP_biquad_DestroySetup(p) }
         if let r { vDSP_biquad_DestroySetup(r) }
@@ -252,10 +248,10 @@ final class AudioEQ: @unchecked Sendable {
     /// for the render thread to pick up. Any setup already superseded (an unconsumed pending, or
     /// one the render thread retired) is freed here — never on the audio thread.
     private func buildSetup(sampleRate sr: Double) {
-        os_unfair_lock_lock(&lock)
+        os_unfair_lock_lock(lock)
         let g = gains
         let r = room
-        os_unfair_lock_unlock(&lock)
+        os_unfair_lock_unlock(lock)
 
         // 5 coefficients per section: b0, b1, b2, a1, a2 (a0 normalised to 1).
         var coeffs = [Double](); coeffs.reserveCapacity(sections * 5)
@@ -282,15 +278,14 @@ final class AudioEQ: @unchecked Sendable {
         let newSetup = vDSP_biquad_CreateSetup(coeffs, vDSP_Length(sections))
 
         // Publish for the render thread, and reclaim anything already superseded (off-RT).
-        os_unfair_lock_lock(&lock)
+        os_unfair_lock_lock(lock)
         satDrive = r.drive
         satTrim = r.trim
-        wowIntensity = r.wow
         let stalePending = pendingSetup
         pendingSetup = newSetup
         let retired = retiredSetup
         retiredSetup = nil
-        os_unfair_lock_unlock(&lock)
+        os_unfair_lock_unlock(lock)
         if let stalePending { vDSP_biquad_DestroySetup(stalePending) }
         if let retired { vDSP_biquad_DestroySetup(retired) }
     }
@@ -318,7 +313,7 @@ final class AudioEQ: @unchecked Sendable {
 
     fileprivate func process(_ bufferList: UnsafeMutablePointer<AudioBufferList>, frames: CMItemCount) {
         // Pointer-swap only — no allocation or free on the audio thread.
-        os_unfair_lock_lock(&lock)
+        os_unfair_lock_lock(lock)
         if let np = pendingSetup {
             retiredSetup = setup   // hand the old one back for the builder to free off-RT
             setup = np
@@ -328,9 +323,9 @@ final class AudioEQ: @unchecked Sendable {
         let drive = satDrive
         let trim = satTrim
         let mix = wetMix
-        let wow = wowIntensity
+        let noise = crackle
         let sr = sampleRate
-        os_unfair_lock_unlock(&lock)
+        os_unfair_lock_unlock(lock)
         guard let setup else { return }
         let abl = UnsafeMutableAudioBufferListPointer(bufferList)
         let n = vDSP_Length(frames)
@@ -338,26 +333,14 @@ final class AudioEQ: @unchecked Sendable {
         // Below full strength, keep a dry copy so the effect can be blended back (the "Amount" bar).
         let blend = mix < 0.999 && count <= maxFrames
 
-        // Tape wow & flutter: precompute this frame's read-head delay (shared across channels) by
-        // advancing a slow "wow" LFO plus a faster "flutter" LFO. Centre delay stays > modulation
-        // so the read head never overruns the write head.
-        let tape = wow > 0 && count <= maxFrames && tapeN > 2
-        if tape {
-            let twoPi = 2 * Double.pi
-            let wInc = twoPi * 0.6 / sr           // wow ~0.6 Hz
-            let fInc = twoPi * 6.5 / sr           // flutter ~6.5 Hz
-            let center = 0.006 * sr               // 6 ms nominal delay
-            let wAmp = Double(wow) * 0.004 * sr    // up to ±4 ms
-            let fAmp = Double(wow) * 0.0009 * sr   // up to ±0.9 ms
-            var wp = wowPhase, fp = flutPhase
-            modBuf.withUnsafeMutableBufferPointer { m in
-                for i in 0..<count {
-                    m[i] = center + wAmp * sin(wp) + fAmp * sin(fp)
-                    wp += wInc; fp += fInc
-                }
-            }
-            wowPhase = wp.truncatingRemainder(dividingBy: twoPi)
-            flutPhase = fp.truncatingRemainder(dividingBy: twoPi)
+        // Where this block of surface noise starts (the same for every channel).
+        var noiseAt = 0.0, noiseStep = 1.0
+        if let noise {
+            let length = Double(noise.frames)
+            if crackleAt < 0 { crackleAt = Double.random(in: 0..<length) }
+            noiseAt = crackleAt
+            noiseStep = noise.sampleRate / sr
+            crackleAt = (noiseAt + noiseStep * Double(count)).truncatingRemainder(dividingBy: length)
         }
         // Handles both non-interleaved (one buffer per channel) and interleaved (one buffer,
         // mNumberChannels > 1) float32 layouts.
@@ -370,6 +353,8 @@ final class AudioEQ: @unchecked Sendable {
                 guard channelIndex < delays.count else { break }
                 let base = floats + c
                 let stride = vDSP_Stride(ch)
+                noise?.mix(into: base, stride: ch, count: count, channel: channelIndex,
+                           from: noiseAt, step: noiseStep, gain: Self.crackleGain)
                 // Stash the dry (pre-effect) signal for the wet/dry blend below.
                 if blend, channelIndex < scratch.count {
                     scratch[channelIndex].withUnsafeMutableBufferPointer { s in
@@ -389,28 +374,6 @@ final class AudioEQ: @unchecked Sendable {
                     var t = trim
                     vDSP_vsmul(base, stride, &t, base, stride, n)
                 }
-                // Tape wow & flutter: write each sample into the ring and read back a
-                // fractionally-delayed one, so the modulated read head warps the pitch.
-                if tape, channelIndex < tapeBuf.count {
-                    let N = tapeN
-                    tapeBuf[channelIndex].withUnsafeMutableBufferPointer { rb in
-                        modBuf.withUnsafeBufferPointer { m in
-                            var w = tapeWrite[channelIndex]
-                            for i in 0..<count {
-                                rb[w] = base[i * ch]
-                                var r = Double(w) - m[i]
-                                if r < 0 { r += Double(N) }
-                                let i0 = Int(r)
-                                let frac = Float(r - Double(i0))
-                                let a = rb[i0]
-                                let b = rb[i0 + 1 >= N ? 0 : i0 + 1]
-                                base[i * ch] = a + (b - a) * frac
-                                w += 1; if w >= N { w = 0 }
-                            }
-                            tapeWrite[channelIndex] = w
-                        }
-                    }
-                }
                 // Wet/dry blend: out = wet·mix + dry·(1−mix).
                 if blend, channelIndex < scratch.count {
                     var wet = mix, dry = 1 - mix
@@ -428,6 +391,8 @@ final class AudioEQ: @unchecked Sendable {
         if let s = setup { vDSP_biquad_DestroySetup(s) }
         if let p = pendingSetup { vDSP_biquad_DestroySetup(p) }
         if let r = retiredSetup { vDSP_biquad_DestroySetup(r) }
+        lock.deinitialize(count: 1)
+        lock.deallocate()
     }
 }
 
