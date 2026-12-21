@@ -34,10 +34,6 @@ struct SettingsView: View {
     @State private var autoEnrich = MetadataPrefs.autoEnrich
     @State private var creditsSource = MetadataPrefs.creditsSource
 
-    // Profile
-    @State private var cropImage: PlatformImage?
-    @State private var showCrop = false
-    @State private var pickingPhoto = false
     @State private var importingMusic = false
     @State private var shareCopied = false
 
@@ -71,27 +67,6 @@ struct SettingsView: View {
             CloudSendView().environmentObject(state).environment(\.palette, p)
         }
         #endif
-        .sheet(isPresented: $showCrop) {
-            if let img = cropImage {
-                ProfileCropSheet(image: img,
-                                 onCancel: { showCrop = false; cropImage = nil },
-                                 onCrop: { data in
-                    state.profile.avatar = data
-                    state.saveProfile()
-                    showCrop = false
-                    cropImage = nil
-                })
-            }
-        }
-        .fileImporter(isPresented: $pickingPhoto, allowedContentTypes: [.image]) { result in
-            guard case let .success(url) = result else { return }
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            if let img = PlatformImage.load(contentsOf: url) {
-                cropImage = img
-                showCrop = true
-            }
-        }
         #if !os(macOS)
         .fileImporter(isPresented: $importingMusic,
                       allowedContentTypes: [.audio, .folder],
@@ -126,59 +101,6 @@ struct SettingsView: View {
             ScrollView {
                 // Stack rhythm: cards are distinct sections → the large step (s6) between them.
                 VStack(alignment: .leading, spacing: Space.s6) {
-                    // Profile
-                card("Profile", icon: "person.crop.circle") {
-                    HStack(spacing: Space.s4) {
-                        avatar
-                        VStack(alignment: .leading, spacing: Space.s2) {
-                            TextField("Your name", text: Binding(
-                                get: { state.profile.name },
-                                set: { state.profile.name = $0 }
-                            ))
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(p.text)
-                            .onSubmit { state.saveProfile() }
-                            .frame(maxWidth: 220, alignment: .leading)
-                            .accessibilityLabel("Your display name")
-
-                            HStack(spacing: Space.s3) {
-                                pillButton(state.profile.avatar == nil ? "Add photo" : "Change photo",
-                                           subtle: true) { pickPhoto() }
-                                if state.profile.avatar != nil {
-                                    pillButton("Remove", subtle: true) {
-                                        state.profile.avatar = nil; state.saveProfile()
-                                    }
-                                }
-                            }
-                        }
-                        Spacer()
-                    }
-                    Divider().overlay(p.edgeSoft)
-                    let recapButtons = HStack(spacing: Space.s3) {
-                        pillButton("Open recap", subtle: true) {
-                            withAnimation(.easeInOut(duration: 0.15)) { state.screen = .recap }
-                        }
-                        pillButton(shareCopied ? "Link copied" : "Share top 10") { shareTopTen() }
-                    }
-                    // Side-by-side where it fits (Mac/iPad); stacks on a narrow phone.
-                    ViewThatFits(in: .horizontal) {
-                        row("Your recap") { recapButtons }
-                        VStack(alignment: .leading, spacing: Space.s3) {
-                            Text("Your recap").font(.system(size: 14, weight: .medium))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            recapButtons
-                        }
-                    }
-                    note("Copies a private link — your listening data rides inside the URL, so nothing is uploaded. Each album links to Bandcamp so friends can support the artists.")
-                }
-
-                // Where your music comes from — opens the collection map.
-                MapStatCard()
-
-                // Listening stats — always-on counterpart to the year-end recap.
-                ListeningStatsCard()
-
                 // Appearance — visual theme picker.
                 card("Appearance", icon: "paintbrush") {
                     HStack(spacing: Space.s3) {
@@ -193,23 +115,6 @@ struct SettingsView: View {
                     toggleRow("Ambient player background", isOn: $state.ambientPlayerBG)
                     note("Now Playing fills its background with slowly drifting, blurred copies of the cover — the Apple Music look. Off falls back to a single blurred cover. Automatically disabled under Reduce Motion.")
                 }
-
-                #if os(macOS)
-                // Cover carousel — the macOS Crate coverflow style (iOS uses the cover wheel).
-                card("Cover carousel", icon: "square.stack") {
-                    HStack(spacing: Space.s3) {
-                        ForEach(CrateStyle.allCases) { style in
-                            choiceTile(title: style.label,
-                                       subtitle: style.blurb,
-                                       selected: state.crateStyle == style) {
-                                carouselPreview(style)
-                            } action: {
-                                withAnimation(.easeInOut(duration: 0.2)) { state.crateStyle = style }
-                            }
-                        }
-                    }
-                }
-                #endif
 
                 // Slowed + Reverb (DJ mode)
                 card("Slowed + Reverb", icon: "dial.medium") {
@@ -501,41 +406,13 @@ struct SettingsView: View {
     #if os(iOS)
     private var iosForm: some View {
         Form {
-            // Profile — tappable card that pushes the full profile screen.
-            Section {
-                NavigationLink {
-                    ProfileDetailView()
-                } label: {
-                    HStack(spacing: Space.s4) {
-                        avatar.frame(width: 60, height: 60).accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(state.profile.hasName ? state.profile.name : "Your name")
-                                .font(.title2.bold())
-                                .foregroundStyle(state.profile.hasName ? p.text : p.muted)
-                            Text(state.profile.about.isEmpty
-                                 ? "Add a photo, name and about"
-                                 : state.profile.about)
-                                .font(.subheadline)
-                                .foregroundStyle(p.muted)
-                                .lineLimit(1)
-                        }
-                    }
-                    .padding(.vertical, Space.s2)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityHint("Edit your profile")
-                }
-            }
-
-            // You — recap, map, stats, share (icons give affordance in the monochrome theme).
+            // You — recap, map, share (icons give affordance in the monochrome theme).
             Section {
                 Button { showRecap = true } label: {
                     Label("Your recap", systemImage: "sparkles")
                 }
                 Button { state.showCollectionMap = true } label: {
                     Label("Collection map", systemImage: "globe.europe.africa.fill")
-                }
-                NavigationLink { LazyView { statsScreen } } label: {
-                    Label("Listening stats", systemImage: "chart.bar.fill")
                 }
                 Button { shareTopTen() } label: {
                     Label(shareCopied ? "Link copied" : "Share top 10",
@@ -603,44 +480,17 @@ struct SettingsView: View {
 
     // MARK: iOS — pushed detail screens (keep the top level short and scannable)
 
-    @ViewBuilder private var statsScreen: some View {
-        ScrollView {
-            VStack(spacing: Space.s5) {
-                MapStatCard()
-                ListeningStatsCard(asScreen: true)
-            }
-            .padding(Space.s4)
-            .frame(maxWidth: .infinity)
-        }
-        .background(p.page.ignoresSafeArea())
-        .navigationTitle("Listening stats")
-        .navigationBarTitleDisplayMode(.inline)
-        .tint(p.accent)
-    }
-
     @ViewBuilder private var nowPlayingScreen: some View {
         Form {
             Section {
-                Picker("Style", selection: $state.nowPlayingStyle) {
-                    ForEach(NowPlayingStyle.allCases) { Text($0.label).tag($0) }
-                }
-                // The corner designer is a native menu-pill Picker in the SAME section as the
-                // style picker (so they read as a matched pair), with the live phone mockup below.
-                if state.nowPlayingStyle == .panels {
-                    Picker("Top-right button", selection: $state.npCornerAction) {
-                        ForEach(NPCornerAction.allCases) { a in
-                            Label(a.label, systemImage: a == .none ? "circle.dashed" : a.icon).tag(a)
-                        }
-                    }
-                }
-                // The button to the right of the volume bar (mirrors the heart on the left) —
-                // customizable in both styles. AirPlay by default.
+                // The button to the right of the volume bar (mirrors the heart on the left).
+                // AirPlay by default.
                 Picker("Volume-bar button", selection: $state.npVolumeAction) {
                     ForEach(NPCornerAction.allCases) { a in
                         Label(a.label, systemImage: a == .none ? "circle.dashed" : a.icon).tag(a)
                     }
                 }
-                // One live mockup reflects both the corner action and the volume-bar button.
+                // A live mockup reflects the volume-bar button.
                 VStack(spacing: Space.s4) {
                     cornerPhoneMockup
                 }
@@ -649,9 +499,7 @@ struct SettingsView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .listRowBackground(Color.clear)
             } footer: {
-                Text(state.nowPlayingStyle == .panels
-                     ? "\(state.nowPlayingStyle.blurb) The top-right corner and the volume-bar button (right of the heart) each carry a quick action."
-                     : "\(state.nowPlayingStyle.blurb) The volume-bar button (right of the heart) carries a quick action — AirPlay by default.")
+                Text("The volume-bar button (right of the heart) carries a quick action — AirPlay by default.")
             }
         }
         .navigationTitle("Now Playing")
@@ -659,7 +507,7 @@ struct SettingsView: View {
         .tint(p.accent)
     }
 
-    // MARK: Corner-action visual picker
+    // MARK: Volume-bar action visual picker
 
     // Full logical iPhone-15 point size; the real screen is designed at this size then scaled
     // down, so its layout/proportions are always correct (never hand-cramped).
@@ -667,7 +515,7 @@ struct SettingsView: View {
     private let mockDesignH: CGFloat = 852
     private let mockTargetW: CGFloat = 150
 
-    /// A real, dimmed Now-Playing screen inside an iPhone bezel, whose top-right button reflects
+    /// A real, dimmed Now-Playing screen inside an iPhone bezel, whose volume-bar button reflects
     /// the chosen action live.
     private var cornerPhoneMockup: some View {
         let scale = mockTargetW / mockDesignW
@@ -689,13 +537,11 @@ struct SettingsView: View {
             .overlay(RoundedRectangle(cornerRadius: screenRadius + bezel, style: .continuous)
                 .strokeBorder(.white.opacity(0.14), lineWidth: 1))
             .shadow(color: .black.opacity(0.4), radius: 22, y: 12)
-            .animation(.spring(response: 0.32, dampingFraction: 0.7), value: state.npCornerAction)
             .animation(.spring(response: 0.32, dampingFraction: 0.7), value: state.npVolumeAction)
-            .animation(.spring(response: 0.32, dampingFraction: 0.7), value: state.nowPlayingStyle)
     }
 
-    /// The panels Now-Playing screen laid out at full phone size (dim + live corner button
-    /// included), for `cornerPhoneMockup` to scale down. Static / non-interactive.
+    /// The Now-Playing screen laid out at full phone size (dimmed, header buttons floated on top),
+    /// for `cornerPhoneMockup` to scale down. Static / non-interactive.
     private var nowPlayingFullPreview: some View {
         let album = previewAlbum
         let title = player.current?.title ?? album.title
@@ -713,11 +559,6 @@ struct SettingsView: View {
                 AlbumArt(album: album, corner: 18)
                     .frame(width: mockDesignW * 0.66, height: mockDesignW * 0.66)
                     .shadow(color: .black.opacity(0.16), radius: 20, y: 8)
-                HStack(spacing: 7) {
-                    ForEach(0..<3, id: \.self) { i in
-                        Circle().fill(i == 1 ? p.text : p.text.opacity(0.25)).frame(width: 7, height: 7)
-                    }
-                }.padding(.top, 18)
                 Spacer(minLength: 0)
                 VStack(spacing: 6) {
                     Text(title).font(.system(size: 24, weight: .bold)).kerning(-0.4).lineLimit(1)
@@ -757,20 +598,15 @@ struct SettingsView: View {
                 Capsule().fill(.black).frame(width: 118, height: 34).padding(.top, 14)
                 HStack(spacing: 8) {
                     Spacer()
-                    // Panels frees the corner for the chosen action; disc keeps Lyrics + Credits.
-                    if state.nowPlayingStyle == .panels {
-                        cornerLiveButton
-                    } else {
-                        liveCircle("quote.bubble")
-                        liveCircle("person.2.fill")
-                    }
+                    liveCircle("quote.bubble")
+                    liveCircle("person.2.fill")
                 }.padding(.horizontal, 22).padding(.top, 6)
                 Spacer()
             }
         }
     }
 
-    /// A header glyph floated above the mockup's dim so it reads as "live" (matches `cornerLiveButton`).
+    /// A header glyph floated above the mockup's dim so it reads as "live".
     private func liveCircle(_ system: String) -> some View {
         Image(systemName: system).font(.system(size: 18, weight: .semibold))
             .foregroundStyle(.white)
@@ -798,19 +634,6 @@ struct SettingsView: View {
         guard d.isFinite, d > 0 else { return "0:00" }
         let s = Int(d)
         return String(format: "%d:%02d", s / 60, s % 60)
-    }
-
-    /// The native-looking corner button that swaps its glyph (and pulses) as the action changes.
-    private var cornerLiveButton: some View {
-        let none = state.npCornerAction == .none
-        return Image(systemName: none ? "circle.dashed" : state.npCornerAction.icon)
-            .font(.system(size: 18, weight: .semibold))
-            .foregroundStyle(.white.opacity(none ? 0.55 : 1))
-            .frame(width: 44, height: 44)
-            .background(Circle().fill(.white.opacity(none ? 0.06 : 0.18)))
-            .overlay(Circle().strokeBorder(.white.opacity(none ? 0.25 : 0.45), lineWidth: 1.5))
-            .contentTransition(.symbolEffect(.replace))
-            .symbolEffect(.bounce, value: state.npCornerAction)
     }
 
     @ViewBuilder private var appearanceScreen: some View {
@@ -1141,25 +964,7 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: Profile helpers
-
-    private var avatar: some View {
-        ZStack {
-            Circle().fill(p.glassFill)
-            if let img = state.profile.avatarImage {
-                Image(platformImage: img).resizable().scaledToFill()
-                    .clipShape(Circle())
-            } else {
-                Image(systemName: "person.fill")
-                    .font(.system(size: 26)).foregroundStyle(p.muted2)
-            }
-            Circle().strokeBorder(p.edgeSoft, lineWidth: 1)
-        }
-        .frame(width: 72, height: 72)
-        .accessibilityHidden(true)
-    }
-
-    private func pickPhoto() { pickingPhoto = true }
+    // MARK: Sharing
 
     private func shareTopTen() {
         let recap = RecapBuilder.build(year: year, albums: state.albums)
@@ -1275,47 +1080,6 @@ struct SettingsView: View {
     }
 
     @ViewBuilder
-    private func carouselPreview(_ style: CrateStyle) -> some View {
-        switch style {
-        case .coverflow:
-            // Three covers fanned to the right.
-            ZStack {
-                ForEach(0..<3, id: \.self) { i in
-                    RoundedRectangle(cornerRadius: 3)
-                        .fill(p.text.opacity(0.9 - Double(i) * 0.28))
-                        .frame(width: 30, height: 30)
-                        .rotation3DEffect(.degrees(-28), axis: (x: 0, y: 1, z: 0))
-                        .offset(x: CGFloat(i) * 14 - 10)
-                        .zIndex(Double(3 - i))
-                }
-            }
-        case .vinyl:
-            // A disc slipped out to the left of a sleeve.
-            ZStack {
-                Circle().fill(Color.black)
-                    .overlay(Circle().fill(p.text).frame(width: 10, height: 10))
-                    .overlay(Circle().strokeBorder(p.text.opacity(0.15), lineWidth: 1).padding(4))
-                    .frame(width: 34, height: 34)
-                    .offset(x: -14)
-                RoundedRectangle(cornerRadius: 3).fill(p.text.opacity(0.9))
-                    .frame(width: 30, height: 30)
-                    .offset(x: 8)
-            }
-        case .spread:
-            // Many covers spread evenly, shrinking little.
-            ZStack {
-                ForEach(0..<5, id: \.self) { i in
-                    RoundedRectangle(cornerRadius: 3)
-                        .fill(p.text.opacity(0.9 - Double(i) * 0.15))
-                        .frame(width: 24, height: 24)
-                        .rotation3DEffect(.degrees(-22), axis: (x: 0, y: 1, z: 0))
-                        .offset(x: CGFloat(i) * 12 - 24)
-                        .zIndex(Double(5 - i))
-                }
-            }
-        }
-    }
-
     private func miniStyleButton(_ s: MiniPlayerStyle) -> some View {
         let on = state.miniPlayerStyle == s
         return Button {

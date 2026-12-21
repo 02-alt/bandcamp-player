@@ -119,6 +119,7 @@ struct YoinApp: App {
                     player.previewCapReached = { [weak state] track in state?.showPreviewWall(for: track) }
                     // Feed the now-playing album's genre to the EQ "Auto" preset.
                     player.currentGenre = { [weak state] in state?.nowPlayingAlbum?.genre }
+                    if player.vinylCrackle { player.applyCrackle() }
                     if WhatsNew.shouldAutoShow() { state.showWhatsNew = true }
                     // Show last month's listening receipt once, at the start of a new month.
                     else if let m = MonthlyReceipt.shouldAutoShow() { state.receiptMonth = m }
@@ -374,12 +375,6 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// Which cover carousel to show on the Crate screen. Persisted.
-    @Published var crateStyle: CrateStyle =
-        CrateStyle(rawValue: UserDefaults.standard.string(forKey: "yoin.crateStyle") ?? "") ?? .coverflow {
-        didSet { UserDefaults.standard.set(crateStyle.rawValue, forKey: "yoin.crateStyle") }
-    }
-
     /// Which floating mini-player look to use. Persisted.
     @Published var miniPlayerStyle: MiniPlayerStyle =
         MiniPlayerStyle(rawValue: UserDefaults.standard.string(forKey: "yoin.miniStyle") ?? "") ?? .cover {
@@ -389,21 +384,6 @@ final class AppState: ObservableObject {
             MiniPlayerController.shared.restyle()
             #endif
         }
-    }
-
-    /// How the Now Playing screen presents its hero. Persisted.
-    /// `.disc` = the spinning jog-wheel disc; `.panels` = a swipeable Info / Cover / Lyrics
-    /// hero (only the top area pages; the transport stays fixed). iOS-facing.
-    @Published var nowPlayingStyle: NowPlayingStyle =
-        NowPlayingStyle(rawValue: UserDefaults.standard.string(forKey: "yoin.nowPlayingStyle") ?? "") ?? .disc {
-        didSet { UserDefaults.standard.set(nowPlayingStyle.rawValue, forKey: "yoin.nowPlayingStyle") }
-    }
-
-    /// The customizable top-right button on the Now Playing screen (Panels style only).
-    /// Default `.none`. Persisted.
-    @Published var npCornerAction: NPCornerAction =
-        NPCornerAction(rawValue: UserDefaults.standard.string(forKey: "yoin.npCornerAction") ?? "") ?? .none {
-        didSet { UserDefaults.standard.set(npCornerAction.rawValue, forKey: "yoin.npCornerAction") }
     }
 
     /// The button to the right of the volume bar on the Now Playing screen (mirrors the heart on
@@ -546,6 +526,7 @@ final class AppState: ObservableObject {
     }()
 
     init() {
+        Self.dropRetiredSettings()
         // Restore the saved library (imported files + downloaded Bandcamp albums).
         let saved = Library.load()
         if !saved.isEmpty { albums = saved }
@@ -560,6 +541,14 @@ final class AppState: ObservableObject {
             Task { @MainActor in self?.refreshCloudCatalog(announce: true) }
         }
         #endif
+    }
+
+    /// Settings whose screens are gone (Disc/Panels Now Playing style, its corner button, the
+    /// Wall/Vinyl crate styles). Clearing them means everyone gets the one remaining look.
+    private static func dropRetiredSettings() {
+        for key in ["yoin.nowPlayingStyle", "yoin.npCornerAction", "yoin.crateStyle"] {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
     }
 
     // MARK: - Persisted album pages (instant album-page opens across launches)
