@@ -79,8 +79,8 @@ struct SearchGrid: View {
             GridCover(album: album, owners: state.owners(of: album))
         }
         .buttonStyle(.soft(press: Press.large))
-        .coverFlightSource(album.id, scope: .search, flight: state.coverFlight, corner: CoverGrid.corner,
-                           shadowOpacity: CoverFlight.opacity(0.3, p), radius: 14, y: 10, square: true)
+        .albumMorphSource(album.id, scope: .search, morph: state.albumMorph, corner: CoverGrid.corner,
+                           shadowOpacity: AlbumMorph.opacity(0.3, p), radius: 14, y: 10, square: true)
         .nativeContextMenu { albumMenuItems(for: album, state: state, player: player) }
     }
 
@@ -196,8 +196,8 @@ struct LibrarySearchResults: View {
                                 GridCover(album: album, owners: state.owners(of: album))
                             }
                             .buttonStyle(.soft(press: Press.large))
-                            .coverFlightSource(album.id, scope: .search, flight: state.coverFlight, corner: CoverGrid.corner,
-                                               shadowOpacity: CoverFlight.opacity(0.3, p), radius: 14, y: 10, square: true)
+                            .albumMorphSource(album.id, scope: .search, morph: state.albumMorph, corner: CoverGrid.corner,
+                                               shadowOpacity: AlbumMorph.opacity(0.3, p), radius: 14, y: 10, square: true)
                             .nativeContextMenu { albumMenuItems(for: album, state: state, player: player) }
                         }
                     }

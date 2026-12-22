@@ -42,7 +42,8 @@ struct AlbumDetailView: View {
     @State private var trackRef: TrackRef?
     @State private var coverZoomed = false
     #if os(iOS)
-    @Environment(\.hiddenCoverID) private var hiddenCoverID
+    /// On a tab's overlay: this page came out of a library cover (see `AlbumMorph`).
+    @Environment(\.albumOverlay) private var inOverlay
     #endif
     @State private var extras: BandcampClient.Extras?
     @State private var showArtist = false
@@ -98,6 +99,9 @@ struct AlbumDetailView: View {
             // The shared background, taken from this album's cover: its bespoke skin when it has one
             // (Honestly Nevermind, Forever Alone…), else the cover-washed wall (white) or glow (dark).
             CabinBackground(album: live)
+                #if os(iOS)
+                .modifier(MorphBackdrop(id: live.id, morph: state.albumMorph))
+                #endif
 
             content
 
@@ -123,9 +127,18 @@ struct AlbumDetailView: View {
         #if os(macOS)
         .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
         #endif
+        #if os(iOS)
+        // A cached tracklist is there from the first frame, so the page comes up whole as it morphs.
+        .onAppear {
+            guard tracks.isEmpty, let cached = state.cachedTracks(for: album) else { return }
+            tracks = cached
+            extras = state.cachedExtras(for: album)
+            loading = false
+        }
+        #endif
         .task(id: album.id) { await load() }
-        .task(id: tracks.map(\.streamURL)) { await loadFileDurations() }
-        .task(id: album.id) { albumHist = state.albumHistory(for: album) }
+        .task(id: tracks.map(\.streamURL)) { await morphSettled(); await loadFileDurations() }
+        .task(id: album.id) { await morphSettled(); albumHist = state.albumHistory(for: album) }
         .sheet(isPresented: $creditsShown) {
             #if os(iOS)
             // Credited names push their credit profile inside the sheet; opening an album or an
@@ -219,7 +232,7 @@ struct AlbumDetailView: View {
         HStack {
             Button {
                 // Opened from a library cover: the cover flies home into it.
-                if !state.coverFlight.close(state: state) { state.openedAlbumID = nil }
+                if inOverlay { state.albumMorph.close() } else { state.openedAlbumID = nil }
             } label: {
                 Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(controlInk)
@@ -252,14 +265,9 @@ struct AlbumDetailView: View {
                     // Three-quarters of the page's width, capped so an iPad (or a wide Split View)
                     // doesn't get a cover taller than the screen.
                     if !coverZoomed { iosCover(size: min(max(pageWidth, 280) * 0.74, 460)) }
-                    // Also after the landing: while the cover flies, the page is only its background,
-                    // the cover's place and the Back/More controls.
-                    AfterLanding(flight: state.coverFlight, id: live.id, placeholder: 0) {
-                        VStack(spacing: Space.s5) {
-                            iosMeta.modifier(FlightReveal(flight: state.coverFlight, id: live.id, order: 0))
-                            iosActions.modifier(FlightReveal(flight: state.coverFlight, id: live.id, order: 0.5))
-                        }
-                    }
+                    // Come up around the cover as it arrives.
+                    iosMeta.modifier(MorphReveal(id: live.id, order: 0, morph: state.albumMorph))
+                    iosActions.modifier(MorphReveal(id: live.id, order: 0.5, morph: state.albumMorph))
                 }
                 .frame(maxWidth: .infinity)
                 #else
@@ -338,31 +346,29 @@ struct AlbumDetailView: View {
     /// correct strength, neutral (no colour cast from the ambient art wash).
     private var portraitContent: some View {
         ScrollView {
-            VStack(spacing: 0) {
+            // Lazy: only what's on screen is built as the page opens (the cover, title, buttons and
+            // the first tracks), so it's cheap enough to be live while the cover morphs into it.
+            LazyVStack(alignment: .leading, spacing: 0) {
                 coverInfo
                     .padding(.horizontal, pageMargin)
                     // Clear the floating controls, plus the standard gap, so the cover never
                     // crowds them.
                     .padding(.top, Space.s2 + Self.topControl + Self.topControlGap)
-                    .padding(.bottom, Space.s6)
+                    .padding(.bottom, Space.s6 + Space.s5)
                 // The tracklist/extras/receipt sit straight on the shared background (its veil and
-                // wall keep the grey text legible), like every other page.
-                // Built once the cover has landed (it's below the fold): the tracklist alone was
-                // ~55 ms of main thread, which stalled the flight.
-                AfterLanding(flight: state.coverFlight, id: live.id) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        trackListContent
-                        playedStat.padding(.top, Space.s5)
-                        moreFromArtist
-                        aboutSection
-                        receiptStrip
-                    }
+                // wall keep the grey text legible), like every other page. One row each, so the
+                // lazy stack builds them as they scroll in.
+                Group {
+                    trackRows
+                    playedStat.padding(.top, Space.s5)
+                    moreFromArtist
+                    aboutSection
+                    receiptStrip
+                    Color.clear.frame(height: 48)
                 }
-                .modifier(FlightReveal(flight: state.coverFlight, id: live.id, order: 1))
                 .padding(.horizontal, pageMargin)
-                .padding(.top, Space.s5)
-                .padding(.bottom, 48)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .modifier(MorphReveal(id: live.id, order: 1, morph: state.albumMorph))
             }
         }
         .scrollIndicators(.hidden)
@@ -371,7 +377,7 @@ struct AlbumDetailView: View {
             header
                 .padding(.horizontal, pageMargin)
                 .padding(.top, Space.s2)
-                .modifier(FlightReveal(flight: state.coverFlight, id: live.id, order: 0))
+                .modifier(MorphReveal(id: live.id, order: 0, morph: state.albumMorph))
         }
     }
 
@@ -391,6 +397,7 @@ struct AlbumDetailView: View {
                 .padding(.horizontal, pageMargin)
                 .padding(.top, Space.s2)
                 .padding(.bottom, Space.s3)
+                .modifier(MorphReveal(id: live.id, order: 0, morph: state.albumMorph))
             HStack(alignment: .top, spacing: Space.s6) {
                 // Left poster: vertically centred within the space above the mini-player.
                 VStack(spacing: 0) {
@@ -410,6 +417,7 @@ struct AlbumDetailView: View {
                     }
                     .padding(.trailing, pageMargin)
                     .padding(.bottom, 96)   // last tracks clear the mini-player when scrolled up
+                    .modifier(MorphReveal(id: live.id, order: 1, morph: state.albumMorph))
                 }
                 .scrollIndicators(.hidden)
                 .frame(maxHeight: .infinity)
@@ -423,7 +431,7 @@ struct AlbumDetailView: View {
     /// the short left column), and the favourite + overflow menu.
     private var landscapeHeader: some View {
         HStack(spacing: Space.s4) {
-            Button { state.openedAlbumID = nil } label: {
+            Button { if inOverlay { state.albumMorph.close() } else { state.openedAlbumID = nil } } label: {
                 Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(controlInk)
                     .frame(width: Self.topControl, height: Self.topControl)
@@ -484,30 +492,17 @@ struct AlbumDetailView: View {
                     .padding(.top, 2)
                 }
             }
+            .modifier(MorphReveal(id: live.id, order: 0, morph: state.albumMorph))
         }
         .frame(width: colWidth)
     }
 
     /// Tappable album cover (shared by both iOS layouts) — drives the zoom lightbox.
     private func iosCover(size: CGFloat) -> some View {
-        Group {
-            if state.crateStyle == .stack {
-                // Stack mode: the crate's own sleeve (face, spine, fold), so the cover that flew
-                // out of the crate is the same object here. Its shadow is the sleeve's.
-                SleeveCover(album: live)
-                    .frame(width: size, height: size * SleeveCover.aspect)
-                    .matchedGeometryEffect(id: "albumCover", in: coverNS)
-            } else {
-                AlbumArt(album: live, corner: 22)
-                    .frame(width: size, height: size)
-                    .matchedGeometryEffect(id: "albumCover", in: coverNS)
-                    .heroShadow()
-            }
-        }
-            // Where a cover flying out of the library lands (and leaves from, on Back); hidden
-            // while its copy is in the air.
-            .coverFlightTarget(live.id, flight: state.coverFlight)
-            .opacity(live.id == hiddenCoverID ? 0 : 1)
+        // Stack mode: the crate's own sleeve (face, spine, fold), so the cover that came out of the
+        // crate is the same object here. On the overlay, this is the cover that morphs.
+        AlbumPageCover(album: live, size: size, sleeve: state.crateStyle == .stack, morph: state.albumMorph)
+            .matchedGeometryEffect(id: "albumCover", in: coverNS)
             .onTapGesture {
                 withAnimation(reduceMotion ? nil : Motion.zoom) { coverZoomed = true }
             }
@@ -907,6 +902,28 @@ struct AlbumDetailView: View {
         .animation(.easeOut(duration: 0.22), value: loading)
     }
 
+    #if os(iOS)
+    /// The tracklist as separate rows, for the portrait page's lazy stack: its title, then each
+    /// track, so only the ones on screen are built.
+    @ViewBuilder private var trackRows: some View {
+        SectionTitle("Tracks").environment(\.palette, p)
+            .padding(.bottom, Space.s3)
+        if loading {
+            OrbLoadingRow(text: "Loading tracks…", size: 64)
+        } else if tracks.isEmpty {
+            Text("Couldn't load tracks for this album.")
+                .font(.system(size: 13)).foregroundStyle(p.muted)
+                .frame(maxWidth: .infinity, minHeight: 120)
+        } else if let pre = live.preorder, pre.releasedCount == tracks.count {
+            preorderTrackList(pre)
+        } else {
+            ForEach(Array(tracks.enumerated()), id: \.element.id) { i, track in
+                trackRow(i, track)
+            }
+        }
+    }
+    #endif
+
     /// "Pre-order · Out 6 Nov" with how much of it you can already hear — so a pre-order reads as
     /// a coming album, not a broken 3-track one.
     private func preorderBanner(_ pre: Preorder) -> some View {
@@ -1102,17 +1119,26 @@ struct AlbumDetailView: View {
         .symbolButtonAccessibility(system)
     }
 
+    /// Waits while this page's cover is still morphing in (or out): what would stall it goes after.
+    private func morphSettled() async {
+        #if os(iOS)
+        if inOverlay { await state.albumMorph.settled() }
+        #endif
+    }
+
     private func load() async {
         // Show a cached tracklist immediately (offline, single-track, a prior visit, or a persisted
         // page from a previous launch) — no spinner.
         if let cached = state.cachedTracks(for: album) {
-            tracks = cached
+            // (Already there if `onAppear` put it there: don't redraw the page for nothing.)
+            if tracks.map(\.streamURL) != cached.map(\.streamURL) { tracks = cached }
             if extras == nil { extras = state.cachedExtras(for: album) }
-            loading = false
+            if loading { loading = false }
             // A persisted (stale) page has expired stream URLs, and extras may still be missing —
             // refresh in the background. The display already showed instantly above.
             if state.isStalePage(album) || extras == nil || (live.preorder?.isOutByNow ?? false) {
                 let page = await state.resolveAlbumPage(for: album)
+                await morphSettled()
                 tracks = page.tracks
                 extras = page.extras
             }
@@ -1120,6 +1146,7 @@ struct AlbumDetailView: View {
             loading = true
             // One fetch for both the tracklist and the About/extras (previously two downloads).
             let page = await state.resolveAlbumPage(for: album)
+            await morphSettled()
             tracks = page.tracks
             extras = page.extras
             loading = false

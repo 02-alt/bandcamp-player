@@ -87,8 +87,8 @@ struct RootView_iOS: View {
         }
         .overlay(alignment: .top) { noticeBanner(p) }
         .overlay { ContextMenuLayer().environment(\.palette, p) }
-        // One hidden album page, built and dropped after launch, so the first cover flight
-        // doesn't pay SwiftUI's first-time setup mid-air.
+        // One hidden album page, built and dropped after launch, so the first cover morph
+        // doesn't pay SwiftUI's first-time setup.
         .background { PageWarmup().environment(\.palette, p) }
         .environment(\.pageMargin, pageMargin)
         .task { if state.isConnected { await state.buildFriendOwnership() } }
@@ -180,7 +180,7 @@ struct RootView_iOS: View {
                 // Fly the crate's front cover into its page, as a tap would (CABIN_FLIGHT_OPEN=<s>
                 // delay, default 4 s). Pair with CABIN_FLIGHT_FREEZE=0.5 for a mid-morph still.
                 DispatchQueue.main.asyncAfter(deadline: .now() + (Double(d) ?? 4)) {
-                    if let id = state.coverFlight.latestSource[.library] ?? state.visibleAlbums.first.map({ _ in state.current.id }) {
+                    if let id = state.albumMorph.latestSource[.library] ?? state.visibleAlbums.first.map({ _ in state.current.id }) {
                         state.openAlbumFromCover(id)
                     }
                 }
@@ -188,12 +188,12 @@ struct RootView_iOS: View {
                 // fed a 0.3 s finger track instead of touches), released fast.
                 if let b = ProcessInfo.processInfo.environment["CABIN_FLIGHT_SWIPE"].flatMap(Double.init) {
                     DispatchQueue.main.asyncAfter(deadline: .now() + (Double(d) ?? 4) + b) {
-                        state.coverFlight.dragBegan(state: state)
+                        state.albumMorph.dragBegan()
                         for i in 1...18 {
                             DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) / 60) {
                                 let x = CGFloat(i) * 7, y = CGFloat(i) * 2
-                                if i < 18 { state.coverFlight.dragChanged(CGSize(width: x, height: y)) }
-                                else { state.coverFlight.dragEnded(CGSize(width: x, height: y), velocity: CGSize(width: 900, height: 200), state: state) }
+                                if i < 18 { state.albumMorph.dragChanged(CGSize(width: x, height: y)) }
+                                else { state.albumMorph.dragEnded(CGSize(width: x, height: y), velocity: CGSize(width: 900, height: 200)) }
                             }
                         }
                     }
@@ -201,13 +201,13 @@ struct RootView_iOS: View {
                 // CABIN_FLIGHT_REOPEN=<s>: and open it again that long after (a warm second open).
                 if let r = ProcessInfo.processInfo.environment["CABIN_FLIGHT_REOPEN"].flatMap(Double.init) {
                     DispatchQueue.main.asyncAfter(deadline: .now() + (Double(d) ?? 4) + r) {
-                        if let id = state.coverFlight.latestSource[.library] { state.openAlbumFromCover(id) }
+                        if let id = state.albumMorph.latestSource[.library] { state.openAlbumFromCover(id) }
                     }
                 }
                 // CABIN_FLIGHT_BACK=<s>: then fly back home, as the page's Back button does.
                 if let b = ProcessInfo.processInfo.environment["CABIN_FLIGHT_BACK"].flatMap(Double.init) {
                     DispatchQueue.main.asyncAfter(deadline: .now() + (Double(d) ?? 4) + b) {
-                        if !state.coverFlight.close(state: state) { state.openedAlbumID = nil }
+                        if state.albumMorph.page != nil { state.albumMorph.close() } else { state.openedAlbumID = nil }
                     }
                 }
             }
@@ -468,30 +468,34 @@ struct RootView_iOS: View {
     private func tabs(_ p: Palette) -> some View {
         TabView(selection: $tab) {
             Tab("Library", systemImage: "square.grid.2x2.fill", value: TabID.library) {
-                NavigationStack {
-                    // The crate (Ring or Stack); the grid of every cover is the Search tab.
-                    LibraryView(coverNS: zoomNS).hidesFlyingCover(state.coverFlight)
-                        .cabinPage()
-                        .navigationBarTitleDisplayMode(.inline)
-                        // iPad/Files: drop audio files or folders onto the library to import them,
-                        // routing through the same security-scoped sink as the file picker.
-                        .dropDestination(for: URL.self) { urls, _ in
-                            var imported = false
-                            for url in urls { state.importSecurityScoped(url); imported = true }
-                            return imported
-                        }
-                        .toolbar {
-                            // An empty library has nothing to filter.
-                            if !state.albums.isEmpty {
-                                ToolbarItem(placement: .principal) {
-                                    LibraryFilterMenu().environment(\.palette, p)
-                                }
+                ZStack {
+                    NavigationStack {
+                        // The crate (Ring or Stack); the grid of every cover is the Search tab.
+                        LibraryView(coverNS: zoomNS).underAlbumOverlay(state.albumMorph, scope: .library)
+                            .cabinPage()
+                            .navigationBarTitleDisplayMode(.inline)
+                            // iPad/Files: drop audio files or folders onto the library to import them,
+                            // routing through the same security-scoped sink as the file picker.
+                            .dropDestination(for: URL.self) { urls, _ in
+                                var imported = false
+                                for url in urls { state.importSecurityScoped(url); imported = true }
+                                return imported
                             }
-                            profileToolbarItem
-                            connectToolbarItem
-                        }
-                        .albumDetailDestination(p, ns: zoomNS, scope: .library)
-                        .artistDestination(artistBinding(.library))
+                            .toolbar {
+                                // An empty library has nothing to filter.
+                                if !state.albums.isEmpty {
+                                    ToolbarItem(placement: .principal) {
+                                        LibraryFilterMenu().environment(\.palette, p)
+                                    }
+                                }
+                                profileToolbarItem
+                                connectToolbarItem
+                            }
+                            .albumDetailDestination(p, ns: zoomNS)
+                            .artistDestination(artistBinding(.library))
+                    }
+                    // The front cover's album page: over the crate, which stays live under it.
+                    AlbumOverlay(scope: .library)
                 }
             }
             Tab("Playlists", systemImage: "music.note.list", value: TabID.playlists) {
@@ -531,33 +535,37 @@ struct RootView_iOS: View {
             // field sits at the bottom, Apple Music-style. It searches only your own collection
             // (artists, albums, songs on the phone, people in your credits): no catalog.
             Tab("Search", systemImage: "magnifyingglass", value: TabID.search, role: Self.searchTabRole) {
-                NavigationStack {
-                    // Your whole library as a cover grid; typing narrows it to your own artists,
-                    // albums, songs and credited people.
-                    SearchGrid(query: query, coverNS: searchNS).hidesFlyingCover(state.coverFlight)
-                    .cabinPage()
-                    .creditDestinations()
-                    .navigationDestination(item: $creditHookRoute) { CreditProfileView(key: $0.key) }
-                    .navigationTitle("Search")
-                    .navigationBarTitleDisplayMode(.inline)
-                    // The field is always there at the top, not hidden until you scroll.
-                    .searchable(text: $query, isPresented: $searchActive,
-                                placement: .navigationBarDrawer(displayMode: .always),
-                                prompt: "Albums, artists, songs")
-                    // Opening a result deactivates the field (the query stays): an active search
-                    // keeps its bar's height reserved over the pushed page.
-                    .modifier(OnAlbumRoute(route: state.albumRoute) { id in if id != nil { searchActive = false } })
-                    .onDisappear { searchActive = false }   // any other push (artist, person)
-                    .toolbar {
-                        if !state.albums.isEmpty {
-                            ToolbarItem(placement: .topBarLeading) { LibrarySortMenu(showsCrateStyle: false) }
+                ZStack {
+                    NavigationStack {
+                        // Your whole library as a cover grid; typing narrows it to your own artists,
+                        // albums, songs and credited people.
+                        SearchGrid(query: query, coverNS: searchNS).underAlbumOverlay(state.albumMorph, scope: .search)
+                        .cabinPage()
+                        .creditDestinations()
+                        .navigationDestination(item: $creditHookRoute) { CreditProfileView(key: $0.key) }
+                        .navigationTitle("Search")
+                        .navigationBarTitleDisplayMode(.inline)
+                        // The field is always there at the top, not hidden until you scroll.
+                        .searchable(text: $query, isPresented: $searchActive,
+                                    placement: .navigationBarDrawer(displayMode: .always),
+                                    prompt: "Albums, artists, songs")
+                        // Opening a result deactivates the field (the query stays): an active search
+                        // keeps its bar's height reserved over the pushed page.
+                        .modifier(OnAlbumRoute(route: state.albumRoute) { id in if id != nil { searchActive = false } })
+                        .onDisappear { searchActive = false }   // any other push (artist, person)
+                        .toolbar {
+                            if !state.albums.isEmpty {
+                                ToolbarItem(placement: .topBarLeading) { LibrarySortMenu(showsCrateStyle: false) }
+                            }
+                            profileToolbarItem
                         }
-                        profileToolbarItem
+                        // Its own zoom namespace: the crate's front cover shares album ids with the
+                        // grid, and duplicate zoom sources across tabs misfire.
+                        .albumDetailDestination(p, ns: searchNS)
+                        .artistDestination(artistBinding(.search))
                     }
-                    // Its own zoom namespace: the crate's front cover shares album ids with the
-                    // grid, and duplicate zoom sources across tabs misfire.
-                    .albumDetailDestination(p, ns: searchNS, scope: .search)
-                    .artistDestination(artistBinding(.search))
+                    // A grid cover's album page: over the grid (and its search field), live under it.
+                    AlbumOverlay(scope: .search)
                 }
             }
         }
@@ -572,6 +580,7 @@ struct RootView_iOS: View {
         // bar + mini-player accessory stay on screen. Clear it (and a pushed artist) when
         // switching tabs so a stale push doesn't ride along to another tab.
         .onChange(of: tab) { _, _ in
+            state.albumMorph.drop()
             if state.openedAlbumID != nil { state.openedAlbumID = nil }
             if artistRoute != nil { artistRoute = nil }
         }
@@ -1015,14 +1024,15 @@ struct ArtistRoute: Hashable, Identifiable {
 /// Pushes `AlbumDetailView` onto the current tab's navigation stack when an album is opened,
 /// so the native tab bar + mini-player accessory stay visible (vs. a full-screen cover that
 /// would hide them). Driven by the shared `openedAlbumID` so every entry point keeps working.
+/// An album that came out of a Library or Search cover isn't pushed: it's on that tab's overlay
+/// (`AlbumOverlay`).
 private struct AlbumDetailDestination: ViewModifier {
     @EnvironmentObject var state: AppState
     let p: Palette
     let ns: Namespace.ID
-    let scope: CoverFlight.Scope?
 
     func body(content: Content) -> some View {
-        content.modifier(RoutedAlbumDestination(route: state.albumRoute, p: p, ns: ns, scope: scope) {
+        content.modifier(RoutedAlbumDestination(route: state.albumRoute, p: p, ns: ns) {
             state.openedAlbumID = nil
         })
     }
@@ -1033,18 +1043,17 @@ private struct RoutedAlbumDestination: ViewModifier {
     @ObservedObject var route: AlbumRoute
     let p: Palette
     let ns: Namespace.ID
-    let scope: CoverFlight.Scope?
     let close: () -> Void
 
     func body(content: Content) -> some View {
         content.navigationDestination(isPresented: Binding(
-            get: { route.id != nil },
-            set: { if !$0 { close() } }
+            get: { route.id != nil && !route.overlay },
+            set: { if !$0, !route.overlay { close() } }
         )) {
             // Resolve the album reactively inside the destination — a plain
             // `openedAlbum ?? .placeholder` is captured once at push time, so any moment
             // where the lookup is briefly nil locks in the "Nothing here" placeholder.
-            AlbumDetailHost(route: route, p: p, ns: ns, scope: scope)
+            AlbumDetailHost(route: route, p: p, ns: ns)
         }
     }
 }
@@ -1065,52 +1074,22 @@ private struct AlbumDetailHost: View {
     @ObservedObject var route: AlbumRoute
     let p: Palette
     let ns: Namespace.ID
-    let scope: CoverFlight.Scope?
-
-    private static var windowTopInset: CGFloat {
-        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            .first?.keyWindow?.safeAreaInsets.top ?? 0
-    }
 
     var body: some View {
         Group {
             if let album = state.openedAlbum {
                 AlbumDetailView(album: album)
                     .environment(\.palette, p)
-                    // Use AlbumDetailView's own header. `toolbarVisibility` (vs the deprecated
-                    // `toolbar(.hidden,…)`) actually collapses the bar so it reclaims its height —
-                    // otherwise iOS 26 leaves an empty band + a glass back button at the top.
-                    .toolbarVisibility(.hidden, for: .navigationBar)
-                    .navigationBarBackButtonHidden(true)
-                    // Pin the page's top to the window's real safe area (status bar / island).
-                    // Pushed from an active search, the hidden bar still reserves the search
-                    // drawer's height, which showed as a big empty band above the controls.
-                    .safeAreaPadding(.top, Self.windowTopInset)
-                    .ignoresSafeArea(.container, edges: .top)
-                    // Opened from a library cover: the page rises into place under the cover
-                    // flying into it (CoverFlight), and its own cover waits hidden till it lands.
-                    .modifier(FlightPage(flight: state.coverFlight, id: album.id, scope: scope))
+                    .albumPageChrome()
+                    // The back button is hidden, and the system's edge swipe with it: a swipe right
+                    // from anywhere goes back, as on a page that came out of a cover.
+                    .gesture(SwipeBack(began: {}, changed: { _ in }, ended: { t, v in
+                        if v.width > 500 || t.width > 120 { state.openedAlbumID = nil }
+                    }))
             } else {
                 Color.clear.onAppear { state.openedAlbumID = nil }
             }
         }
-    }
-}
-
-/// The album page under a cover flight: its cover hidden while the copy flies, and a swipe right
-/// from anywhere takes it back (the cover follows the finger home).
-private struct FlightPage: ViewModifier {
-    @EnvironmentObject var state: AppState
-    @ObservedObject var flight: CoverFlight
-    let id: UUID
-    let scope: CoverFlight.Scope?
-    func body(content: Content) -> some View {
-        content
-            .environment(\.hiddenCoverID, flight.hiddenID)
-            .environment(\.coverFlightScope, scope)
-            .gesture(SwipeBack(began: { flight.dragBegan(state: state) },
-                               changed: { flight.dragChanged($0) },
-                               ended: { flight.dragEnded($0, velocity: $1, state: state) }))
     }
 }
 
@@ -1123,9 +1102,8 @@ extension View {
         }
     }
 
-    /// `scope`: the screen whose covers fly into this page (nil = none, e.g. Playlists).
-    func albumDetailDestination(_ p: Palette, ns: Namespace.ID, scope: CoverFlight.Scope? = nil) -> some View {
-        modifier(AlbumDetailDestination(p: p, ns: ns, scope: scope))
+    func albumDetailDestination(_ p: Palette, ns: Namespace.ID) -> some View {
+        modifier(AlbumDetailDestination(p: p, ns: ns))
     }
 
     /// Push the artist page onto this tab's stack while `route` is set.

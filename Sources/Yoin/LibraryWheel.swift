@@ -285,7 +285,7 @@ struct LibraryWheel: View {
                     if coverNS != nil, let centered {
                         Color.clear.frame(width: big, height: big)
                             .allowsHitTesting(false)
-                            .coverFlightSource(centered.id, scope: .library, flight: state.coverFlight, corner: 14,
+                            .albumMorphSource(centered.id, scope: .library, morph: state.albumMorph, corner: 14,
                                                shadowOpacity: 0.55, radius: 20, y: 12)
                     }
                 }
