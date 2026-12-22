@@ -1,8 +1,8 @@
 #if os(iOS)
 import SwiftUI
 
-/// Native iOS shell. A `TabView` — the Mac's Library · Playlists · Wishlist (search lives inside
-/// the Library: pull down on the grid) — each in its own `NavigationStack`, with album, artist and credit pages
+/// Native iOS shell. A `TabView` — the Mac's Library · Playlists · Wishlist, plus the iOS 26 round
+/// Search button beside them (library-only search) — each in its own `NavigationStack`, with album, artist and credit pages
 /// pushed onto it. Your profile photo (top trailing) opens the Profile | Friends sheet, which is
 /// also the way into Settings. Now Playing is a cover; the mini-player rides in the iOS 26
 /// tab-bar bottom accessory.
@@ -16,18 +16,19 @@ struct RootView_iOS: View {
     /// Every page's side margin: 20 on a phone, the Mac's 24 at iPad (regular) width.
     private var pageMargin: CGFloat { Space.page(compact: sizeClass != .regular) }
 
-    enum TabID: Hashable { case library, playlists, wishlist }
+    enum TabID: Hashable { case library, search, playlists, wishlist }
     @State private var tab: TabID = .library
-    /// Library search (the old Search tab, folded into the Library's grid).
+    /// The Search tab's query (your own library only).
     @State private var query = ""
     @State private var wishlistQuery = ""
     /// Whether each tab's search field is active. Opening a result deactivates it (the query
     /// stays): an active search keeps its bar's height reserved, which pushed pages that hide the
     /// navigation bar (album pages) showed as a big empty band at the top.
     @State private var searchActive = false
-    /// QA hook target (YOIN_CREDIT): a credit profile pushed on the Library tab.
+    /// QA hook target (YOIN_CREDIT): a credit profile pushed on the Search tab.
     @State private var creditHookRoute: CreditPersonRoute?
     @State private var wishlistSearchActive = false
+    @State private var searchWidth: CGFloat = 0
     @Environment(\.openURL) private var openURL
     @State private var mapShown = false
     @State private var recapShown = false
@@ -107,8 +108,7 @@ struct RootView_iOS: View {
             }
             // Test hook: SIMCTL_CHILD_YOIN_TAB=search jumps to a tab for screenshots.
             switch ProcessInfo.processInfo.environment["YOIN_TAB"] {
-            case "search": tab = .library   // with CABIN_ZOOM=grid (it doesn't save the zoom)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { searchActive = true }
+            case "search": tab = .search
             case "playlists": tab = .playlists
             case "wishlist": tab = .wishlist
             case "profile", "settings": peopleTab = .profile; peopleShown = true
@@ -116,9 +116,9 @@ struct RootView_iOS: View {
             default: break
             }
             // Test hook: YOIN_CREDIT=1 opens the most-credited person's profile; =search shows them
-            // in Library search's People section.
+            // in Search's People section.
             if let mode = ProcessInfo.processInfo.environment["YOIN_CREDIT"] {
-                tab = .library
+                tab = .search
                 DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
                     let index = CreditIndex.shared
                     let top = index.people.values
@@ -129,11 +129,10 @@ struct RootView_iOS: View {
                     else { creditHookRoute = CreditPersonRoute(key: top.key) }
                 }
             }
-            // Test hook: YOIN_SEARCH=<text> types into Library search, then (unless YOIN_SEARCH_STAY)
-            // opens the first matching album. Search lives on the grid: launch with CABIN_ZOOM=grid
-            // (unlike setting `libraryZoom`, it doesn't save over the user's zoom level).
+            // Test hook: YOIN_SEARCH=<text> types into Search, then (unless YOIN_SEARCH_STAY) opens
+            // the first matching album.
             if let q = ProcessInfo.processInfo.environment["YOIN_SEARCH"] {
-                tab = .library
+                tab = .search
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { searchActive = true; query = q }
                 if ProcessInfo.processInfo.environment["YOIN_SEARCH_STAY"] == nil {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
@@ -416,17 +415,23 @@ struct RootView_iOS: View {
     /// Mini-player pinned inside screens that cover the tab bar's own accessory (people sheet, map).
     private var pinnedMiniBar: some View { PinnedMiniPlayer().environment(\.palette, pal) }
 
-    /// The Mac's three tabs (Library · Playlists · Wishlist; search lives inside the Library), with the
+    /// The Mac's three tabs (Library · Playlists · Wishlist) plus the system Search tab, with the
     /// native tab bar; the mini-player rides in the iOS 26 bottom accessory (its own Liquid-Glass
     /// pill above the tab bar, Apple Music-style).
+    /// iOS 27 draws the round Search button beside the tab bar for the `.prominent` role (`.search`
+    /// sits inline there); iOS 26 detaches `.search` itself.
+    private static var searchTabRole: TabRole {
+        if #available(iOS 27.0, *) { return .prominent }
+        return .search
+    }
+
     @ViewBuilder
     private func tabs(_ p: Palette) -> some View {
         TabView(selection: $tab) {
             Tab("Library", systemImage: "square.grid.2x2.fill", value: TabID.library) {
                 NavigationStack {
                     // Crate and Grid: two zoom levels of one Library (pinch / the zoom button).
-                    // Search lives here too: pull down on the grid (the crate has a search button).
-                    LibraryView(coverNS: zoomNS, query: $query, searching: $searchActive)
+                    LibraryView(coverNS: zoomNS)
                         .cabinPage()
                         .navigationBarTitleDisplayMode(.inline)
                         // iPad/Files: drop audio files or folders onto the library to import them,
@@ -446,12 +451,6 @@ struct RootView_iOS: View {
                             profileToolbarItem
                             connectToolbarItem
                         }
-                        // Opening a result deactivates the search (the query stays): an active
-                        // search keeps its bar's height reserved over the pushed page.
-                        .onChange(of: state.openedAlbumID) { _, id in if id != nil { searchActive = false } }
-                        .onDisappear { searchActive = false }   // any other push (artist, person)
-                        .creditDestinations()
-                        .navigationDestination(item: $creditHookRoute) { CreditProfileView(key: $0.key) }
                         .albumDetailDestination(p, ns: zoomNS)
                         .artistDestination(artistBinding(.library))
                 }
@@ -487,6 +486,42 @@ struct RootView_iOS: View {
                             profileToolbarItem
                         }
                         .artistDestination(artistBinding(.wishlist))
+                }
+            }
+            // The iOS 26 search tab: on iPhone it's the round button beside the tab bar, and its
+            // field sits at the bottom, Apple Music-style. It searches only your own collection
+            // (artists, albums, songs on the phone, people in your credits): no catalog.
+            Tab("Search", systemImage: "magnifyingglass", value: TabID.search, role: Self.searchTabRole) {
+                NavigationStack {
+                    ScrollView {
+                        Group {
+                            if query.trimmingCharacters(in: .whitespaces).isEmpty {
+                                ContentUnavailableView("Search Your Library", systemImage: "magnifyingglass",
+                                                       description: Text("Your albums, artists, songs and the people in your credits."))
+                                    .padding(.top, Space.s7)
+                            } else {
+                                // Plain pushes (no zoom source): the Library's cells share the
+                                // album ids, and duplicate zoom sources across tabs misfire.
+                                LibrarySearchResults(query: query, width: searchWidth, coverNS: nil)
+                            }
+                        }
+                        .measureWidth { searchWidth = $0 }
+                        .padding(.horizontal, pageMargin)
+                        .padding(.bottom, Space.s6)
+                    }
+                    .scrollIndicators(.hidden)
+                    .cabinPage()
+                    .creditDestinations()
+                    .navigationDestination(item: $creditHookRoute) { CreditProfileView(key: $0.key) }
+                    .navigationTitle("Search")
+                    .searchable(text: $query, isPresented: $searchActive, prompt: "Albums, artists, songs")
+                    // Opening a result deactivates the field (the query stays): an active search
+                    // keeps its bar's height reserved over the pushed page.
+                    .onChange(of: state.openedAlbumID) { _, id in if id != nil { searchActive = false } }
+                    .onDisappear { searchActive = false }   // any other push (artist, person)
+                    .toolbar { profileToolbarItem }
+                    .albumDetailDestination(p, ns: zoomNS)
+                    .artistDestination(artistBinding(.search))
                 }
             }
         }

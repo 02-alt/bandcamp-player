@@ -35,11 +35,6 @@ struct LibraryView: View {
     @Environment(\.verticalSizeClass) private var vSize
     /// The album pages' zoom namespace (shared with the tab's navigation destination).
     var coverNS: Namespace.ID
-    /// Library search (the old Search tab): its field lives on the grid.
-    @Binding var query: String
-    @Binding var searching: Bool
-    /// Open the search field once a zoom out to the grid lands (the crate's search button).
-    @State private var searchAfterZoom = false
 
     /// The crate ⇄ grid morph in progress (nil = resting on `state.libraryZoom`).
     @State private var flight: ZoomFlight?
@@ -59,7 +54,7 @@ struct LibraryView: View {
                     .transition(.opacity)
             }
             if state.libraryZoom == .grid || flight != nil {
-                LibraryGrid(coverNS: coverNS, query: $query, searching: $searching)
+                LibraryGrid(coverNS: coverNS)
                     .opacity(layerOpacity(.grid))
                     .allowsHitTesting(flight == nil && state.libraryZoom == .grid)
                     .transition(.opacity)
@@ -85,14 +80,6 @@ struct LibraryView: View {
                 ToolbarItemGroup(placement: .topBarLeading) {
                     zoomButton
                     sortMenu
-                }
-                // The grid reveals its search field by pulling down; the crate (no scroll to pull)
-                // has this button, which zooms out to the grid with the field open.
-                if state.libraryZoom == .crate {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button { openSearch() } label: { Image(systemName: "magnifyingglass") }
-                            .accessibilityLabel("Search your library")
-                    }
                 }
             }
         }
@@ -128,7 +115,7 @@ struct LibraryView: View {
             .updating($pinchLive) { _, live, _ in live = true }
             .onChanged { v in
                 LibraryTouch.pinchMoved()
-                guard !reduceMotion, !isFiltering else { return }
+                guard !reduceMotion else { return }
                 let m = v.magnification
                 if flight == nil {
                     // Only the way that goes somewhere starts a morph: pinch in on the crate,
@@ -144,7 +131,6 @@ struct LibraryView: View {
             .onEnded { v in
                 LibraryTouch.pinchEnded()
                 let m = v.magnification
-                if isFiltering { return }
                 if reduceMotion {
                     if m < 0.82, state.libraryZoom == .crate { setZoom(.grid) }
                     else if m > 1.2, state.libraryZoom == .grid { setZoom(.crate) }
@@ -221,32 +207,11 @@ struct LibraryView: View {
                 flight = nil
                 t = 0
             }
-            if searchAfterZoom {
-                searchAfterZoom = false
-                if commit && f.to == .grid { activateSearchSoon() }
-            }
         }
-    }
-
-    /// Search results are showing (the grid is filtered): no zooming under them.
-    private var isFiltering: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
-
-    private func openSearch() {
-        if state.libraryZoom == .grid { searching = true; return }
-        searchAfterZoom = true
-        setZoom(.grid)
-        if reduceMotion { searchAfterZoom = false; activateSearchSoon() }
-    }
-
-    /// The grid's `.searchable` has to be on screen before it can be activated.
-    private func activateSearchSoon() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { searching = true }
     }
 
     private func setZoom(_ level: AppState.LibraryZoom) {
         guard level != state.libraryZoom, flight == nil else { return }
-        // Back to the crate: the search (which lives on the grid) is done.
-        if level == .crate { searching = false; query = "" }
         if reduceMotion {
             if level == .grid { LibraryGrid.pendingFocus = state.current.id }
             Haptics.selection()

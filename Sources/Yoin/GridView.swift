@@ -10,9 +10,6 @@ struct LibraryGrid: View {
     @Environment(\.palette) private var p
     @Environment(\.pageMargin) private var pageMargin
     var coverNS: Namespace.ID
-    /// Library search (the old Search tab, folded in): pull down on the grid for the field.
-    @Binding var query: String
-    @Binding var searching: Bool
 
     /// Album the grid scrolls to when it next appears (the crate's front, on zoom-out).
     @MainActor static var pendingFocus: UUID?
@@ -34,9 +31,7 @@ struct LibraryGrid: View {
                         .transition(.opacity)
                 }
                 Group {
-                    if !query.trimmingCharacters(in: .whitespaces).isEmpty {
-                        LibrarySearchResults(query: query, width: width, coverNS: coverNS)
-                    } else if state.albums.isEmpty {
+                    if state.albums.isEmpty {
                         ContentUnavailableView(state.isConnected ? "No music yet" : "Your library lives here",
                                                systemImage: "square.grid.2x2",
                                                description: Text(state.isConnected
@@ -67,15 +62,9 @@ struct LibraryGrid: View {
                 .padding(.bottom, Space.s6)
             }
             .scrollIndicators(.hidden)
-            // Pull down for the search field, like Apple Music's library; it hides again as you
-            // scroll. Your own albums, artists, songs and credited people only.
-            .searchable(text: $query, isPresented: $searching,
-                        placement: .navigationBarDrawer(displayMode: .automatic),
-                        prompt: "Albums, artists, songs")
-            // Pull further (past the search field) to re-sync with Bandcamp. The native refresh
-            // shares the pull with `.searchable` the way Apple's apps do, and UIScrollView's own
-            // physics give the rubber band (c ≈ 0.55), the threshold and the critically damped
-            // settle back, holding open while it syncs.
+            // Pull down to re-sync with Bandcamp (the whole pull: search is its own tab).
+            // UIScrollView's own physics give the rubber band (c ≈ 0.55), the threshold and the
+            // critically damped settle back, holding open while it syncs.
             .modifier(PullToSync(enabled: state.isConnected) { await pullSync() })
             // The non-gesture path (Settings has the same as a button).
             .accessibilityAction(named: "Sync with Bandcamp") { Task { await pullSync() } }
@@ -197,13 +186,14 @@ struct LibraryGrid: View {
         }
     }
 }
-/// Library search results, Apple-Music-library style but only ever your own collection: artists,
+/// The Search tab's results, Apple-Music-library style but only ever your own collection: artists,
 /// albums, songs (tracklists already on the phone) and the people in your credits. No catalog,
 /// no browse sections: Cabin searches what you own.
 struct LibrarySearchResults: View {
     let query: String
     let width: CGFloat
-    var coverNS: Namespace.ID
+    /// The album pages' zoom namespace; nil = plain pushes.
+    var coverNS: Namespace.ID?
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
@@ -251,11 +241,13 @@ struct LibrarySearchResults: View {
                     let g = CoverGrid.columns(for: width)
                     LazyVGrid(columns: g.columns, alignment: .leading, spacing: CoverGrid.rowSpacing(for: width)) {
                         ForEach(albums) { album in
-                            Button { state.openAlbumFromCover(album.id) } label: {
+                            Button {
+                                if coverNS != nil { state.openAlbumFromCover(album.id) } else { state.openedAlbumID = album.id }
+                            } label: {
                                 GridCover(album: album, owners: state.owners(of: album))
                             }
                             .buttonStyle(.soft(press: Press.large))
-                            .matchedTransitionSource(id: album.id, in: coverNS)
+                            .modifier(OptionalZoomSource(id: album.id, ns: coverNS))
                             .nativeContextMenu { albumMenuItems(for: album, state: state, player: player) }
                         }
                     }
@@ -315,6 +307,13 @@ private struct PullToSync: ViewModifier {
     let action: @Sendable () async -> Void
     func body(content: Content) -> some View {
         if enabled { content.refreshable(action: action) } else { content }
+    }
+}
+private struct OptionalZoomSource: ViewModifier {
+    let id: UUID
+    let ns: Namespace.ID?
+    func body(content: Content) -> some View {
+        if let ns { content.matchedTransitionSource(id: id, in: ns) } else { content }
     }
 }
 #endif
