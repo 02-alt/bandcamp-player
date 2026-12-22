@@ -226,8 +226,8 @@ struct AlbumDetailView: View {
                     // Three-quarters of the page's width, capped so an iPad (or a wide Split View)
                     // doesn't get a cover taller than the screen.
                     if !coverZoomed { iosCover(size: min(max(pageWidth, 280) * 0.74, 460)) }
-                    iosMeta
-                    iosActions
+                    iosMeta.modifier(FlightReveal(flight: state.coverFlight, id: live.id, order: 0))
+                    iosActions.modifier(FlightReveal(flight: state.coverFlight, id: live.id, order: 0.5))
                 }
                 .frame(maxWidth: .infinity)
                 #else
@@ -322,6 +322,7 @@ struct AlbumDetailView: View {
                     aboutSection
                     receiptStrip
                 }
+                .modifier(FlightReveal(flight: state.coverFlight, id: live.id, order: 1))
                 .padding(.horizontal, pageMargin)
                 .padding(.top, Space.s5)
                 .padding(.bottom, 48)
@@ -334,6 +335,7 @@ struct AlbumDetailView: View {
             header
                 .padding(.horizontal, pageMargin)
                 .padding(.top, Space.s2)
+                .modifier(FlightReveal(flight: state.coverFlight, id: live.id, order: 0))
         }
     }
 

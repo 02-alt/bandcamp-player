@@ -46,6 +46,10 @@ final class CoverFlight: ObservableObject {
 
     /// The cover hidden in place while its copy is in the air (library and page alike).
     @Published private(set) var hiddenID: UUID?
+    /// The album page whose text is held back (it comes in after the cover, and leaves first).
+    @Published private(set) var veiled: UUID?
+    /// This flight's length D (surface-morph: by distance), for the page's reveal timing.
+    private(set) var duration: Double = 0.4
     /// The cover that reported last on each screen (QA hook: the crate's front / centred cover).
     private(set) var latestSource: [Scope: UUID] = [:]
 
@@ -71,17 +75,30 @@ final class CoverFlight: ObservableObject {
     private var pageRect: (id: UUID, rect: CGRect)?
     /// Where the page cover landed last time, per window size and cover kind: the next flight
     /// heads straight there from the tap instead of waiting for the page to lay out.
-    private var landed: [String: CGRect] = [:]
+    /// Kept across launches (a layout cache, not a setting), so the first flight leaves on the tap too.
+    private var landed: [String: CGRect] = (UserDefaults.standard.dictionary(forKey: "cabin.flightLanded") as? [String: String])?
+        .compactMapValues { NSCoder.cgRect(for: $0) } ?? [:] {
+        didSet { UserDefaults.standard.set(landed.mapValues { NSCoder.string(for: $0) }, forKey: "cabin.flightLanded") }
+    }
 
     private var layer: FlightLayer?
     private var animator: UIViewPropertyAnimator?
     private var fade: UIViewPropertyAnimator?
     private var waitingForPage = false
+    private var openedAt: CFTimeInterval = 0
     private var openParts = 0                // cover flight + still fade: both must land
     private var generation = 0
 
-    private static let openSpring = (duration: 0.5, bounce: 0.06)
-    private static let closeSpring = (duration: 0.44, bounce: 0.0)
+    /// surface-morph's length by distance: D = clamp(240, 160 + 7·√d, 520) ms, d = how far the
+    /// centre moves plus half the change in width and height. Close = 0.7 D.
+    static func length(_ a: CGRect, _ b: CGRect) -> Double {
+        let d = hypot(b.midX - a.midX, b.midY - a.midY) + (abs(b.width - a.width) + abs(b.height - a.height)) / 2
+        return min(0.52, max(0.24, (160 + 7 * sqrt(Double(d))) / 1000))
+    }
+    /// Opening: critically damped (never overshoots, half-way at about 18%).
+    private static func openTiming() -> UITimingCurveProvider { UISpringTimingParameters(dampingRatio: 1) }
+    /// Back by button: surface-morph's exit curve.
+    private static let closeCurve = UICubicTimingParameters(controlPoint1: CGPoint(x: 0.4, y: 0), controlPoint2: CGPoint(x: 0.2, y: 1))
     private static let freeze: (back: Bool, at: CGFloat)? = {
         guard var v = ProcessInfo.processInfo.environment["CABIN_FLIGHT_FREEZE"] else { return nil }
         let back = v.hasPrefix("back:")
@@ -128,6 +145,9 @@ final class CoverFlight: ObservableObject {
         let gen = generation
         phase = .opening
         pageRect = nil
+        duration = Self.length(src.rect, known ?? src.rect.insetBy(dx: -40, dy: -40))
+        openedAt = CACurrentMediaTime()
+        veiled = id
         FramePacer.shared.start("open")
         let fl = FlightLayer(frame: window.bounds)
         window.addSubview(fl)
@@ -166,21 +186,27 @@ final class CoverFlight: ObservableObject {
         let gen = generation
         page?.look.rect = rect
         let look = page!.look
-        landed[Self.key(root, look.sleeve)] = rect
+        if landed[Self.key(root, look.sleeve)] != rect { landed[Self.key(root, look.sleeve)] = rect }
         if let animator {
             // Already flying to where it landed last time: correct course if the page differs.
             if abs(animator.fractionComplete - 1) > 0.001, look.rect != fl.pageRect {
                 animator.addAnimations { fl.place(at: look) }
             }
         } else {
+            duration = Self.length(p.home.rect, rect)
+            openedAt = CACurrentMediaTime()
             fl.reframe(to: rect, keeping: p.home)
             flyCover(to: look, gen: gen)
         }
-        // Fade the still a frame later, once the page's first frame is on screen beneath it.
+        // A frame later, once the page's first frame is on screen beneath it: the library fades
+        // over the rest of the move (surface-morph: the backdrop only fades, over the whole move),
+        // and the page's text comes up, late and staggered.
         Self.afterFrames(1) { [self] in
             guard generation == gen, phase == .opening, let fl = layer else { return }
             if let f = Self.freeze, !f.back { fl.still?.alpha = 1 - f.at; return }
-            let a = UIViewPropertyAnimator(duration: 0.3, curve: .easeOut) { fl.still?.alpha = 0 }
+            veiled = nil
+            let left = max(0.2, duration - (CACurrentMediaTime() - openedAt))
+            let a = UIViewPropertyAnimator(duration: left, curve: .easeOut) { fl.still?.alpha = 0 }
             a.addCompletion { [self] _ in finishOpen(gen: gen) }
             fade = a
             a.startAnimation()
@@ -190,10 +216,8 @@ final class CoverFlight: ObservableObject {
     private func flyCover(to look: Look, gen: Int) {
         guard let fl = layer, let home = page?.home else { return }
         if let f = Self.freeze, !f.back { fl.place(at: f.at, from: home, to: look); return }
-        let a = UIViewPropertyAnimator(duration: Self.openSpring.duration,
-                                       timingParameters: UISpringTimingParameters(duration: Self.openSpring.duration,
-                                                                                  bounce: Self.openSpring.bounce))
-        fl.animateShadow(to: look, spring: Self.openSpring)
+        let a = UIViewPropertyAnimator(duration: duration, timingParameters: Self.openTiming())
+        fl.animateShadow(to: look, duration: duration, curve: nil)
         a.addAnimations { fl.place(at: look) }
         a.addCompletion { [self] _ in finishOpen(gen: gen) }
         animator = a
@@ -210,6 +234,7 @@ final class CoverFlight: ObservableObject {
         fade = nil
         phase = .open
         hiddenID = nil
+        veiled = nil
         // Keep the layer two frames more, till the page has drawn its own cover under it.
         let fl = layer
         layer = nil
@@ -226,7 +251,7 @@ final class CoverFlight: ObservableObject {
         case .idle: return false
         case .open:
             guard beginReturn(state: state) else { return false }
-            settle(home: true, velocity: .zero)
+            settle(home: true, velocity: nil)
             return true
         }
     }
@@ -237,14 +262,18 @@ final class CoverFlight: ObservableObject {
         phase = .dragging
         generation += 1                                     // the opening's completions are stale now
         let stillAlpha = fl.still?.layer.presentation().map { CGFloat($0.opacity) } ?? 1
+        // surface-morph: a reversal starts from where it is and takes D × the share covered.
+        let covered = min(1, (CACurrentMediaTime() - openedAt) / max(0.01, duration))
+        turnLength = max(0.2 * duration, duration * covered)
         animator?.stopAnimation(false); animator?.finishAnimation(at: .current); animator = nil
         fade?.stopAnimation(true); fade = nil
         fl.still?.alpha = stillAlpha
         fl.freezeShadow()
         FramePacer.shared.stop()
-        settle(home: true, velocity: .zero)
+        settle(home: true, velocity: nil)
         return true
     }
+    private var turnLength: Double?
 
     /// Lay out the return: the library's still (clear) over the page, the cover over the page's.
     private func beginReturn(state: AppState) -> Bool {
@@ -255,7 +284,11 @@ final class CoverFlight: ObservableObject {
         generation += 1
         p.look.rect = r.rect
         p.home = sources[p.scope]?[p.id] ?? p.home
+        // The spot it came from has to be on screen to fly into (surface-morph: never fly
+        // somewhere stale); otherwise it's a plain Back.
+        guard window.bounds.intersects(p.home.rect) else { return false }
         page = p
+        duration = Self.length(p.look.rect, p.home.rect)
         let fl = FlightLayer(frame: window.bounds)
         window.addSubview(fl)
         layer = fl
@@ -263,6 +296,7 @@ final class CoverFlight: ObservableObject {
         fl.setUp(bounds: p.look.rect, flat: p.flat, sleeve: p.sleeve, sleeveWidth: p.sleeveWidth, page: p.look)
         fl.place(at: p.look)
         hiddenID = p.id
+        veiled = p.id                                       // the page's text leaves first
         phase = .dragging
         return true
     }
@@ -294,7 +328,8 @@ final class CoverFlight: ObservableObject {
     }
 
     /// Spring the cover home (and pop the page) or back onto the page, carrying the finger's speed.
-    private func settle(home: Bool, velocity v: CGSize) {
+    /// `velocity`: the finger's, on a release (a spring carries it on); nil = Back (the exit curve).
+    private func settle(home: Bool, velocity v: CGSize?) {
         guard let fl = layer, let p = page else { return }
         phase = home ? .closing : .settling
         let gen = generation
@@ -304,14 +339,20 @@ final class CoverFlight: ObservableObject {
         }
         FramePacer.shared.start(home ? "back" : "back cancelled")
         // UIKit's initial velocity is relative to the distance left.
-        let now = fl.coverCenter
-        let dx = target.rect.midX - now.x, dy = target.rect.midY - now.y
-        let rel = CGVector(dx: abs(dx) > 1 ? v.width / dx : 0, dy: abs(dy) > 1 ? v.height / dy : 0)
-        let spring = home ? Self.closeSpring : Self.openSpring
-        let a = UIViewPropertyAnimator(duration: spring.duration,
-                                       timingParameters: UISpringTimingParameters(duration: spring.duration, bounce: spring.bounce,
-                                                                                  initialVelocity: rel))
-        fl.animateShadow(to: target, spring: spring)
+        let length = turnLength ?? (home ? 0.7 * duration : duration)
+        turnLength = nil
+        let timing: UITimingCurveProvider
+        if let v {
+            let now = fl.coverCenter
+            let dx = target.rect.midX - now.x, dy = target.rect.midY - now.y
+            let rel = CGVector(dx: abs(dx) > 1 ? v.width / dx : 0, dy: abs(dy) > 1 ? v.height / dy : 0)
+            timing = UISpringTimingParameters(dampingRatio: 1, initialVelocity: rel)
+        } else {
+            timing = Self.closeCurve
+        }
+        let a = UIViewPropertyAnimator(duration: length, timingParameters: timing)
+        fl.animateShadow(to: target, duration: length, curve: v == nil ? Self.closeCurve : nil)
+        if !home { veiled = nil }
         a.addAnimations { fl.place(at: target); fl.still?.alpha = home ? 1 : 0 }
         a.addCompletion { [self] _ in
             guard generation == gen else { return }
@@ -322,6 +363,7 @@ final class CoverFlight: ObservableObject {
                 // the library's own cover, then drop the layer once that has drawn.
                 phase = .idle
                 page = nil
+                veiled = nil
                 if let state { Self.unanimated { state.openedAlbumID = nil } }
                 Self.afterFrames(1) { [self] in
                     hiddenID = nil
@@ -529,7 +571,7 @@ private final class FlightLayer: UIView {
     }
 
     /// Shadow properties aren't UIView-animatable: run them on the same spring, alongside.
-    func animateShadow(to look: CoverFlight.Look, spring: (duration: Double, bounce: Double)) {
+    func animateShadow(to look: CoverFlight.Look, duration: Double, curve: UICubicTimingParameters?) {
         let s = look.rect.width / max(1, cover.bounds.width)
         let l = shadow.layer
         let from = l.presentation() ?? l
@@ -539,11 +581,21 @@ private final class FlightLayer: UIView {
             ("shadowOffset", NSValue(cgSize: from.shadowOffset), NSValue(cgSize: CGSize(width: 0, height: look.shadowY / max(0.01, s)))),
         ]
         for (key, a, b) in pairs {
-            let anim = CASpringAnimation(perceptualDuration: spring.duration, bounce: spring.bounce)
-            anim.keyPath = key
+            let anim: CABasicAnimation
+            if let curve {
+                anim = CABasicAnimation(keyPath: key)
+                anim.duration = duration
+                anim.timingFunction = CAMediaTimingFunction(controlPoints: Float(curve.controlPoint1.x), Float(curve.controlPoint1.y),
+                                                            Float(curve.controlPoint2.x), Float(curve.controlPoint2.y))
+            } else {
+                // UIKit's critically damped spring for this duration (same family as the cover's).
+                let s = CASpringAnimation(perceptualDuration: duration, bounce: 0)
+                s.keyPath = key
+                s.duration = s.settlingDuration
+                anim = s
+            }
             anim.fromValue = a
             anim.toValue = b
-            anim.duration = anim.settlingDuration
             l.add(anim, forKey: key)
         }
     }
@@ -645,6 +697,25 @@ extension View {
 
     /// Hides, on this screen, the cover whose copy is in the air (one observer per screen).
     func hidesFlyingCover(_ flight: CoverFlight) -> some View { modifier(FlightHiding(flight: flight)) }
+}
+
+/// A part of the album page that comes up after the flying cover (surface-morph's reveal rows:
+/// from about a quarter of the move, ~25 ms apart, each over half of it, with a small lift) and
+/// leaves first when it flies home (within the first 35%). The Mac's `AlbumPageReveal`.
+struct FlightReveal: ViewModifier {
+    @ObservedObject var flight: CoverFlight
+    let id: UUID
+    /// 0 = title and buttons, 1 = the tracks below.
+    let order: Double
+    func body(content: Content) -> some View {
+        let hidden = flight.veiled == id
+        let d = flight.duration
+        content
+            .opacity(hidden ? 0 : 1)
+            .offset(y: hidden ? 6 + 4 * order : 0)
+            .animation(hidden ? .easeIn(duration: 0.35 * 0.7 * d)
+                              : .easeOut(duration: 0.5 * d).delay(0.025 * order), value: hidden)
+    }
 }
 
 private struct FlightHiding: ViewModifier {
