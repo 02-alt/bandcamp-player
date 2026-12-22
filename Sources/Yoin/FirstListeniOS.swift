@@ -45,6 +45,7 @@ struct FirstListenView: View {
     // Sheets opened from the cover's menu — presented here, since a root-level sheet would open
     // UNDER this full-screen cover.
     @State private var fxShown = false
+    @State private var fxDetent: PresentationDetent = .medium
     @State private var addChooser: AppState.AddToChooser?
     @AppStorage("cabin.firstListenIntroSeen") private var introSeen = false
     /// The one-time glint on the effects icon has run (or the user already found the sheet).
@@ -164,11 +165,16 @@ struct FirstListenView: View {
                 }
             }
             if ProcessInfo.processInfo.environment["YOIN_RESET_INTRO"] != nil { introSeen = false }
-            // Test hook: YOIN_FL_PANEL=lyrics | info opens that page.
+            // Test hook: YOIN_FL_PANEL=lyrics | info opens that page; fx | fxlarge opens the Effects sheet.
             switch ProcessInfo.processInfo.environment["YOIN_FL_PANEL"] {
             case "lyrics": heroPage = 2; landIndex = 1
             case "info": heroPage = 0; landIndex = 0
-            case "fx": fxShown = true
+            case "fx", "fxlarge":   // after the cover has finished presenting (a sheet mid-transition is dropped)
+                Task {
+                    try? await Task.sleep(for: .seconds(1.2))
+                    if ProcessInfo.processInfo.environment["YOIN_FL_PANEL"] == "fxlarge" { fxDetent = .large }
+                    fxShown = true
+                }
             default: break
             }
             // Test hook: force the interface orientation (no simulators on this Mac).
@@ -189,10 +195,10 @@ struct FirstListenView: View {
         }
         .onChange(of: player.currentTime) { _, t in detectFinish(at: t) }
         .previewWallHost(state, active: true)   // this is the top screen while it's up
-        .sheet(isPresented: $fxShown) {
+        .sheet(isPresented: $fxShown, onDismiss: { fxDetent = .medium }) {
             EffectsSheet()
                 .environment(\.palette, p)
-                .presentationDetents([.medium, .large])
+                .presentationDetents([.medium, .large], selection: $fxDetent)
                 .presentationBackground(.ultraThinMaterial)
                 .presentationDragIndicator(.visible)
         }

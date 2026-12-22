@@ -21,8 +21,8 @@ struct EffectsSheet: View {
     private var anythingOn: Bool { player.djMode || roomActive || player.vinylCrackle }
 
     /// The Mac's speed presets (SettingsView's pill row).
-    private let speedPresets: [(name: String, value: Double)] = [
-        ("Slowed", 0.80), ("Screwed", 0.75), ("Normal", 1.0), ("Fast", 1.25)
+    private let speedPresets: [(name: String, detail: String, value: Double)] = [
+        ("Slowed", "0.80×", 0.80), ("Screwed", "0.75×", 0.75), ("Normal", "1.0×", 1.0), ("Fast", "1.25×", 1.25)
     ]
 
     var body: some View {
@@ -62,7 +62,7 @@ struct EffectsSheet: View {
             // The common path first: one tap on a speed, the engine comes on with it.
             HStack(spacing: Space.s2) {
                 ForEach(speedPresets, id: \.value) { preset in
-                    chip(preset.name, detail: String(format: "%.2g×", preset.value),
+                    chip(preset.name, detail: preset.detail,
                          on: player.djMode && abs(player.speed - preset.value) < 0.005) {
                         if !player.djMode {
                             player.djMode = true
@@ -72,11 +72,12 @@ struct EffectsSheet: View {
                     }
                 }
             }
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+            .padding(.vertical, 4)
 
+            Group {
             sliderRow("Speed", value: String(format: "%.2f×", player.speed)) {
-                Slider(value: $player.speed, in: 0.5...1.5, step: 0.01) {
+                // Continuous (a 100-step slider draws a solid row of ticks); the label rounds.
+                Slider(value: $player.speed, in: 0.5...1.5) {
                     Text("Speed")
                 } minimumValueLabel: {
                     Image(systemName: "tortoise.fill").accessibilityHidden(true)
@@ -97,7 +98,7 @@ struct EffectsSheet: View {
                                     : String(format: "%+.0f semitones", player.pitch))
             }
             sliderRow("Reverb", value: String(format: "%.0f%%", player.reverbMix)) {
-                Slider(value: $player.reverbMix, in: 0...100, step: 1) {
+                Slider(value: $player.reverbMix, in: 0...100) {
                     Text("Reverb")
                 } minimumValueLabel: {
                     Text("Dry").font(.caption)
@@ -106,8 +107,8 @@ struct EffectsSheet: View {
                 }
                 .accessibilityValue(String(format: "%.0f percent wet", player.reverbMix))
             }
-        } header: {
-            Text("Slowed + Reverb")
+            }
+            .disabled(!player.djMode)
         } footer: {
             Text("Speed bends the pitch like a turntable; Extra Pitch goes deeper without changing the tempo. Pitch and reverb apply to downloaded songs; speed works on streams too.")
         }
@@ -143,8 +144,7 @@ struct EffectsSheet: View {
                     }
                 }
             }
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+            .padding(.vertical, 4)
 
             sliderRow("Amount", value: "\(Int((player.roomAmount * 100).rounded()))%") {
                 Slider(value: $player.roomAmount, in: 0...1) {
