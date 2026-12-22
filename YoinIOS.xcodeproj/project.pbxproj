@@ -74,6 +74,8 @@
 		C0FFEE00C0FFEE00CABC0F03 /* vinyl-crackle.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = C0FFEE00C0FFEE00CABC0F04 /* vinyl-crackle.mp3 */; };
 		F1789D4DAA054813F3F8BDAE /* ImageCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96D1BA7AC6A1B4B0FFA312B2 /* ImageCache.swift */; };
 		F3CCE18DCB0BD95FD0179C61 /* GridView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05F2C2865668B8664C2ECD8B /* GridView.swift */; };
+		0A24F585D0C6AD6FC9383248 /* StackDeck.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8D408372A78EAD95D2608BC /* StackDeck.swift */; };
+		AFC5A1C5C71F259138CCF22F /* LibraryZoom.swift in Sources */ = {isa = PBXBuildFile; fileRef = 469B35C1FCB3A9D4A8A2B5D2 /* LibraryZoom.swift */; };
 		F55D5C0304132C6675AE4758 /* AlbumDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB8F100665DE97B21BAA679B /* AlbumDetailView.swift */; };
 		FA2CCF5A1A8DB67FC109A117 /* MiniPlayerController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A312CF8BB8D2A1AC93F3993 /* MiniPlayerController.swift */; };
 		FBED62841E1C876A0BC5C34B /* VinylMiniPlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56248FC747583FC19B04D4B6 /* VinylMiniPlayerView.swift */; };
@@ -86,6 +88,8 @@
 /* Begin PBXFileReference section */
 		5A4ED0DE5A4ED0DE00000002 /* SharedModules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedModules.swift; sourceTree = "<group>"; };
 		05F2C2865668B8664C2ECD8B /* GridView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GridView.swift; sourceTree = "<group>"; };
+		E8D408372A78EAD95D2608BC /* StackDeck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StackDeck.swift; sourceTree = "<group>"; };
+		469B35C1FCB3A9D4A8A2B5D2 /* LibraryZoom.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryZoom.swift; sourceTree = "<group>"; };
 		1510352ECCCBAD3F7A880E8E /* BandcampClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BandcampClient.swift; sourceTree = "<group>"; };
 		15257BDD122B828FE92C291D /* LibraryWheel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryWheel.swift; sourceTree = "<group>"; };
 		B1B1B1B1B1B1B1B1B1B1B101 /* GeoStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeoStore.swift; sourceTree = "<group>"; };
@@ -193,6 +197,8 @@
 				B183E588DFA970C7399C0810 /* CreditsView.swift */,
 				404D38B1685D700FA71B6555 /* Enrichment.swift */,
 				05F2C2865668B8664C2ECD8B /* GridView.swift */,
+				E8D408372A78EAD95D2608BC /* StackDeck.swift */,
+				469B35C1FCB3A9D4A8A2B5D2 /* LibraryZoom.swift */,
 				BAEDC698CA2935D472B9ABEB /* History.swift */,
 				96D1BA7AC6A1B4B0FFA312B2 /* ImageCache.swift */,
 				8B463F60B3C5B5DFFB4A73F6 /* Interactions.swift */,
@@ -371,6 +377,8 @@
 				7E54F187C2F2CC20C9CAEB0C /* CreditsView.swift in Sources */,
 				29B9967A5E5A1F69D6B79FC7 /* Enrichment.swift in Sources */,
 				F3CCE18DCB0BD95FD0179C61 /* GridView.swift in Sources */,
+				0A24F585D0C6AD6FC9383248 /* StackDeck.swift in Sources */,
+				AFC5A1C5C71F259138CCF22F /* LibraryZoom.swift in Sources */,
 				5D071BBCEACCCBF367FD6B90 /* History.swift in Sources */,
 				F1789D4DAA054813F3F8BDAE /* ImageCache.swift in Sources */,
 				E24EA982C206D51B2DC1AE5B /* Interactions.swift in Sources */,

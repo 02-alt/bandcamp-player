@@ -228,6 +228,9 @@ struct Track: Identifiable, Sendable, Codable {
     var isPreview: Bool = false
     /// The Bandcamp album page for a preview track — the Buy destination + stable preview key.
     var previewSourceURL: String? = nil
+    /// Length in seconds, when the source says (Bandcamp's tralbum `duration`); imported files
+    /// don't carry one — the album page reads theirs from the file.
+    var duration: TimeInterval? = nil
     // Gradient fallback for the mini cover.
     var g0: Double = 0.28
     var g1: Double = 0.08
