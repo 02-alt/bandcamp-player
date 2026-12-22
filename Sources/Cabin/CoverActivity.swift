@@ -587,11 +587,15 @@ struct CoverOrbit: View {
     /// `crateLook` (0…1) brings in the crate's own lighting.
     private func cover(_ album: Album, _ corners: [CGPoint], render: CGFloat, marks: Bool = true,
                        crate: CoverQuad? = nil, crateLook: Double = 0) -> some View {
-        AlbumArt(album: album, corner: 3)
+        // A Stack sleeve keeps its square top, where the spine rides, so no notch flashes as it lifts off.
+        let stack = crate?.spine != nil
+        let shape = stack ? AnyShape(StackDeck.faceShape) : AnyShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+        return AlbumArt(album: album, corner: stack ? 0 : 3)
+            .clipShape(shape)
             .overlay {
                 if marks, let w = wear[album.id] {
                     SleeveWearMarks(album: album, wear: w, side: render)
-                        .clipShape(RoundedRectangle(cornerRadius: 3))
+                        .clipShape(shape)
                 }
             }
             .overlay {
@@ -600,7 +604,7 @@ struct CoverOrbit: View {
                         if crate.spine != nil { StackDeck.SleeveLight(shade: crate.shade) } else { Color.black.opacity(crate.shade) }
                     }
                     .opacity(crateLook)
-                    .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                    .clipShape(shape)
                 }
             }
             .frame(width: render, height: render)
