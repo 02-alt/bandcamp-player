@@ -5,9 +5,17 @@ import SwiftUI
 /// so scrolling a grid/wheel of fresh covers never hitches on a synchronous JPEG decode.
 struct AlbumArt: View {
     let album: Album
-    var corner: CGFloat = Radius.sm
+    var corner: CGFloat
     @Environment(\.palette) private var p
     @State private var image: PlatformImage?
+
+    /// `image`: the art, when it's already decoded, drawn from the first frame instead of the
+    /// placeholder (a cover that's moving can't wait a frame for it).
+    init(album: Album, corner: CGFloat = Radius.sm, image: PlatformImage? = nil) {
+        self.album = album
+        self.corner = corner
+        _image = State(initialValue: image)
+    }
 
     /// Re-load only when the actual artwork source changes, not on every unrelated album mutation.
     private var artKey: String {
