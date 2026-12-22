@@ -6,6 +6,27 @@
     <description>Yoin auto-update feed.</description>
     <language>en</language>
     <item>
+      <title>Cabin 1.12.26.14</title>
+      <pubDate>Tue, 22 Dec 2026 18:12:04 GMT</pubDate>
+      <sparkle:version>68</sparkle:version>
+      <sparkle:shortVersionString>1.12.26.14</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[
+        <h2>Cabin 1.12.26.14 &mdash; An opening every time</h2>
+        <ul>
+          <li><b>An opening every time</b> &mdash; Cabin opens with the drawn crate on every launch, and the player works while it plays.</li>
+          <li><b>A steadier map</b> &mdash; switching the collection map to Wishlist no longer freezes Cabin.</li>
+          <li><b>Cleaner sleeves</b> &mdash; in the Stack, each sleeve&rsquo;s spine and cover now meet cleanly at the corners.</li>
+        </ul>
+      ]]></description>
+      <enclosure url="https://github.com/02-alt/bandcamp-player/releases/download/v1.12.26.14/Cabin.dmg"
+                 sparkle:version="68"
+                 sparkle:shortVersionString="1.12.26.14"
+                 length="15109935"
+                 type="application/octet-stream"
+                 sparkle:edSignature="SQr5VWuKTcSBH4ta2FUuHakPCo0OrPQiwpCicnes9ah0C34OvPL1UuuFWmNQ0DTI5YkrhpCxVLMBwAvP+nh8DA==" />
+    </item>
+    <item>
       <title>Cabin 1.12.26.13</title>
       <pubDate>Mon, 21 Dec 2026 13:11:23 GMT</pubDate>
       <sparkle:version>67</sparkle:version>
