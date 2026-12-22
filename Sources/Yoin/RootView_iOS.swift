@@ -54,10 +54,10 @@ struct RootView_iOS: View {
         .sheet(isPresented: $state.showLogin) {
             BandcampLoginSheet().environment(\.palette, p)
         }
-        .fullScreenCover(isPresented: $state.showWhatsNew) {
+        .sheet(isPresented: $state.showWhatsNew) {
+            // A full-height sheet in the page colour, like the Mac's (WhatsNewView sets the background).
             WhatsNewView { state.showWhatsNew = false }
                 .environment(\.palette, p)
-                .presentationBackground(.clear)   // let the card float over the frosted backdrop
         }
         .sheet(item: $state.addToChooser) { chooser in
             AddToChooserSheet(chooser: chooser).environment(\.palette, p)
