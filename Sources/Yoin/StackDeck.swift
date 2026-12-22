@@ -117,11 +117,11 @@ struct StackDeck: View {
 
     // MARK: Sleeve
 
-    /// A sleeve's corner radius, shared by the face's bottom corners and the spine's far ones.
-    static let sleeveCorner: CGFloat = 3
-    static let faceShape = UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: sleeveCorner,
-                                                  bottomTrailingRadius: sleeveCorner, topTrailingRadius: 0,
-                                                  style: .continuous)
+    /// One sleeve shape, split at the fold (same as the Mac's StackDeck): a continuous 3 pt radius
+    /// on the outer corners only (the face's bottom, the spine's back); square where they meet.
+    static let corner: CGFloat = 3
+    static let faceShape = UnevenRoundedRectangle(bottomLeadingRadius: corner, bottomTrailingRadius: corner, style: .continuous)
+    static let spineShape = UnevenRoundedRectangle(topLeadingRadius: corner, topTrailingRadius: corner, style: .continuous)
 
     private func face(_ c: Card) -> some View {
         // Face and spine are one board folded along the top edge: the face is square where it
@@ -559,9 +559,7 @@ struct SleeveSpine: View {
         }
         // The far (back) edge carries the sleeve's rounded corners; the fold, where it meets the
         // face's square top edge, stays square — one continuous board.
-        .clipShape(UnevenRoundedRectangle(topLeadingRadius: StackDeck.sleeveCorner, bottomLeadingRadius: 0,
-                                          bottomTrailingRadius: 0, topTrailingRadius: StackDeck.sleeveCorner,
-                                          style: .continuous))
+        .clipShape(StackDeck.spineShape)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .task(id: album.id) {
