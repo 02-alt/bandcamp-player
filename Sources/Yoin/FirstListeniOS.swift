@@ -618,7 +618,7 @@ struct FirstListenView: View {
         return Group {
             if hintSpelledOut {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    glintIcon(Image(systemName: "dial.low.fill").font(.system(size: 10, weight: .semibold)))
+                    glintIcon(size: 10, base: p.muted)
                     if on {
                         Text(activeEffects.joined(separator: " · "))
                             .multilineTextAlignment(.trailing)
@@ -632,18 +632,14 @@ struct FirstListenView: View {
                 .foregroundStyle(p.muted)
                 .padding(.vertical, 6)   // a fingertip-sized target around small type
             } else {
-                glintIcon(
-                    Image(systemName: "dial.low.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(on ? p.text : p.muted2)
-                        .overlay(alignment: .topTrailing) {
-                            if on {
-                                Circle().fill(p.accent).frame(width: 5, height: 5)
-                                    .overlay(Circle().strokeBorder(p.page, lineWidth: 1))
-                                    .offset(x: 3, y: -2)
-                            }
+                glintIcon(size: 13, base: on ? p.text : p.muted2)
+                    .overlay(alignment: .topTrailing) {
+                        if on {
+                            Circle().fill(p.accent).frame(width: 5, height: 5)
+                                .overlay(Circle().strokeBorder(p.page, lineWidth: 1))
+                                .offset(x: 3, y: -2)
                         }
-                )
+                    }
                 .frame(width: 44, height: 30, alignment: .trailing)   // a fingertip target, flush right
                 .animation(.easeOut(duration: 0.2), value: on)
             }
@@ -651,33 +647,62 @@ struct FirstListenView: View {
         .contentShape(Rectangle())
     }
 
-    /// The effects icon with its one-time glint: it pops and a ring blooms and fades.
-    private func glintIcon<V: View>(_ icon: V) -> some View {
-        icon.keyframeAnimator(initialValue: GlintFrame(), trigger: glintTrigger) { view, live in
-            let g = glintHold ? GlintFrame.held : live
-            view
-                .scaleEffect(g.scale)
-                .background {
-                    Circle().strokeBorder(p.text.opacity(0.6), lineWidth: 1.2)
-                        .frame(width: 20, height: 20)
-                        .background(Circle().fill(p.text.opacity(0.14)).blur(radius: 3))
-                        .scaleEffect(g.ring)
-                        .opacity(g.ringOpacity)
+    /// The effects icon with its one-time glint, a sonar that says "tap me": the icon lights up to
+    /// full ink and swells a touch while three soft rings radiate from it and fade, then it settles
+    /// back to its muted tone (~1.8 s). Reduce Motion keeps only the brighten.
+    private func glintIcon(size: CGFloat, base: Color) -> some View {
+        let symbol = Image(systemName: "dial.low.fill").font(.system(size: size, weight: .semibold))
+        return symbol.foregroundStyle(base)
+            .keyframeAnimator(initialValue: GlintFrame(), trigger: glintTrigger) { view, live in
+                let g = glintHold ? GlintFrame.held : live
+                let motion: CGFloat = reduceMotion ? 0 : 1
+                let ink = p.text
+                view
+                    // Brighten: the same glyph in full ink fades in over the muted one.
+                    .overlay { symbol.foregroundStyle(p.text).opacity(g.glow) }
+                    .shadow(color: p.scheme == .dark ? p.text.opacity(0.55 * g.glow) : .clear, radius: 5)
+                    .scaleEffect(1 + (g.scale - 1) * motion)
+                    .background {
+                        ZStack {
+                            Self.sonarRing(g.ring1, motion: motion, ink: ink)
+                            Self.sonarRing(g.ring2, motion: motion, ink: ink)
+                            Self.sonarRing(g.ring3, motion: motion, ink: ink)
+                        }
                         .allowsHitTesting(false)
+                    }
+            } keyframes: { _ in
+                KeyframeTrack(\.glow) {
+                    CubicKeyframe(1, duration: 0.22)
+                    LinearKeyframe(1, duration: 0.9)
+                    CubicKeyframe(0, duration: 0.6)
                 }
-        } keyframes: { _ in
-            KeyframeTrack(\.scale) {
-                SpringKeyframe(1.35, duration: 0.18, spring: .snappy)
-                SpringKeyframe(1, duration: 0.35, spring: .smooth)
+                KeyframeTrack(\.scale) {
+                    SpringKeyframe(1.15, duration: 0.3, spring: .snappy)
+                    LinearKeyframe(1.15, duration: 0.8)
+                    SpringKeyframe(1, duration: 0.5, spring: .smooth)
+                }
+                // Three rings, 0.35 s apart, each easing out as it grows (a sonar ping, not a pulse).
+                KeyframeTrack(\.ring1) {
+                    LinearKeyframe(0, duration: 0.1)
+                    CubicKeyframe(1, duration: 1.0)
+                }
+                KeyframeTrack(\.ring2) {
+                    LinearKeyframe(0, duration: 0.45)
+                    CubicKeyframe(1, duration: 1.0)
+                }
+                KeyframeTrack(\.ring3) {
+                    LinearKeyframe(0, duration: 0.8)
+                    CubicKeyframe(1, duration: 1.0)
+                }
             }
-            KeyframeTrack(\.ring) {
-                CubicKeyframe(1.9, duration: 0.6)
-            }
-            KeyframeTrack(\.ringOpacity) {
-                LinearKeyframe(0.8, duration: 0.08)
-                CubicKeyframe(0, duration: 0.52)
-            }
-        }
+    }
+
+    /// One sonar ring at `t` (0 = at the icon, 1 = fully out and gone).
+    nonisolated private static func sonarRing(_ t: CGFloat, motion: CGFloat, ink: Color) -> some View {
+        Circle().strokeBorder(ink.opacity(0.7), lineWidth: 1.2)
+            .frame(width: 22, height: 22)
+            .scaleEffect(0.7 + 2.0 * t)
+            .opacity(t > 0 && t < 1 ? Double((1 - t) * 0.85 * motion) : 0)
     }
 
     /// The effects in play, by their full names, in the sheet's order.
@@ -695,15 +720,15 @@ struct FirstListenView: View {
         fxShown = true
     }
 
-    /// Once per install, the first time Now Playing opens: the corner icon glints (a pop and a
-    /// ring) to say "tap me". Skipped under Reduce Motion (the spelled-out hint still shows), in
+    /// Once per install, the first time Now Playing opens: the corner icon brightens and sends out
+    /// a sonar (see `glintIcon`) to say "tap me". Under Reduce Motion it only brightens. Skipped in
     /// landscape, while the First Listen intro is up, and once the user has opened the sheet.
     /// Test hook: YOIN_FX_NUDGE=1 replays it; =hold freezes it mid-glint (screenshots).
     private func playFXNudge() async {
         let hook = ProcessInfo.processInfo.environment["YOIN_FX_NUDGE"]
         if hook != nil { fxNudgeSeen = false }
         hintSpelledOut = !fxNudgeSeen
-        guard !fxNudgeSeen, !reduceMotion, !(isSession && !introSeen) else { return }
+        guard !fxNudgeSeen, !(isSession && !introSeen) else { return }
         let landscape = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?
             .effectiveGeometry.interfaceOrientation.isLandscape ?? false
         guard !landscape else { return }
@@ -977,12 +1002,14 @@ private struct HoldToSkipButton: View {
     }
 }
 
-/// One frame of the effects icon's arrival glint.
+/// One frame of the effects icon's arrival glint (brighten + swell + three sonar rings).
 private struct GlintFrame {
+    var glow: CGFloat = 0
     var scale: CGFloat = 1
-    var ring: CGFloat = 0.6
-    var ringOpacity: CGFloat = 0
-    /// A representative mid-glint frame, for the screenshot hook.
-    static let held = GlintFrame(scale: 1.2, ring: 1.3, ringOpacity: 0.5)
+    var ring1: CGFloat = 0
+    var ring2: CGFloat = 0
+    var ring3: CGFloat = 0
+    /// A representative mid-sonar frame, for the screenshot hook.
+    static let held = GlintFrame(glow: 1, scale: 1.15, ring1: 0.6, ring2: 0.3, ring3: 0.05)
 }
 #endif
