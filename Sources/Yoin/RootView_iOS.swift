@@ -419,7 +419,8 @@ struct RootView_iOS: View {
         TabView(selection: $tab) {
             Tab("Library", systemImage: "square.grid.2x2.fill", value: TabID.library) {
                 NavigationStack {
-                    LibraryWheel(coverNS: zoomNS)
+                    // Crate and Grid: two zoom levels of one Library (pinch / the zoom button).
+                    LibraryView(coverNS: zoomNS)
                         .cabinPage()
                         .navigationBarTitleDisplayMode(.inline)
                         // iPad/Files: drop audio files or folders onto the library to import them,
@@ -1154,14 +1155,28 @@ private struct AlbumDetailHost: View {
                     // drawer's height, which showed as a big empty band above the controls.
                     .safeAreaPadding(.top, Self.windowTopInset)
                     .ignoresSafeArea(.container, edges: .top)
-                    // NB: a `.navigationTransition(.zoom(sourceID:in:))` here silently drops the
-                    // push whenever the opened album has no matching `matchedTransitionSource` in
-                    // the current view — which is every entry point except the library wheel's
-                    // centered cover (search, artist page, wishlist, YOIN_OPEN, …). Use the
-                    // default push so opening an album works from everywhere.
+                    // Opened from a library cover (crate front or grid cell): the page zooms out of
+                    // that cover and back into it. NB: `.navigationTransition(.zoom)` silently drops
+                    // the push when no matching `matchedTransitionSource` is on screen, so every
+                    // other entry point (search, artist page, wishlist, YOIN_OPEN…) — which never
+                    // sets a zoom source — keeps the default push.
+                    .modifier(ZoomFromCover(sourceID: state.albumZoomPushID, ns: ns))
             } else {
                 Color.clear.onAppear { state.openedAlbumID = nil }
             }
+        }
+    }
+}
+
+/// The album page's zoom out of the library cover it was opened from (nil = the default push).
+private struct ZoomFromCover: ViewModifier {
+    let sourceID: UUID?
+    let ns: Namespace.ID
+    func body(content: Content) -> some View {
+        if let sourceID {
+            content.navigationTransition(.zoom(sourceID: sourceID, in: ns))
+        } else {
+            content
         }
     }
 }

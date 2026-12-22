@@ -167,9 +167,56 @@ final class AppState: ObservableObject {
         }
     }
     enum Filter: Hashable { case all, new, favourites, downloaded, bandcamp, imported }
+    /// Library ordering (the Mac's). `.artist` also groups the grid into per-artist sections —
+    /// it replaces the old standalone Artists view.
+    enum Sort: String, CaseIterable, Hashable {
+        case added, artist, title, year
+        var label: String {
+            switch self {
+            case .added:  return "Added"
+            case .artist: return "Artist"
+            case .title:  return "Title"
+            case .year:   return "Year"
+            }
+        }
+        var icon: String {
+            switch self {
+            case .added:  return "clock"
+            case .artist: return "person"
+            case .title:  return "textformat"
+            case .year:   return "calendar"
+            }
+        }
+    }
+    /// The Library's two zoom levels: the crate (one album in front) and the grid (all covers).
+    enum LibraryZoom: String { case crate, grid }
 
     @Published var screen: Screen = .crate
     @Published var filter: Filter = .all { didSet { front = 0; rebuildVisible() } }
+    @Published var sort: Sort = Sort(rawValue: UserDefaults.standard.string(forKey: "cabin.sort") ?? "") ?? .added {
+        didSet { UserDefaults.standard.set(sort.rawValue, forKey: "cabin.sort"); front = 0; rebuildVisible() }
+    }
+    /// Which zoom level the Library tab shows. Persisted. QA hook: CABIN_ZOOM=grid|crate.
+    @Published var libraryZoom: LibraryZoom =
+        LibraryZoom(rawValue: ProcessInfo.processInfo.environment["CABIN_ZOOM"]
+                    ?? UserDefaults.standard.string(forKey: "cabin.libraryZoom") ?? "") ?? .crate {
+        didSet { UserDefaults.standard.set(libraryZoom.rawValue, forKey: "cabin.libraryZoom") }
+    }
+    /// Which cover carousel the crate shows. Persisted. QA hook: CABIN_CRATE=ring|stack.
+    @Published var crateStyle: CrateStyle =
+        CrateStyle(rawValue: ProcessInfo.processInfo.environment["CABIN_CRATE"]
+                   ?? UserDefaults.standard.string(forKey: "cabin.crateStyle") ?? "") ?? .ring {
+        didSet { UserDefaults.standard.set(crateStyle.rawValue, forKey: "cabin.crateStyle") }
+    }
+    /// The album a library cover was just tapped on, so its page can zoom out of that cover
+    /// (`.navigationTransition(.zoom)` drops the push when no matching source is on screen, so
+    /// every other entry point opens with the plain push). Not published: read at push time.
+    var albumZoomSourceID: UUID?
+    /// Open an album from a library cover that is a zoom source (`matchedTransitionSource`).
+    func openAlbumFromCover(_ id: UUID) {
+        albumZoomSourceID = id
+        openedAlbumID = id
+    }
     @Published var nowPlayingAlbumID: UUID? {
         didSet {
             // Playback moved to a different album → the First Listen session is over.
@@ -195,7 +242,20 @@ final class AppState: ObservableObject {
             withAnimation(.easeInOut(duration: 0.6)) { self.coverWash = wash }
         }
     }
-    @Published var openedAlbumID: UUID?
+    @Published var openedAlbumID: UUID? {
+        didSet {
+            // Snapshot, as the page is pushed, whether it zooms out of a library cover; it keeps
+            // that transition while it's up (a "More from" album swaps in place), and pops into it.
+            if openedAlbumID == nil {
+                albumZoomSourceID = nil
+                albumZoomPushID = nil
+            } else if oldValue == nil {
+                albumZoomPushID = albumZoomSourceID == openedAlbumID ? openedAlbumID : nil
+            }
+        }
+    }
+    /// The cover the pushed album page zooms from (see `albumZoomSourceID`); nil = a plain push.
+    private(set) var albumZoomPushID: UUID?
     /// When set, the artist page opens for this artist name (from the Now Playing artist tap, the
     /// Artists grid, etc.). Presented as a full-screen cover in RootView_iOS.
     @Published var openedArtist: String?
@@ -384,13 +444,33 @@ final class AppState: ObservableObject {
     }
 
     private func rebuildVisible() {
+        let filtered: [Album]
         switch filter {
-        case .all:        visibleAlbums = albums
-        case .new:        visibleAlbums = albums.filter { isNewArrival($0) }
-        case .favourites: visibleAlbums = albums.filter { $0.isFavourite }
-        case .downloaded: visibleAlbums = albums.filter { $0.isDownloaded }
-        case .bandcamp:   visibleAlbums = albums.filter { $0.source == .bandcamp }
-        case .imported:   visibleAlbums = albums.filter { $0.source == .local }
+        case .all:        filtered = albums
+        case .new:        filtered = albums.filter { isNewArrival($0) }
+        case .favourites: filtered = albums.filter { $0.isFavourite }
+        case .downloaded: filtered = albums.filter { $0.isDownloaded }
+        case .bandcamp:   filtered = albums.filter { $0.source == .bandcamp }
+        case .imported:   filtered = albums.filter { $0.source == .local }
+        }
+        visibleAlbums = sortedForDisplay(filtered)
+    }
+
+    func sortedForDisplay(_ list: [Album]) -> [Album] {
+        switch sort {
+        case .added:
+            return list   // natural (insertion) order
+        case .artist:
+            return list.sorted {
+                let byArtist = $0.artist.localizedCaseInsensitiveCompare($1.artist)
+                if byArtist != .orderedSame { return byArtist == .orderedAscending }
+                if $0.year != $1.year { return $0.year < $1.year }   // oldest first within an artist
+                return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+            }
+        case .title:
+            return list.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        case .year:
+            return list.sorted { $0.year > $1.year }   // newest first
         }
     }
 

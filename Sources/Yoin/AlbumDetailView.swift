@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 
 /// Full album screen — cover, info, actions, and the tracklist.
 struct AlbumDetailView: View {
@@ -26,6 +27,12 @@ struct AlbumDetailView: View {
 
     @State private var tracks: [Track] = []
     @State private var loading = true
+    /// Lengths read from local files (imports, downloads), which carry no `duration` of their own.
+    @State private var fileDurations: [URL: TimeInterval] = [:]
+    /// The page's width (the window's, or the Split View pane's), for sizing the cover.
+    @State private var pageWidth: CGFloat = 0
+    /// Lengths read earlier this session, so reopening a downloaded album shows them at once.
+    @MainActor private static var knownDurations: [URL: TimeInterval] = [:]
     /// Cover-derived palette for the bespoke album skin (empty → the skin's built-in ramp).
     @State private var creditsShown = false          // read-only album-wide credits
     @State private var editCreditsShown = false      // editable credits (Manage ▸ Album credits…)
@@ -88,6 +95,7 @@ struct AlbumDetailView: View {
         .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
         #endif
         .task(id: album.id) { await load() }
+        .task(id: tracks.map(\.streamURL)) { await loadFileDurations() }
         .task(id: album.id) { albumHist = state.albumHistory(for: album) }
         .sheet(isPresented: $creditsShown) {
             #if os(iOS)
@@ -146,14 +154,17 @@ struct AlbumDetailView: View {
         // Landscape gets a two-column "poster" layout; portrait stacks vertically. Decide by
         // size class (updates cleanly on rotation) but size the landscape columns off geometry.
         GeometryReader { geo in
-            if vSize == .compact {
-                landscapeContent(size: geo.size)
-            } else {
-                // Content extends under the status bar; SwiftUI's automatic top safe-area inset
-                // keeps the first row clear, and the native scroll-edge effect frosts whatever
-                // scrolls up into that band.
-                portraitContent
+            Group {
+                if vSize == .compact {
+                    landscapeContent(size: geo.size)
+                } else {
+                    // Content extends under the status bar; SwiftUI's automatic top safe-area inset
+                    // keeps the first row clear, and the native scroll-edge effect frosts whatever
+                    // scrolls up into that band.
+                    portraitContent
+                }
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
         }
         #else
         VStack(alignment: .leading, spacing: Space.s6) {
@@ -197,7 +208,9 @@ struct AlbumDetailView: View {
     @ViewBuilder private var coverInfo: some View {
                 #if os(iOS)
                 VStack(spacing: Space.s5) {
-                    if !coverZoomed { iosCover(size: UIScreen.main.bounds.width * 0.74) }
+                    // Three-quarters of the page's width, capped so an iPad (or a wide Split View)
+                    // doesn't get a cover taller than the screen.
+                    if !coverZoomed { iosCover(size: min(max(pageWidth, 280) * 0.74, 460)) }
                     iosMeta
                     iosActions
                 }
@@ -285,10 +298,11 @@ struct AlbumDetailView: View {
                     .padding(.bottom, Space.s6)
                 // The tracklist/extras/receipt sit straight on the shared background (its veil and
                 // wall keep the grey text legible), like every other page.
-                VStack(alignment: .leading, spacing: Space.s6) {
+                VStack(alignment: .leading, spacing: 0) {
                     trackListContent
-                    playedLine
-                    extrasSection
+                    playedStat.padding(.top, Space.s5)
+                    moreFromArtist
+                    aboutSection
                     receiptStrip
                 }
                 .padding(.horizontal, pageMargin)
@@ -333,9 +347,11 @@ struct AlbumDetailView: View {
                 .padding(.bottom, posterReserve)
 
                 ScrollView {
-                    VStack(alignment: .leading, spacing: Space.s6) {
+                    VStack(alignment: .leading, spacing: 0) {
                         trackListContent
-                        extrasSection
+                        playedStat.padding(.top, Space.s5)
+                        moreFromArtist
+                        aboutSection
                     }
                     .padding(.trailing, pageMargin)
                     .padding(.bottom, 96)   // last tracks clear the mini-player when scrolled up
@@ -360,10 +376,19 @@ struct AlbumDetailView: View {
             }.pressStyle(onInteractiveGlass: true)
             Spacer()
             circleButton("person.2.fill", size: 44) { creditsShown = true }
-            Button { state.play(live, on: player) } label: {
+            Button {
+                if isPlayerAlbum && player.loadingAlbumID == nil { player.toggle() } else { state.play(live, on: player) }
+            } label: {
                 HStack(spacing: Space.s2) {
-                    Image(systemName: "play.fill").font(.system(size: 14, weight: .bold))
-                    Text("Play").font(.system(size: 16, weight: .bold))
+                    if playLoading {
+                        ProgressView().controlSize(.small).tint(AlbumTheme.playInk(for: live) ?? p.accentInk)
+                    } else {
+                        Image(systemName: isPlayerAlbum && player.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 14, weight: .bold))
+                            .contentTransition(.symbolEffect(.replace))
+                    }
+                    Text(playLoading ? "Loading…" : isPlayerAlbum && player.isPlaying ? "Pause" : "Play")
+                        .font(.system(size: 16, weight: .bold))
                 }
                 .foregroundStyle(AlbumTheme.playInk(for: live) ?? p.accentInk)
                 .padding(.vertical, 12).padding(.horizontal, Space.s6)
@@ -459,15 +484,6 @@ struct AlbumDetailView: View {
         }
     }
 
-    /// "Played N× · first listen … · last …" — sits under the tracklist, with the other metadata.
-    @ViewBuilder private var playedLine: some View {
-        if albumHist.hasPlayed {
-            Label(historySummary, systemImage: "clock.arrow.circlepath")
-                .font(.system(size: 13, weight: .medium)).foregroundStyle(p.muted)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
     private func ribbon(_ icon: String, _ text: String, tint: Color) -> some View {
         HStack(spacing: 5) {
             Image(systemName: icon).font(.system(size: 11, weight: .semibold))
@@ -516,7 +532,11 @@ struct AlbumDetailView: View {
             // a primary action instead morphed the pill into a left-aligned panel.
             // A pre-order only has its singles so far — say so on the button.
             let playLabel = live.preorder.map { "Play \($0.releasedCount) available" } ?? "Play"
-            Button { state.play(live, on: player) } label: { playPill(playLabel) }
+            // This album already in the player: the button pauses / resumes it rather than
+            // restarting from track 1; a spinner while it's being fetched or buffered.
+            Button {
+                if isPlayerAlbum && player.loadingAlbumID == nil { player.toggle() } else { state.play(live, on: player) }
+            } label: { playPill(playLoading ? "Loading…" : isPlayerAlbum && player.isPlaying ? "Pause" : playLabel) }
                 .buttonStyle(.soft(press: Press.large))
                 .contentShape(.contextMenuPreview, Capsule())   // lift as a clean pill
                 .contextMenu { playMenuItems(playLabel) }
@@ -535,9 +555,20 @@ struct AlbumDetailView: View {
         Button { state.startFirstListen(live) } label: { Label("First Listen", systemImage: "sparkles") }
     }
 
+    /// The album in the player (the current track's own album wins over `nowPlayingAlbumID`).
+    private var isPlayerAlbum: Bool { player.playingAlbumID(fallback: state.nowPlayingAlbumID) == live.id }
+    private var playLoading: Bool { player.isLoading && (isPlayerAlbum || player.loadingAlbumID == live.id) }
+
     private func playPill(_ title: String) -> some View {
         HStack(spacing: Space.s2) {
-            Image(systemName: "play.fill").font(.system(size: 15, weight: .bold))
+            if playLoading {
+                ProgressView().controlSize(.small)
+                    .tint(AlbumTheme.isLightSkin(live) ? controlInk : (AlbumTheme.playInk(for: live) ?? p.accentInk))
+            } else {
+                Image(systemName: isPlayerAlbum && player.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 15, weight: .bold))
+                    .contentTransition(.symbolEffect(.replace))
+            }
             Text(title)
                 .font(.system(size: 17, weight: .bold))
                 .lineLimit(1).minimumScaleFactor(0.8)
@@ -696,6 +727,12 @@ struct AlbumDetailView: View {
                             .foregroundStyle(p.muted).lineLimit(1)
                     }
                     Spacer(minLength: Space.s2)
+                    if let d = duration(of: track) {
+                        Text(Self.mmss(d))
+                            .font(.system(size: 14).monospacedDigit())
+                            .foregroundStyle(playing ? p.accent : p.muted2)
+                            .accessibilityLabel(Self.spokenLength(d))
+                    }
                 }
                 .padding(.vertical, Space.s3)
                 .contentShape(Rectangle())
@@ -1017,66 +1054,144 @@ struct AlbumDetailView: View {
         }
     }
 
-    #if os(iOS)
-    /// Below the tracks: the album presentation text and other albums by the artist.
-    private var hasExtras: Bool {
-        extras?.about != nil || extras?.location != nil
-            || (extras?.label ?? live.label) != nil || !moreByArtist.isEmpty
+    private func duration(of track: Track) -> TimeInterval? {
+        track.duration ?? fileDurations[track.streamURL]
     }
 
-    @ViewBuilder
-    private var extrasSection: some View {
-        if hasExtras {
-        VStack(alignment: .leading, spacing: Space.s6) {
-            Divider().overlay(p.edgeSoft)
-            if let about = extras?.about {
-                VStack(alignment: .leading, spacing: Space.s2) {
-                    SectionTitle("About").environment(\.palette, p)
-                    ExpandableText(text: about, lineLimit: 5)
+    /// Reads the length of each local file that doesn't carry one (imports, downloads), all at
+    /// once (one write, one redraw), and remembers them for the session.
+    private func loadFileDurations() async {
+        let known = Self.knownDurations
+        var found: [URL: TimeInterval] = [:]
+        for t in tracks where t.duration == nil && t.streamURL.isFileURL && fileDurations[t.streamURL] == nil {
+            if let k = known[t.streamURL] { found[t.streamURL] = k; continue }
+            guard let d = try? await AVURLAsset(url: t.streamURL).load(.duration) else { continue }
+            if Task.isCancelled { return }
+            if d.seconds.isFinite, d.seconds > 0 { found[t.streamURL] = d.seconds }
+        }
+        guard !found.isEmpty, !Task.isCancelled else { return }
+        fileDurations.merge(found) { _, new in new }
+        Self.knownDurations.merge(found) { _, new in new }
+    }
+
+    /// "3:07", or "1:02:45" past an hour.
+    static func mmss(_ t: TimeInterval) -> String {
+        let s = Int(t.rounded())
+        return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
+                         : String(format: "%d:%02d", s / 60, s % 60)
+    }
+
+    /// "3 minutes, 7 seconds" for VoiceOver.
+    static func spokenLength(_ t: TimeInterval) -> String {
+        let f = DateComponentsFormatter()
+        f.unitsStyle = .full
+        f.allowedUnits = t >= 3600 ? [.hour, .minute, .second] : [.minute, .second]
+        return f.string(from: t.rounded()) ?? mmss(t)
+    }
+
+    #if os(iOS)
+    // MARK: - Sections below the tracks (the Mac's order: where from + plays, More from, About)
+
+    /// Space above each section below the tracklist — no dividers, just air (like Music).
+    private static let sectionGap: CGFloat = Space.s6
+
+    /// Where the artist's from (Bandcamp's page, else the collection map's MusicBrainz cache — tap to
+    /// fly the map there), the record label, how often you've played it, and — when every song's
+    /// length is known — the song count and running time.
+    private var playedStat: some View {
+        let loc = extras?.location ?? ArtistLocationStore.shared.location(forArtist: live.artist)
+        let label = extras?.label ?? live.label
+        return VStack(alignment: .leading, spacing: Space.s2) {
+            if let loc {
+                Button { state.mapFocusLocation = loc; state.showCollectionMap = true } label: {
+                    statLine("mappin.and.ellipse", loc)
                 }
+                .buttonStyle(.plain)
+                .accessibilityHint("Shows it on the collection map")
             }
-            // Place + record label.
-            let label = extras?.label ?? live.label
-            if extras?.location != nil || label != nil {
-                VStack(alignment: .leading, spacing: 8) {
-                    if let loc = extras?.location {
-                        // Tap the origin → open the collection map flown to this place (macOS parity).
-                        Button { state.mapFocusLocation = loc; state.showCollectionMap = true } label: {
-                            Label(loc, systemImage: "mappin.and.ellipse")
-                                .font(.system(size: 13, weight: .medium)).foregroundStyle(p.muted)
-                        }.buttonStyle(.plain)
-                    }
-                    if let label {
-                        Label(label, systemImage: "tag")
-                            .font(.system(size: 13, weight: .medium)).foregroundStyle(p.muted)
-                    }
-                }
-            }
-            if !moreByArtist.isEmpty {
-                VStack(alignment: .leading, spacing: Space.s3) {
-                    SectionTitle("More by \(live.artist)").environment(\.palette, p)
-                    ScrollView(.horizontal) {
-                        HStack(spacing: Space.s4) {
-                            ForEach(moreByArtist) { a in
-                                Button { state.openedAlbumID = a.id } label: {
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        AlbumArt(album: a, corner: CoverGrid.corner).frame(width: 132, height: 132).tileShadow()
-                                        Text(a.title).font(.uiSubheadline.weight(.semibold)).foregroundStyle(p.text)
-                                            .lineLimit(1).frame(width: 132, alignment: .leading)
-                                    }
-                                }.buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.vertical, Space.s4)   // room for the covers' shadows
-                    }
-                    .scrollIndicators(.hidden)
-                    .pageBleed(pageMargin)
-                }
+            if let label { statLine("tag", label) }
+            statLine("play.circle", albumHist.hasPlayed ? historySummary : "Not played yet")
+            if let total = totalDuration {
+                statLine("clock", "\(songCount) song\(songCount == 1 ? "" : "s"), \(albumLength(total))")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, Space.s5)
+    }
+
+    private func statLine(_ icon: String, _ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 7) {
+            Image(systemName: icon).font(.uiSubheadline).foregroundStyle(p.muted2)
+                .frame(width: 18)
+            Text(text).font(.uiSubheadline.weight(.medium)).foregroundStyle(p.muted)
+                .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    /// Other albums by this artist you own — a sideways shelf.
+    @ViewBuilder private var moreFromArtist: some View {
+        if !moreByArtist.isEmpty {
+            VStack(alignment: .leading, spacing: Space.s2) {
+                SectionTitle("More from \(live.artist)").environment(\.palette, p)
+                ScrollView(.horizontal) {
+                    HStack(alignment: .top, spacing: Space.s4) {
+                        ForEach(moreByArtist) { a in
+                            Button { state.openedAlbumID = a.id } label: {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    AlbumArt(album: a, corner: CoverGrid.corner).frame(width: 140, height: 140).tileShadow()
+                                    Text(a.title).font(.uiSubheadline.weight(.semibold)).foregroundStyle(p.text)
+                                        .lineLimit(1).frame(width: 140, alignment: .leading)
+                                    if !a.year.isEmpty {
+                                        Text(a.year).font(.uiSubheadline).foregroundStyle(p.muted2)
+                                    }
+                                }
+                            }
+                            .buttonStyle(.soft(press: Press.large))
+                            .nativeContextMenu { albumMenuItems(for: a, state: state, player: player) }
+                        }
+                    }
+                    .padding(.vertical, Space.s3)   // room for the covers' shadows
+                }
+                .scrollIndicators(.hidden)
+                .pageBleed(pageMargin)
+            }
+            .padding(.top, Self.sectionGap)
+        }
+    }
+
+    /// Bandcamp's liner notes for the album.
+    @ViewBuilder private var aboutSection: some View {
+        if let about = extras?.about {
+            VStack(alignment: .leading, spacing: Space.s2) {
+                SectionTitle("About \(live.title)").environment(\.palette, p)
+                ExpandableText(text: about, lineLimit: 5)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, Self.sectionGap)
+        }
+    }
+
+    /// Whole-album running time, only once every song's length is known (a partial sum would read
+    /// misleadingly short). A pre-order counts every listed track, out or not.
+    private var totalDuration: TimeInterval? {
+        if let pre = live.preorder, pre.releasedCount < pre.tracks.count {
+            let d = pre.tracks.compactMap(\.duration)
+            return d.count == pre.tracks.count && !d.isEmpty ? d.reduce(0, +) : nil
+        }
+        guard !loading, !tracks.isEmpty else { return nil }
+        let d = tracks.compactMap { duration(of: $0) }
+        return d.count == tracks.count ? d.reduce(0, +) : nil
+    }
+
+    /// Songs in the album, counting a pre-order's unreleased tracks.
+    private var songCount: Int {
+        if let pre = live.preorder, pre.releasedCount < pre.tracks.count { return pre.tracks.count }
+        return tracks.count
+    }
+
+    /// "42 min" / "1 hr 5 min", like Apple Music's album footer.
+    private func albumLength(_ t: TimeInterval) -> String {
+        let m = Int((t / 60).rounded())
+        return m >= 60 ? "\(m / 60) hr\(m % 60 == 0 ? "" : " \(m % 60) min")" : "\(max(m, 1)) min"
     }
 
     /// A receipt/ticket at the foot of the page: how this record entered your library. For a

@@ -1,7 +1,7 @@
 #if os(iOS)
 import SwiftUI
 
-/// iOS Library: a vertical "cover wheel". Covers are mapped onto a rotating cylinder —
+/// iOS Library crate — the Ring style: a vertical "cover wheel". Covers are mapped onto a rotating cylinder —
 /// the centred one is flat and large, and neighbours rotate toward edge-on, foreshortening
 /// into thin strips. Positioned by angle (y = R·sinθ with R chosen so covers touch), so
 /// they stack into one continuous, gapless column instead of spaced cards.
@@ -10,6 +10,8 @@ struct LibraryWheel: View {
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Compact height = iPhone landscape, where the crate is the fanned shelf whatever the style.
+    @Environment(\.verticalSizeClass) private var vSize
     /// Shared namespace so a tapped cover zooms into the album detail (Apple-Music hero).
     var coverNS: Namespace.ID? = nil
 
@@ -27,6 +29,8 @@ struct LibraryWheel: View {
     private var live: CGFloat { let v = pos + drag; return v.isFinite ? v : 0 }
     private var focusIndex: Int { Int(live.rounded()) }
     private var centered: Album? { albums.indices.contains(focusIndex) ? albums[focusIndex] : nil }
+    /// The album whose track is in the player — it gets the Mac's light under its cover.
+    private var playingID: UUID? { player.playingAlbumID(fallback: state.nowPlayingAlbumID) }
 
     var body: some View {
         content
@@ -37,6 +41,20 @@ struct LibraryWheel: View {
                 settleTask?.cancel()
                 drag = 0
                 pos = startPos
+                commitFront(startPos)
+            }
+            // A new order is a new list too (the grid's Sort menu reorders the crate as well).
+            .onChange(of: state.sort) { _, _ in
+                settleTask?.cancel()
+                drag = 0
+                pos = startPos
+                commitFront(startPos)
+            }
+            // Something else moved the front album (the grid, the Stack style): follow it, so the
+            // album you're on stays the album you're on across zoom levels and styles.
+            .onChange(of: state.front) { _, f in
+                guard settleTask?.isCancelled ?? true, drag == 0, abs(CGFloat(f) - pos) > 0.5 else { return }
+                pos = CGFloat(f)
             }
             // The list shrank under us (sync, delete, un-favourite) — keep the focus on a real cover.
             .onChange(of: albums.count) { _, n in
@@ -57,7 +75,7 @@ struct LibraryWheel: View {
             // covers receding to the right beside a Now Spinning panel.
             GeometryReader { geo in
                 Group {
-                    if geo.size.width > geo.size.height {
+                    if geo.size.width > geo.size.height && vSize == .compact {
                         // Deck on the left, a dedicated info column on the right — the fan
                         // spans only the space it's given, so the carousel shrinks to make
                         // room and the title/artist read cleanly off the artwork.
@@ -72,6 +90,8 @@ struct LibraryWheel: View {
                         // sit higher and don't crowd the player bar. Offset (not padding) so the
                         // covers keep their full size — padding would shrink the deck's height.
                         .offset(y: -6)
+                    } else if state.crateStyle == .stack {
+                        StackCrate(coverNS: coverNS)
                     } else {
                         wheel
                     }
@@ -154,19 +174,7 @@ struct LibraryWheel: View {
 
             // Play / shuffle / favourite.
             HStack(spacing: Space.s3) {
-                Button { state.play(album, on: player) } label: {
-                    HStack(spacing: Space.s2) {
-                        Image(systemName: "play.fill").font(.system(size: 12))
-                        Text("Play").font(.system(size: 14, weight: .bold))
-                    }
-                    .foregroundStyle(p.accentInk)
-                    .padding(.vertical, 10).padding(.horizontal, Space.s5)
-                    .background(Capsule().fill(p.accent))
-                    .fixedSize()
-                }
-                .buttonStyle(.plain)
-                .opacity(album.isPlayable ? 1 : 0.4)
-                .disabled(!album.isPlayable)
+                CratePlayButton(album: album, compact: true)
 
                 infoIcon("shuffle") { player.shuffle = true; state.play(album, on: player) }
                 infoIcon(album.isFavourite ? "heart.fill" : "heart") { state.toggleFavourite(album.id) }
@@ -223,6 +231,28 @@ struct LibraryWheel: View {
                 .padding(.bottom, Space.s2)
                 .animation(.easeOut(duration: 0.2), value: album.id)
             }
+            wheelArea
+            // The centred album's controls under the ring (the Mac's ring caption): favourite,
+            // Play — which turns to Pause while this album plays — and More.
+            if let album = centered {
+                HStack(spacing: Space.s3) {
+                    CrateIconButton(system: album.isFavourite ? "heart.fill" : "heart",
+                                    label: album.isFavourite ? "Remove favourite" : "Favourite") {
+                        state.toggleFavourite(album.id)
+                    }
+                    CratePlayButton(album: album)
+                    CrateIconButton(system: "shuffle", label: "Shuffle") {
+                        state.play(album, on: player, shuffled: true)
+                    }
+                }
+                .padding(.top, Space.s2)
+                .padding(.bottom, Space.s4)
+            }
+        }
+    }
+
+    private var wheelArea: some View {
+        Group {
             GeometryReader { geo in
                 // Sphere: covers scale by cos(θ) so they shrink toward the poles, and sit at
                 // y = R·sinθ so they bunch together near the top/bottom (sinθ flattens) while
@@ -279,7 +309,7 @@ struct LibraryWheel: View {
                     settleTask?.cancel()
                     startSettle(to: target, velocity: 0)
                 }
-                .accessibilityAction { if let centered { state.openedAlbumID = centered.id } }
+                .accessibilityAction { if let centered { state.openAlbumFromCover(centered.id) } }
                 .accessibilityAction(named: "Play") { if let centered { state.play(centered, on: player) } }
                 .accessibilityAction(named: centered?.isFavourite == true ? "Unlike" : "Like") {
                     if let centered { state.toggleFavourite(centered.id) }
@@ -302,7 +332,8 @@ struct LibraryWheel: View {
                 .onAppear {
                     if !started {
                         started = true
-                        pos = startPos
+                        // Back on the album you were on (the grid, the Stack style), else a few in.
+                        pos = state.front > 0 && state.front < albums.count ? CGFloat(state.front) : startPos
                         // Test hook: YOIN_WHEEL_REPRO=imported scrolls deep, then switches filter.
                         if let f = ProcessInfo.processInfo.environment["YOIN_WHEEL_REPRO"] {
                             pos = CGFloat(max(0, albums.count - 1))
@@ -341,6 +372,7 @@ struct LibraryWheel: View {
         // Reduce Motion: snap straight to the landed cover instead of a momentum glide/overshoot.
         if reduceMotion {
             pos = min(max(0, target), maxIndex)
+            commitFront(pos)
             return
         }
         settleTask = Task { @MainActor in
@@ -356,14 +388,30 @@ struct LibraryWheel: View {
                 if abs(p - target) < 0.001 && abs(v) < 0.02 { break }
                 try? await Task.sleep(nanoseconds: 8_000_000)
             }
-            if !Task.isCancelled { pos = target }
+            if !Task.isCancelled {
+                pos = target
+                settleTask = nil
+                commitFront(target)
+            }
         }
     }
 
+    /// The landed album becomes the Library's front album (shared with the grid and the Stack).
+    private func commitFront(_ at: CGFloat) {
+        let n = albums.count
+        guard n > 0, at.isFinite else { return }
+        let i = min(max(0, Int(at.rounded())), n - 1)
+        if state.front != i { state.front = i }
+    }
+
     private func cover(_ album: Album, side: CGFloat, focused: Bool) -> some View {
-        Button { state.openedAlbumID = album.id } label: {
+        Button {
+            // The centred cover is the page's zoom source; one tapped off-centre opens with a push.
+            if focused { state.openAlbumFromCover(album.id) } else { state.openedAlbumID = album.id }
+        } label: {
             AlbumArt(album: album, corner: 14)
                 .frame(width: side, height: side)
+                .modifier(PlayingCoverMark(active: album.id == playingID, side: side))
                 // Only the focused cover casts a (blurred, expensive) shadow — the squished
                 // off-centre covers are mostly hidden behind it, so skip theirs entirely.
                 .shadow(color: .black.opacity(focused ? 0.55 : 0), radius: focused ? 20 : 0,
