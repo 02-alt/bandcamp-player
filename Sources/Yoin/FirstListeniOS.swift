@@ -67,7 +67,9 @@ struct FirstListenView: View {
     @AppStorage("cabin.firstListenIntroSeen") private var introSeen = false
     /// The one-time "effects live under the cover" dip has run (or the user found the drawer).
     @AppStorage("cabin.fxNudgeSeen") private var fxNudgeSeen = false
-    @State private var fxDip: CGFloat = 0           // the cover's one-time downward nudge
+    /// Bumped to play the one-time glint on the corner icon (a pop, a ring, chevrons dropping down).
+    @State private var glintTrigger = 0
+    @State private var glintHold = false            // test hook: freeze the glint mid-way
     /// The corner hint spells itself out only on the visit that plays the one-time dip; after
     /// that it's just the icon.
     @State private var hintSpelledOut = false
@@ -150,7 +152,7 @@ struct FirstListenView: View {
                                 effectsDrawer(coverSide: coverSide)
                                     .padding(.top, (pagerH - coverSide) / 2 + coverSide * coverScale)
                             }
-                            .offset(y: -fxCoverRise * fxProgress + fxDip)
+                            .offset(y: -fxCoverRise * fxProgress)
                             .zIndex(1)
 
                             // Pull down here (or on the header) to close; the cover's own pull is
@@ -172,8 +174,6 @@ struct FirstListenView: View {
                             }
                             .contentShape(Rectangle())
                             .gesture(dismissDrag)
-                            // The one-time dip makes room for the peek instead of covering the title.
-                            .offset(y: 2 * fxDip)
                         }
                         // Extra bottom inset lifts the player off the home-indicator edge.
                         .padding(.horizontal, pagePad)
@@ -654,40 +654,108 @@ struct FirstListenView: View {
     }
 
     /// First visit: the icon + "Effects ⌄" or the names of what's on. After that, the icon alone —
-    /// brighter with a small dot when an effect is on (VoiceOver reads the names).
-    @ViewBuilder private var effectsHint: some View {
+    /// brighter with a small dot when an effect is on (VoiceOver reads the names). The whole hint
+    /// carries the one-time glint (see `playFXNudge`).
+    private var effectsHint: some View {
         let on = !activeEffects.isEmpty
-        if hintSpelledOut {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Image(systemName: "dial.low.fill").font(.system(size: 10, weight: .semibold))
-                if on {
-                    Text(activeEffects.joined(separator: " · "))
-                        .multilineTextAlignment(.trailing)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    Text("Effects")
-                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
-                }
-            }
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(p.muted)
-            .padding(.vertical, 6)   // a fingertip-sized target around small type
-            .contentShape(Rectangle())
-        } else {
-            Image(systemName: "dial.low.fill")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(on ? p.text : p.muted2)
-                .overlay(alignment: .topTrailing) {
+        return Group {
+            if hintSpelledOut {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    glintIcon(Image(systemName: "dial.low.fill").font(.system(size: 10, weight: .semibold)))
                     if on {
-                        Circle().fill(p.accent).frame(width: 5, height: 5)
-                            .overlay(Circle().strokeBorder(p.page, lineWidth: 1))
-                            .offset(x: 3, y: -2)
+                        Text(activeEffects.joined(separator: " · "))
+                            .multilineTextAlignment(.trailing)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text("Effects")
+                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
                     }
                 }
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(p.muted)
+                .padding(.vertical, 6)   // a fingertip-sized target around small type
+            } else {
+                glintIcon(
+                    Image(systemName: "dial.low.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(on ? p.text : p.muted2)
+                        .overlay(alignment: .topTrailing) {
+                            if on {
+                                Circle().fill(p.accent).frame(width: 5, height: 5)
+                                    .overlay(Circle().strokeBorder(p.page, lineWidth: 1))
+                                    .offset(x: 3, y: -2)
+                            }
+                        }
+                )
                 .frame(width: 44, height: 30, alignment: .trailing)   // a fingertip target, flush right
-                .contentShape(Rectangle())
                 .animation(.easeOut(duration: 0.2), value: on)
+            }
+        }
+        .contentShape(Rectangle())
+        // The hint bobs down twice with the chevrons — "pull down".
+        .keyframeAnimator(initialValue: CGFloat(0), trigger: glintTrigger) { view, bob in
+            view.offset(y: glintHold ? 4 : bob)
+        } keyframes: { _ in
+            KeyframeTrack {
+                CubicKeyframe(0, duration: 0.45)
+                SpringKeyframe(5, duration: 0.2, spring: .snappy)
+                SpringKeyframe(0, duration: 0.3, spring: .smooth)
+                SpringKeyframe(5, duration: 0.2, spring: .snappy)
+                SpringKeyframe(0, duration: 0.4, spring: .smooth)
+            }
+        }
+    }
+
+    /// The effects icon with its one-time glint: it pops, a ring blooms and fades, and a small
+    /// chevron drops out beneath it twice.
+    private func glintIcon<V: View>(_ icon: V) -> some View {
+        icon.keyframeAnimator(initialValue: GlintFrame(), trigger: glintTrigger) { view, live in
+            let g = glintHold ? GlintFrame.held : live
+            view
+                .scaleEffect(g.scale)
+                .background {
+                    Circle().strokeBorder(p.text.opacity(0.6), lineWidth: 1.2)
+                        .frame(width: 22, height: 22)
+                        .background(Circle().fill(p.text.opacity(0.14)).blur(radius: 3))
+                        .scaleEffect(g.ring)
+                        .opacity(g.ringOpacity)
+                        .allowsHitTesting(false)
+                }
+                .overlay(alignment: .bottom) {
+                    Image(systemName: "chevron.compact.down")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(p.text)
+                        .offset(y: 12 + g.drop)
+                        .opacity(g.dropOpacity)
+                        .allowsHitTesting(false)
+                }
+        } keyframes: { _ in
+            KeyframeTrack(\.scale) {
+                SpringKeyframe(1.35, duration: 0.18, spring: .snappy)
+                SpringKeyframe(1, duration: 0.35, spring: .smooth)
+            }
+            KeyframeTrack(\.ring) {
+                CubicKeyframe(1.9, duration: 0.6)
+            }
+            KeyframeTrack(\.ringOpacity) {
+                LinearKeyframe(0.8, duration: 0.08)
+                CubicKeyframe(0, duration: 0.52)
+            }
+            // Two chevrons drop out under the icon, one after the other.
+            KeyframeTrack(\.drop) {
+                LinearKeyframe(0, duration: 0.4)
+                CubicKeyframe(12, duration: 0.45)
+                LinearKeyframe(0, duration: 0.01)
+                CubicKeyframe(12, duration: 0.45)
+            }
+            KeyframeTrack(\.dropOpacity) {
+                LinearKeyframe(0, duration: 0.4)
+                LinearKeyframe(1, duration: 0.12)
+                LinearKeyframe(0, duration: 0.34)
+                LinearKeyframe(1, duration: 0.12)
+                LinearKeyframe(0, duration: 0.34)
+            }
         }
     }
 
@@ -798,7 +866,6 @@ struct FirstListenView: View {
     private func fxDragChanged(_ t: CGFloat) {
         if fxBase == nil {
             fxBase = fxOpen ? fxPanelHeight : 0
-            fxDip = 0   // grabbed mid-nudge: the finger takes over
         }
         fxOffset = rubberBand((fxBase ?? 0) + t, max: fxPanelHeight)
     }
@@ -827,10 +894,11 @@ struct FirstListenView: View {
         }
     }
 
-    /// Once per install, the first time Now Playing opens: the cover dips 12 pt and the panel's
-    /// header peeks out beneath it, then everything springs back. Skipped under Reduce Motion, in
-    /// landscape, while the First Listen intro is up, and once the user has opened the drawer.
-    /// Test hook: YOIN_FX_NUDGE=1 replays it; =hold freezes it at the dip (screenshots).
+    /// Once per install, the first time Now Playing opens: the corner icon glints — a pop and a
+    /// ring — then a chevron drops out of it twice while the hint bobs down, pointing at the pull.
+    /// Skipped under Reduce Motion (the spelled-out hint still shows), in landscape, while the First
+    /// Listen intro is up, and once the user has opened the drawer.
+    /// Test hook: YOIN_FX_NUDGE=1 replays it; =hold freezes it mid-glint (screenshots).
     private func playFXNudge() async {
         let hook = ProcessInfo.processInfo.environment["YOIN_FX_NUDGE"]
         if hook != nil { fxNudgeSeen = false }
@@ -839,20 +907,11 @@ struct FirstListenView: View {
         let landscape = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?
             .effectiveGeometry.interfaceOrientation.isLandscape ?? false
         guard !landscape else { return }
-        try? await Task.sleep(for: .milliseconds(800))   // let the screen settle first
+        try? await Task.sleep(for: .milliseconds(900))   // let the screen settle first
         guard !Task.isCancelled, !fxOpen, fxBase == nil, heroPage == 1 else { return }
-        withAnimation(.spring(duration: 0.4, bounce: 0)) {
-            fxDip = 12
-            fxOffset = fxPanelHeight * 0.06   // just the header row shows
-        }
-        if hook == "hold" { return }
-        try? await Task.sleep(for: .milliseconds(700))
+        if hook == "hold" { glintHold = true; return }
+        glintTrigger += 1
         fxNudgeSeen = true
-        guard fxBase == nil, !fxOpen else { return }      // the user grabbed it: theirs now
-        withAnimation(.spring(duration: 0.5, bounce: 0)) {
-            fxDip = 0
-            fxOffset = 0
-        }
     }
 
     /// Progressive resistance past `0` and `max` (c = 0.55, dimension = the panel's travel).
@@ -1166,4 +1225,14 @@ private struct VerticalPan: UIGestureRecognizerRepresentable {
     }
 }
 
+/// One frame of the effects icon's arrival glint.
+private struct GlintFrame {
+    var scale: CGFloat = 1
+    var ring: CGFloat = 0.6
+    var ringOpacity: CGFloat = 0
+    var drop: CGFloat = 0
+    var dropOpacity: CGFloat = 0
+    /// A representative mid-glint frame, for the screenshot hook.
+    static let held = GlintFrame(scale: 1.25, ring: 1.3, ringOpacity: 0.55, drop: 6, dropOpacity: 0.9)
+}
 #endif
