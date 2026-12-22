@@ -57,42 +57,29 @@ struct OwnersMacaron: View {
 
 // MARK: - Friends browser
 
-struct FriendsRootView: View {
+/// The Friends half of the people sheet: the fans you follow, those with new music first (under
+/// their own heading), the rest below. Pushes a friend's page onto the sheet's navigation stack.
+struct FriendsList: View {
+    @Binding var selectedFriend: Friend?
     @EnvironmentObject var state: AppState
     @Environment(\.palette) private var p
-    @Environment(\.dismiss) private var dismiss
-    @State private var selectedFriend: Friend?
 
     var body: some View {
-        NavigationStack {
-            content
-                .previewWallHost(state, active: true)
-                .cabinPage()
-                .navigationTitle("Friends")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    // The follower count next to the title (matches the macOS badge).
-                    ToolbarItem(placement: .principal) {
-                        VStack(spacing: 0) {
-                            Text("Friends").font(.system(size: 17, weight: .semibold)).foregroundStyle(p.text)
-                            if !state.friends.isEmpty {
-                                Text("\(state.friends.count) following")
-                                    .font(.system(size: 11)).foregroundStyle(p.muted)
-                            }
-                        }
-                    }
-                    ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
-                }
-                // Programmatic push so the whole card (chevron included) is one tap target,
-                // instead of a NavigationLink whose disclosure arrow sits outside the card.
-                .navigationDestination(item: $selectedFriend) { FriendDetailView(friend: $0) }
-                .task { await state.syncFriends() }
-        }
-        .environment(\.palette, p)
+        content
+            .task { if state.isConnected { await state.syncFriends() } }
     }
 
     @ViewBuilder private var content: some View {
-        if state.friends.isEmpty {
+        if !state.isConnected {
+            ContentUnavailableView {
+                Label("Friends", systemImage: "person.2")
+            } description: {
+                Text("Connect your Bandcamp account to see the fans you follow.")
+            } actions: {
+                Button("Connect Bandcamp") { state.connect() }
+                    .buttonStyle(.glassProminent).tint(p.accent).foregroundStyle(p.accentInk)
+            }
+        } else if state.friends.isEmpty {
             switch state.friendsLoad {
             case .loading:
                 List(0..<8, id: \.self) { _ in
@@ -107,18 +94,37 @@ struct FriendsRootView: View {
                                        description: Text("Follow fans on Bandcamp to see their collections here."))
             }
         } else {
-            List(state.friends) { friend in
-                Button { selectedFriend = friend } label: { friendRow(friend) }
-                    .buttonStyle(.plain)
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 4, leading: Space.s4, bottom: 4, trailing: Space.s4))
+            let fresh = state.friends.filter { state.friendHasNew($0.id) }
+            let rest = state.friends.filter { !state.friendHasNew($0.id) }
+            List {
+                if !fresh.isEmpty {
+                    Section { rows(fresh) } header: { if !rest.isEmpty { header("With New Music") } }
+                }
+                Section { rows(rest) } header: { if !fresh.isEmpty, !rest.isEmpty { header("Up to Date") } }
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             // Clear the mini-player pinned at the sheet's bottom edge so the last row isn't hidden.
             .contentMargins(.bottom, Space.s7 * 2, for: .scrollContent)
             .refreshable { await state.syncFriends(force: true) }
+        }
+    }
+
+    private func header(_ title: String) -> some View {
+        Text(title).font(.uiSubheadline.weight(.semibold)).foregroundStyle(p.muted2)
+            .textCase(nil)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func rows(_ friends: [Friend]) -> some View {
+        ForEach(friends) { friend in
+            // Programmatic push so the whole card (chevron included) is one tap target,
+            // instead of a NavigationLink whose disclosure arrow sits outside the card.
+            Button { selectedFriend = friend } label: { friendRow(friend) }
+                .buttonStyle(.plain)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 4, leading: Space.s4, bottom: 4, trailing: Space.s4))
         }
     }
 

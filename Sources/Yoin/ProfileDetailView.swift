@@ -2,7 +2,7 @@
 import SwiftUI
 import PhotosUI
 
-/// iOS profile screen (pushed from the Settings profile card): a large avatar with an
+/// iOS profile editor (pushed from Edit Profile in the people sheet): a large avatar with an
 /// "Edit Photo" button that picks from the Photos library, plus name & about editors.
 struct ProfileDetailView: View {
     @EnvironmentObject var state: AppState
