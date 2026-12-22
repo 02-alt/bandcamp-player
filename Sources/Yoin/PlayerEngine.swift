@@ -111,6 +111,20 @@ final class PlayerEngine: ObservableObject {
     @Published var vinylCrackle: Bool = UserDefaults.standard.bool(forKey: "vinylCrackle") {
         didSet { UserDefaults.standard.set(vinylCrackle, forKey: "vinylCrackle"); applyCrackle() }
     }
+    /// How loud the surface noise sits under the music, 0 … 1 (0.5 = the Mac's fixed level).
+    @Published var crackleLevel: Double = PlayerEngine.loadCrackleLevel() {
+        didSet {
+            let v = min(1, max(0, crackleLevel))
+            UserDefaults.standard.set(v, forKey: "cabin.crackleLevel")
+            activeEQs.removeAll { $0.eq == nil }
+            for box in activeEQs { box.eq?.setCrackleLevel(Float(v)) }
+            vari.dsp?.setCrackleLevel(Float(v))
+        }
+    }
+    private static func loadCrackleLevel() -> Double {
+        UserDefaults.standard.object(forKey: "cabin.crackleLevel") == nil
+            ? 0.5 : min(1, max(0, UserDefaults.standard.double(forKey: "cabin.crackleLevel")))
+    }
     /// The recording to mix in, once it's wanted and decoded.
     private var crackle: CrackleLoop? { vinylCrackle ? CrackleLoop.loaded : nil }
     /// Decodes the recording the first time it's needed (here and at launch), then applies it.
@@ -167,6 +181,7 @@ final class PlayerEngine: ObservableObject {
         let eq = AudioEQ(gains: eqActive ? eqGains : EQ.flat.gains,
                          room: roomActive ? currentRoom : Room.off, amount: roomMix)
         eq.setCrackle(crackle)
+        eq.setCrackleLevel(Float(crackleLevel))
         activeEQs.removeAll { $0.eq == nil }
         activeEQs.append(WeakEQ(eq))
         if let mix = eq.audioMix(for: item) {
@@ -186,7 +201,7 @@ final class PlayerEngine: ObservableObject {
             let r = roomActive ? currentRoom : Room.off
             let m = roomMix
             activeEQs.removeAll { $0.eq == nil }
-            for box in activeEQs { box.eq?.set(gains: g, room: r); box.eq?.setAmount(m); box.eq?.setCrackle(crackle) }
+            for box in activeEQs { box.eq?.set(gains: g, room: r); box.eq?.setAmount(m); box.eq?.setCrackle(crackle); box.eq?.setCrackleLevel(Float(crackleLevel)) }
         } else if !djActive, let track = activeTrack, player != nil {
             let pos = currentTime, was = isPlaying
             teardownAV()
@@ -202,6 +217,7 @@ final class PlayerEngine: ObservableObject {
         guard let dsp = vari.dsp else { return }
         dsp.set(gains: eqActive ? eqGains : EQ.flat.gains, room: roomActive ? currentRoom : Room.off)
         dsp.setAmount(roomMix)
+        dsp.setCrackleLevel(Float(crackleLevel))
         vari.crackle = crackle
     }
 

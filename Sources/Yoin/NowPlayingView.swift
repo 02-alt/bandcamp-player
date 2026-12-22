@@ -8,126 +8,237 @@ struct NowPlayingView: View {
 }
 #endif
 
-/// The effects card, opened from Now Playing's menu: room effect presets + strength, the
-/// vinyl-crackle toggle, and the slowed + reverb chain.
+/// Now Playing's one effects surface, opened from the effects icon under the cover (or the cover's
+/// touch-and-hold menu). The Mac's Slowed + Reverb and Room & vinyl cards on one sheet: how much
+/// to slow down, how deep to pitch, how much reverb; which room and how strongly; and the crackle
+/// level. Every control acts live, so you hear it while you drag.
 struct EffectsSheet: View {
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
     @Environment(\.dismiss) private var dismiss
 
     private var roomActive: Bool { player.roomEnabled && !Room.preset(named: player.roomPresetName).isNeutral }
+    private var anythingOn: Bool { player.djMode || roomActive || player.vinylCrackle }
+
+    /// The Mac's speed presets (SettingsView's pill row).
+    private let speedPresets: [(name: String, value: Double)] = [
+        ("Slowed", 0.80), ("Screwed", 0.75), ("Normal", 1.0), ("Fast", 1.25)
+    ]
 
     var body: some View {
         NavigationStack {
             Form {
-                // ── Room effects ──
-                Section {
-                    let cols = [GridItem(.adaptive(minimum: 104), spacing: Space.s2)]
-                    LazyVGrid(columns: cols, alignment: .leading, spacing: Space.s2) {
-                        roomChip(Room.off)
-                        ForEach(Room.presets) { roomChip($0) }
-                    }
-                    .padding(.vertical, 4)
-                    .listRowBackground(Color.clear)
-                    if roomActive {
-                        LabeledContent("Amount", value: "\(Int((player.roomAmount * 100).rounded()))%")
-                            .monospacedDigit()
-                        Slider(value: $player.roomAmount, in: 0...1)
-                            .accessibilityLabel("Effect amount")
-                    }
-                } header: {
-                    Text("Room effects")
-                } footer: {
-                    Text("“Tube Warmth” adds analog saturation, “Old Radio” squeezes the music through a small speaker, “Through a Wall” makes it come from the next apartment. Amount sets the strength. They stack on top of the EQ.")
-                }
-
-                // ── Vinyl crackle ──
-                Section {
-                    Toggle("Vinyl crackle", isOn: $player.vinylCrackle)
-                } footer: {
-                    Text("A faint recording of a record’s surface under everything you play. It works on its own or with the effects above.")
-                }
-
-                // ── Slowed + reverb ──
-                Section {
-                    Toggle("Slowed + reverb engine", isOn: $player.djMode)
-                } footer: {
-                    Text("Pitch & reverb apply to downloaded tracks; streams get the speed drop alone.")
-                }
-                if player.djMode {
-                    Section("Speed") {
-                        LabeledContent("Speed", value: String(format: "%.2f×", player.speed))
-                            .monospacedDigit()
-                        Slider(value: $player.speed, in: 0.5...1.5, step: 0.01)
-                            .accessibilityLabel("Playback speed")
-                        HStack(spacing: Space.s2) {
-                            Button("0.80×") { player.speed = 0.80 }
-                            Button("0.75×") { player.speed = 0.75 }
-                            Button("1.0×") { player.speed = 1.0 }
-                            Button("1.25×") { player.speed = 1.25 }
-                        }
-                        .buttonStyle(.bordered).controlSize(.small)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                    }
-                    Section {
-                        LabeledContent("Extra pitch",
-                                       value: player.pitch == 0 ? "0 st" : String(format: "%+.0f st", player.pitch))
-                            .monospacedDigit()
-                        Slider(value: $player.pitch, in: -12...12, step: 1)
-                            .accessibilityLabel("Extra pitch, semitones")
-                    } footer: {
-                        Text("An independent pitch shift on top of the speed drop — go lower for a deeper, more “screwed” timbre without changing the tempo.")
-                    }
-                    Section("Reverb") {
-                        LabeledContent("Mix", value: String(format: "%.0f%%", player.reverbMix))
-                            .monospacedDigit()
-                        Slider(value: $player.reverbMix, in: 0...100, step: 1)
-                            .accessibilityLabel("Reverb wet/dry mix")
-                    }
-                    Section {
-                        Button("Slowed + reverb") {
-                            player.speed = 0.80; player.pitch = 0; player.reverbMix = 40
-                        }
-                        Button("Dry reset", role: .destructive) {
-                            player.speed = 1.0; player.pitch = 0; player.reverbMix = 0
-                        }
-                    }
-                }
+                slowedSection
+                roomSection
+                crackleSection
             }
             .scrollContentBackground(.hidden)
             .navigationTitle("Effects")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Reset") { resetAll() }
+                        .disabled(!anythingOn)
+                        .accessibilityHint("Turns every effect off")
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
             }
             .tint(p.accent)
+            .animation(.easeOut(duration: 0.2), value: player.djMode)
+            .animation(.easeOut(duration: 0.2), value: roomActive)
+            .animation(.easeOut(duration: 0.2), value: player.vinylCrackle)
         }
     }
 
-    /// A room-preset chip for the FX card. Tapping selects it (and enables the room DSP);
-    /// tapping "Off" turns it off.
-    private func roomChip(_ profile: RoomProfile) -> some View {
-        let isOff = profile.name == Room.off.name
-        let on = isOff ? !roomActive : (player.roomEnabled && player.roomPresetName == profile.name)
-        return Button {
-            if isOff { player.roomEnabled = false }
-            else { player.roomPresetName = profile.name; player.roomEnabled = true }
-        } label: {
-            Text(profile.name).font(.system(size: 13, weight: .semibold))
-                .lineLimit(1).minimumScaleFactor(0.8)
-                .foregroundStyle(on ? p.accentInk : p.text)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 9).padding(.horizontal, 8)
-                .background(Capsule().fill(on ? p.accent : p.glassFill))
-                .overlay(Capsule().strokeBorder(on ? .clear : p.edgeSoft, lineWidth: 1))
+    // MARK: Slowed + Reverb
+
+    private var slowedSection: some View {
+        Section {
+            Toggle("Slowed + Reverb", isOn: Binding(
+                get: { player.djMode },
+                set: { setSlowed($0) }))
+            // The common path first: one tap on a speed, the engine comes on with it.
+            HStack(spacing: Space.s2) {
+                ForEach(speedPresets, id: \.value) { preset in
+                    chip(preset.name, detail: String(format: "%.2g×", preset.value),
+                         on: player.djMode && abs(player.speed - preset.value) < 0.005) {
+                        if !player.djMode {
+                            player.djMode = true
+                            if player.reverbMix == 0 { player.reverbMix = 40 }
+                        }
+                        player.speed = preset.value
+                    }
+                }
+            }
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+
+            sliderRow("Speed", value: String(format: "%.2f×", player.speed)) {
+                Slider(value: $player.speed, in: 0.5...1.5, step: 0.01) {
+                    Text("Speed")
+                } minimumValueLabel: {
+                    Image(systemName: "tortoise.fill").accessibilityHidden(true)
+                } maximumValueLabel: {
+                    Image(systemName: "hare.fill").accessibilityHidden(true)
+                }
+                .accessibilityValue(String(format: "%.2f times", player.speed))
+            }
+            sliderRow("Extra Pitch", value: pitchText) {
+                Slider(value: $player.pitch, in: -12...12, step: 1) {
+                    Text("Extra pitch")
+                } minimumValueLabel: {
+                    Text("−12").font(.caption).monospacedDigit()
+                } maximumValueLabel: {
+                    Text("+12").font(.caption).monospacedDigit()
+                }
+                .accessibilityValue(player.pitch == 0 ? "No shift"
+                                    : String(format: "%+.0f semitones", player.pitch))
+            }
+            sliderRow("Reverb", value: String(format: "%.0f%%", player.reverbMix)) {
+                Slider(value: $player.reverbMix, in: 0...100, step: 1) {
+                    Text("Reverb")
+                } minimumValueLabel: {
+                    Text("Dry").font(.caption)
+                } maximumValueLabel: {
+                    Text("Wet").font(.caption)
+                }
+                .accessibilityValue(String(format: "%.0f percent wet", player.reverbMix))
+            }
+        } header: {
+            Text("Slowed + Reverb")
+        } footer: {
+            Text("Speed bends the pitch like a turntable; Extra Pitch goes deeper without changing the tempo. Pitch and reverb apply to downloaded songs; speed works on streams too.")
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Room preset: \(profile.name)")
+    }
+
+    private var pitchText: String {
+        player.pitch == 0 ? "0 st" : String(format: "%+.0f st", player.pitch)
+    }
+
+    /// On from dry lands on the classic Slowed + Reverb (0.80×, 40 % reverb), like the Mac's
+    /// preset; a reverb you dialled in before is kept. Off puts the speed back to 1×.
+    private func setSlowed(_ on: Bool) {
+        guard on != player.djMode else { return }
+        player.djMode = on
+        if on {
+            if player.speed == 1 { player.speed = 0.80 }
+            if player.reverbMix == 0 { player.reverbMix = 40 }
+        }
+        Haptics.selection()
+    }
+
+    // MARK: Room
+
+    private var roomSection: some View {
+        Section {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: Space.s2), GridItem(.flexible())],
+                      spacing: Space.s2) {
+                ForEach([Room.off] + Room.presets) { r in
+                    let isOff = r.name == Room.off.name
+                    chip(r.name, on: isOff ? !roomActive : (player.roomEnabled && player.roomPresetName == r.name)) {
+                        if isOff { player.roomEnabled = false }
+                        else { player.roomPresetName = r.name; player.roomEnabled = true }
+                    }
+                }
+            }
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+
+            sliderRow("Amount", value: "\(Int((player.roomAmount * 100).rounded()))%") {
+                Slider(value: $player.roomAmount, in: 0...1) {
+                    Text("Room amount")
+                } minimumValueLabel: {
+                    Text("Subtle").font(.caption)
+                } maximumValueLabel: {
+                    Text("Full").font(.caption)
+                }
+                .accessibilityValue("\(Int((player.roomAmount * 100).rounded())) percent")
+            }
+            .disabled(!roomActive)
+        } header: {
+            Text("Room")
+        } footer: {
+            Text("Tube Warmth adds analog saturation, Old Radio squeezes the music through a small speaker, Through a Wall plays it from the next apartment.")
+        }
+    }
+
+    // MARK: Vinyl crackle
+
+    private var crackleSection: some View {
+        Section {
+            Toggle("Vinyl Crackle", isOn: $player.vinylCrackle)
+            sliderRow("Level", value: "\(Int((player.crackleLevel * 100).rounded()))%") {
+                Slider(value: $player.crackleLevel, in: 0...1) {
+                    Text("Crackle level")
+                } minimumValueLabel: {
+                    Image(systemName: "speaker.fill").accessibilityHidden(true)
+                } maximumValueLabel: {
+                    Image(systemName: "speaker.wave.3.fill").accessibilityHidden(true)
+                }
+                .accessibilityValue("\(Int((player.crackleLevel * 100).rounded())) percent")
+            }
+            .disabled(!player.vinylCrackle)
+        } footer: {
+            Text("A recording of a record’s surface under everything you play, on its own or with the effects above.")
+        }
+    }
+
+    private func resetAll() {
+        player.djMode = false
+        player.pitch = 0
+        player.reverbMix = 0
+        player.roomEnabled = false
+        player.vinylCrackle = false
+        Haptics.selection()
+    }
+
+    // MARK: Pieces
+
+    /// A titled slider: the name and its live value on one line, the bar under it. Dimmed (not
+    /// hidden) while its effect is off, so what it would do stays visible.
+    private func sliderRow<S: View>(_ title: String, value: String, @ViewBuilder slider: () -> S) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title)
+                Spacer()
+                Text(value).monospacedDigit().foregroundStyle(.secondary)
+                    .contentTransition(.numericText())
+            }
+            .accessibilityHidden(true)   // the slider carries the label + value
+            slider()
+                .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 2)
+    }
+
+    /// A choice capsule (speed presets, rooms): filled with the accent when it's the one in play.
+    private func chip(_ name: String, detail: String? = nil, on: Bool, _ action: @escaping () -> Void) -> some View {
+        Button {
+            action()
+            Haptics.selection()
+        } label: {
+            VStack(spacing: 1) {
+                Text(name).font(.subheadline.weight(.semibold))
+                if let detail {
+                    Text(detail).font(.caption2.weight(.medium)).monospacedDigit()
+                        .opacity(0.75)
+                }
+            }
+            .lineLimit(1).minimumScaleFactor(0.75)
+            .foregroundStyle(on ? p.accentInk : p.text)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .padding(.horizontal, 6)
+            .background(Capsule().fill(on ? p.accent : p.glassFill))
+            .overlay(Capsule().strokeBorder(on ? .clear : p.edgeSoft, lineWidth: 1))
+            .contentShape(Capsule())
+            .animation(.easeOut(duration: 0.15), value: on)
+        }
+        .buttonStyle(.soft(hover: 1.0, press: Press.small, brighten: 0))
+        .accessibilityLabel(detail.map { "\(name), \($0)" } ?? name)
         .accessibilityAddTraits(on ? [.isSelected] : [])
     }
-
 }
 
 #if os(iOS)
