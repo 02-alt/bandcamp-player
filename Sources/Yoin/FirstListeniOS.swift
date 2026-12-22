@@ -387,6 +387,7 @@ struct FirstListenView: View {
                     .overlay(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
                         .strokeBorder(.white.opacity(0.08), lineWidth: 1))
                     .shadow(color: .black.opacity(0.16), radius: 14, y: 5)
+                    .overlay(alignment: .bottom) { pullCue }
             }
             .buttonStyle(.soft(hover: 1.0, press: Press.surface, brighten: 0))
             // Pulling the drawer shrinks the cover toward its top edge, opening room below.
@@ -651,6 +652,9 @@ struct FirstListenView: View {
             }
             .opacity(1 - fxRamp(0, 0.06))   // the panel takes this row first
             .animation(.easeOut(duration: 0.2), value: activeEffects)
+            // Pulling from just under the cover (dots, hint) opens the drawer too — not the dismiss.
+            .contentShape(Rectangle().inset(by: -10))   // a finger-sized strip, layout untouched
+            .gesture(VerticalPan(onChange: fxDragChanged, onEnd: fxDragEnded))
     }
 
     /// First visit: the icon + "Effects ⌄" or the names of what's on. After that, the icon alone —
@@ -693,22 +697,9 @@ struct FirstListenView: View {
             }
         }
         .contentShape(Rectangle())
-        // The hint bobs down twice with the chevrons — "pull down".
-        .keyframeAnimator(initialValue: CGFloat(0), trigger: glintTrigger) { view, bob in
-            view.offset(y: glintHold ? 4 : bob)
-        } keyframes: { _ in
-            KeyframeTrack {
-                CubicKeyframe(0, duration: 0.45)
-                SpringKeyframe(5, duration: 0.2, spring: .snappy)
-                SpringKeyframe(0, duration: 0.3, spring: .smooth)
-                SpringKeyframe(5, duration: 0.2, spring: .snappy)
-                SpringKeyframe(0, duration: 0.4, spring: .smooth)
-            }
-        }
     }
 
-    /// The effects icon with its one-time glint: it pops, a ring blooms and fades, and a small
-    /// chevron drops out beneath it twice.
+    /// The effects icon with its one-time glint: it pops and a ring blooms and fades.
     private func glintIcon<V: View>(_ icon: V) -> some View {
         icon.keyframeAnimator(initialValue: GlintFrame(), trigger: glintTrigger) { view, live in
             let g = glintHold ? GlintFrame.held : live
@@ -716,18 +707,10 @@ struct FirstListenView: View {
                 .scaleEffect(g.scale)
                 .background {
                     Circle().strokeBorder(p.text.opacity(0.6), lineWidth: 1.2)
-                        .frame(width: 22, height: 22)
+                        .frame(width: 20, height: 20)
                         .background(Circle().fill(p.text.opacity(0.14)).blur(radius: 3))
                         .scaleEffect(g.ring)
                         .opacity(g.ringOpacity)
-                        .allowsHitTesting(false)
-                }
-                .overlay(alignment: .bottom) {
-                    Image(systemName: "chevron.compact.down")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(p.text)
-                        .offset(y: 12 + g.drop)
-                        .opacity(g.dropOpacity)
                         .allowsHitTesting(false)
                 }
         } keyframes: { _ in
@@ -742,21 +725,44 @@ struct FirstListenView: View {
                 LinearKeyframe(0.8, duration: 0.08)
                 CubicKeyframe(0, duration: 0.52)
             }
-            // Two chevrons drop out under the icon, one after the other.
-            KeyframeTrack(\.drop) {
-                LinearKeyframe(0, duration: 0.4)
-                CubicKeyframe(12, duration: 0.45)
-                LinearKeyframe(0, duration: 0.01)
-                CubicKeyframe(12, duration: 0.45)
+        }
+    }
+
+    /// The one-time coach mark ON the cover (where the pull starts): a small glass chip at its
+    /// bottom edge that slides down twice, then fades. Pulling below the cover closes Now Playing,
+    /// so the cue has to sit on the artwork itself.
+    private var pullCue: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold))
+            Text("Pull Down for Effects").font(.system(size: 12, weight: .semibold))
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 11).padding(.vertical, 6)
+        .background(Capsule().fill(.ultraThinMaterial))
+        .background(Capsule().fill(.black.opacity(0.25)))
+        .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 1))
+        .environment(\.colorScheme, .dark)
+        .keyframeAnimator(initialValue: CueFrame(), trigger: glintTrigger) { view, live in
+            let c = glintHold ? CueFrame.held : live
+            view.offset(y: c.drop).opacity(c.opacity)
+        } keyframes: { _ in
+            KeyframeTrack(\.opacity) {
+                LinearKeyframe(0, duration: 0.3)
+                CubicKeyframe(1, duration: 0.25)
+                LinearKeyframe(1, duration: 2.0)
+                CubicKeyframe(0, duration: 0.35)
             }
-            KeyframeTrack(\.dropOpacity) {
-                LinearKeyframe(0, duration: 0.4)
-                LinearKeyframe(1, duration: 0.12)
-                LinearKeyframe(0, duration: 0.34)
-                LinearKeyframe(1, duration: 0.12)
-                LinearKeyframe(0, duration: 0.34)
+            KeyframeTrack(\.drop) {
+                LinearKeyframe(0, duration: 0.6)
+                SpringKeyframe(10, duration: 0.3, spring: .snappy)
+                SpringKeyframe(0, duration: 0.4, spring: .smooth)
+                SpringKeyframe(10, duration: 0.3, spring: .snappy)
+                SpringKeyframe(0, duration: 0.5, spring: .smooth)
             }
         }
+        .padding(.bottom, Space.s4)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)   // VoiceOver gets the cover's "Show effects" action instead
     }
 
     /// The effects in play, by their full names, in the panel's order.
@@ -894,8 +900,8 @@ struct FirstListenView: View {
         }
     }
 
-    /// Once per install, the first time Now Playing opens: the corner icon glints — a pop and a
-    /// ring — then a chevron drops out of it twice while the hint bobs down, pointing at the pull.
+    /// Once per install, the first time Now Playing opens: the corner icon glints (a pop and a
+    /// ring) and a "Pull Down for Effects" chip on the cover's bottom edge slides down twice.
     /// Skipped under Reduce Motion (the spelled-out hint still shows), in landscape, while the First
     /// Listen intro is up, and once the user has opened the drawer.
     /// Test hook: YOIN_FX_NUDGE=1 replays it; =hold freezes it mid-glint (screenshots).
@@ -1230,9 +1236,14 @@ private struct GlintFrame {
     var scale: CGFloat = 1
     var ring: CGFloat = 0.6
     var ringOpacity: CGFloat = 0
-    var drop: CGFloat = 0
-    var dropOpacity: CGFloat = 0
     /// A representative mid-glint frame, for the screenshot hook.
-    static let held = GlintFrame(scale: 1.25, ring: 1.3, ringOpacity: 0.55, drop: 6, dropOpacity: 0.9)
+    static let held = GlintFrame(scale: 1.2, ring: 1.3, ringOpacity: 0.5)
+}
+
+/// One frame of the on-cover "Pull Down for Effects" cue.
+private struct CueFrame {
+    var opacity: CGFloat = 0
+    var drop: CGFloat = 0
+    static let held = CueFrame(opacity: 1, drop: 6)
 }
 #endif
