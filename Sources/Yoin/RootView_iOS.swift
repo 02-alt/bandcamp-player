@@ -184,16 +184,33 @@ struct RootView_iOS: View {
                         state.openAlbumFromCover(id)
                     }
                 }
+                // CABIN_FLIGHT_PLAY=<s>: then press the page's Play (the player changes under the page).
+                if let b = ProcessInfo.processInfo.environment["CABIN_FLIGHT_PLAY"].flatMap(Double.init) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + (Double(d) ?? 4) + b) {
+                        if let id = state.albumMorph.page?.id, let a = state.album(id: id) { state.play(a, on: player) }
+                    }
+                }
                 // CABIN_FLIGHT_SWIPE=<s>: then a scripted swipe right (the swipe-back code path,
-                // fed a 0.3 s finger track instead of touches), released fast.
+                // fed a 0.3 s finger track instead of touches), released fast. CABIN_FLIGHT_SWIPE_MODE:
+                // `short` = a fifth of the way, released still (springs back); `cancel` = cancelled
+                // half-way by the system (springs back). MORPHSTATE lines show where it ended.
                 if let b = ProcessInfo.processInfo.environment["CABIN_FLIGHT_SWIPE"].flatMap(Double.init) {
+                    let mode = ProcessInfo.processInfo.environment["CABIN_FLIGHT_SWIPE_MODE"] ?? ""
+                    let step: CGFloat = mode == "short" ? 2.2 : mode == "cancel" ? 10 : 7
                     DispatchQueue.main.asyncAfter(deadline: .now() + (Double(d) ?? 4) + b) {
                         state.albumMorph.dragBegan()
                         for i in 1...18 {
                             DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) / 60) {
-                                let x = CGFloat(i) * 7, y = CGFloat(i) * 2
-                                if i < 18 { state.albumMorph.dragChanged(CGSize(width: x, height: y)) }
-                                else { state.albumMorph.dragEnded(CGSize(width: x, height: y), velocity: CGSize(width: 900, height: 200)) }
+                                let size = CGSize(width: CGFloat(i) * step, height: CGFloat(i) * 2)
+                                guard i == 18 else { state.albumMorph.dragChanged(size); return }
+                                switch mode {
+                                case "cancel": state.albumMorph.dragCancelled()
+                                case "short": state.albumMorph.dragEnded(size, velocity: .zero)
+                                default: state.albumMorph.dragEnded(size, velocity: CGSize(width: 900, height: 200))
+                                }
+                                for w in [0.1, 1.5] {
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + w) { print("MORPHSTATE +\(w)s \(state.albumMorph.debugState)") }
+                                }
                             }
                         }
                     }
@@ -208,6 +225,7 @@ struct RootView_iOS: View {
                 if let b = ProcessInfo.processInfo.environment["CABIN_FLIGHT_BACK"].flatMap(Double.init) {
                     DispatchQueue.main.asyncAfter(deadline: .now() + (Double(d) ?? 4) + b) {
                         if state.albumMorph.page != nil { state.albumMorph.close() } else { state.openedAlbumID = nil }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { print("MORPHSTATE back +1.5s \(state.albumMorph.debugState)") }
                     }
                 }
             }
@@ -1083,7 +1101,7 @@ private struct AlbumDetailHost: View {
                     .albumPageChrome()
                     // The back button is hidden, and the system's edge swipe with it: a swipe right
                     // from anywhere goes back, as on a page that came out of a cover.
-                    .gesture(SwipeBack(began: {}, changed: { _ in }, ended: { t, v in
+                    .gesture(SwipeBack(began: { _ in }, changed: { _ in }, ended: { t, v in
                         if v.width > 500 || t.width > 120 { state.openedAlbumID = nil }
                     }))
             } else {
@@ -1116,9 +1134,18 @@ extension View {
     /// Attach the mini-player bottom accessory only when `show` is true. Toggling the modifier
     /// itself (rather than its content) fully removes the accessory pill when nothing plays —
     /// a conditionally *empty* accessory otherwise leaves a blank pill on iOS 26.
+    /// On iOS 26.1+ it's switched in place, so the tab view stays the same view when the player
+    /// comes and goes: as a conditional modifier, tapping Play rebuilt the whole tab view, every
+    /// tab's screens with it (an open album page and a swipe under the finger included).
     @ViewBuilder
     func playerAccessory<C: View>(show: Bool, @ViewBuilder _ content: () -> C) -> some View {
-        if show { tabViewBottomAccessory { content() } } else { self }
+        if #available(iOS 26.1, *) {
+            tabViewBottomAccessory(isEnabled: show) { content() }
+        } else if show {
+            tabViewBottomAccessory { content() }
+        } else {
+            self
+        }
     }
 }
 
