@@ -312,7 +312,7 @@ struct RootView: View {
 
             // The drawn-crate opening (first launch, and once after an update).
             if let intro = state.launchIntro {
-                LaunchIntroView()
+                LaunchIntroView(everyday: intro.everyday)
                     .id(intro.id)
                     .environment(\.palette, p)
                     .transition(.asymmetric(insertion: .identity, removal: .opacity))

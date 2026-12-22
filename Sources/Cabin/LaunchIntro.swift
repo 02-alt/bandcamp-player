@@ -2,26 +2,47 @@ import SwiftUI
 import AppKit
 import CabinCore
 
-/// The opening played on the first launch, and once after each update: a pen draws an isometric
+/// The opening played on every launch: a pen draws an isometric
 /// record crate, your own front sleeves drop into it, then the drawing fades and the sleeves fly
-/// to their places in the real crate underneath. Other launches keep the short rise-in
-/// (`CrateIntro`). Any click, key or scroll skips it; it never plays with Reduce Motion or VoiceOver.
+/// to their places in the real crate underneath. On the first launch and after an update it has the
+/// whole window; on every other launch the header and player are there, and working, throughout.
+/// A click, key or scroll skips it; it never plays with Reduce Motion or VoiceOver.
 struct LaunchIntro: Equatable {
     let id = UUID()
     /// The real deck stays hidden until the flying sleeves have landed on it.
     var holdsDeck = true
+    /// An ordinary launch: only the page is covered, the window's header and player already work.
+    var everyday = false
+
+    /// Only the launch itself gets the everyday one, not a later sync.
+    @MainActor private static var launched = false
+
+    /// The opening to play now, if any.
+    @MainActor static func next() -> LaunchIntro? {
+        defer { launched = true }
+        if isDue { markSeen(); return LaunchIntro() }
+        guard !launched, forcedEveryday || (!AppState.isScreenshotRun && motionAllowed) else { return nil }
+        return LaunchIntro(everyday: true)
+    }
+
+    @MainActor private static var motionAllowed: Bool {
+        let ws = NSWorkspace.shared
+        return !ws.accessibilityDisplayShouldReduceMotion && !ws.isVoiceOverEnabled
+    }
 
     private static let seenKey = "launchIntroVersion"
-    /// QA hooks: CABIN_DRAWINTRO=1 always plays it; CABIN_DRAWINTRO_T=2.5 freezes it at 2.5 s.
-    static let forced = ProcessInfo.processInfo.environment["CABIN_DRAWINTRO"] == "1" || frozenAt != nil
+    /// QA hooks: CABIN_DRAWINTRO=1 always plays the first-launch one, =everyday the everyday one;
+    /// CABIN_DRAWINTRO_T=2.5 freezes it at 2.5 s; CABIN_DRAWINTRO_WAIT=4 starts it 4 s late (recordings).
+    static let forcedEveryday = ProcessInfo.processInfo.environment["CABIN_DRAWINTRO"] == "everyday"
+    static let forced = !forcedEveryday && (ProcessInfo.processInfo.environment["CABIN_DRAWINTRO"] == "1" || frozenAt != nil)
+    static let wait = ProcessInfo.processInfo.environment["CABIN_DRAWINTRO_WAIT"].flatMap(Double.init) ?? 0
     static let frozenAt = ProcessInfo.processInfo.environment["CABIN_DRAWINTRO_T"].flatMap(Double.init)
 
     /// Due on this launch? (Asking doesn't mark it as seen.)
     @MainActor static var isDue: Bool {
         if forced { return true }
         guard !AppState.isScreenshotRun, let version = WhatsNew.version else { return false }
-        let ws = NSWorkspace.shared
-        guard !ws.accessibilityDisplayShouldReduceMotion, !ws.isVoiceOverEnabled else { return false }
+        guard motionAllowed else { return false }
         return UserDefaults.standard.string(forKey: seenKey) != version
     }
 
@@ -35,9 +56,8 @@ extension AppState {
     /// Start the intro if it's due and there are sleeves to drop. Called before the first frame,
     /// and again when a new account's first sync brings its albums in.
     func startLaunchIntroIfDue() {
-        guard launchIntro == nil, screen == .crate, !libraryCovered, !visibleAlbums.isEmpty, LaunchIntro.isDue else { return }
-        LaunchIntro.markSeen()
-        launchIntro = LaunchIntro()
+        guard launchIntro == nil, screen == .crate, !libraryCovered, !visibleAlbums.isEmpty else { return }
+        launchIntro = LaunchIntro.next()
     }
 
     func launchIntroLanded() {
@@ -230,6 +250,7 @@ struct EmptyCrateDrawing: View {
 // MARK: - The intro
 
 struct LaunchIntroView: View {
+    let everyday: Bool
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
@@ -259,7 +280,7 @@ struct LaunchIntroView: View {
     /// Counts frames rather than wall time, so a hitch while the app is still loading holds the
     /// drawing back instead of skipping part of it.
     private final class Clock {
-        private var t = -0.25                        // a beat for the window to appear
+        private var t = -0.25 - LaunchIntro.wait      // a beat for the window to appear
         private var last: Date?
         func tick(_ now: Date) -> Double {
             if let f = LaunchIntro.frozenAt { return f }
@@ -282,6 +303,7 @@ struct LaunchIntroView: View {
                 ZStack {
                     // The page itself, over the header and player until the sleeves are on their way.
                     AmbientBackground(album: state.nowPlayingAlbum, palette: p)
+                        .mask { if everyday { pageMask(geo.size) } else { Rectangle() } }
                         .opacity(1 - CrateDrawing.out(CrateDrawing.part(t, timing.off + 0.3, 0.45)))
                     Canvas { ctx, _ in crate.draw(.back, in: ctx, at: t, ink: p.text) }
                         .opacity(1 - gone).offset(y: sink)
@@ -296,6 +318,8 @@ struct LaunchIntroView: View {
                             }
                             .offset(y: gone < 1 ? sink : 0)
                         }
+                        // They drop in from under the header, not across it.
+                        .mask { if everyday { underHeader(geo.size) } else { Rectangle() } }
                         .opacity(1 - CrateDrawing.part(t, timing.landed + 0.18, 0.2))
                     Canvas { ctx, _ in crate.draw(.front, in: ctx, at: t, ink: p.text) }
                         .opacity(1 - gone).offset(y: sink)
@@ -307,7 +331,9 @@ struct LaunchIntroView: View {
             }
         }
         .ignoresSafeArea()
-        .contentShape(Rectangle())
+        // On an ordinary launch the header and player take their own clicks; one on the page only
+        // skips, as what's under it can't be seen yet.
+        .contentShape(PageArea(top: everyday ? Self.headerBottom : 0, bottom: everyday ? state.playerBarHeight : 0))
         .onTapGesture { state.endLaunchIntro() }
         .onAppear {
             let all = state.visibleAlbums, n = all.count
@@ -318,8 +344,10 @@ struct LaunchIntroView: View {
             QAFrameMeter.start("launch intro")
             guard LaunchIntro.frozenAt == nil else { return }
             // A key or a scroll skips too. Shortcuts still do their job; a bare key only skips.
-            keys = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .scrollWheel]) { [state] e in
+            // On an ordinary launch a bare key works too (Space plays).
+            keys = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .scrollWheel]) { [state, everyday] e in
                 MainActor.assumeIsolated { state.endLaunchIntro() }
+                if everyday { return e }
                 return e.type == .keyDown && e.modifierFlags.isDisjoint(with: [.command, .control]) ? nil : e
             }
         }
@@ -332,6 +360,23 @@ struct LaunchIntroView: View {
         .accessibilityLabel("Opening Cabin")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { state.endLaunchIntro() }
+        .accessibilityHidden(everyday)
+    }
+
+    private func underHeader(_ size: CGSize) -> some View {
+        let h = max(1, size.height)
+        return LinearGradient(stops: [.init(color: .clear, location: 100 / h), .init(color: .black, location: 120 / h)],
+                              startPoint: .top, endPoint: .bottom)
+    }
+
+    /// The page between the header and the player, with soft edges: all an ordinary launch covers.
+    private static let headerBottom: CGFloat = 108
+    private func pageMask(_ size: CGSize) -> some View {
+        let h = max(1, size.height)
+        let top = Self.headerBottom / h, bottom = 1 - (max(0, state.playerBarHeight) + 4) / h
+        return LinearGradient(stops: [.init(color: .clear, location: top), .init(color: .black, location: top + 24 / h),
+                                      .init(color: .black, location: bottom - 16 / h), .init(color: .clear, location: bottom)],
+                              startPoint: .top, endPoint: .bottom)
     }
 
     // MARK: Sleeves
@@ -358,7 +403,16 @@ struct LaunchIntroView: View {
     private func sleeves(_ c: CrateDrawing, _ timing: Timing, t: Double, size: CGSize, origin: CGPoint) -> some View {
         // Where they'll land — read every frame, so a resize or a sync mid-flight is followed.
         let seats = t >= timing.off - 0.1 ? CrateCoverSource.shared.snapshot() : []
+        // The deck's other sleeves didn't stand in the crate: they come up as the flyers arrive.
+        let arriving = CoverOrbit.smooth(CrateDrawing.part(t, timing.off + 0.4 * Timing.flight, 0.6 * Timing.flight))
+        let rest = arriving > 0 ? seats.filter { s in !albums.contains { $0.id == s.album.id } } : []
         return ZStack(alignment: .topLeading) {
+            ForEach(rest, id: \.album.id) { seat in
+                let pose = fly(Pose(face: seat.corners, back: seat.corners), to: seat, 1, origin: origin)
+                SleeveBody(album: seat.album, face: pose.face, back: pose.back, size: size, turn: 1, depth: 0, seat: seat)
+                    .opacity(arriving * seat.opacity)
+                    .zIndex(seat.depth - 10_000)
+            }
             ForEach(Array(albums.enumerated()), id: \.element.id) { i, album in
                 let fall = CrateDrawing.part(t, timing.falls(i, of: albums.count), Timing.fall)
                 let lean = Self.places[i].lean * min(1, fall * 1.6) + 5 * rock(i, t, timing) + 2.2 * rock(i - 1, t, timing)
@@ -367,7 +421,8 @@ struct LaunchIntroView: View {
                 let m = CrateDrawing.inOut(CrateDrawing.part(t, timing.off + Double(i) * Timing.flightStagger, Timing.flight))
                 let pose = fly(here, to: seat, m, origin: origin)
                 // No seat on screen (a tiny window shows fewer covers): it goes with the crate.
-                let stays = seat == nil ? 1 - CrateDrawing.part(t, timing.off, 0.3) : 1
+                // A classic deck's back covers are see-through, so they turn that on the way.
+                let stays = seat.map { 1 + ($0.opacity - 1) * m } ?? 1 - CrateDrawing.part(t, timing.off, 0.3)
                 SleeveBody(album: album, face: pose.face, back: pose.back, size: size, turn: m,
                            depth: i, seat: seat)
                     .opacity(min(1, fall * 7) * stays)
@@ -391,6 +446,14 @@ struct LaunchIntroView: View {
 
     /// Falls fast and settles with a slight overshoot.
     private static func land(_ u: Double) -> Double { 1 + 2.1 * pow(u - 1, 3) + 1.1 * pow(u - 1, 2) }
+}
+
+/// The window minus a strip at the top and bottom.
+private struct PageArea: Shape {
+    let top: CGFloat, bottom: CGFloat
+    func path(in r: CGRect) -> Path {
+        Path(CGRect(x: r.minX, y: r.minY + top, width: r.width, height: max(0, r.height - top - bottom)))
+    }
 }
 
 /// Everything but the crate's near walls (even-odd).
@@ -419,6 +482,8 @@ private struct SleeveBody: View {
         let shade = 0.1 * Double(depth)
         let width = CoverOrbit.width(face)
         let render = max(width, CoverOrbit.width(seat?.corners), 60)
+        // Board corners in the crate; the deck's own by the time it lands.
+        let corner = 3 + ((seat.map { $0.corner * render } ?? 3) - 3) * CGFloat(turn)
         ZStack(alignment: .topLeading) {
             if turn < 1 {
                 // The open side: board, dark mouth, paper inner sleeve, board.
@@ -442,7 +507,7 @@ private struct SleeveBody: View {
                     .projectionEffect(CoverOrbit.rectToQuad([back[0], back[1], face[1], face[0]], width: render, height: h))
                     .opacity((turn - 0.5) * 2)
             }
-            AlbumArt(album: album, corner: 3)
+            AlbumArt(album: album, corner: corner)
                 .overlay {
                     ZStack {
                         // Down in the crate it's darker.
@@ -451,7 +516,7 @@ private struct SleeveBody: View {
                         Color.black.opacity(shade)
                     }
                     .opacity(1 - turn)
-                    .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
                 }
                 .overlay {
                     if let seat, turn > 0 {
@@ -459,7 +524,7 @@ private struct SleeveBody: View {
                             if seat.spine != nil { StackDeck.SleeveLight(shade: seat.shade) } else { Color.black.opacity(seat.shade) }
                         }
                         .opacity(turn)
-                        .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
                     }
                 }
                 .frame(width: render, height: render)
