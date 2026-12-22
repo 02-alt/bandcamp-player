@@ -32,18 +32,15 @@ enum WhatsNew {
     /// The highlights of the latest update. Keep it short — three or four rows, each detail a
     /// sentence that fits on two lines (Apple's What's New sheets never run longer).
     static let items: [Feature] = [
-        Feature(symbol: "capsule",
-                title: "A Floating Player",
-                detail: "The player floats over your albums in frosted glass, and tucks itself away as you scroll down a page."),
-        Feature(symbol: "plus.magnifyingglass",
-                title: "Find the Moment",
-                detail: "Point at the song that\u{2019}s playing on the album line: it widens so you can click right where you want."),
-        Feature(symbol: "sun.max",
-                title: "A True White Mode",
-                detail: "Its own light design, washed in the main colour of the cover you\u{2019}re playing."),
-        Feature(symbol: "sparkles",
-                title: "Less, but Better",
-                detail: "First Listen is the one Now Playing screen, with fewer, better room effects and the vinyl crackle back."),
+        Feature(symbol: "square.and.pencil",
+                title: "An Opening Every Time",
+                detail: "Cabin opens with the drawn crate on every launch, and the player works while it plays."),
+        Feature(symbol: "map",
+                title: "A Steadier Map",
+                detail: "Switching the collection map to Wishlist no longer freezes Cabin."),
+        Feature(symbol: "square.stack",
+                title: "Cleaner Sleeves",
+                detail: "In the Stack, each sleeve\u{2019}s spine and cover now meet cleanly at the corners."),
     ]
 
     /// True when these notes haven't been seen on this build yet — and advances the marker so
