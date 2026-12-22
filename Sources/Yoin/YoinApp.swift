@@ -1497,8 +1497,10 @@ final class AppState: ObservableObject {
         }
     }
 
-    func syncBandcamp(announce: Bool = false) async {
-        guard let identity else { return }
+    /// Returns how many albums are new since the last sync (nil if it couldn't sync).
+    @discardableResult
+    func syncBandcamp(announce: Bool = false) async -> Int? {
+        guard let identity else { return nil }
         sync = .syncing
         do {
             let client = BandcampClient(identity: identity)
@@ -1585,12 +1587,14 @@ final class AppState: ObservableObject {
             Task { await buildFriendOwnership() }
             // Spot pre-orders (and pre-orders that came out) without waiting for each page to open.
             Task { await scanPreorders() }
+            return bandcampAlbums.filter { a in a.bandcampItemURL.map { !previousURLs.contains($0) } ?? false }.count
         } catch {
             let msg = (error as? BandcampError)?.errorDescription ?? error.localizedDescription
             sync = .failed(msg)
             showNotice(msg)
             // A stale cookie means we're effectively logged out.
             if case BandcampError.notAuthenticated = error { sessionExpired() }
+            return nil
         }
     }
 

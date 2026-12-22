@@ -18,11 +18,21 @@ struct LibraryGrid: View {
     @MainActor static var pendingFocus: UUID?
 
     @State private var width: CGFloat = 0
+    /// A pull-to-sync is running: the "Syncing with Bandcamp…" line shows under the spinner.
+    @State private var pullSyncing = false
 
     var body: some View {
         let albums = state.visibleAlbums
         ScrollViewReader { proxy in
             ScrollView {
+                if pullSyncing {
+                    Label("Syncing with Bandcamp…", systemImage: "arrow.triangle.2.circlepath")
+                        .font(.uiSubheadline.weight(.medium))
+                        .foregroundStyle(p.muted)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, Space.s2)
+                        .transition(.opacity)
+                }
                 Group {
                     if !query.trimmingCharacters(in: .whitespaces).isEmpty {
                         LibrarySearchResults(query: query, width: width, coverNS: coverNS)
@@ -62,6 +72,13 @@ struct LibraryGrid: View {
             .searchable(text: $query, isPresented: $searching,
                         placement: .navigationBarDrawer(displayMode: .automatic),
                         prompt: "Albums, artists, songs")
+            // Pull further (past the search field) to re-sync with Bandcamp. The native refresh
+            // shares the pull with `.searchable` the way Apple's apps do, and UIScrollView's own
+            // physics give the rubber band (c ≈ 0.55), the threshold and the critically damped
+            // settle back, holding open while it syncs.
+            .modifier(PullToSync(enabled: state.isConnected) { await pullSync() })
+            // The non-gesture path (Settings has the same as a button).
+            .accessibilityAction(named: "Sync with Bandcamp") { Task { await pullSync() } }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(ZoomGeometry.space)) } action: {
                 ZoomGeometry.shared.gridViewport = $0
             }
@@ -78,6 +95,35 @@ struct LibraryGrid: View {
             }
         }
         .task { if state.isConnected { Task { await state.buildFriendOwnership() } } }
+    }
+
+    /// Re-sync the library with Bandcamp: the app's normal sync, then say what changed.
+    private func pullSync() async {
+        guard state.isConnected, !pullSyncing else { return }
+        // Called the moment the pull crosses its threshold, finger still down: the commit tick.
+        Haptics.threshold()
+        withAnimation(.easeOut(duration: 0.2)) { pullSyncing = true }
+        let started = Date()
+        var new: Int?
+        if case .syncing = state.sync {
+            // A sync (launch, foreground) is already running: ride along instead of doubling it.
+            while case .syncing = state.sync { try? await Task.sleep(for: .milliseconds(200)) }
+            if case .done = state.sync { new = -1 }
+        } else {
+            new = await state.syncBandcamp()
+        }
+        // Hold long enough to read; a sub-second flash of spinner reads as a glitch.
+        let elapsed = Date().timeIntervalSince(started)
+        if elapsed < 0.8 { try? await Task.sleep(for: .seconds(0.8 - elapsed)) }
+        withAnimation(.easeOut(duration: 0.2)) { pullSyncing = false }
+        // Failures already raise their own notice (and Reconnect when the session expired).
+        guard let new else { return }
+        switch new {
+        case -1: state.showNotice("Synced with Bandcamp")   // rode along an automatic sync
+        case 0: state.showNotice("Up to date with Bandcamp")
+        case 1: state.showNotice("1 new album from Bandcamp"); Haptics.success()
+        default: state.showNotice("\(new) new albums from Bandcamp"); Haptics.success()
+        }
     }
 
     private func cell(_ album: Album) -> some View {
@@ -261,6 +307,14 @@ struct LibrarySearchResults: View {
         }
         .frame(minHeight: 56)
         .contentShape(Rectangle())
+    }
+}
+/// `.refreshable` only when there's something to sync with (a pull otherwise just shows search).
+private struct PullToSync: ViewModifier {
+    let enabled: Bool
+    let action: @Sendable () async -> Void
+    func body(content: Content) -> some View {
+        if enabled { content.refreshable(action: action) } else { content }
     }
 }
 #endif
