@@ -571,6 +571,9 @@ private struct FirstListenScreen: View {
 
     var body: some View {
         GeometryReader { geo in content(size: geo.size) }
+            // Its own (dark) palette for the glass buttons too — they read the environment's, and the
+            // app's is the light one in white mode (dark icons on dark glass).
+            .environment(\.palette, p)
     }
 
     /// Play / pause. With nothing loaded yet (a fresh launch, before anything was played) there's

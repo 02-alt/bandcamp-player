@@ -186,7 +186,7 @@ struct MainPanel: View {
     private var scrollsToBar: Bool {
         switch state.screen {
         // (The Crate pads itself, so it keeps its place while both layouts are up mid-zoom.)
-        case .crate, .grid, .wishlist, .playlists: true
+        case .crate, .grid, .wishlist, .playlists, .settings, .recap: true
         default: false
         }
     }

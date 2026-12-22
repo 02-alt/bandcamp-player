@@ -243,7 +243,10 @@ extension View {
         mask(VStack(spacing: 0) {
             LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: Space.s4)
             Color.black
-        })
+        }
+        // The mask lays out inside the safe area, so without this it ends at the floating player's
+        // top and cuts off a page that runs on under the player (`runsUnderPlayer()`).
+        .ignoresSafeArea(.container, edges: .bottom))
     }
     /// For a scroll view inside a page's side margins: it runs to the window's edges, with its
     /// content still on the margins, so nothing (a cover's shadow, a shelf) is cut off at them.

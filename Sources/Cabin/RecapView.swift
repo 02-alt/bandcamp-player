@@ -218,9 +218,10 @@ struct RecapView: View {
             }
             .padding(.top, compactRecap ? 64 : 92)                 // clear the top bar (close + scope switch)
             .padding(.horizontal, Space.s6)
-            .padding(.bottom, Space.s6)
+            .padding(.bottom, Space.s6 + state.playerBarHeight)
         }
         .scrollIndicators(.never)
+        .runsUnderPlayer()
         .modifier(ScrolledFlag(scrolled: $scrolled))
         // Screenshot/QA hook: CABIN_RECAP_SCROLL=calendar scrolls to the month calendar.
         .onAppear {

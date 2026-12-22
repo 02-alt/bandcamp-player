@@ -534,12 +534,13 @@ struct SettingsView: View {
                 }
                 .padding(.horizontal, Space.page)
                 .padding(.top, Space.s4)
-                .padding(.bottom, Space.s7)
+                .padding(.bottom, Space.s7 + state.playerBarHeight)
                 .frame(maxWidth: Self.contentMaxWidth, alignment: .leading)
                 .frame(maxWidth: .infinity)          // centre the column on wide windows
             }
             .scrollIndicators(.never)
             .dissolveTop()   // under the tabs
+            .runsUnderPlayer()
         }
         .sheet(isPresented: $showRestoreSheet) {
             RestoreRemovedSheet(onDone: { showRestoreSheet = false })
