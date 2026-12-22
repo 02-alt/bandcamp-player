@@ -65,6 +65,9 @@ struct FirstListenView: View {
         min(1, max(0, (fxProgress - from) / (to - from)))
     }
     @AppStorage("cabin.firstListenIntroSeen") private var introSeen = false
+    /// The one-time "effects live under the cover" dip has run (or the user found the drawer).
+    @AppStorage("cabin.fxNudgeSeen") private var fxNudgeSeen = false
+    @State private var fxDip: CGFloat = 0           // the cover's one-time downward nudge
 
     private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
@@ -144,7 +147,7 @@ struct FirstListenView: View {
                                 effectsDrawer(coverSide: coverSide)
                                     .padding(.top, (pagerH - coverSide) / 2 + coverSide * coverScale)
                             }
-                            .offset(y: -fxCoverRise * fxProgress)
+                            .offset(y: -fxCoverRise * fxProgress + fxDip)
                             .zIndex(1)
 
                             // Pull down here (or on the header) to close; the cover's own pull is
@@ -166,6 +169,8 @@ struct FirstListenView: View {
                             }
                             .contentShape(Rectangle())
                             .gesture(dismissDrag)
+                            // The one-time dip makes room for the peek instead of covering the title.
+                            .offset(y: 2 * fxDip)
                         }
                         // Extra bottom inset lifts the player off the home-indicator edge.
                         .padding(.horizontal, pagePad)
@@ -217,6 +222,7 @@ struct FirstListenView: View {
                 withAnimation(.easeOut(duration: 0.25)) { showIntro = true }
             }
         }
+        .task { await playFXNudge() }
         .onReceive(ticker) { _ in if isSession && player.isPlaying && !finished { elapsed += 1 } }
         .onChange(of: player.current?.id) { _, _ in
             if lyricsOnScreen { Task { await loadLyrics() } }   // new song: refresh what's open
@@ -640,7 +646,7 @@ struct FirstListenView: View {
                         .accessibilityHint("Shows the effects")
                 }
             }
-            .opacity(1 - fxRamp(0, 0.15))   // the panel takes this row first
+            .opacity(1 - fxRamp(0, 0.06))   // the panel takes this row first
             .animation(.easeOut(duration: 0.2), value: activeEffects)
     }
 
@@ -687,7 +693,7 @@ struct FirstListenView: View {
             .overlay(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
             .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
             .padding(.top, Space.s2)      // a hairline of air between the cover and the panel
-            .opacity(min(1, fxStretch / 0.12))
+            .opacity(min(1, fxStretch / 0.06))
             .scaleEffect(0.96 + 0.04 * fxProgress, anchor: .top)
             // Pull the panel itself up to put it away, too.
             .gesture(VerticalPan(onChange: fxDragChanged, onEnd: fxDragEnded))
@@ -768,7 +774,10 @@ struct FirstListenView: View {
 
     /// Follow the finger 1:1 inside the travel, rubber-band past either end.
     private func fxDragChanged(_ t: CGFloat) {
-        if fxBase == nil { fxBase = fxOpen ? fxPanelHeight : 0 }
+        if fxBase == nil {
+            fxBase = fxOpen ? fxPanelHeight : 0
+            fxDip = 0   // grabbed mid-nudge: the finger takes over
+        }
         fxOffset = rubberBand((fxBase ?? 0) + t, max: fxPanelHeight)
     }
 
@@ -788,10 +797,38 @@ struct FirstListenView: View {
         let distance = target - fxOffset
         let relative = abs(distance) > 1 ? Double(v / distance) : 0
         if open != fxOpen { Haptics.selection() }
+        if open { fxNudgeSeen = true }   // found it — no need to hint any more
         fxOpen = open
         withAnimation(reduceMotion ? .easeInOut(duration: 0.18)
                                    : .interpolatingSpring(duration: 0.42, bounce: 0, initialVelocity: relative)) {
             fxOffset = target
+        }
+    }
+
+    /// Once per install, the first time Now Playing opens: the cover dips 12 pt and the panel's
+    /// header peeks out beneath it, then everything springs back. Skipped under Reduce Motion, in
+    /// landscape, while the First Listen intro is up, and once the user has opened the drawer.
+    /// Test hook: YOIN_FX_NUDGE=1 replays it; =hold freezes it at the dip (screenshots).
+    private func playFXNudge() async {
+        let hook = ProcessInfo.processInfo.environment["YOIN_FX_NUDGE"]
+        if hook != nil { fxNudgeSeen = false }
+        guard !fxNudgeSeen, !reduceMotion, !(isSession && !introSeen) else { return }
+        let landscape = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?
+            .effectiveGeometry.interfaceOrientation.isLandscape ?? false
+        guard !landscape else { return }
+        try? await Task.sleep(for: .milliseconds(800))   // let the screen settle first
+        guard !Task.isCancelled, !fxOpen, fxBase == nil, heroPage == 1 else { return }
+        withAnimation(.spring(duration: 0.4, bounce: 0)) {
+            fxDip = 12
+            fxOffset = fxPanelHeight * 0.06   // just the header row shows
+        }
+        if hook == "hold" { return }
+        try? await Task.sleep(for: .milliseconds(700))
+        fxNudgeSeen = true
+        guard fxBase == nil, !fxOpen else { return }      // the user grabbed it: theirs now
+        withAnimation(.spring(duration: 0.5, bounce: 0)) {
+            fxDip = 0
+            fxOffset = 0
         }
     }
 
