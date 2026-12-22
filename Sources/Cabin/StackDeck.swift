@@ -129,13 +129,13 @@ struct StackDeck: View {
     // MARK: Sleeve
 
     private func face(_ c: Card) -> some View {
-        AlbumArt(album: c.album, corner: 3)
+        AlbumArt(album: c.album, corner: 0)
             .overlay {
                 SleeveLight(shade: c.shade)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+            .clipShape(Self.faceShape)
             .overlay {
-                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                Self.faceShape
                     .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
             }
             .shadow(color: .black.opacity(0.28), radius: 10, y: 6)
@@ -154,6 +154,12 @@ struct StackDeck: View {
             }
         }
     }
+
+    /// Spine + cover read as one sleeve: square where they meet at the fold, rounded only on the
+    /// outside (the spine's back corners, the cover's bottom ones), so no notch shows at the top.
+    static let corner: CGFloat = 3
+    static let faceShape = UnevenRoundedRectangle(bottomLeadingRadius: corner, bottomTrailingRadius: corner, style: .continuous)
+    static let spineShape = UnevenRoundedRectangle(topLeadingRadius: corner, topTrailingRadius: corner, style: .continuous)
 
     /// Spine height : sleeve width.
     static var spineRatio: CGFloat { CGFloat(board) }
@@ -289,7 +295,7 @@ struct StackDeck: View {
             return CoverQuad(album: c.album, corners: c.corners.map { CGPoint(x: $0.x + tl.x, y: $0.y + tl.y) },
                              depth: c.z, rank: abs(Double(c.id) - pos), spine: spine, shade: c.shade,
                              sleeve: AnyView(face(c).frame(width: w, height: w)), sleeveSide: w,
-                             corner: 3 / w, opacity: c.opacity)
+                             corner: Self.corner / w, opacity: c.opacity)
         }
     }
 
@@ -501,7 +507,7 @@ struct SleeveSpine: View {
                 .padding(.horizontal, h * 0.6)
             }
         }
-        .clipShape(Rectangle())
+        .clipShape(StackDeck.spineShape)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         // The cover decodes alongside the spine; pick its colour up as soon as it's in.
