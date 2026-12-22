@@ -188,19 +188,11 @@ final class AppState: ObservableObject {
             }
         }
     }
-    /// The Library's two zoom levels: the crate (one album in front) and the grid (all covers).
-    enum LibraryZoom: String { case crate, grid }
 
     @Published var screen: Screen = .crate
     @Published var filter: Filter = .all { didSet { front = 0; rebuildVisible() } }
     @Published var sort: Sort = Sort(rawValue: UserDefaults.standard.string(forKey: "cabin.sort") ?? "") ?? .added {
         didSet { UserDefaults.standard.set(sort.rawValue, forKey: "cabin.sort"); front = 0; rebuildVisible() }
-    }
-    /// Which zoom level the Library tab shows. Persisted. QA hook: CABIN_ZOOM=grid|crate.
-    @Published var libraryZoom: LibraryZoom =
-        LibraryZoom(rawValue: ProcessInfo.processInfo.environment["CABIN_ZOOM"]
-                    ?? UserDefaults.standard.string(forKey: "cabin.libraryZoom") ?? "") ?? .crate {
-        didSet { UserDefaults.standard.set(libraryZoom.rawValue, forKey: "cabin.libraryZoom") }
     }
     /// Which cover carousel the crate shows. Persisted. QA hook: CABIN_CRATE=ring|stack.
     @Published var crateStyle: CrateStyle =
@@ -208,13 +200,16 @@ final class AppState: ObservableObject {
                    ?? UserDefaults.standard.string(forKey: "cabin.crateStyle") ?? "") ?? .ring {
         didSet { UserDefaults.standard.set(crateStyle.rawValue, forKey: "cabin.crateStyle") }
     }
-    /// The album a library cover was just tapped on, so its page can zoom out of that cover
-    /// (`.navigationTransition(.zoom)` drops the push when no matching source is on screen, so
-    /// every other entry point opens with the plain push). Not published: read at push time.
-    var albumZoomSourceID: UUID?
-    /// Open an album from a library cover that is a zoom source (`matchedTransitionSource`).
-    func openAlbumFromCover(_ id: UUID) {
-        albumZoomSourceID = id
+    #if os(iOS)
+    /// Library covers flying into (and out of) album pages. See CoverFlight.swift.
+    let coverFlight = CoverFlight()
+    #endif
+    /// Open an album from a library cover (crate front, grid cell): the cover itself flies into
+    /// the page. Without a cover to fly from (or with Reduce Motion), the plain push.
+    func openAlbumFromCover(_ id: UUID, from scope: CoverFlight.Scope = .library) {
+        #if os(iOS)
+        if coverFlight.open(id, from: scope, state: self) { return }
+        #endif
         openedAlbumID = id
     }
     @Published var nowPlayingAlbumID: UUID? {
@@ -242,20 +237,19 @@ final class AppState: ObservableObject {
             withAnimation(.easeInOut(duration: 0.6)) { self.coverWash = wash }
         }
     }
-    @Published var openedAlbumID: UUID? {
-        didSet {
-            // Snapshot, as the page is pushed, whether it zooms out of a library cover; it keeps
-            // that transition while it's up (a "More from" album swaps in place), and pops into it.
-            if openedAlbumID == nil {
-                albumZoomSourceID = nil
-                albumZoomPushID = nil
-            } else if oldValue == nil {
-                albumZoomPushID = albumZoomSourceID == openedAlbumID ? openedAlbumID : nil
-            }
+    /// The open album page. Not one of AppState's published values: it lives in `albumRoute`, so
+    /// opening a page re-renders only what shows it (the destinations, a few observers) instead
+    /// of every view on AppState. That whole-app pass cost ~45 ms on an iPhone 15, mid-flight.
+    var openedAlbumID: UUID? {
+        get { albumRoute.id }
+        set {
+            albumRoute.id = newValue
+            #if os(iOS)
+            if newValue == nil { coverFlight.pageClosed() }
+            #endif
         }
     }
-    /// The cover the pushed album page zooms from (see `albumZoomSourceID`); nil = a plain push.
-    private(set) var albumZoomPushID: UUID?
+    let albumRoute = AlbumRoute()
     /// When set, the artist page opens for this artist name (from the Now Playing artist tap, the
     /// Artists grid, etc.). Presented as a full-screen cover in RootView_iOS.
     @Published var openedArtist: String?
@@ -1060,7 +1054,8 @@ final class AppState: ObservableObject {
 
     /// Start playing an album (resolves its tracks), remembering which album it is.
     /// Play an album front to back — or, `shuffled`, in a random order starting on a random song.
-    func play(_ album: Album, on player: PlayerEngine, shuffled: Bool = false) {
+    /// `startAt` begins on that track (a song picked from Library search).
+    func play(_ album: Album, on player: PlayerEngine, shuffled: Bool = false, startAt: Int = 0) {
         nowPlayingAlbumID = album.id
         // Already fetching this album (a second tap while Bandcamp is slow): keep waiting.
         guard player.loadingAlbumID != album.id else { return }
@@ -1073,7 +1068,7 @@ final class AppState: ObservableObject {
                 player.shuffle = false   // the order itself is shuffled; don't randomise twice
                 player.play(tracks.shuffled())
             } else {
-                player.play(tracks)
+                player.play(tracks, startAt: min(max(0, startAt), max(0, tracks.count - 1)))
             }
         }
     }
@@ -1496,8 +1491,35 @@ final class AppState: ObservableObject {
         }
     }
 
-    func syncBandcamp(announce: Bool = false) async {
-        guard let identity else { return }
+    /// Pull to sync (the crate's over-drag, the Search grid's pull): the normal sync, held long
+    /// enough to read, then a notice saying what changed. Rides along a sync already running
+    /// rather than starting a second. Failures raise their own notice (and Reconnect).
+    func pullSyncBandcamp() async {
+        guard isConnected else { return }
+        let started = Date()
+        var new: Int?
+        if case .syncing = sync {
+            while case .syncing = sync { try? await Task.sleep(for: .milliseconds(200)) }
+            if case .done = sync { new = -1 }
+        } else {
+            new = await syncBandcamp()
+        }
+        // A sub-second flash of "Syncing…" reads as a glitch.
+        let elapsed = Date().timeIntervalSince(started)
+        if elapsed < 0.8 { try? await Task.sleep(for: .seconds(0.8 - elapsed)) }
+        guard let new else { return }
+        switch new {
+        case -1: showNotice("Synced with Bandcamp")
+        case 0: showNotice("Up to date with Bandcamp")
+        case 1: showNotice("1 new album from Bandcamp"); Haptics.success()
+        default: showNotice("\(new) new albums from Bandcamp"); Haptics.success()
+        }
+    }
+
+    /// Returns how many albums are new since the last sync (nil if it couldn't sync).
+    @discardableResult
+    func syncBandcamp(announce: Bool = false) async -> Int? {
+        guard let identity else { return nil }
         sync = .syncing
         do {
             let client = BandcampClient(identity: identity)
@@ -1584,12 +1606,14 @@ final class AppState: ObservableObject {
             Task { await buildFriendOwnership() }
             // Spot pre-orders (and pre-orders that came out) without waiting for each page to open.
             Task { await scanPreorders() }
+            return bandcampAlbums.filter { a in a.bandcampItemURL.map { !previousURLs.contains($0) } ?? false }.count
         } catch {
             let msg = (error as? BandcampError)?.errorDescription ?? error.localizedDescription
             sync = .failed(msg)
             showNotice(msg)
             // A stale cookie means we're effectively logged out.
             if case BandcampError.notAuthenticated = error { sessionExpired() }
+            return nil
         }
     }
 
@@ -2560,6 +2584,27 @@ final class AppState: ObservableObject {
         return trackCache[album.id]
     }
 
+    /// Library search's songs: tracks we already know (imported files, and the tracklists of
+    /// albums whose Bandcamp page has been loaded — persisted across launches) whose title
+    /// matches. No network: it searches only what's on this phone.
+    func librarySongs(matching query: String, limit: Int = 40) -> [(album: Album, index: Int, track: Track)] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return [] }
+        var out: [(album: Album, index: Int, track: Track)] = []
+        var seen = Set<String>()
+        for album in albums where seen.insert(album.dedupeKey).inserted {
+            let tracks: [Track]
+            if let locals = album.localTracks, !locals.isEmpty, let t = cachedTracks(for: album) { tracks = t }
+            else if let t = trackCache[album.id] { tracks = t }
+            else { continue }
+            for (i, t) in tracks.enumerated() where t.title.localizedCaseInsensitiveContains(q) {
+                out.append((album, i, t))
+                if out.count >= limit { return out }
+            }
+        }
+        return out
+    }
+
     /// Record an album's pre-order state. When a pre-order turns into a release, say so — the
     /// full album is now playable and downloadable.
     func updatePreorder(_ id: UUID, _ preorder: Preorder?) {
@@ -3102,4 +3147,11 @@ func logSafe(_ error: Error) -> String {
     let ns = error as NSError
     if let e = error as? BandcampError { return "BandcampError.\(e)" }
     return "\(ns.domain) \(ns.code)"
+}
+
+
+/// Which album page is open (see `AppState.openedAlbumID`). Observe it where a view has to react.
+@MainActor
+final class AlbumRoute: ObservableObject {
+    @Published var id: UUID?
 }

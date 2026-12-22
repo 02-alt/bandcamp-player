@@ -30,7 +30,9 @@ struct AlbumDetailView: View {
     /// Lengths read from local files (imports, downloads), which carry no `duration` of their own.
     @State private var fileDurations: [URL: TimeInterval] = [:]
     /// The page's width (the window's, or the Split View pane's), for sizing the cover.
-    @State private var pageWidth: CGFloat = 0
+    /// Starts at the window's width (on iOS), so the first layout is the real one: starting at 0
+    /// laid the whole page out twice as it opened.
+    @State private var pageWidth: CGFloat = Self.initialWidth
     /// Lengths read earlier this session, so reopening a downloaded album shows them at once.
     @MainActor private static var knownDurations: [URL: TimeInterval] = [:]
     /// Cover-derived palette for the bespoke album skin (empty → the skin's built-in ramp).
@@ -39,6 +41,9 @@ struct AlbumDetailView: View {
     @State private var editShown = false
     @State private var trackRef: TrackRef?
     @State private var coverZoomed = false
+    #if os(iOS)
+    @Environment(\.hiddenCoverID) private var hiddenCoverID
+    #endif
     @State private var extras: BandcampClient.Extras?
     @State private var showArtist = false
     /// Cached per-album listening rollup (count + first/last), computed once on open.
@@ -62,13 +67,33 @@ struct AlbumDetailView: View {
     /// Identifies a track for the per-track credits sheet.
     private struct TrackRef: Identifiable { let id = UUID(); let title: String; let index: Int }
 
+    private static var initialWidth: CGFloat {
+        #if os(iOS)
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.keyWindow?.bounds.width ?? 0
+        #else
+        0
+        #endif
+    }
     private var isCurrentAlbum: Bool { state.nowPlayingAlbumID == album.id }
     /// The live album from state, so cover/title/credits update as enrichment lands.
     private var live: Album { state.album(id: album.id) ?? album }
     /// Public Bandcamp page to share (nil for imported albums with no online page).
     private var shareURL: URL? { live.bandcampItemURL.flatMap { URL(string: $0) } }
 
+    /// Built once, hidden, shortly after launch (`PageWarmup`): no tasks, no sheets. Opening the
+    /// first album of a session cost ~100 ms of one-time setup (types, symbols, glass), which
+    /// stalled the cover flight; a second open costs ~2 frames.
+    var warmup = false
+
     var body: some View {
+        if warmup {
+            page.onAppear { tracks = state.cachedTracks(for: album) ?? [] }
+        } else {
+            decorated
+        }
+    }
+
+    private var page: some View {
         ZStack(alignment: .top) {
             // The shared background, taken from this album's cover: its bespoke skin when it has one
             // (Honestly Nevermind, Forever Alone…), else the cover-washed wall (white) or glow (dark).
@@ -79,6 +104,10 @@ struct AlbumDetailView: View {
             // Tap-to-zoom cover lightbox.
             if coverZoomed { lightbox }
         }
+    }
+
+    private var decorated: some View {
+        page
         #if os(iOS)
         .task(id: album.id) {
             // Test hook: YOIN_FLTIP=1 replays the tip — once per launch, not every time the page reappears.
@@ -177,15 +206,27 @@ struct AlbumDetailView: View {
         #endif
     }
 
+    #if os(iOS)
+    /// The floating top controls' size: Apple's 44 × 44 pt minimum hit target (HIG, Buttons /
+    /// Accessibility), drawn as Liquid Glass so they read over any artwork.
+    static let topControl: CGFloat = 44
+    /// Space between the top controls and the cover beneath: the standard 16 pt.
+    static let topControlGap: CGFloat = Space.s4
+    #endif
+
     @ViewBuilder private var header: some View {
         #if os(iOS)
         HStack {
-            Button { state.openedAlbumID = nil } label: {
+            Button {
+                // Opened from a library cover: the cover flies home into it.
+                if !state.coverFlight.close(state: state) { state.openedAlbumID = nil }
+            } label: {
                 Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(controlInk)
-                    .frame(width: 40, height: 40)
+                    .frame(width: Self.topControl, height: Self.topControl)
                     .modifier(SkinControlChip(glass: themedControls, glassFill: p.glassFill, edgeSoft: p.edgeSoft, tint: controlGlassTint, top: true))
             }.pressStyle(onInteractiveGlass: true)
+            .accessibilityLabel("Back")
             Spacer()
             headerActions
         }
@@ -211,8 +252,14 @@ struct AlbumDetailView: View {
                     // Three-quarters of the page's width, capped so an iPad (or a wide Split View)
                     // doesn't get a cover taller than the screen.
                     if !coverZoomed { iosCover(size: min(max(pageWidth, 280) * 0.74, 460)) }
-                    iosMeta
-                    iosActions
+                    // Also after the landing: while the cover flies, the page is only its background,
+                    // the cover's place and the Back/More controls.
+                    AfterLanding(flight: state.coverFlight, id: live.id, placeholder: 0) {
+                        VStack(spacing: Space.s5) {
+                            iosMeta.modifier(FlightReveal(flight: state.coverFlight, id: live.id, order: 0))
+                            iosActions.modifier(FlightReveal(flight: state.coverFlight, id: live.id, order: 0.5))
+                        }
+                    }
                 }
                 .frame(maxWidth: .infinity)
                 #else
@@ -294,17 +341,24 @@ struct AlbumDetailView: View {
             VStack(spacing: 0) {
                 coverInfo
                     .padding(.horizontal, pageMargin)
-                    .padding(.top, 44 + Space.s2)   // clear the floating controls
+                    // Clear the floating controls, plus the standard gap, so the cover never
+                    // crowds them.
+                    .padding(.top, Space.s2 + Self.topControl + Self.topControlGap)
                     .padding(.bottom, Space.s6)
                 // The tracklist/extras/receipt sit straight on the shared background (its veil and
                 // wall keep the grey text legible), like every other page.
-                VStack(alignment: .leading, spacing: 0) {
-                    trackListContent
-                    playedStat.padding(.top, Space.s5)
-                    moreFromArtist
-                    aboutSection
-                    receiptStrip
+                // Built once the cover has landed (it's below the fold): the tracklist alone was
+                // ~55 ms of main thread, which stalled the flight.
+                AfterLanding(flight: state.coverFlight, id: live.id) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        trackListContent
+                        playedStat.padding(.top, Space.s5)
+                        moreFromArtist
+                        aboutSection
+                        receiptStrip
+                    }
                 }
+                .modifier(FlightReveal(flight: state.coverFlight, id: live.id, order: 1))
                 .padding(.horizontal, pageMargin)
                 .padding(.top, Space.s5)
                 .padding(.bottom, 48)
@@ -317,6 +371,7 @@ struct AlbumDetailView: View {
             header
                 .padding(.horizontal, pageMargin)
                 .padding(.top, Space.s2)
+                .modifier(FlightReveal(flight: state.coverFlight, id: live.id, order: 0))
         }
     }
 
@@ -371,9 +426,10 @@ struct AlbumDetailView: View {
             Button { state.openedAlbumID = nil } label: {
                 Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(controlInk)
-                    .frame(width: 40, height: 40)
+                    .frame(width: Self.topControl, height: Self.topControl)
                     .modifier(SkinControlChip(glass: themedControls, glassFill: p.glassFill, edgeSoft: p.edgeSoft, tint: controlGlassTint, top: true))
             }.pressStyle(onInteractiveGlass: true)
+            .accessibilityLabel("Back")
             Spacer()
             circleButton("person.2.fill", size: 44) { creditsShown = true }
             Button {
@@ -434,10 +490,24 @@ struct AlbumDetailView: View {
 
     /// Tappable album cover (shared by both iOS layouts) — drives the zoom lightbox.
     private func iosCover(size: CGFloat) -> some View {
-        AlbumArt(album: live, corner: 22)
-            .frame(width: size, height: size)
-            .matchedGeometryEffect(id: "albumCover", in: coverNS)
-            .heroShadow()
+        Group {
+            if state.crateStyle == .stack {
+                // Stack mode: the crate's own sleeve (face, spine, fold), so the cover that flew
+                // out of the crate is the same object here. Its shadow is the sleeve's.
+                SleeveCover(album: live)
+                    .frame(width: size, height: size * SleeveCover.aspect)
+                    .matchedGeometryEffect(id: "albumCover", in: coverNS)
+            } else {
+                AlbumArt(album: live, corner: 22)
+                    .frame(width: size, height: size)
+                    .matchedGeometryEffect(id: "albumCover", in: coverNS)
+                    .heroShadow()
+            }
+        }
+            // Where a cover flying out of the library lands (and leaves from, on Back); hidden
+            // while its copy is in the air.
+            .coverFlightTarget(live.id, flight: state.coverFlight)
+            .opacity(live.id == hiddenCoverID ? 0 : 1)
             .onTapGesture {
                 withAnimation(reduceMotion ? nil : Motion.zoom) { coverZoomed = true }
             }
@@ -912,8 +982,8 @@ struct AlbumDetailView: View {
     private var headerActions: some View {
         HStack(spacing: 0) {
             if showsDownload {
-                downloadButton(size: 40, bare: true)
-                Rectangle().fill(controlInk.opacity(0.18)).frame(width: 1, height: 20)
+                downloadButton(size: Self.topControl, bare: true)
+                Rectangle().fill(controlInk.opacity(0.18)).frame(width: 1, height: 22)
             }
             Menu {
                 Button { creditsShown = true } label: { Label("Credits", systemImage: "person.2.fill") }
@@ -945,10 +1015,12 @@ struct AlbumDetailView: View {
                     state.deleteAlbums([live.id]); state.openedAlbumID = nil
                 } label: { Label("Remove from library", systemImage: "trash") }
             } label: {
-                Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold))
+                Image(systemName: "ellipsis").font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(controlInk)
-                    .frame(width: 40, height: 40)
+                    .frame(width: Self.topControl, height: Self.topControl)
+                    .contentShape(Rectangle())
             }
+            .accessibilityLabel("More")
         }
         // Several buttons share this capsule: plain (non-interactive) glass, so each button
         // presses on its own instead of the whole capsule lighting up.

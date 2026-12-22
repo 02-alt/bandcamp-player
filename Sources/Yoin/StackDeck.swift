@@ -9,15 +9,21 @@ import SwiftUI
 ///
 /// The position is continuous (album units: slot k is in front at position k), every sleeve is
 /// seen through one shared camera, and `state.front` changes only when the crate commits to an album.
+/// The crate runs from the first album to the last (no wrap-around): pushing on past the first is
+/// the pull to re-sync with Bandcamp, and past the last it just rubber-bands.
 struct StackDeck: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.hiddenCoverID) private var hiddenCoverID
     /// The album pages' zoom namespace: the front sleeve is the cover its page zooms out of.
     var coverNS: Namespace.ID?
     /// Share of the deck's width the front sleeve may take (wider on a phone).
     var widthShare: CGFloat = 0.62
+    /// The sleeve in front *during* a drag (nil = `state.front`, once the deck commits), so the
+    /// title can follow the finger before you let go.
+    var onPreview: (Int?) -> Void = { _ in }
 
     // Geometry, in units of the sleeve width W.
     private static let camera = 3.6       // perspective distance
@@ -35,10 +41,14 @@ struct StackDeck: View {
     @State private var dragFront: Int?
     @State private var didDrag = false
     @State private var appeared = false
+    @State private var deckHeight: CGFloat = 600
+    @State private var lastPreview: Int?
+    /// Pushing on past the first album = pull to re-sync with Bandcamp.
+    @EnvironmentObject var pull: CratePull
     /// When the rise-in intro started (nil once it's over): the sleeves rise into the crate one
     /// after another, the back one first. Once per launch.
     @State private var introStart: Date?
-    private static var didIntro = false
+    static var didIntro = false
 
     private var playingID: UUID? { player.playingAlbumID(fallback: state.nowPlayingAlbumID) }
 
@@ -60,7 +70,8 @@ struct StackDeck: View {
                                     .projectionEffect(c.face)
                             }
                             .frame(width: w, height: w)
-                            .opacity(c.opacity)
+                            // Its copy is flying to (or from) the album page.
+                            .opacity(c.album.id == hiddenCoverID ? 0 : c.opacity)
                             .zIndex(c.z)
                             .allowsHitTesting(false)
                         }
@@ -70,19 +81,23 @@ struct StackDeck: View {
                         if done { introStart = nil }
                     }
                 }
-                // The front sleeve's resting face: the album page zooms out of (and back into) it.
-                if let coverNS, !state.visibleAlbums.isEmpty, let front = Self.restingFaces(in: size, share: widthShare).first {
+                // The front sleeve's resting face: the cover that flies into the album page.
+                if coverNS != nil, !state.visibleAlbums.isEmpty, let front = Self.restingFaces(in: size, share: widthShare).first {
                     Color.clear
                         .frame(width: front.width, height: front.height)
+                        // Measured before `.position`, which fills the whole deck.
+                        .coverFlightSource(state.current.id, scope: .library, flight: state.coverFlight, corner: Self.corner,
+                                           sleeve: true, shadowOpacity: 0.28, radius: 10, y: 6)
                         .position(x: front.midX, y: front.midY)
                         .allowsHitTesting(false)
-                        .matchedTransitionSource(id: state.current.id, in: coverNS)
                 }
             }
             .frame(width: size.width, height: size.height)
-            // Clip only below the deck: the front sleeve leaves (and the intro arrives) through
-            // the bottom edge, like flipping records out of a crate's front.
-            .mask(Rectangle().padding(.top, -size.height).padding(.horizontal, -size.width))
+            // No clip: the front sleeve leaves down past the bottom of the screen (over the title,
+            // which crossfades to the next album) and the intro rises in from below it, like
+            // flipping records out of a crate's front. A clip here showed as a hard black band.
+            // Its height is the pull's rubber-band dimension.
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { deckHeight = $0 }
             .contentShape(Rectangle())
             .gesture(dragGesture(w: w))
             .simultaneousGesture(SpatialTapGesture().onEnded { tap($0.location, w: w, size: size) })
@@ -110,16 +125,54 @@ struct StackDeck: View {
 
     // MARK: Sleeve
 
+    /// One sleeve shape, split at the fold (same as the Mac's StackDeck): a continuous 3 pt radius
+    /// on the outer corners only (the face's bottom, the spine's back); square where they meet.
+    static let corner: CGFloat = 3
+    static let faceShape = UnevenRoundedRectangle(bottomLeadingRadius: corner, bottomTrailingRadius: corner, style: .continuous)
+    static let spineShape = UnevenRoundedRectangle(topLeadingRadius: corner, topTrailingRadius: corner, style: .continuous)
+
     private func face(_ c: Card) -> some View {
-        AlbumArt(album: c.album, corner: 3)
-            .overlay { SleeveLight(shade: c.shade) }
-            .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 3, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
-            }
-            .shadow(color: .black.opacity(0.28), radius: 10, y: 6)
+        Self.sleeveFace(album: c.album, shade: c.shade)
             .modifier(PlayingCoverMark(active: c.album.id == playingID, side: c.side))
+    }
+
+    /// A sleeve's face. Face and spine are one board folded along the top edge: the face is square
+    /// where it meets the spine and rounded only at the bottom, the spine rounded only at its far
+    /// edge, so no corner leaves a see-through notch between them. Shared with `SleeveCover`.
+    static func sleeveFace(album: Album, shade: Double, image: UIImage? = nil) -> some View {
+        Group {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()   // drawn synchronously (flight)
+            } else {
+                AlbumArt(album: album, corner: 0)
+            }
+        }
+            .overlay { SleeveLight(shade: shade) }
+            .clipShape(faceShape)
+            .overlay { faceShape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75) }
+            .shadow(color: .black.opacity(0.28), radius: 10, y: 6)
+    }
+
+    /// Spine thickness as a share of the sleeve's width.
+    static var boardShare: CGFloat { CGFloat(board) }
+
+    /// The front sleeve at rest, for a sleeve `W` wide, in its own W × W frame: the face's and the
+    /// spine's projections (as the deck draws them) and the face's on-screen bounds. Everything
+    /// scales with W, so `SleeveCover` draws the same sleeve at any size.
+    static func restingSleeve(W: Double) -> (face: ProjectionTransform, top: ProjectionTransform, bbox: CGRect) {
+        let d = camera * W
+        let lean = Self.lean * .pi / 180
+        let floorY = Self.floorY(W)
+        let cam = Cam(d: d, cy: floorY - W * cos(lean) - above * W)
+        let ex = V3(1, 0, 0), ey = V3(0, cos(lean), sin(lean))
+        let normal = V3(0, -sin(lean), cos(lean))
+        let topLeft = V3(-W / 2, floorY - W * cos(lean), -W * sin(lean))
+        let face = cam.project(origin: topLeft, e1: ex, e2: ey, viewW: W, viewH: W)
+        let top = cam.project(origin: topLeft - normal * (board * W), e1: ex, e2: normal, viewW: W, viewH: board * W)
+        let w = CGFloat(W)
+        let pts = [CGPoint(x: 0, y: 0), CGPoint(x: w, y: 0), CGPoint(x: w, y: w), CGPoint(x: 0, y: w)].map { $0.applying(face) }
+        let xs = pts.map(\.x), ys = pts.map(\.y)
+        return (face, top, CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!))
     }
 
     /// Light from above: the top of each sleeve catches it, the bottom falls off a touch, and
@@ -208,21 +261,28 @@ struct StackDeck: View {
 
         // From the one sliding out in front to the last one fading in at the back; never the same
         // album twice in a small library.
-        let lo = Int(pos.rounded(.down))
-        let count = min(Self.behind + 2, n)
+        let lo = max(0, Int(pos.rounded(.down)))
+        let count = Self.behind + 2
         var out: [Card] = []
         for k in lo..<(lo + count) {
             let rel = Double(k) - pos
             guard rel > -1, rel < Double(Self.behind) else { continue }
             var y = floorY
             var opacity = 1.0
+            guard k >= 0, k < n else { continue }   // the crate has a first and a last album
             if rel < 0 {
-                // Leaving: it slides down toward you and out past the deck's bottom edge.
-                y += pow(-rel, 1.15) * W * 1.35
-                opacity = rel < -0.6 ? max(0, (1 + rel) / 0.4) : 1
+                // Leaving: it slides down toward you and out past the bottom of the screen; it only
+                // fades over the last stretch, when it's mostly gone.
+                y += pow(-rel, 1.15) * W * 1.6
+                opacity = rel < -0.8 ? max(0, (1 + rel) / 0.2) : 1
             }
-            // The last sleeve fades in at the back.
-            opacity *= min(1, Double(Self.behind) - rel)
+            // The newest sleeve at the back rises up out of the crate behind the one in front of it
+            // (which hides its lower part), fading in as it comes, instead of appearing in place.
+            let backRel = Double(Self.behind - 1)
+            if rel > backRel {
+                y += (rel - backRel) * W * 0.35
+                opacity *= min(1, max(0, Double(Self.behind) - rel) * 1.5)
+            }
             // Launch: each sleeve rises from below the deck into place, back one first.
             if let start = introStart {
                 let slot = Double(Self.behind - 1) - max(0, min(Double(Self.behind - 1), rel))
@@ -238,7 +298,7 @@ struct StackDeck: View {
             let top = cam.project(origin: topLeft - normal * t, e1: ex, e2: normal, viewW: W, viewH: t)
             let corners = [CGPoint(x: 0, y: 0), CGPoint(x: w, y: 0), CGPoint(x: w, y: w), CGPoint(x: 0, y: w)]
                 .map { $0.applying(face) }
-            out.append(Card(id: k, album: albums[((k % n) + n) % n], face: face, top: top,
+            out.append(Card(id: k, album: albums[k], face: face, top: top,
                             z: -rel, opacity: opacity,
                             shade: min(0.3, max(0, rel) * 0.05),
                             side: w * CGFloat(d / (d - zb)), corners: corners))
@@ -253,10 +313,7 @@ struct StackDeck: View {
 
     private func position(at date: Date) -> Double { tween?.value(at: date) ?? live }
 
-    private func wrap(_ k: Int) -> Int {
-        let n = max(1, state.visibleAlbums.count)
-        return ((k % n) + n) % n
-    }
+    private func clamped(_ k: Int) -> Int { min(max(0, k), max(0, state.visibleAlbums.count - 1)) }
 
     private func animate(to target: Double, duration: Double, curve: RingTween.Curve) {
         let dur = reduceMotion ? 0.001 : duration
@@ -264,14 +321,30 @@ struct StackDeck: View {
         tween = t
         live = target
         commitFront(target)
+        endPreview()
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(dur + 0.02))
             if tween?.id == t.id { tween = nil }
         }
     }
 
+    /// The drag passed a new sleeve into the front: tell the title, with a light tick.
+    private func preview(_ pos: Double) {
+        let idx = clamped(Int(pos.rounded()))
+        guard idx != (lastPreview ?? state.front) else { return }
+        lastPreview = idx
+        onPreview(idx)
+        Haptics.selection()
+    }
+
+    private func endPreview() {
+        guard lastPreview != nil else { return }
+        lastPreview = nil
+        onPreview(nil)
+    }
+
     private func commitFront(_ pos: Double) {
-        let idx = wrap(Int(pos.rounded()))
+        let idx = clamped(Int(pos.rounded()))
         guard state.front != idx else { return }
         var tx = Transaction(); tx.disablesAnimations = true
         withTransaction(tx) { state.front = idx }
@@ -279,7 +352,8 @@ struct StackDeck: View {
 
     private func settle(velocity v: Double) {
         let p = position(at: Date())
-        let target = max(p - 12, min(p + 12, p + v * 0.3)).rounded()
+        let last = Double(max(0, state.visibleAlbums.count - 1))
+        let target = min(last, max(0, max(p - 12, min(p + 12, p + v * 0.3)).rounded()))
         let dist = abs(target - p)
         if abs(v) > 0.5 && dist > 0.05 {
             animate(to: target, duration: max(0.25, min(1.1, 3 * dist / abs(v))), curve: .out)
@@ -288,14 +362,13 @@ struct StackDeck: View {
         }
     }
 
-    /// VoiceOver, a filter, or the grid moved `state.front`: flip the short way round.
+    /// VoiceOver, a filter or the Ring moved `state.front`: flip there.
     private func follow(front new: Int) {
         let n = state.visibleAlbums.count
         let here = Int(live.rounded())
-        guard n > 0, new != wrap(here), dragStart == nil else { return }
-        var d = (new - wrap(here)) % n
-        if d >= (n + 1) / 2 { d -= n } else if d < -n / 2 { d += n }
-        animate(to: Double(here + d), duration: min(1.0, 0.38 + 0.12 * Double(abs(d))), curve: .inOut)
+        guard n > 0, new != here, new < n, dragStart == nil else { return }
+        let d = new - here
+        animate(to: Double(new), duration: min(1.0, 0.38 + 0.12 * Double(abs(d))), curve: .inOut)
     }
 
     private struct ListKey: Equatable {
@@ -312,6 +385,20 @@ struct StackDeck: View {
     private func appear() {
         guard !appeared else { return }
         appeared = true
+        // QA hook: CABIN_STACK_FRONT=<title words> puts that album in front (screenshots).
+        if let t = ProcessInfo.processInfo.environment["CABIN_STACK_FRONT"] {
+            // Re-applied a few times: the library may still be loading, and a launch sync resets
+            // the front album.
+            let frac = Double(ProcessInfo.processInfo.environment["CABIN_STACK_POS"] ?? "") ?? 0
+            for delay in [0.0, 1.0, 2.5, 4.0, 5.5] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                    guard let i = state.visibleAlbums.firstIndex(where: { $0.title.localizedCaseInsensitiveContains(t) }) else { return }
+                    tween = nil
+                    state.front = i
+                    live = Double(i) + frac
+                }
+            }
+        }
         live = Double(state.front)
         // QA hook: CABIN_STACK_POS=0…1 holds the crate part-way through a flip (screenshots).
         if let f = ProcessInfo.processInfo.environment["CABIN_STACK_POS"].flatMap(Double.init) {
@@ -339,10 +426,31 @@ struct StackDeck: View {
                 didDrag = true
                 let tr = value.translation
                 let travel = abs(tr.height) >= abs(tr.width) ? tr.height : -tr.width
-                live = (dragStart ?? live) + travel / pxPerAlbum(w)
+                let px = pxPerAlbum(w)
+                let raw = (dragStart ?? live) + travel / px
+                let last = Double(max(0, state.visibleAlbums.count - 1))
+                if raw < 0 {
+                    // Past the first album: the deck holds and the push becomes the pull to sync.
+                    live = 0
+                    pull.drag(over: CGFloat(-raw) * px, dim: deckHeight, connected: state.isConnected)
+                } else if raw > last {
+                    live = last + Double(CratePull.rubber(CGFloat(raw - last) * px, dim: deckHeight) / px)
+                } else {
+                    live = raw
+                    if pull.phase == .pulling { pull.drag(over: 0, dim: deckHeight, connected: state.isConnected) }
+                }
+                preview(live)
             }
             .onEnded { value in
                 dragStart = nil
+                if pull.phase == .pulling {
+                    // Pushing up is "further out" for the Stack's pull.
+                    pull.release(velocity: -value.velocity.height, dim: deckHeight, state: state)
+                    animate(to: 0, duration: 0.3, curve: .out)
+                    dragFront = nil
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { didDrag = false }
+                    return
+                }
                 if let f = dragFront, f != state.front {
                     follow(front: state.front)
                 } else {
@@ -350,6 +458,7 @@ struct StackDeck: View {
                     settle(velocity: (abs(v.height) >= abs(v.width) ? v.height : -v.width) / pxPerAlbum(w))
                 }
                 dragFront = nil
+                if tween == nil { endPreview() }   // settled where it was: no commit to hand over to
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { didDrag = false }
             }
     }
@@ -387,84 +496,96 @@ struct StackDeck: View {
 }
 
 /// The Stack style laid out for a phone: the crate on top, the front album's title, artist (serif
-/// italic, like a magazine cover line) and Play / favourite / more beneath it.
+/// italic, like a magazine cover line) beneath it. No button row: tap the sleeve to open it,
+/// long-press for its menu.
 struct StackCrate: View {
     @EnvironmentObject var state: AppState
-    @EnvironmentObject var player: PlayerEngine
+    @EnvironmentObject var pull: CratePull
     @Environment(\.palette) private var p
     @Environment(\.horizontalSizeClass) private var hSize
     var coverNS: Namespace.ID?
+    /// The sleeve in front mid-drag (nil = `state.front`): the title follows it live.
+    @State private var preview: Int?
+    /// The title block's height (measured), for centring the sleeves + title as one group.
+    @State private var titleHeight: CGFloat = 76
+
+    /// Room under the front sleeve for its playing dot before the title starts.
+    private static let titleGap: CGFloat = 22
 
     var body: some View {
-        let a = state.current
-        VStack(spacing: Space.s4) {
-            StackDeck(coverNS: coverNS, widthShare: hSize == .regular ? 0.5 : 0.8)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.top, Space.s5)
-            VStack(spacing: Space.s2) {
-                ZStack(alignment: .top) {
-                    // Two-line placeholder keeps the buttons from jumping between short and long titles.
-                    Text("X\nX").font(.uiTitle.weight(.bold)).hidden().accessibilityHidden(true)
-                    VStack(spacing: 4) {
-                        Text(a.title)
-                            .font(.uiTitle.weight(.bold)).kerning(-0.4)
-                            .foregroundStyle(p.text)
-                            .multilineTextAlignment(.center).lineLimit(2)
-                        Text(a.year.isEmpty ? a.artist : "\(a.artist), \(a.year)")
-                            .font(.system(size: 16, design: .serif).italic())
-                            .foregroundStyle(p.muted).lineLimit(1)
-                    }
-                    .id(a.id)
-                    .transition(.blurReplace)
-                }
-                HStack(spacing: Space.s3) {
-                    CrateIconButton(system: a.isFavourite ? "heart.fill" : "heart",
-                                    label: a.isFavourite ? "Remove favourite" : "Favourite") {
-                        state.toggleFavourite(a.id)
-                    }
-                    CratePlayButton(album: a)
-                    Menu {
-                        ForEach(albumMenuItems(for: a, state: state, player: player)) { item in
-                            if item.isDivider { Divider() } else if item.children == nil {
-                                Button(action: item.action) { Label(item.title, systemImage: item.systemImage) }
-                            }
-                        }
-                    } label: {
-                        CrateIconLabel(system: "ellipsis")
-                    }
-                    .accessibilityLabel("More")
-                }
-                .padding(.top, Space.s3)
+        GeometryReader { geo in
+            let share: CGFloat = hSize == .regular ? 0.5 : 0.8
+            // The deck leaves room for the title under it, so the sleeve is sized the same as before.
+            let deck = CGSize(width: geo.size.width, height: max(200, geo.size.height - titleHeight - Self.titleGap))
+            let faces = StackDeck.restingFaces(in: deck, share: share)
+            let front = faces.first ?? .zero
+            let top = (faces.last?.minY ?? 0) - 14            // the back sleeve's spine
+            // Sleeves and title are one group (the title belongs to the front sleeve), centred.
+            let block = front.maxY + Self.titleGap + titleHeight - top
+            let dy = max(0, (geo.size.height - block) / 2) - top
+            let titleY = front.maxY + dy + Self.titleGap
+            ZStack(alignment: .top) {
+                StackDeck(coverNS: coverNS, widthShare: share) { preview = $0 }
+                    .frame(width: deck.width, height: deck.height)
+                    .offset(y: dy - pull.shown)
+                title
+                    .padding(.horizontal, Space.s5)
+                    .frame(width: geo.size.width)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { titleHeight = $0 }
+                    .offset(y: titleY - pull.shown)
+                    // Over the deck: a sleeve leaving the front slides down *behind* the title,
+                    // then off the screen.
+                    .zIndex(1)
+                // The pull lifts sleeves and title together (you push the first sleeve back into
+                // the crate); the ring and words come up from below, where an earlier record would.
+                CratePullIndicator(pull: pull, pointsUp: true)
+                    .offset(y: titleY + titleHeight + Space.s3 - pull.shown * 0.55)
+                    .zIndex(2)
             }
-            .padding(.horizontal, Space.s5)
-            .padding(.bottom, Space.s5)
-            .animation(.easeInOut(duration: 0.3), value: a.id)
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
         }
     }
-}
 
-/// A round icon control beside the crate's Play button.
-struct CrateIconButton: View {
-    let system: String
-    let label: String
-    let action: () -> Void
-    var body: some View {
-        Button(action: action) { CrateIconLabel(system: system) }
-            .buttonStyle(.soft(press: Press.small))
-            .accessibilityLabel(label)
+    private func titleText(_ a: Album, title: Color, artist: Color) -> some View {
+        VStack(spacing: 4) {
+            Text(a.title)
+                .font(.uiTitle.weight(.bold)).kerning(-0.4)
+                .foregroundStyle(title)
+                .multilineTextAlignment(.center).lineLimit(2)
+            Text(a.year.isEmpty ? a.artist : "\(a.artist), \(a.year)")
+                .font(.system(size: 16, design: .serif).italic())
+                .foregroundStyle(artist).lineLimit(1)
+        }
     }
-}
 
-struct CrateIconLabel: View {
-    let system: String
-    @Environment(\.palette) private var p
-    var body: some View {
-        Image(systemName: system).font(.system(size: 16, weight: .medium))
-            .foregroundStyle(p.text)
-            .contentTransition(.symbolEffect(.replace))
-            .frame(width: 42, height: 42)
-            .background(Circle().fill(p.text.opacity(0.08)))
-            .contentShape(Circle().inset(by: -2))   // 44 pt touch target
+    private var title: some View {
+        let list = state.visibleAlbums
+        let a = preview.flatMap { list.indices.contains($0) ? list[$0] : nil } ?? state.current
+        return ZStack(alignment: .top) {
+            // Two-line placeholder keeps the block's height steady between short and long titles.
+            Text("X\nX").font(.uiTitle.weight(.bold)).hidden().accessibilityHidden(true)
+            titleText(a, title: p.text, artist: p.muted)
+                // Readable over any sleeve sliding behind, with no visible shape: a feathered glow
+                // in the page's own colour, the shape of the letters themselves (a blurred copy),
+                // so over the plain background it disappears and over a cover it only darkens
+                // (or, in light mode, lightens) the art right around the strokes.
+                .background {
+                    ZStack {
+                        // Wide and faint, then tight around the strokes for edge contrast (the
+                        // thin grey artist line needs it most over light art).
+                        titleText(a, title: p.page, artist: p.page).blur(radius: 10).opacity(0.55)
+                        titleText(a, title: p.page, artist: p.page).blur(radius: 3).opacity(0.5)
+                    }
+                    .accessibilityHidden(true)
+                }
+                .shadow(color: p.page.opacity(0.35), radius: 2)
+            .id(a.id)
+            // Quick and light, so a fast drag through many sleeves doesn't flicker.
+            .transition(.opacity.combined(with: .offset(y: 4)))
+        }
+        .padding(.vertical, Space.s3)
+        .frame(maxWidth: .infinity)
+        .animation(.easeOut(duration: 0.16), value: a.id)
     }
 }
 
@@ -498,7 +619,9 @@ struct SleeveSpine: View {
                 .padding(.horizontal, h * 0.6)
             }
         }
-        .clipShape(Rectangle())
+        // The far (back) edge carries the sleeve's rounded corners; the fold, where it meets the
+        // face's square top edge, stays square — one continuous board.
+        .clipShape(StackDeck.spineShape)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .task(id: album.id) {

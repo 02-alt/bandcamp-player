@@ -51,6 +51,13 @@ enum Haptics {
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         #endif
     }
+    /// A pull crossed its threshold (pull to sync): the moment it's armed, while the finger is
+    /// still down, so the hand feels the commit as it happens.
+    static func threshold() {
+        #if os(iOS)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        #endif
+    }
     /// A mode or selection changed (shuffle/repeat).
     static func selection() {
         #if os(iOS)
