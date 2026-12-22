@@ -1,136 +1,86 @@
 #if os(iOS)
 import SwiftUI
 
-/// The Library zoomed out: every cover on the shared grid columns (two across on a phone, the
-/// Mac's columns on iPad). Sorted by Artist it groups into per-artist sections, each led by a big
-/// title — the old Artists view, folded in (the Mac's GridView).
-struct LibraryGrid: View {
+/// The Search tab: your whole library as a cover grid (two across on a phone, the Mac's columns on
+/// iPad), in the Library's sort order; sorted by Artist it groups into per-artist sections, each
+/// led by a big title (the old Artists view, folded in). Typing in the search field narrows it in
+/// place to your own artists, albums, songs and credited people. Pull down to re-sync.
+struct SearchGrid: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
     @Environment(\.pageMargin) private var pageMargin
+    let query: String
+    /// The Search tab's zoom namespace: a tapped cover is the album page's zoom source.
     var coverNS: Namespace.ID
-
-    /// Album the grid scrolls to when it next appears (the crate's front, on zoom-out).
-    @MainActor static var pendingFocus: UUID?
 
     @State private var width: CGFloat = 0
     /// A pull-to-sync is running: the "Syncing with Bandcamp…" line shows under the spinner.
     @State private var pullSyncing = false
 
     var body: some View {
-        let albums = state.visibleAlbums
-        ScrollViewReader { proxy in
-            ScrollView {
-                if pullSyncing {
-                    Label("Syncing with Bandcamp…", systemImage: "arrow.triangle.2.circlepath")
-                        .font(.uiSubheadline.weight(.medium))
-                        .foregroundStyle(p.muted)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, Space.s2)
-                        .transition(.opacity)
-                }
-                Group {
-                    if state.albums.isEmpty {
-                        ContentUnavailableView(state.isConnected ? "No music yet" : "Your library lives here",
-                                               systemImage: "square.grid.2x2",
-                                               description: Text(state.isConnected
-                                                    ? "Albums from your Bandcamp collection will appear here once they sync."
-                                                    : "Log in to Bandcamp to bring in the music you own."))
-                            .padding(.top, Space.s7)
-                    } else if albums.isEmpty {
-                        Text("Nothing here yet").font(.uiBody).foregroundStyle(p.muted)
-                            .frame(maxWidth: .infinity, minHeight: 200)
-                    } else if state.sort == .artist {
-                        groupedGrid(albums)
-                    } else {
-                        let g = CoverGrid.columns(for: width)
-                        LazyVGrid(columns: g.columns, alignment: .leading, spacing: CoverGrid.rowSpacing(for: width)) {
-                            ForEach(albums) { cell($0) }
-                        }
-                        .padding(.top, Space.s4)
+        // The whole library (not the crate's filter), in the shared sort order.
+        let albums = state.sortedForDisplay(state.albums)
+        let q = query.trimmingCharacters(in: .whitespaces)
+        ScrollView {
+            if pullSyncing {
+                Label("Syncing with Bandcamp…", systemImage: "arrow.triangle.2.circlepath")
+                    .font(.uiSubheadline.weight(.medium))
+                    .foregroundStyle(p.muted)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, Space.s2)
+                    .transition(.opacity)
+            }
+            Group {
+                if state.albums.isEmpty {
+                    ContentUnavailableView(state.isConnected ? "No music yet" : "Your library lives here",
+                                           systemImage: "square.grid.2x2",
+                                           description: Text(state.isConnected
+                                                ? "Albums from your Bandcamp collection will appear here once they sync."
+                                                : "Log in to Bandcamp to bring in the music you own."))
+                        .padding(.top, Space.s7)
+                } else if !q.isEmpty {
+                    LibrarySearchResults(query: q, width: width, coverNS: coverNS)
+                } else if state.sort == .artist {
+                    groupedGrid(albums)
+                } else {
+                    let g = CoverGrid.columns(for: width)
+                    LazyVGrid(columns: g.columns, alignment: .leading, spacing: CoverGrid.rowSpacing(for: width)) {
+                        ForEach(albums) { cell($0) }
                     }
-                }
-                .measureWidth { width = $0 }
-                // Cells record their covers in this content space (it scrolls with them); its own
-                // frame is the one callback per scroll frame — for the crate ⇄ grid morph.
-                .coordinateSpace(.named(ZoomGeometry.gridSpace))
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(ZoomGeometry.space)) } action: {
-                    ZoomGeometry.shared.gridContent = $0
-                }
-                .padding(.horizontal, pageMargin)
-                .padding(.bottom, Space.s6)
-            }
-            .scrollIndicators(.hidden)
-            // Pull down to re-sync with Bandcamp (the whole pull: search is its own tab).
-            // UIScrollView's own physics give the rubber band (c ≈ 0.55), the threshold and the
-            // critically damped settle back, holding open while it syncs.
-            .modifier(PullToSync(enabled: state.isConnected) { await pullSync() })
-            // The non-gesture path (Settings has the same as a button).
-            .accessibilityAction(named: "Sync with Bandcamp") { Task { await pullSync() } }
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(ZoomGeometry.space)) } action: {
-                ZoomGeometry.shared.gridViewport = $0
-            }
-            // A new order, filter or width moves every cell: forget the old places.
-            .onChange(of: state.sort) { _, _ in ZoomGeometry.shared.gridCells = [:] }
-            .onChange(of: state.filter) { _, _ in ZoomGeometry.shared.gridCells = [:] }
-            .onChange(of: width) { _, _ in ZoomGeometry.shared.gridCells = [:] }
-            // Zoomed out from the crate: open on the crate's front album, not the top.
-            .onAppear {
-                if let id = Self.pendingFocus {
-                    Self.pendingFocus = nil
-                    DispatchQueue.main.async { proxy.scrollTo(id, anchor: .center) }
+                    .padding(.top, Space.s4)
                 }
             }
+            .measureWidth { width = $0 }
+            .padding(.horizontal, pageMargin)
+            .padding(.bottom, Space.s6)
         }
+        .scrollIndicators(.hidden)
+        // Pull down to re-sync with Bandcamp. UIScrollView's own physics give the rubber band
+        // (c ≈ 0.55), the threshold and the critically damped settle back, holding open while it
+        // syncs.
+        .modifier(PullToSync(enabled: state.isConnected) { await pullSync() })
+        // The non-gesture path (Settings has the same as a button).
+        .accessibilityAction(named: "Sync with Bandcamp") { Task { await pullSync() } }
         .task { if state.isConnected { Task { await state.buildFriendOwnership() } } }
     }
 
-    /// Re-sync the library with Bandcamp: the app's normal sync, then say what changed.
     private func pullSync() async {
         guard state.isConnected, !pullSyncing else { return }
         // Called the moment the pull crosses its threshold, finger still down: the commit tick.
         Haptics.threshold()
         withAnimation(.easeOut(duration: 0.2)) { pullSyncing = true }
-        let started = Date()
-        var new: Int?
-        if case .syncing = state.sync {
-            // A sync (launch, foreground) is already running: ride along instead of doubling it.
-            while case .syncing = state.sync { try? await Task.sleep(for: .milliseconds(200)) }
-            if case .done = state.sync { new = -1 }
-        } else {
-            new = await state.syncBandcamp()
-        }
-        // Hold long enough to read; a sub-second flash of spinner reads as a glitch.
-        let elapsed = Date().timeIntervalSince(started)
-        if elapsed < 0.8 { try? await Task.sleep(for: .seconds(0.8 - elapsed)) }
+        await state.pullSyncBandcamp()
         withAnimation(.easeOut(duration: 0.2)) { pullSyncing = false }
-        // Failures already raise their own notice (and Reconnect when the session expired).
-        guard let new else { return }
-        switch new {
-        case -1: state.showNotice("Synced with Bandcamp")   // rode along an automatic sync
-        case 0: state.showNotice("Up to date with Bandcamp")
-        case 1: state.showNotice("1 new album from Bandcamp"); Haptics.success()
-        default: state.showNotice("\(new) new albums from Bandcamp"); Haptics.success()
-        }
     }
 
     private func cell(_ album: Album) -> some View {
-        Button {
-            guard LibraryTouch.allowsTap else { return }   // the end of a spread, not a tap
-            if let i = state.visibleAlbums.firstIndex(where: { $0.id == album.id }) { state.front = i }
-            state.openAlbumFromCover(album.id)
-        } label: {
+        Button { state.openAlbumFromCover(album.id) } label: {
             GridCover(album: album, owners: state.owners(of: album))
         }
         .buttonStyle(.soft(press: Press.large))
-        // The cover is the cell's top square: record it for the crate ⇄ grid morph.
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(ZoomGeometry.gridSpace)) } action: { f in
-            ZoomGeometry.shared.gridCells[album.id] = CGRect(x: f.minX, y: f.minY, width: f.width, height: f.width)
-        }
         .matchedTransitionSource(id: album.id, in: coverNS)
         .nativeContextMenu { albumMenuItems(for: album, state: state, player: player) }
-        .id(album.id)
     }
 
     /// Albums already sorted by artist, split into consecutive per-artist groups.
@@ -186,14 +136,14 @@ struct LibraryGrid: View {
         }
     }
 }
-/// The Search tab's results, Apple-Music-library style but only ever your own collection: artists,
+/// The Search tab's results while typing, Apple-Music-library style but only ever your own collection: artists,
 /// albums, songs (tracklists already on the phone) and the people in your credits. No catalog,
 /// no browse sections: Cabin searches what you own.
 struct LibrarySearchResults: View {
     let query: String
     let width: CGFloat
-    /// The album pages' zoom namespace; nil = plain pushes.
-    var coverNS: Namespace.ID?
+    /// The album pages' zoom namespace.
+    var coverNS: Namespace.ID
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
@@ -241,13 +191,11 @@ struct LibrarySearchResults: View {
                     let g = CoverGrid.columns(for: width)
                     LazyVGrid(columns: g.columns, alignment: .leading, spacing: CoverGrid.rowSpacing(for: width)) {
                         ForEach(albums) { album in
-                            Button {
-                                if coverNS != nil { state.openAlbumFromCover(album.id) } else { state.openedAlbumID = album.id }
-                            } label: {
+                            Button { state.openAlbumFromCover(album.id) } label: {
                                 GridCover(album: album, owners: state.owners(of: album))
                             }
                             .buttonStyle(.soft(press: Press.large))
-                            .modifier(OptionalZoomSource(id: album.id, ns: coverNS))
+                            .matchedTransitionSource(id: album.id, in: coverNS)
                             .nativeContextMenu { albumMenuItems(for: album, state: state, player: player) }
                         }
                     }
@@ -307,13 +255,6 @@ private struct PullToSync: ViewModifier {
     let action: @Sendable () async -> Void
     func body(content: Content) -> some View {
         if enabled { content.refreshable(action: action) } else { content }
-    }
-}
-private struct OptionalZoomSource: ViewModifier {
-    let id: UUID
-    let ns: Namespace.ID?
-    func body(content: Content) -> some View {
-        if let ns { content.matchedTransitionSource(id: id, in: ns) } else { content }
     }
 }
 #endif

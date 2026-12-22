@@ -1,13 +1,9 @@
 #if os(iOS)
 import SwiftUI
-import UIKit
-import UIKit.UIGestureRecognizerSubclass
 
-// Crate and Grid are two zoom levels of one Library tab, like Photos' Days / All Photos (the Mac
-// redesign's LibraryZoom). On iPhone a pinch or the toolbar's zoom button moves between them: pinch
-// in on the crate to see every cover, spread on the grid to bring the album you were on back to the
-// front of the crate. The album you're on stays the album you're on: the grid opens scrolled to the
-// crate's front cover, and tapping into the crate from the grid keeps it in front.
+// The Library tab is the crate: one album in front, Ring or Stack (the grid of every cover lives
+// in Search). At the crate's first album, dragging on past it is the pull to re-sync with
+// Bandcamp (CratePull): it rubber-bands, arms with a tick, and springs back when you let go.
 
 /// The cover-carousel looks for the crate (the Mac's Ring and Stack; Coverflow stays Mac-only).
 enum CrateStyle: String, CaseIterable, Identifiable {
@@ -29,265 +25,28 @@ enum CrateStyle: String, CaseIterable, Identifiable {
 
 struct LibraryView: View {
     @EnvironmentObject var state: AppState
-    @EnvironmentObject var player: PlayerEngine
-    @Environment(\.palette) private var p
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.verticalSizeClass) private var vSize
     /// The album pages' zoom namespace (shared with the tab's navigation destination).
     var coverNS: Namespace.ID
-
-    /// The crate ⇄ grid morph in progress (nil = resting on `state.libraryZoom`).
-    @State private var flight: ZoomFlight?
-    /// Its progress: 0 = the level it left, 1 = the level it's going to. Follows the pinch, then
-    /// springs to an end.
-    @State private var t: Double = 0
-    @GestureState private var pinchLive = false
+    @StateObject private var pull = CratePull()
 
     var body: some View {
-        ZStack {
-            // Both levels stay mounted while a morph runs: the one it's going to is laid out
-            // underneath (so its covers' places are known) and fades in as the covers land.
-            if state.libraryZoom == .crate || flight != nil {
-                LibraryWheel(coverNS: coverNS)
-                    .opacity(layerOpacity(.crate))
-                    .allowsHitTesting(flight == nil && state.libraryZoom == .crate)
-                    .transition(.opacity)
-            }
-            if state.libraryZoom == .grid || flight != nil {
-                LibraryGrid(coverNS: coverNS)
-                    .opacity(layerOpacity(.grid))
-                    .allowsHitTesting(flight == nil && state.libraryZoom == .grid)
-                    .transition(.opacity)
-            }
-        }
-        .overlay { flightLayer }
-        .contentShape(Rectangle())
-        .onGeometryChange(for: CGSize.self) { $0.size } action: {
-            ZoomGeometry.shared.bounds = CGRect(origin: .zero, size: $0)
-        }
-        .coordinateSpace(.named(ZoomGeometry.space))
-        .simultaneousGesture(pinchGesture)
-        // A cancelled pinch never calls onEnded: settle the morph from wherever it got to.
-        .onChange(of: pinchLive) { _, live in
-            guard !live else { return }
-            LibraryTouch.pinchEnded()
-            if let f = flight, !f.settling { finish(commit: t > 0.33) }
-        }
-        // Watches for a second finger, so a pinch never ends as a cover tap (LibraryTouch).
-        .gesture(MultiTouchWatcher())
-        .toolbar {
-            if !state.albums.isEmpty {
-                ToolbarItemGroup(placement: .topBarLeading) {
-                    zoomButton
-                    sortMenu
+        LibraryWheel(coverNS: coverNS)
+            .environmentObject(pull)
+            .toolbar {
+                if !state.albums.isEmpty {
+                    ToolbarItem(placement: .topBarLeading) { LibrarySortMenu(showsCrateStyle: true) }
                 }
             }
-        }
     }
+}
 
-    // MARK: Zoom
+/// One clearly labelled Sort menu with the standard sort symbol (no sliders, which read as
+/// Settings). On the crate it also holds the crate's style, in its own section.
+struct LibrarySortMenu: View {
+    @EnvironmentObject var state: AppState
+    var showsCrateStyle: Bool
 
-    private func layerOpacity(_ level: AppState.LibraryZoom) -> Double {
-        guard let f = flight, f.ready else { return level == state.libraryZoom ? 1 : 0 }
-        // The covers fly in the overlay; each level's titles and chrome only show near its end.
-        let near = level == f.to ? t : 1 - t
-        return min(1, max(0, (near - 0.7) / 0.3))
-    }
-
-    @ViewBuilder private var flightLayer: some View {
-        if let f = flight, f.ready {
-            ZStack(alignment: .topLeading) {
-                ForEach(f.covers) { c in
-                    FlyingCoverArt(cover: c)
-                        .modifier(FlyFrame(from: c.from, to: c.to, t: t))
-                        .zIndex(c.z)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .clipped()
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-        }
-    }
-
-    private var pinchGesture: some Gesture {
-        MagnifyGesture(minimumScaleDelta: 0.02)
-            .updating($pinchLive) { _, live, _ in live = true }
-            .onChanged { v in
-                LibraryTouch.pinchMoved()
-                guard !reduceMotion else { return }
-                let m = v.magnification
-                if flight == nil {
-                    // Only the way that goes somewhere starts a morph: pinch in on the crate,
-                    // spread on the grid.
-                    let toGrid = state.libraryZoom == .crate
-                    guard toGrid ? m < 0.97 : m > 1.03 else { return }
-                    begin(toGrid: toGrid, at: v.startLocation)
-                }
-                guard let f = flight, !f.settling else { return }
-                let raw = f.to == .grid ? (1 - m) / 0.5 : (m - 1) / 0.9
-                t = min(1, max(0, raw))
-            }
-            .onEnded { v in
-                LibraryTouch.pinchEnded()
-                let m = v.magnification
-                if reduceMotion {
-                    if m < 0.82, state.libraryZoom == .crate { setZoom(.grid) }
-                    else if m > 1.2, state.libraryZoom == .grid { setZoom(.crate) }
-                    return
-                }
-                guard let f = flight, !f.settling else { return }
-                // Past a third of the way, or flicked the right way, it goes; else it springs back.
-                let flick = f.to == .grid ? v.velocity < -0.6 : v.velocity > 0.6
-                finish(commit: t > 0.33 || flick)
-            }
-    }
-
-    /// Mount the level it's going to, then (once its covers have places) build the morph.
-    private func begin(toGrid: Bool, at location: CGPoint?) {
-        let albums = state.visibleAlbums
-        guard !albums.isEmpty else { return }
-        let focus: UUID
-        if toGrid {
-            focus = state.current.id
-            LibraryGrid.pendingFocus = focus
-            ZoomGeometry.shared.gridCells = [:]   // the grid mounts fresh and reports again
-        } else {
-            ZoomGeometry.shared.ring = nil          // likewise the crate
-            ZoomGeometry.shared.stack = nil
-            // Spread on a cover and that one comes to the front of the crate.
-            let cells = ZoomGeometry.shared.visibleGridCovers()
-            let hit = location.flatMap { loc in
-                cells.first { $0.value.insetBy(dx: -8, dy: -8).contains(loc) }?.key
-                    ?? cells.min { dist($0.value, loc) < dist($1.value, loc) }?.key
-            }
-            focus = hit ?? state.current.id
-            if let i = albums.firstIndex(where: { $0.id == focus }) {
-                state.front = i
-                LibraryWheel.pendingFront = i
-            }
-        }
-        flight = ZoomFlight(from: toGrid ? .crate : .grid, to: toGrid ? .grid : .crate, focus: focus)
-        t = 0
-        let id = flight!.id
-        Task { @MainActor in
-            // Give the incoming level a few frames to lay out (and the grid to scroll to the focus).
-            for _ in 0..<14 {
-                try? await Task.sleep(for: .milliseconds(16))
-                if ZoomGeometry.shared.hasPlaces(for: toGrid ? .grid : .crate, focus: focus) { break }
-            }
-            try? await Task.sleep(for: .milliseconds(16))
-            guard flight?.id == id else { return }
-            let covers = await buildCovers(focus: focus, toGrid: toGrid)
-            guard var f = flight, f.id == id else { return }
-            f.covers = covers
-            f.ready = true
-            flight = f
-            if let commit = f.pendingEnd { finish(commit: commit) }
-        }
-    }
-
-    private func dist(_ r: CGRect, _ p: CGPoint) -> CGFloat { hypot(r.midX - p.x, r.midY - p.y) }
-
-    private func finish(commit: Bool) {
-        guard var f = flight else { return }
-        guard f.ready else { f.pendingEnd = commit; flight = f; return }
-        f.settling = true
-        flight = f
-        if commit { Haptics.selection() }
-        let id = f.id
-        withAnimation(.spring(response: 0.42, dampingFraction: 0.9)) {
-            t = commit ? 1 : 0
-        } completion: {
-            guard flight?.id == id else { return }
-            var tx = Transaction()
-            tx.disablesAnimations = true
-            withTransaction(tx) {
-                if commit { state.libraryZoom = f.to == .grid ? .grid : .crate }
-                flight = nil
-                t = 0
-            }
-        }
-    }
-
-    private func setZoom(_ level: AppState.LibraryZoom) {
-        guard level != state.libraryZoom, flight == nil else { return }
-        if reduceMotion {
-            if level == .grid { LibraryGrid.pendingFocus = state.current.id }
-            Haptics.selection()
-            withAnimation(.easeInOut(duration: 0.2)) { state.libraryZoom = level }
-            return
-        }
-        begin(toGrid: level == .grid, at: nil)
-        finish(commit: true)
-    }
-
-    /// Every cover on screen at either end, with where it is in the crate and in the grid. A cover
-    /// with no place at one end comes from (or goes to) where it would be if the whole grid were
-    /// scaled about the focus cover, fading — so the grid opens out of the crate's front sleeve.
-    private func buildCovers(focus: UUID, toGrid: Bool) async -> [FlyCover] {
-        let g = ZoomGeometry.shared
-        let albums = state.visibleAlbums
-        let byID = Dictionary(albums.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let landscape = vSize == .compact && g.bounds.width > g.bounds.height
-        let crate = g.crateRests(albums: albums, front: state.front, style: landscape ? nil : state.crateStyle)
-        let grid = g.visibleGridCovers()
-
-        var k: CGFloat = 1.3
-        var gc = CGPoint(x: g.bounds.midX, y: g.bounds.midY), cc = gc
-        if let gr = grid[focus], let cr = crate[focus]?.rect, gr.width > 0 {
-            k = cr.width / gr.width
-            gc = CGPoint(x: gr.midX, y: gr.midY)
-            cc = CGPoint(x: cr.midX, y: cr.midY)
-        }
-        func gridToCrate(_ r: CGRect) -> CGRect {
-            CGRect(x: cc.x + (r.minX - gc.x) * k, y: cc.y + (r.minY - gc.y) * k, width: r.width * k, height: r.height * k)
-        }
-        func crateToGrid(_ r: CGRect) -> CGRect {
-            CGRect(x: gc.x + (r.minX - cc.x) / k, y: gc.y + (r.minY - cc.y) / k, width: r.width / k, height: r.height / k)
-        }
-
-        var out: [FlyCover] = []
-        for id in Set(crate.keys).union(grid.keys) {
-            guard let album = byID[id] else { continue }
-            let c = crate[id], gr = grid[id]
-            guard let crateRect = c?.rect ?? gr.map(gridToCrate),
-                  let gridRect = gr ?? c.map({ crateToGrid($0.rect) }) else { continue }
-            let crateEnd = FlyCover.End(rect: crateRect, opacity: c?.opacity ?? 0,
-                                        radius: c?.radius ?? 14 * k)
-            let gridEnd = FlyCover.End(rect: gridRect, opacity: gr == nil ? 0 : 1, radius: CoverGrid.corner)
-            out.append(FlyCover(album: album, from: toGrid ? crateEnd : gridEnd, to: toGrid ? gridEnd : crateEnd,
-                                z: c?.z ?? -50))
-        }
-        // The artwork is decoded already (both levels just showed it): fetch it up front so no
-        // flying cover flashes its placeholder colour on the first frame.
-        await withTaskGroup(of: (Int, PlatformImage?).self) { group in
-            for (i, c) in out.enumerated() {
-                let a = c.album
-                group.addTask {
-                    if let d = a.artworkData { return (i, await ArtworkCache.embedded(id: a.id, data: d)) }
-                    if let u = a.artworkURL { return (i, await ArtworkCache.remote(u)) }
-                    return (i, nil)
-                }
-            }
-            for await (i, img) in group { out[i].image = img }
-        }
-        return out
-    }
-
-    private var zoomButton: some View {
-        let out = state.libraryZoom == .grid
-        return Button { setZoom(out ? .crate : .grid) } label: {
-            Image(systemName: out ? "square.stack" : "square.grid.2x2")
-                .contentTransition(.symbolEffect(.replace))
-        }
-        .accessibilityLabel(out ? "Show crate" : "Show all covers")
-        .accessibilityHint("Pinch to switch, too")
-    }
-
-    /// One clearly labelled Sort menu with the standard sort symbol (it used to show sliders on
-    /// the crate, which read as Settings). The crate's style sits under it in its own section.
-    private var sortMenu: some View {
+    var body: some View {
         Menu {
             Section("Sort By") {
                 Picker("Sort By", selection: $state.sort) {
@@ -295,7 +54,7 @@ struct LibraryView: View {
                 }
                 .pickerStyle(.inline)
             }
-            if state.libraryZoom == .crate {
+            if showsCrateStyle {
                 Section("Crate Style") {
                     Picker("Crate Style", selection: $state.crateStyle) {
                         ForEach(CrateStyle.allCases) { s in Label(s.label, systemImage: s.icon).tag(s) }
@@ -310,204 +69,119 @@ struct LibraryView: View {
     }
 }
 
-// MARK: - Crate ⇄ grid morph
+// MARK: - Pull to sync (crate)
 
-/// Where each level's covers are, in the Library's own coordinate space. Written by the levels
-/// as they lay out (a plain object, so it never re-renders anything); read once when a morph
-/// starts. Grid cells record their cover in the grid's *content* space, which doesn't move while
-/// scrolling, so a scroll costs one callback (the content's frame), not one per cell.
+/// The crate's pull to re-sync with Bandcamp. The crates report how far the finger has gone past
+/// their first album (`over`); this turns it into the on-screen pull and runs the sync.
+///
+/// Physics (the drag-physics guidance, and Apple's): the pull follows the finger through a rubber
+/// band — `(1 − 1 / (over·c / dim + 1))·dim`, c = 0.55, so it starts at 55 % of the finger's
+/// travel and never reaches `dim` (no wall). It arms at 72 pt shown with one light tick (and
+/// disarms 2 % lower, so it can't chatter), commits only when the finger lifts, holds at 80 % of
+/// the arm distance while syncing, and every release is a critically damped spring that starts
+/// at the finger's own speed.
 @MainActor
-final class ZoomGeometry {
-    static let shared = ZoomGeometry()
-    static let space = "cabin.libraryZoom"
-    static let gridSpace = "cabin.gridContent"
+final class CratePull: ObservableObject {
+    enum Phase { case idle, pulling, syncing }
+    @Published private(set) var shown: CGFloat = 0
+    @Published private(set) var armed = false
+    @Published private(set) var phase: Phase = .idle
 
-    /// The Library's bounds (its coordinate space).
-    var bounds: CGRect = .zero
-    /// Grid: per album, its cover's frame in grid-content space.
-    var gridCells: [UUID: CGRect] = [:]
-    var gridContent: CGRect = .zero
-    var gridViewport: CGRect = .zero
-    /// The Ring's wheel area, or the Stack's deck (and its width share).
-    var ring: CGRect?
-    var stack: (frame: CGRect, share: CGFloat)?
+    static let arm: CGFloat = 72
+    static let hold: CGFloat = arm * 0.8
 
-    func visibleGridCovers() -> [UUID: CGRect] {
-        var out: [UUID: CGRect] = [:]
-        let o = gridContent.origin
-        for (id, r) in gridCells {
-            let s = r.offsetBy(dx: o.x, dy: o.y)
-            if s.intersects(gridViewport) { out[id] = s }
-        }
-        return out
+    static func rubber(_ over: CGFloat, dim: CGFloat) -> CGFloat {
+        guard over > 0, dim > 0 else { return 0 }
+        return (1 - 1 / (over * 0.55 / dim + 1)) * dim
     }
 
-    func hasPlaces(for level: AppState.LibraryZoom, focus: UUID) -> Bool {
-        switch level {
-        case .grid: return visibleGridCovers()[focus] != nil
-        case .crate: return (ring.map { $0.width > 0 } ?? false) || (stack.map { $0.frame.width > 0 } ?? false)
-        }
+    /// The finger is `over` points past the first album (0 = back inside the list).
+    func drag(over: CGFloat, dim: CGFloat, connected: Bool) {
+        guard phase != .syncing else { return }
+        phase = .pulling
+        shown = Self.rubber(over, dim: dim)
+        guard connected else { return }   // nothing to sync with: it only stretches
+        let nowArmed = armed ? shown >= Self.arm * 0.98 : shown >= Self.arm
+        if nowArmed && !armed { Haptics.threshold() }
+        armed = nowArmed
     }
 
-    /// The crate's covers at rest with `front` in front: frame, fade, corner and stacking.
-    /// `style` nil = the landscape shelf, which has no places to morph from.
-    func crateRests(albums: [Album], front: Int, style: CrateStyle?) -> [UUID: (rect: CGRect, opacity: Double, radius: CGFloat, z: Double)] {
-        let n = albums.count
-        guard n > 0 else { return [:] }
-        var out: [UUID: (rect: CGRect, opacity: Double, radius: CGFloat, z: Double)] = [:]
-        if style == .ring, let ring, ring.width > 0 {
-            for r in LibraryWheel.restCovers(in: ring, front: front, count: n) {
-                out[albums[r.index].id] = (r.rect, r.opacity, r.radius, r.z)
+    /// The finger lifted, moving at `velocity` (points/s of finger travel, positive = further out).
+    func release(velocity: CGFloat, dim: CGFloat, state: AppState) {
+        guard phase == .pulling else { return }
+        // On-screen speed of the pull = the rubber band's slope × the finger's speed.
+        let over = shown >= dim ? dim * 10 : shown * dim / (0.55 * max(1, dim - shown))
+        let slope = 0.55 / pow(over * 0.55 / max(1, dim) + 1, 2)
+        let v = velocity * slope
+        if armed {
+            phase = .syncing
+            spring(to: Self.hold, velocity: v)
+            Task {
+                await state.pullSyncBandcamp()
+                spring(to: 0, velocity: 0)
+                phase = .idle
+                armed = false
             }
-        } else if style == .stack, let stack, stack.frame.width > 0 {
-            let faces = StackDeck.restingFaces(in: stack.frame.size, share: stack.share)
-            for (rel, f) in faces.enumerated() where rel < n {
-                let i = ((front + rel) % n + n) % n
-                guard out[albums[i].id] == nil else { continue }
-                out[albums[i].id] = (f.offsetBy(dx: stack.frame.minX, dy: stack.frame.minY),
-                                     rel == 0 ? 1 : max(0.35, 1 - Double(rel) * 0.15), 10, -Double(rel))
-            }
+        } else {
+            spring(to: 0, velocity: v)
+            phase = .idle
+            armed = false
         }
-        return out
+    }
+
+    /// Critically damped (response 0.42 s, the house sheet spring) from the current speed.
+    private func spring(to target: CGFloat, velocity: CGFloat) {
+        let distance = target - shown
+        // interpolatingSpring takes velocity relative to the distance left.
+        let rel = abs(distance) > 0.5 ? Double(velocity / distance) : 0
+        let k = pow(2 * Double.pi / 0.42, 2)
+        withAnimation(.interpolatingSpring(mass: 1, stiffness: k, damping: 2 * k.squareRoot(),
+                                           initialVelocity: max(-20, min(20, rel)))) {
+            shown = target
+        }
     }
 }
 
-struct ZoomFlight {
-    let id = UUID()
-    let from: AppState.LibraryZoom
-    let to: AppState.LibraryZoom
-    let focus: UUID
-    var covers: [FlyCover] = []
-    var ready = false
-    var settling = false
-    /// The gesture (or the button) ended before the covers were ready: how to finish then.
-    var pendingEnd: Bool?
-}
+/// What the pull says: a ring that fills as you pull, an arrow that turns when it's armed, then a
+/// spinner and "Syncing with Bandcamp…". `pointsUp` for the Stack, which is pushed up.
+struct CratePullIndicator: View {
+    @ObservedObject var pull: CratePull
+    var pointsUp = false
+    @Environment(\.palette) private var p
 
-struct FlyCover: Identifiable {
-    nonisolated struct End: Sendable { var rect: CGRect; var opacity: Double; var radius: CGFloat }
-    var id: UUID { album.id }
-    let album: Album
-    let from: End
-    let to: End
-    let z: Double
-    var image: PlatformImage?
-}
-
-private struct FlyingCoverArt: View {
-    let cover: FlyCover
     var body: some View {
-        Rectangle().fill(cover.album.cover)
-            .overlay {
-                if let img = cover.image { Image(platformImage: img).resizable().scaledToFill() }
+        let progress = min(1, pull.shown / CratePull.arm)
+        let syncing = pull.phase == .syncing
+        VStack(spacing: 6) {
+            ZStack {
+                Circle().stroke(p.text.opacity(0.14), lineWidth: 2.5)
+                Circle().trim(from: 0, to: syncing ? 1 : progress)
+                    .stroke(p.text.opacity(0.85), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                if syncing {
+                    ProgressView().controlSize(.small).tint(p.text)
+                } else {
+                    Image(systemName: pointsUp ? "arrow.up" : "arrow.down")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(p.text)
+                        .rotationEffect(.degrees(pull.armed ? 180 : 0))
+                        .animation(.spring(response: 0.3, dampingFraction: 1), value: pull.armed)
+                }
             }
+            .frame(width: 30, height: 30)
+            Text(syncing ? "Syncing with Bandcamp…" : pull.armed ? "Release to sync" : "Pull to sync with Bandcamp")
+                .font(.uiSubheadline.weight(.medium))
+                .foregroundStyle(p.muted)
+                .contentTransition(.opacity)
+        }
+        .opacity(syncing ? 1 : min(1, pull.shown / 36))
+        .allowsHitTesting(false)
+        .accessibilityHidden(pull.phase == .idle)
+        .accessibilityLabel(syncing ? "Syncing with Bandcamp" : "Pull to sync with Bandcamp")
     }
 }
 
-/// A flying cover's frame, corner and fade at progress `t` (animatable, so a spring on `t` moves
-/// every cover along its own path).
-private struct FlyFrame: ViewModifier, Animatable {
-    let from: FlyCover.End
-    let to: FlyCover.End
-    var t: Double
-    nonisolated var animatableData: Double {
-        get { t }
-        set { t = newValue }
-    }
-
-    func body(content: Content) -> some View {
-        let a = from, b = to
-        let u = CGFloat(t)
-        let r = CGRect(x: a.rect.minX + (b.rect.minX - a.rect.minX) * u,
-                       y: a.rect.minY + (b.rect.minY - a.rect.minY) * u,
-                       width: a.rect.width + (b.rect.width - a.rect.width) * u,
-                       height: a.rect.height + (b.rect.height - a.rect.height) * u)
-        let radius = a.radius + (b.radius - a.radius) * u
-        content
-            .frame(width: max(1, r.width), height: max(1, r.height))
-            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-            .opacity(a.opacity + (b.opacity - a.opacity) * t)
-            .position(x: r.midX, y: r.midY)
-    }
-}
-
-/// Lets a pinch win over taps: covers check `allowsTap` before opening, so a two-finger gesture
-/// (or the moment right after one) never opens an album by accident.
-@MainActor
-enum LibraryTouch {
-    /// A second finger landed during the current touch sequence.
-    static var sawMultiTouch = false
-    /// When the pinch last moved. Time-based rather than a flag, so a cancelled gesture (which
-    /// never calls onEnded) can't leave taps blocked.
-    static var lastPinch = Date.distantPast
-    static var quietUntil = Date.distantPast
-
-    /// A pinch/spread is under way.
-    static var pinching: Bool { Date().timeIntervalSince(lastPinch) < 0.3 }
-    static var allowsTap: Bool {
-        !sawMultiTouch && Date() >= quietUntil && Date().timeIntervalSince(lastPinch) > 0.45
-    }
-
-    static func pinchMoved() { lastPinch = Date() }
-    static func pinchEnded() {
-        lastPinch = .distantPast
-        quietUntil = Date().addingTimeInterval(0.45)
-    }
-}
-
-/// Never recognises; only counts fingers, so `LibraryTouch` knows when a touch sequence went
-/// multi-touch (before the pinch itself is recognised, and even if it never is).
-struct MultiTouchWatcher: UIGestureRecognizerRepresentable {
-    func makeUIGestureRecognizer(context: Context) -> Watcher {
-        let r = Watcher()
-        r.cancelsTouchesInView = false
-        r.delaysTouchesBegan = false
-        r.delaysTouchesEnded = false
-        r.delegate = context.coordinator
-        return r
-    }
-
-    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
-
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        func gestureRecognizer(_ g: UIGestureRecognizer,
-                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
-    }
-
-    final class Watcher: UIGestureRecognizer {
-        private var down = Set<UITouch>()
-
-        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-            down.formUnion(touches)
-            if down.count >= 2 { LibraryTouch.sawMultiTouch = true }
-        }
-        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-            down.subtract(touches); endIfDone()
-        }
-        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-            down.subtract(touches); endIfDone()
-        }
-        override func reset() {
-            down.removeAll()
-            // Failed or cancelled mid-sequence (a scroll took over): never leave taps blocked.
-            if LibraryTouch.sawMultiTouch {
-                LibraryTouch.sawMultiTouch = false
-                LibraryTouch.quietUntil = Date().addingTimeInterval(0.45)
-            }
-        }
-
-        private func endIfDone() {
-            guard down.isEmpty else { return }
-            if LibraryTouch.sawMultiTouch {
-                LibraryTouch.sawMultiTouch = false
-                LibraryTouch.quietUntil = Date().addingTimeInterval(0.45)
-            }
-            state = .failed
-        }
-    }
-}
-
-// MARK: - Now-playing mark + primary action (shared by the crate styles and the grid)
+// MARK: - Now-playing mark + primary action (shared by the crate styles)
 
 extension PlayerEngine {
     /// The library album the current track belongs to. Playlist, set and radio queues mix albums,

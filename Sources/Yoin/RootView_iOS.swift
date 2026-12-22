@@ -1,8 +1,8 @@
 #if os(iOS)
 import SwiftUI
 
-/// Native iOS shell. A `TabView` — the Mac's Library · Playlists · Wishlist, plus the iOS 26 round
-/// Search button beside them (library-only search) — each in its own `NavigationStack`, with album, artist and credit pages
+/// Native iOS shell. A `TabView` — Library (the crate) · Playlists · Wishlist, plus the round Search
+/// button beside them (your library as a cover grid, searchable) — each in its own `NavigationStack`, with album, artist and credit pages
 /// pushed onto it. Your profile photo (top trailing) opens the Profile | Friends sheet, which is
 /// also the way into Settings. Now Playing is a cover; the mini-player rides in the iOS 26
 /// tab-bar bottom accessory.
@@ -28,7 +28,6 @@ struct RootView_iOS: View {
     /// QA hook target (YOIN_CREDIT): a credit profile pushed on the Search tab.
     @State private var creditHookRoute: CreditPersonRoute?
     @State private var wishlistSearchActive = false
-    @State private var searchWidth: CGFloat = 0
     @Environment(\.openURL) private var openURL
     @State private var mapShown = false
     @State private var recapShown = false
@@ -40,6 +39,8 @@ struct RootView_iOS: View {
     @State private var artistRoute: ArtistRoute?
     /// Shared namespace so the mini-player pill zooms into the Now Playing screen (Apple Music-style).
     @Namespace private var zoomNS
+    /// The Search grid's album-page zoom (separate from the Library crate's).
+    @Namespace private var searchNS
 
     var body: some View {
         let p = Palette(scheme: state.scheme, highContrast: contrast == .increased)
@@ -430,7 +431,7 @@ struct RootView_iOS: View {
         TabView(selection: $tab) {
             Tab("Library", systemImage: "square.grid.2x2.fill", value: TabID.library) {
                 NavigationStack {
-                    // Crate and Grid: two zoom levels of one Library (pinch / the zoom button).
+                    // The crate (Ring or Stack); the grid of every cover is the Search tab.
                     LibraryView(coverNS: zoomNS)
                         .cabinPage()
                         .navigationBarTitleDisplayMode(.inline)
@@ -493,34 +494,31 @@ struct RootView_iOS: View {
             // (artists, albums, songs on the phone, people in your credits): no catalog.
             Tab("Search", systemImage: "magnifyingglass", value: TabID.search, role: Self.searchTabRole) {
                 NavigationStack {
-                    ScrollView {
-                        Group {
-                            if query.trimmingCharacters(in: .whitespaces).isEmpty {
-                                ContentUnavailableView("Search Your Library", systemImage: "magnifyingglass",
-                                                       description: Text("Your albums, artists, songs and the people in your credits."))
-                                    .padding(.top, Space.s7)
-                            } else {
-                                // Plain pushes (no zoom source): the Library's cells share the
-                                // album ids, and duplicate zoom sources across tabs misfire.
-                                LibrarySearchResults(query: query, width: searchWidth, coverNS: nil)
-                            }
-                        }
-                        .measureWidth { searchWidth = $0 }
-                        .padding(.horizontal, pageMargin)
-                        .padding(.bottom, Space.s6)
-                    }
-                    .scrollIndicators(.hidden)
+                    // Your whole library as a cover grid; typing narrows it to your own artists,
+                    // albums, songs and credited people.
+                    SearchGrid(query: query, coverNS: searchNS)
                     .cabinPage()
                     .creditDestinations()
                     .navigationDestination(item: $creditHookRoute) { CreditProfileView(key: $0.key) }
                     .navigationTitle("Search")
-                    .searchable(text: $query, isPresented: $searchActive, prompt: "Albums, artists, songs")
+                    .navigationBarTitleDisplayMode(.inline)
+                    // The field is always there at the top, not hidden until you scroll.
+                    .searchable(text: $query, isPresented: $searchActive,
+                                placement: .navigationBarDrawer(displayMode: .always),
+                                prompt: "Albums, artists, songs")
                     // Opening a result deactivates the field (the query stays): an active search
                     // keeps its bar's height reserved over the pushed page.
                     .onChange(of: state.openedAlbumID) { _, id in if id != nil { searchActive = false } }
                     .onDisappear { searchActive = false }   // any other push (artist, person)
-                    .toolbar { profileToolbarItem }
-                    .albumDetailDestination(p, ns: zoomNS)
+                    .toolbar {
+                        if !state.albums.isEmpty {
+                            ToolbarItem(placement: .topBarLeading) { LibrarySortMenu(showsCrateStyle: false) }
+                        }
+                        profileToolbarItem
+                    }
+                    // Its own zoom namespace: the crate's front cover shares album ids with the
+                    // grid, and duplicate zoom sources across tabs misfire.
+                    .albumDetailDestination(p, ns: searchNS)
                     .artistDestination(artistBinding(.search))
                 }
             }

@@ -10,6 +10,8 @@ struct LibraryWheel: View {
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Over-dragging past the first album = pull to re-sync with Bandcamp.
+    @EnvironmentObject var pull: CratePull
     /// Compact height = iPhone landscape, where the crate is the fanned shelf whatever the style.
     @Environment(\.verticalSizeClass) private var vSize
     /// Shared namespace so a tapped cover zooms into the album detail (Apple-Music hero).
@@ -22,36 +24,6 @@ struct LibraryWheel: View {
     @State private var settleTask: Task<Void, Never>?
 
     private let anglePerItem: Double = 20        // degrees between adjacent covers on the sphere
-    private static let anglePerItem: Double = 20
-
-    /// Front album the wheel opens on when it's mounted for a spread from the grid.
-    @MainActor static var pendingFront: Int?
-
-    /// The wheel's covers at rest with `front` centred, in the coordinate space `area` is in —
-    /// the same sphere maths as `wheelArea` (minus the slight 3D tilt), for the zoom morph.
-    static func restCovers(in area: CGRect, front: Int, count: Int)
-        -> [(index: Int, rect: CGRect, opacity: Double, radius: CGFloat, z: Double)] {
-        guard count > 0 else { return [] }
-        let front = min(max(0, front), count - 1)
-        let big = min(area.width * 0.68, area.height * 0.52)
-        let radius = big * 1.15
-        let span = Int((90.0 / anglePerItem).rounded(.up))
-        var out: [(index: Int, rect: CGRect, opacity: Double, radius: CGFloat, z: Double)] = []
-        for i in max(0, front - span)...min(count - 1, front + span) {
-            let rel = Double(i - front)
-            let rad = rel * anglePerItem * .pi / 180
-            let s = cos(rad)
-            guard s > 0.08 else { continue }
-            let w = big * max(0.05, s), h = big * max(0.02, s * s)
-            let cy = area.midY + radius * sin(rad)
-            let r = CGRect(x: area.midX - w / 2, y: cy - h / 2, width: w, height: h)
-            // Only what the wheel area shows (it clips its column).
-            guard r.intersects(area) else { continue }
-            out.append((i, r, min(1, s * 1.6 + 0.08), 14 * s, -abs(rel)))
-        }
-        return out
-    }
-
     private var albums: [Album] { state.visibleAlbums }
     /// Guarded so a transient non-finite `pos`/`drag` (e.g. a 0-height geometry making `ppi` 0 →
     /// division by zero during a re-layout) can never reach `Int(_:)`, which traps on NaN/infinity.
@@ -72,15 +44,15 @@ struct LibraryWheel: View {
                 pos = startPos
                 commitFront(startPos)
             }
-            // A new order is a new list too (the grid's Sort menu reorders the crate as well).
+            // A new order is a new list too (the Sort menu).
             .onChange(of: state.sort) { _, _ in
                 settleTask?.cancel()
                 drag = 0
                 pos = startPos
                 commitFront(startPos)
             }
-            // Something else moved the front album (the grid, the Stack style): follow it, so the
-            // album you're on stays the album you're on across zoom levels and styles.
+            // Something else moved the front album (the Stack style, a sync): follow it, so the
+            // album you're on stays the album you're on across styles.
             .onChange(of: state.front) { _, f in
                 guard settleTask?.isCancelled ?? true, drag == 0, abs(CGFloat(f) - pos) > 0.5 else { return }
                 pos = CGFloat(f)
@@ -306,8 +278,17 @@ struct LibraryWheel: View {
                             .matchedTransitionSource(id: centered.id, in: coverNS)
                     }
                 }
+                // The pull moves the whole wheel down, like a scroll view's overscroll.
+                .offset(y: pull.shown)
                 .frame(width: geo.size.width, height: geo.size.height)
                 .clipped()                       // keep the column inside the wheel area
+                // At the first album the space above the centred cover is empty: the pull's ring
+                // and words appear there, riding down a little with it.
+                .overlay(alignment: .top) {
+                    CratePullIndicator(pull: pull)
+                        .padding(.top, Space.s3)
+                        .offset(y: pull.shown * 0.35)
+                }
                 .contentShape(Rectangle())
                 // VoiceOver: the wheel is ONE adjustable element — the centred album is read out,
                 // swipe up/down moves one cover, double-tap opens it, and the rotor's actions play
@@ -335,13 +316,30 @@ struct LibraryWheel: View {
                 .highPriorityGesture(
                     DragGesture(minimumDistance: 10)
                         .onChanged { v in
-                            // Two fingers are a pinch (crate ⇄ grid), not a scroll.
-                            if LibraryTouch.sawMultiTouch || LibraryTouch.pinching { drag = 0; return }
-                            settleTask?.cancel(); drag = -v.translation.height / ppi
+                            settleTask?.cancel()
+                            let raw = pos - v.translation.height / ppi
+                            let last = CGFloat(max(0, albums.count - 1))
+                            if raw < 0 {
+                                // Past the first album: the wheel stays on it and the over-drag
+                                // becomes the pull to sync (rubber-banded, so covers never shrink away).
+                                drag = -pos
+                                pull.drag(over: -raw * ppi, dim: geo.size.height, connected: state.isConnected)
+                            } else if raw > last {
+                                // Past the last: just a rubber band.
+                                drag = last + CratePull.rubber((raw - last) * ppi, dim: geo.size.height) / ppi - pos
+                            } else {
+                                drag = raw - pos
+                                if pull.phase == .pulling {
+                                    pull.drag(over: 0, dim: geo.size.height, connected: state.isConnected)
+                                }
+                            }
                         }
                         .onEnded { v in
-                            if drag == 0 && (LibraryTouch.sawMultiTouch || LibraryTouch.pinching) {
-                                startSettle(to: min(max(0, pos.rounded()), CGFloat(max(0, albums.count - 1))), velocity: 0)
+                            if pull.phase == .pulling {
+                                drag = 0
+                                pos = 0
+                                pull.release(velocity: v.velocity.height, dim: geo.size.height, state: state)
+                                commitFront(0)
                                 return
                             }
                             let landed = pos + drag
@@ -355,14 +353,8 @@ struct LibraryWheel: View {
                 .onAppear {
                     if !started {
                         started = true
-                        // Back on the album you were on (the grid, the Stack style), else a few in.
-                        // Spread from the grid: exactly the cover the fingers were on, even the first.
-                        if let f = Self.pendingFront, f < albums.count {
-                            Self.pendingFront = nil
-                            pos = CGFloat(f)
-                        } else {
-                            pos = state.front > 0 && state.front < albums.count ? CGFloat(state.front) : startPos
-                        }
+                        // Back on the album you were on (the Stack style), else a few in.
+                        pos = state.front > 0 && state.front < albums.count ? CGFloat(state.front) : startPos
                         // Test hook: YOIN_WHEEL_REPRO=imported scrolls deep, then switches filter.
                         if let f = ProcessInfo.processInfo.environment["YOIN_WHEEL_REPRO"] {
                             pos = CGFloat(max(0, albums.count - 1))
@@ -373,10 +365,6 @@ struct LibraryWheel: View {
                     }
                 }
             }
-        }
-        // Where the wheel sits, for the crate ⇄ grid morph.
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(ZoomGeometry.space)) } action: {
-            ZoomGeometry.shared.ring = $0
         }
     }
 
@@ -429,7 +417,7 @@ struct LibraryWheel: View {
         }
     }
 
-    /// The landed album becomes the Library's front album (shared with the grid and the Stack).
+    /// The landed album becomes the Library's front album (shared with the Stack).
     private func commitFront(_ at: CGFloat) {
         let n = albums.count
         guard n > 0, at.isFinite else { return }
@@ -439,7 +427,6 @@ struct LibraryWheel: View {
 
     private func cover(_ album: Album, side: CGFloat, focused: Bool) -> some View {
         Button {
-            guard LibraryTouch.allowsTap else { return }   // the end of a pinch, not a tap
             // The centred cover is the page's zoom source; one tapped off-centre opens with a push.
             if focused { state.openAlbumFromCover(album.id) } else { state.openedAlbumID = album.id }
         } label: {

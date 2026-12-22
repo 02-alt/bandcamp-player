@@ -188,19 +188,11 @@ final class AppState: ObservableObject {
             }
         }
     }
-    /// The Library's two zoom levels: the crate (one album in front) and the grid (all covers).
-    enum LibraryZoom: String { case crate, grid }
 
     @Published var screen: Screen = .crate
     @Published var filter: Filter = .all { didSet { front = 0; rebuildVisible() } }
     @Published var sort: Sort = Sort(rawValue: UserDefaults.standard.string(forKey: "cabin.sort") ?? "") ?? .added {
         didSet { UserDefaults.standard.set(sort.rawValue, forKey: "cabin.sort"); front = 0; rebuildVisible() }
-    }
-    /// Which zoom level the Library tab shows. Persisted. QA hook: CABIN_ZOOM=grid|crate.
-    @Published var libraryZoom: LibraryZoom =
-        LibraryZoom(rawValue: ProcessInfo.processInfo.environment["CABIN_ZOOM"]
-                    ?? UserDefaults.standard.string(forKey: "cabin.libraryZoom") ?? "") ?? .crate {
-        didSet { UserDefaults.standard.set(libraryZoom.rawValue, forKey: "cabin.libraryZoom") }
     }
     /// Which cover carousel the crate shows. Persisted. QA hook: CABIN_CRATE=ring|stack.
     @Published var crateStyle: CrateStyle =
@@ -1494,6 +1486,31 @@ final class AppState: ObservableObject {
             let bc = records.filter { $0.displayName.contains("bandcamp") }
             guard !bc.isEmpty else { return }
             store.removeData(ofTypes: types, for: bc) {}
+        }
+    }
+
+    /// Pull to sync (the crate's over-drag, the Search grid's pull): the normal sync, held long
+    /// enough to read, then a notice saying what changed. Rides along a sync already running
+    /// rather than starting a second. Failures raise their own notice (and Reconnect).
+    func pullSyncBandcamp() async {
+        guard isConnected else { return }
+        let started = Date()
+        var new: Int?
+        if case .syncing = sync {
+            while case .syncing = sync { try? await Task.sleep(for: .milliseconds(200)) }
+            if case .done = sync { new = -1 }
+        } else {
+            new = await syncBandcamp()
+        }
+        // A sub-second flash of "Syncing…" reads as a glitch.
+        let elapsed = Date().timeIntervalSince(started)
+        if elapsed < 0.8 { try? await Task.sleep(for: .seconds(0.8 - elapsed)) }
+        guard let new else { return }
+        switch new {
+        case -1: showNotice("Synced with Bandcamp")
+        case 0: showNotice("Up to date with Bandcamp")
+        case 1: showNotice("1 new album from Bandcamp"); Haptics.success()
+        default: showNotice("\(new) new albums from Bandcamp"); Haptics.success()
         }
     }
 
