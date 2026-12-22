@@ -199,7 +199,6 @@ struct FirstListenView: View {
             EffectsSheet()
                 .environment(\.palette, p)
                 .presentationDetents([.medium, .large], selection: $fxDetent)
-                .presentationBackground(.ultraThinMaterial)
                 .presentationDragIndicator(.visible)
         }
         .sheet(item: $addChooser) { chooser in AddToChooserSheet(chooser: chooser).environment(\.palette, p) }

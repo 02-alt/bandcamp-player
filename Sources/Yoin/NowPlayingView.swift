@@ -9,9 +9,9 @@ struct NowPlayingView: View {
 #endif
 
 /// Now Playing's one effects surface, opened from the effects icon under the cover (or the cover's
-/// touch-and-hold menu). The Mac's Slowed + Reverb and Room & vinyl cards on one sheet: how much
-/// to slow down, how deep to pitch, how much reverb; which room and how strongly; and the crackle
-/// level. Every control acts live, so you hear it while you drag.
+/// touch-and-hold menu): a calm card per effect on a Liquid Glass sheet. Each card has its switch
+/// in the header, presets or rooms as pills, and ruler sliders for the amounts. The last row holds
+/// Bypass (hold to hear the song dry) and Mix. Every control acts live.
 struct EffectsSheet: View {
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
@@ -21,18 +21,32 @@ struct EffectsSheet: View {
     private var anythingOn: Bool { player.djMode || roomActive || player.vinylCrackle }
 
     /// The Mac's speed presets (SettingsView's pill row).
-    private let speedPresets: [(name: String, detail: String, value: Double)] = [
-        ("Slowed", "0.80×", 0.80), ("Screwed", "0.75×", 0.75), ("Normal", "1.0×", 1.0), ("Fast", "1.25×", 1.25)
+    private let speedPresets: [(name: String, value: Double)] = [
+        ("Slowed", 0.80), ("Screwed", 0.75), ("Normal", 1.0), ("Fast", 1.25)
     ]
 
     var body: some View {
         NavigationStack {
-            Form {
-                slowedSection
-                roomSection
-                crackleSection
+            ScrollView {
+                VStack(spacing: Space.s3) {
+                    // Holding Bypass dims the cards: the settings are only set aside, not changed.
+                    Group {
+                        slowedCard
+                        roomCard
+                        crackleCard
+                    }
+                    .opacity(player.fxBypass ? 0.45 : 1)
+                    .animation(.easeOut(duration: 0.12), value: player.fxBypass)
+                    bypassCard
+                    Text("Pitch and reverb work on downloaded songs; speed works on streams too. Mix sets how much reverb, room and crackle you hear.")
+                        .font(.footnote).foregroundStyle(p.muted2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, Space.s2)
+                }
+                .padding(.horizontal, Space.s4)
+                .padding(.bottom, Space.s5)
             }
-            .scrollContentBackground(.hidden)
+            .scrollIndicators(.hidden)
             .navigationTitle("Effects")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -42,81 +56,102 @@ struct EffectsSheet: View {
                         .accessibilityHint("Turns every effect off")
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                    Button("Done", systemImage: "checkmark", role: .confirm) { dismiss() }
                 }
             }
-            .tint(p.accent)
-            .animation(.easeOut(duration: 0.2), value: player.djMode)
-            .animation(.easeOut(duration: 0.2), value: roomActive)
-            .animation(.easeOut(duration: 0.2), value: player.vinylCrackle)
         }
+        .tint(p.accent)
+        .onDisappear { player.fxBypass = false }
     }
 
-    // MARK: Slowed + Reverb
+    // MARK: Cards
 
-    private var slowedSection: some View {
-        Section {
-            Toggle("Slowed + Reverb", isOn: Binding(
-                get: { player.djMode },
-                set: { setSlowed($0) }))
-            // The common path first: one tap on a speed, the engine comes on with it.
-            HStack(spacing: Space.s2) {
-                ForEach(speedPresets, id: \.value) { preset in
-                    chip(preset.name, detail: preset.detail,
-                         on: player.djMode && abs(player.speed - preset.value) < 0.005) {
-                        if !player.djMode {
-                            player.djMode = true
-                            if player.reverbMix == 0 { player.reverbMix = 40 }
-                        }
-                        player.speed = preset.value
-                    }
+    private var slowedCard: some View {
+        FXCard {
+            FXHeader(title: "Slowed + Reverb", isOn: Binding(get: { player.djMode }, set: { setSlowed($0) }))
+            FXPills(items: speedPresets.map(\.name),
+                    selected: player.djMode ? speedPresets.firstIndex { abs($0.value - player.speed) < 0.005 } : nil) { i in
+                if !player.djMode {
+                    player.djMode = true
+                    if player.reverbMix == 0 { player.reverbMix = 40 }
                 }
+                player.speed = speedPresets[i].value
             }
-            .padding(.vertical, 4)
-
+            FXDivider()
             Group {
-            sliderRow("Speed", value: String(format: "%.2f×", player.speed)) {
-                // Continuous (a 100-step slider draws a solid row of ticks); the label rounds.
-                Slider(value: $player.speed, in: 0.5...1.5) {
-                    Text("Speed")
-                } minimumValueLabel: {
-                    Image(systemName: "tortoise.fill").accessibilityHidden(true)
-                } maximumValueLabel: {
-                    Image(systemName: "hare.fill").accessibilityHidden(true)
-                }
-                .accessibilityValue(String(format: "%.2f times", player.speed))
-            }
-            sliderRow("Extra Pitch", value: pitchText) {
-                Slider(value: $player.pitch, in: -12...12, step: 1) {
-                    Text("Extra pitch")
-                } minimumValueLabel: {
-                    Text("−12").font(.caption).monospacedDigit()
-                } maximumValueLabel: {
-                    Text("+12").font(.caption).monospacedDigit()
-                }
-                .accessibilityValue(player.pitch == 0 ? "No shift"
-                                    : String(format: "%+.0f semitones", player.pitch))
-            }
-            sliderRow("Reverb", value: String(format: "%.0f%%", player.reverbMix)) {
-                Slider(value: $player.reverbMix, in: 0...100) {
-                    Text("Reverb")
-                } minimumValueLabel: {
-                    Text("Dry").font(.caption)
-                } maximumValueLabel: {
-                    Text("Wet").font(.caption)
-                }
-                .accessibilityValue(String(format: "%.0f percent wet", player.reverbMix))
-            }
+                RulerSlider(title: "Speed", value: $player.speed, range: 0.5...1.5, detent: 1, ticks: 21,
+                            majorEvery: 5, accessibilityStep: 0.05,
+                            readout: { String(format: "%.2f×", $0) },
+                            spoken: { String(format: "%.2f times", $0) })
+                FXDivider()
+                RulerSlider(title: "Pitch", value: $player.pitch, range: -12...12, step: 1, detent: 0, ticks: 25,
+                            majorEvery: 6, accessibilityStep: 1,
+                            readout: { $0 == 0 ? "0 st" : String(format: "%+.0f st", $0) },
+                            spoken: { $0 == 0 ? "No shift" : String(format: "%+.0f semitones", $0) })
+                FXDivider()
+                RulerSlider(title: "Reverb", value: $player.reverbMix, range: 0...100, step: 1, detent: 0, ticks: 21,
+                            majorEvery: 5, accessibilityStep: 5,
+                            readout: { String(format: "%.0f %%", $0) },
+                            spoken: { String(format: "%.0f percent", $0) })
             }
             .disabled(!player.djMode)
-        } footer: {
-            Text("Speed bends the pitch like a turntable; Extra Pitch goes deeper without changing the tempo. Pitch and reverb apply to downloaded songs; speed works on streams too.")
         }
     }
 
-    private var pitchText: String {
-        player.pitch == 0 ? "0 st" : String(format: "%+.0f st", player.pitch)
+    private var roomCard: some View {
+        FXCard {
+            FXHeader(title: "Room", isOn: Binding(get: { roomActive }, set: { on in
+                if on, Room.preset(named: player.roomPresetName).isNeutral,
+                   let first = Room.presets.first { player.roomPresetName = first.name }
+                player.roomEnabled = on
+                Haptics.selection()
+            }))
+            FXPills(items: Room.presets.map(\.name),
+                    selected: roomActive ? Room.presets.firstIndex { $0.name == player.roomPresetName } : nil) { i in
+                player.roomPresetName = Room.presets[i].name
+                player.roomEnabled = true
+            }
+            FXDivider()
+            RulerSlider(title: "Amount", value: $player.roomAmount, range: 0...1, detent: 0, ticks: 21,
+                        majorEvery: 5, accessibilityStep: 0.05,
+                        readout: { "\(Int(($0 * 100).rounded())) %" },
+                        spoken: { "\(Int(($0 * 100).rounded())) percent" })
+                .disabled(!roomActive)
+        }
     }
+
+    private var crackleCard: some View {
+        FXCard {
+            FXHeader(title: "Vinyl Crackle", isOn: Binding(get: { player.vinylCrackle }, set: {
+                player.vinylCrackle = $0
+                Haptics.selection()
+            }))
+            FXDivider()
+            RulerSlider(title: "Level", value: $player.crackleLevel, range: 0...1, detent: 0, ticks: 21,
+                        majorEvery: 5, accessibilityStep: 0.05,
+                        readout: { "\(Int(($0 * 100).rounded())) %" },
+                        spoken: { "\(Int(($0 * 100).rounded())) percent" })
+                .disabled(!player.vinylCrackle)
+        }
+    }
+
+    /// Bypass + Mix: hold Bypass to hear the song as it is; Mix scales the wet effects together.
+    private var bypassCard: some View {
+        FXCard {
+            HStack(spacing: 0) {
+                BypassButton(active: player.fxBypass) { player.fxBypass = $0 }
+                    .padding(.leading, Space.s4)
+                RulerSlider(title: "Mix", showsLabel: false, value: $player.fxMix, range: 0...1, detent: 0,
+                            ticks: 21, majorEvery: 5, accessibilityStep: 0.05,
+                            readout: { "\(Int(($0 * 100).rounded())) %" },
+                            spoken: { "\(Int(($0 * 100).rounded())) percent" })
+                    .padding(.leading, -Space.s1)
+            }
+            .disabled(!anythingOn)
+        }
+    }
+
+    // MARK: Actions
 
     /// On from dry lands on the classic Slowed + Reverb (0.80×, 40 % reverb), like the Mac's
     /// preset; a reverb you dialled in before is kept. Off puts the speed back to 1×.
@@ -130,114 +165,278 @@ struct EffectsSheet: View {
         Haptics.selection()
     }
 
-    // MARK: Room
-
-    private var roomSection: some View {
-        Section {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: Space.s2), GridItem(.flexible())],
-                      spacing: Space.s2) {
-                ForEach([Room.off] + Room.presets) { r in
-                    let isOff = r.name == Room.off.name
-                    chip(r.name, on: isOff ? !roomActive : (player.roomEnabled && player.roomPresetName == r.name)) {
-                        if isOff { player.roomEnabled = false }
-                        else { player.roomPresetName = r.name; player.roomEnabled = true }
-                    }
-                }
-            }
-            .padding(.vertical, 4)
-
-            sliderRow("Amount", value: "\(Int((player.roomAmount * 100).rounded()))%") {
-                Slider(value: $player.roomAmount, in: 0...1) {
-                    Text("Room amount")
-                } minimumValueLabel: {
-                    Text("Subtle").font(.caption)
-                } maximumValueLabel: {
-                    Text("Full").font(.caption)
-                }
-                .accessibilityValue("\(Int((player.roomAmount * 100).rounded())) percent")
-            }
-            .disabled(!roomActive)
-        } header: {
-            Text("Room")
-        } footer: {
-            Text("Tube Warmth adds analog saturation, Old Radio squeezes the music through a small speaker, Through a Wall plays it from the next apartment.")
-        }
-    }
-
-    // MARK: Vinyl crackle
-
-    private var crackleSection: some View {
-        Section {
-            Toggle("Vinyl Crackle", isOn: $player.vinylCrackle)
-            sliderRow("Level", value: "\(Int((player.crackleLevel * 100).rounded()))%") {
-                Slider(value: $player.crackleLevel, in: 0...1) {
-                    Text("Crackle level")
-                } minimumValueLabel: {
-                    Image(systemName: "speaker.fill").accessibilityHidden(true)
-                } maximumValueLabel: {
-                    Image(systemName: "speaker.wave.3.fill").accessibilityHidden(true)
-                }
-                .accessibilityValue("\(Int((player.crackleLevel * 100).rounded())) percent")
-            }
-            .disabled(!player.vinylCrackle)
-        } footer: {
-            Text("A recording of a record’s surface under everything you play, on its own or with the effects above.")
-        }
-    }
-
     private func resetAll() {
         player.djMode = false
         player.pitch = 0
         player.reverbMix = 0
         player.roomEnabled = false
         player.vinylCrackle = false
+        player.fxMix = 1
         Haptics.selection()
     }
+}
 
-    // MARK: Pieces
+// MARK: - Effects sheet pieces
 
-    /// A titled slider: the name and its live value on one line, the bar under it. Dimmed (not
-    /// hidden) while its effect is off, so what it would do stays visible.
-    private func sliderRow<S: View>(_ title: String, value: String, @ViewBuilder slider: () -> S) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(title)
-                Spacer()
-                Text(value).monospacedDigit().foregroundStyle(.secondary)
-                    .contentTransition(.numericText())
-            }
-            .accessibilityHidden(true)   // the slider carries the label + value
-            slider()
-                .foregroundStyle(.secondary)
-        }
-        .padding(.vertical, 2)
+/// A calm rounded card (Cabin's card surface: white on the light wall, a faint glass tint in dark).
+private struct FXCard<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        VStack(spacing: 0) { content }
+            .padding(.bottom, Space.s1)
+            .cardSurface(22)
     }
+}
 
-    /// A choice capsule (speed presets, rooms): filled with the accent when it's the one in play.
-    private func chip(_ name: String, detail: String? = nil, on: Bool, _ action: @escaping () -> Void) -> some View {
-        Button {
-            action()
-            Haptics.selection()
-        } label: {
-            VStack(spacing: 1) {
-                Text(name).font(.subheadline.weight(.semibold))
-                if let detail {
-                    Text(detail).font(.caption2.weight(.medium)).monospacedDigit()
-                        .opacity(0.75)
+/// The card's title with its on/off switch.
+private struct FXHeader: View {
+    let title: String
+    @Binding var isOn: Bool
+    @Environment(\.palette) private var p
+    var body: some View {
+        Toggle(isOn: $isOn) {
+            Text(title).font(.headline).foregroundStyle(p.text)
+        }
+        // Monochrome like the rest of Cabin; in dark a mid grey so the white knob still reads.
+        .tint(p.scheme == .dark ? Color(white: 0.58) : p.accent)
+        .padding(.horizontal, Space.s4)
+        .frame(minHeight: 52)
+    }
+}
+
+private struct FXDivider: View {
+    @Environment(\.palette) private var p
+    @Environment(\.displayScale) private var scale
+    var body: some View {
+        Rectangle().fill(p.text.opacity(0.08)).frame(height: 1 / scale).padding(.leading, Space.s4)
+    }
+}
+
+/// Segmented pills inside a card row: one (or none) lit. Tapping one commits it with a tick.
+private struct FXPills: View {
+    let items: [String]
+    let selected: Int?
+    let pick: (Int) -> Void
+    @Environment(\.palette) private var p
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(items.indices, id: \.self) { i in
+                let on = i == selected
+                Button {
+                    pick(i)
+                    Haptics.selection()
+                } label: {
+                    Text(items[i])
+                        .font(.subheadline.weight(on ? .semibold : .medium))
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .foregroundStyle(on ? p.text : p.muted)
+                        .padding(.horizontal, Space.s1)
+                        .frame(maxWidth: .infinity, minHeight: 38)
+                        .background {
+                            if on {
+                                Capsule().fill(p.scheme == .dark ? Color.white.opacity(0.16) : .white)
+                                    .shadow(color: .black.opacity(p.scheme == .dark ? 0 : 0.1), radius: 3, y: 1)
+                            }
+                        }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.soft(hover: 1.0, press: Press.small, brighten: 0))
+                .accessibilityAddTraits(on ? [.isSelected] : [])
+            }
+        }
+        .padding(3)
+        .background(Capsule().fill(p.text.opacity(p.scheme == .dark ? 0.05 : 0.05)))
+        .padding(.horizontal, Space.s3)
+        .padding(.bottom, Space.s3)
+        .animation(.easeOut(duration: 0.15), value: selected)
+    }
+}
+
+/// Hold to hear the song without effects; let go and they're back. VoiceOver toggles it instead.
+private struct BypassButton: View {
+    let active: Bool
+    let set: (Bool) -> Void
+    @Environment(\.palette) private var p
+    var body: some View {
+        Text("BYPASS")
+            .font(.caption.weight(.semibold).monospaced()).kerning(0.6)
+            .foregroundStyle(active ? p.accentInk : p.muted)
+            .padding(.horizontal, Space.s3)
+            .frame(minHeight: 32)
+            .background(Capsule().fill(active ? p.accent : p.text.opacity(0.08)))
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+            .onLongPressGesture(minimumDuration: .infinity, maximumDistance: 40) {
+            } onPressingChanged: { down in
+                if down { Haptics.threshold() }
+                set(down)
+            }
+            .animation(.easeOut(duration: 0.12), value: active)
+            .accessibilityElement()
+            .accessibilityLabel("Bypass")
+            .accessibilityValue(active ? "On, effects off" : "Off")
+            .accessibilityHint("Hold, or double-tap to toggle, to hear the song without effects")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { set(!active) }
+    }
+}
+
+/// The tick-mark ruler slider: label on the left, a ruler with a long detent tick (1×, 0 st, 0 %),
+/// the ticks between the detent and the value lit, a solid thumb, and a monospaced readout.
+/// Drag sideways anywhere on the ruler to move it (relative, for fine control); tap to jump.
+/// Ticks under the finger on the detent. VoiceOver: adjustable, swipe up/down by `accessibilityStep`.
+private struct RulerSlider: View {
+    let title: String
+    /// Off when something else names the row (the Bypass button beside Mix); VoiceOver still reads it.
+    var showsLabel = true
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    var step: Double? = nil
+    let detent: Double
+    var ticks: Int = 21
+    var majorEvery: Int = 5
+    let accessibilityStep: Double
+    let readout: (Double) -> String
+    let spoken: (Double) -> String
+
+    @Environment(\.palette) private var p
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .subheadline) private var labelWidth: CGFloat = 62
+    @ScaledMetric(relativeTo: .subheadline) private var readoutWidth: CGFloat = 60
+    @State private var rulerWidth: CGFloat = 1
+    @State private var dragStart: Double?
+
+    private var span: Double { range.upperBound - range.lowerBound }
+    private func fraction(_ v: Double) -> Double { (min(range.upperBound, max(range.lowerBound, v)) - range.lowerBound) / span }
+
+    var body: some View {
+        Group {
+            if typeSize.isAccessibilitySize {
+                // Big type: the label and value get their own line, the ruler the full width.
+                VStack(alignment: .leading, spacing: Space.s1) {
+                    HStack { if showsLabel { label }; Spacer(); value(readout) }
+                    ruler
+                }
+                .padding(.vertical, Space.s2)
+            } else {
+                HStack(spacing: Space.s3) {
+                    if showsLabel { label.frame(width: labelWidth, alignment: .leading) }
+                    ruler
+                    value(readout).frame(minWidth: readoutWidth, alignment: .trailing)
                 }
             }
-            .lineLimit(1).minimumScaleFactor(0.75)
-            .foregroundStyle(on ? p.accentInk : p.text)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .padding(.horizontal, 6)
-            .background(Capsule().fill(on ? p.accent : p.glassFill))
-            .overlay(Capsule().strokeBorder(on ? .clear : p.edgeSoft, lineWidth: 1))
-            .contentShape(Capsule())
-            .animation(.easeOut(duration: 0.15), value: on)
         }
-        .buttonStyle(.soft(hover: 1.0, press: Press.small, brighten: 0))
-        .accessibilityLabel(detail.map { "\(name), \($0)" } ?? name)
-        .accessibilityAddTraits(on ? [.isSelected] : [])
+        .padding(.horizontal, Space.s4)
+        .frame(minHeight: 52)
+        .opacity(isEnabled ? 1 : 0.4)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(spoken(value))
+        .accessibilityAdjustableAction { dir in
+            guard isEnabled else { return }
+            switch dir {
+            case .increment: set(value + accessibilityStep)
+            case .decrement: set(value - accessibilityStep)
+            @unknown default: break
+            }
+        }
+    }
+
+    private var label: some View {
+        Text(title).font(.subheadline).foregroundStyle(p.muted).lineLimit(1)
+    }
+
+    private func value(_ f: (Double) -> String) -> some View {
+        Text(f(value)).font(.subheadline.weight(.medium).monospaced()).foregroundStyle(p.text)
+            .lineLimit(1)
+            .contentTransition(.numericText(value: value))
+    }
+
+    private var ruler: some View {
+        let f = fraction(value), d = fraction(detent)
+        return Canvas { ctx, size in
+            let mid = size.height / 2
+            let lo = min(f, d), hi = max(f, d)
+            for i in 0..<ticks {
+                let t = Double(i) / Double(ticks - 1)
+                let x = (size.width - 2) * t + 1
+                let isDetent = abs(t - d) < 0.0001
+                let major = i % majorEvery == 0
+                let lit = t >= lo - 0.0001 && t <= hi + 0.0001
+                let h: CGFloat = isDetent ? 20 : (major ? 14 : 9)
+                let alpha = isDetent ? 0.75 : lit ? 0.62 : (major ? 0.3 : 0.17)
+                let r = CGRect(x: x - 0.75, y: mid - h / 2, width: 1.5, height: h)
+                ctx.fill(Path(roundedRect: r, cornerRadius: 0.75), with: .color(p.text.opacity(alpha)))
+            }
+        }
+        .overlay(alignment: .leading) {
+            Capsule().fill(p.text)
+                .frame(width: 3.5, height: dragStart == nil ? 26 : 30)
+                .shadow(color: .black.opacity(p.scheme == .dark ? 0.5 : 0.18), radius: 3)
+                .offset(x: (rulerWidth - 2) * f + 1 - 1.75)
+                .animation(.easeOut(duration: 0.12), value: dragStart == nil)
+        }
+        .frame(height: 44)
+        .frame(maxWidth: .infinity)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rulerWidth = max(1, $0) }
+        .contentShape(Rectangle())
+        .gesture(SpatialTapGesture().onEnded { e in
+            set(range.lowerBound + Double(e.location.x / rulerWidth) * span, magnet: true)
+        })
+        .gesture(HorizontalPan { phase, dx in
+            switch phase {
+            case .began: dragStart = value
+            case .changed:
+                if let s = dragStart { set(s + Double(dx / rulerWidth) * span, magnet: true) }
+            case .ended: dragStart = nil
+            }
+        })
+    }
+
+    /// Clamp, snap to the step, and pull onto the detent when within 2 % of it (with a tick).
+    private func set(_ raw: Double, magnet: Bool = false) {
+        var v = min(range.upperBound, max(range.lowerBound, raw))
+        if let step { v = (v / step).rounded() * step }
+        if magnet, abs(v - detent) < span * 0.02 { v = detent }
+        guard v != value else { return }
+        if v == detent || v == range.lowerBound || v == range.upperBound { Haptics.selection() }
+        value = v
+    }
+}
+
+/// A pan that only starts when the drag is more horizontal than vertical, so the sheet still
+/// scrolls (and pulls down to close) when a vertical drag starts on a ruler. Reports the horizontal
+/// translation.
+private struct HorizontalPan: UIGestureRecognizerRepresentable {
+    enum Phase { case began, changed, ended }
+    var onChange: (Phase, CGFloat) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let g = UIPanGestureRecognizer()
+        g.delegate = context.coordinator
+        g.maximumNumberOfTouches = 1
+        return g
+    }
+
+    func handleUIGestureRecognizerAction(_ g: UIPanGestureRecognizer, context: Context) {
+        let dx = g.translation(in: g.view).x
+        switch g.state {
+        case .began: onChange(.began, 0)
+        case .changed: onChange(.changed, dx)
+        case .ended, .cancelled, .failed: onChange(.ended, dx)
+        default: break
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            guard let pan = g as? UIPanGestureRecognizer else { return true }
+            let v = pan.velocity(in: pan.view)
+            return abs(v.x) > abs(v.y)
+        }
     }
 }
 
