@@ -188,19 +188,11 @@ final class AppState: ObservableObject {
             }
         }
     }
-    /// The Library's two zoom levels: the crate (one album in front) and the grid (all covers).
-    enum LibraryZoom: String { case crate, grid }
 
     @Published var screen: Screen = .crate
     @Published var filter: Filter = .all { didSet { front = 0; rebuildVisible() } }
     @Published var sort: Sort = Sort(rawValue: UserDefaults.standard.string(forKey: "cabin.sort") ?? "") ?? .added {
         didSet { UserDefaults.standard.set(sort.rawValue, forKey: "cabin.sort"); front = 0; rebuildVisible() }
-    }
-    /// Which zoom level the Library tab shows. Persisted. QA hook: CABIN_ZOOM=grid|crate.
-    @Published var libraryZoom: LibraryZoom =
-        LibraryZoom(rawValue: ProcessInfo.processInfo.environment["CABIN_ZOOM"]
-                    ?? UserDefaults.standard.string(forKey: "cabin.libraryZoom") ?? "") ?? .crate {
-        didSet { UserDefaults.standard.set(libraryZoom.rawValue, forKey: "cabin.libraryZoom") }
     }
     /// Which cover carousel the crate shows. Persisted. QA hook: CABIN_CRATE=ring|stack.
     @Published var crateStyle: CrateStyle =
@@ -1060,7 +1052,8 @@ final class AppState: ObservableObject {
 
     /// Start playing an album (resolves its tracks), remembering which album it is.
     /// Play an album front to back — or, `shuffled`, in a random order starting on a random song.
-    func play(_ album: Album, on player: PlayerEngine, shuffled: Bool = false) {
+    /// `startAt` begins on that track (a song picked from Library search).
+    func play(_ album: Album, on player: PlayerEngine, shuffled: Bool = false, startAt: Int = 0) {
         nowPlayingAlbumID = album.id
         // Already fetching this album (a second tap while Bandcamp is slow): keep waiting.
         guard player.loadingAlbumID != album.id else { return }
@@ -1073,7 +1066,7 @@ final class AppState: ObservableObject {
                 player.shuffle = false   // the order itself is shuffled; don't randomise twice
                 player.play(tracks.shuffled())
             } else {
-                player.play(tracks)
+                player.play(tracks, startAt: min(max(0, startAt), max(0, tracks.count - 1)))
             }
         }
     }
@@ -1496,8 +1489,35 @@ final class AppState: ObservableObject {
         }
     }
 
-    func syncBandcamp(announce: Bool = false) async {
-        guard let identity else { return }
+    /// Pull to sync (the crate's over-drag, the Search grid's pull): the normal sync, held long
+    /// enough to read, then a notice saying what changed. Rides along a sync already running
+    /// rather than starting a second. Failures raise their own notice (and Reconnect).
+    func pullSyncBandcamp() async {
+        guard isConnected else { return }
+        let started = Date()
+        var new: Int?
+        if case .syncing = sync {
+            while case .syncing = sync { try? await Task.sleep(for: .milliseconds(200)) }
+            if case .done = sync { new = -1 }
+        } else {
+            new = await syncBandcamp()
+        }
+        // A sub-second flash of "Syncing…" reads as a glitch.
+        let elapsed = Date().timeIntervalSince(started)
+        if elapsed < 0.8 { try? await Task.sleep(for: .seconds(0.8 - elapsed)) }
+        guard let new else { return }
+        switch new {
+        case -1: showNotice("Synced with Bandcamp")
+        case 0: showNotice("Up to date with Bandcamp")
+        case 1: showNotice("1 new album from Bandcamp"); Haptics.success()
+        default: showNotice("\(new) new albums from Bandcamp"); Haptics.success()
+        }
+    }
+
+    /// Returns how many albums are new since the last sync (nil if it couldn't sync).
+    @discardableResult
+    func syncBandcamp(announce: Bool = false) async -> Int? {
+        guard let identity else { return nil }
         sync = .syncing
         do {
             let client = BandcampClient(identity: identity)
@@ -1584,12 +1604,14 @@ final class AppState: ObservableObject {
             Task { await buildFriendOwnership() }
             // Spot pre-orders (and pre-orders that came out) without waiting for each page to open.
             Task { await scanPreorders() }
+            return bandcampAlbums.filter { a in a.bandcampItemURL.map { !previousURLs.contains($0) } ?? false }.count
         } catch {
             let msg = (error as? BandcampError)?.errorDescription ?? error.localizedDescription
             sync = .failed(msg)
             showNotice(msg)
             // A stale cookie means we're effectively logged out.
             if case BandcampError.notAuthenticated = error { sessionExpired() }
+            return nil
         }
     }
 
@@ -2558,6 +2580,27 @@ final class AppState: ObservableObject {
                           artworkData: album.artworkData, albumID: album.id, trackIndex: 0, g0: album.g0, g1: album.g1)]
         }
         return trackCache[album.id]
+    }
+
+    /// Library search's songs: tracks we already know (imported files, and the tracklists of
+    /// albums whose Bandcamp page has been loaded — persisted across launches) whose title
+    /// matches. No network: it searches only what's on this phone.
+    func librarySongs(matching query: String, limit: Int = 40) -> [(album: Album, index: Int, track: Track)] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return [] }
+        var out: [(album: Album, index: Int, track: Track)] = []
+        var seen = Set<String>()
+        for album in albums where seen.insert(album.dedupeKey).inserted {
+            let tracks: [Track]
+            if let locals = album.localTracks, !locals.isEmpty, let t = cachedTracks(for: album) { tracks = t }
+            else if let t = trackCache[album.id] { tracks = t }
+            else { continue }
+            for (i, t) in tracks.enumerated() where t.title.localizedCaseInsensitiveContains(q) {
+                out.append((album, i, t))
+                if out.count >= limit { return out }
+            }
+        }
+        return out
     }
 
     /// Record an album's pre-order state. When a pre-order turns into a release, say so — the

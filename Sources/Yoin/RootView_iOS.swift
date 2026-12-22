@@ -1,8 +1,8 @@
 #if os(iOS)
 import SwiftUI
 
-/// Native iOS shell. A `TabView` — the Mac's Library · Playlists · Wishlist, plus Search as the
-/// system search tab — each in its own `NavigationStack`, with album, artist and credit pages
+/// Native iOS shell. A `TabView` — Library (the crate) · Playlists · Wishlist, plus the round Search
+/// button beside them (your library as a cover grid, searchable) — each in its own `NavigationStack`, with album, artist and credit pages
 /// pushed onto it. Your profile photo (top trailing) opens the Profile | Friends sheet, which is
 /// also the way into Settings. Now Playing is a cover; the mini-player rides in the iOS 26
 /// tab-bar bottom accessory.
@@ -18,6 +18,7 @@ struct RootView_iOS: View {
 
     enum TabID: Hashable { case library, search, playlists, wishlist }
     @State private var tab: TabID = .library
+    /// The Search tab's query (your own library only).
     @State private var query = ""
     @State private var wishlistQuery = ""
     /// Whether each tab's search field is active. Opening a result deactivates it (the query
@@ -30,7 +31,6 @@ struct RootView_iOS: View {
     @Environment(\.openURL) private var openURL
     @State private var mapShown = false
     @State private var recapShown = false
-    @State private var importingSongs = false
     /// The Profile | Friends sheet behind the profile-photo toolbar button (and its open half).
     @State private var peopleShown = false
     @State private var peopleTab: PeopleTab = .profile
@@ -39,6 +39,8 @@ struct RootView_iOS: View {
     @State private var artistRoute: ArtistRoute?
     /// Shared namespace so the mini-player pill zooms into the Now Playing screen (Apple Music-style).
     @Namespace private var zoomNS
+    /// The Search grid's album-page zoom (separate from the Library crate's).
+    @Namespace private var searchNS
 
     var body: some View {
         let p = Palette(scheme: state.scheme, highContrast: contrast == .increased)
@@ -128,12 +130,15 @@ struct RootView_iOS: View {
                     else { creditHookRoute = CreditPersonRoute(key: top.key) }
                 }
             }
-            // Test hook: YOIN_SEARCH=<text> types into Search, then opens the first matching album.
+            // Test hook: YOIN_SEARCH=<text> types into Search, then (unless YOIN_SEARCH_STAY) opens
+            // the first matching album.
             if let q = ProcessInfo.processInfo.environment["YOIN_SEARCH"] {
                 tab = .search
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { searchActive = true; query = q }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
-                    state.openedAlbumID = state.albums.first { $0.title.localizedCaseInsensitiveContains(q) }?.id
+                if ProcessInfo.processInfo.environment["YOIN_SEARCH_STAY"] == nil {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
+                        state.openedAlbumID = state.albums.first { $0.title.localizedCaseInsensitiveContains(q) }?.id
+                    }
                 }
             }
             if ProcessInfo.processInfo.environment["YOIN_SEED"] != nil, state.albums.isEmpty {
@@ -414,12 +419,19 @@ struct RootView_iOS: View {
     /// The Mac's three tabs (Library · Playlists · Wishlist) plus the system Search tab, with the
     /// native tab bar; the mini-player rides in the iOS 26 bottom accessory (its own Liquid-Glass
     /// pill above the tab bar, Apple Music-style).
+    /// iOS 27 draws the round Search button beside the tab bar for the `.prominent` role (`.search`
+    /// sits inline there); iOS 26 detaches `.search` itself.
+    private static var searchTabRole: TabRole {
+        if #available(iOS 27.0, *) { return .prominent }
+        return .search
+    }
+
     @ViewBuilder
     private func tabs(_ p: Palette) -> some View {
         TabView(selection: $tab) {
             Tab("Library", systemImage: "square.grid.2x2.fill", value: TabID.library) {
                 NavigationStack {
-                    // Crate and Grid: two zoom levels of one Library (pinch / the zoom button).
+                    // The crate (Ring or Stack); the grid of every cover is the Search tab.
                     LibraryView(coverNS: zoomNS)
                         .cabinPage()
                         .navigationBarTitleDisplayMode(.inline)
@@ -477,42 +489,37 @@ struct RootView_iOS: View {
                         .artistDestination(artistBinding(.wishlist))
                 }
             }
-            // The system search tab: on iPhone it sits apart at the end of the tab bar and its
-            // field moves to the bottom, Apple Music-style.
-            Tab(value: TabID.search, role: .search) {
+            // The iOS 26 search tab: on iPhone it's the round button beside the tab bar, and its
+            // field sits at the bottom, Apple Music-style. It searches only your own collection
+            // (artists, albums, songs on the phone, people in your credits): no catalog.
+            Tab("Search", systemImage: "magnifyingglass", value: TabID.search, role: Self.searchTabRole) {
                 NavigationStack {
-                    searchResults
-                        .creditDestinations()
-                        .navigationDestination(item: $creditHookRoute) { CreditProfileView(key: $0.key) }
-                        .navigationTitle("Search")
-                        .searchable(text: $query, isPresented: $searchActive, prompt: "Albums & artists")
-                        .onChange(of: state.openedAlbumID) { _, id in if id != nil { searchActive = false } }
-                        .onDisappear { searchActive = false }   // any other push (artist, external album)
-                        .toolbar {
-                            ToolbarItem(placement: .topBarLeading) {
-                                Menu {
-                                    Button { importingSongs = true } label: {
-                                        Label("Import songs", systemImage: "square.and.arrow.down")
-                                    }
-                                    Button { Task { await state.syncBandcamp(announce: true) } } label: {
-                                        Label("Refresh Bandcamp albums", systemImage: "arrow.clockwise")
-                                    }
-                                } label: {
-                                    Image(systemName: "plus")
-                                }
-                                .accessibilityLabel("Add music")
-                            }
-                            profileToolbarItem
+                    // Your whole library as a cover grid; typing narrows it to your own artists,
+                    // albums, songs and credited people.
+                    SearchGrid(query: query, coverNS: searchNS)
+                    .cabinPage()
+                    .creditDestinations()
+                    .navigationDestination(item: $creditHookRoute) { CreditProfileView(key: $0.key) }
+                    .navigationTitle("Search")
+                    .navigationBarTitleDisplayMode(.inline)
+                    // The field is always there at the top, not hidden until you scroll.
+                    .searchable(text: $query, isPresented: $searchActive,
+                                placement: .navigationBarDrawer(displayMode: .always),
+                                prompt: "Albums, artists, songs")
+                    // Opening a result deactivates the field (the query stays): an active search
+                    // keeps its bar's height reserved over the pushed page.
+                    .onChange(of: state.openedAlbumID) { _, id in if id != nil { searchActive = false } }
+                    .onDisappear { searchActive = false }   // any other push (artist, person)
+                    .toolbar {
+                        if !state.albums.isEmpty {
+                            ToolbarItem(placement: .topBarLeading) { LibrarySortMenu(showsCrateStyle: false) }
                         }
-                        .fileImporter(isPresented: $importingSongs,
-                                      allowedContentTypes: [.audio, .folder],
-                                      allowsMultipleSelection: true) { result in
-                            if case let .success(urls) = result {
-                                for url in urls { state.importSecurityScoped(url) }
-                            }
-                        }
-                        .albumDetailDestination(p, ns: zoomNS)
-                        .artistDestination(artistBinding(.search))
+                        profileToolbarItem
+                    }
+                    // Its own zoom namespace: the crate's front cover shares album ids with the
+                    // grid, and duplicate zoom sources across tabs misfire.
+                    .albumDetailDestination(p, ns: searchNS)
+                    .artistDestination(artistBinding(.search))
                 }
             }
         }
@@ -547,17 +554,6 @@ struct RootView_iOS: View {
                 Button("Connect") { state.connect() }
             }
         }
-    }
-
-    // MARK: Search results
-
-    private var searchHits: [Album] {
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        let base = q.isEmpty ? state.albums : state.albums.filter {
-            $0.title.lowercased().contains(q) || $0.artist.lowercased().contains(q)
-        }
-        var seen = Set<String>()
-        return base.filter { seen.insert($0.dedupeKey).inserted }
     }
 
     /// Your Bandcamp wishlist — support the artists who made them. Tap to preview, buy on Bandcamp.
@@ -620,31 +616,6 @@ struct RootView_iOS: View {
         .padding(Space.s4)
         .cardSurface(Radius.sm, emphasized: true)
         .padding(.horizontal, pageMargin).padding(.top, Space.s2)
-    }
-
-    @ViewBuilder
-    private var searchResults: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: Space.s5) {
-                // People in your credits (producers, players, writers…) above the albums.
-                if !query.trimmingCharacters(in: .whitespaces).isEmpty {
-                    CreditPeopleSearchSection(query: query)
-                }
-                CoverGridStack(searchHits) { album in
-                    Button { state.openedAlbumID = album.id } label: {
-                        GridCover(album: album, owners: state.owners(of: album))
-                    }
-                    .buttonStyle(.plain)
-                    .matchedTransitionSource(id: album.id, in: zoomNS)
-                    .appContextMenu { albumMenuItems(for: album, state: state, player: player) }
-                }
-            }
-            .padding(.horizontal, pageMargin)
-            .padding(.top, Space.s4)
-            .padding(.bottom, Space.s6)
-        }
-        .scrollIndicators(.hidden)
-        .cabinPage()
     }
 
     /// The toast. Its spring lives on this container — not on the whole app, where it used to

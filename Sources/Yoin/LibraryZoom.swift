@@ -1,11 +1,9 @@
 #if os(iOS)
 import SwiftUI
 
-// Crate and Grid are two zoom levels of one Library tab, like Photos' Days / All Photos (the Mac
-// redesign's LibraryZoom). On iPhone a pinch or the toolbar's zoom button moves between them: pinch
-// in on the crate to see every cover, spread on the grid to bring the album you were on back to the
-// front of the crate. The album you're on stays the album you're on: the grid opens scrolled to the
-// crate's front cover, and tapping into the crate from the grid keeps it in front.
+// The Library tab is the crate: one album in front, Ring or Stack (the grid of every cover lives
+// in Search). At the crate's first album, dragging on past it is the pull to re-sync with
+// Bandcamp (CratePull): it rubber-bands, arms with a tick, and springs back when you let go.
 
 /// The cover-carousel looks for the crate (the Mac's Ring and Stack; Coverflow stays Mac-only).
 enum CrateStyle: String, CaseIterable, Identifiable {
@@ -27,107 +25,163 @@ enum CrateStyle: String, CaseIterable, Identifiable {
 
 struct LibraryView: View {
     @EnvironmentObject var state: AppState
-    @EnvironmentObject var player: PlayerEngine
-    @Environment(\.palette) private var p
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The album pages' zoom namespace (shared with the tab's navigation destination).
     var coverNS: Namespace.ID
-
-    /// Live pinch scale while two fingers are down (1 = none), for a little follow-the-fingers give.
-    @State private var pinch: CGFloat = 1
-    /// Direction of the last zoom, so the levels swap with the right scale (out = toward the grid).
-    @State private var zoomingOut = true
+    @StateObject private var pull = CratePull()
 
     var body: some View {
-        ZStack {
-            switch state.libraryZoom {
-            case .crate:
-                LibraryWheel(coverNS: coverNS)
-                    .transition(levelTransition())
-            case .grid:
-                LibraryGrid(coverNS: coverNS)
-                    .transition(levelTransition())
-            }
-        }
-        .scaleEffect(reduceMotion ? 1 : pinchScale)
-        .simultaneousGesture(pinchGesture)
-        .toolbar {
-            if !state.albums.isEmpty {
-                ToolbarItemGroup(placement: .topBarLeading) {
-                    zoomButton
-                    optionsMenu
+        LibraryWheel(coverNS: coverNS)
+            .environmentObject(pull)
+            .toolbar {
+                if !state.albums.isEmpty {
+                    ToolbarItem(placement: .topBarLeading) { LibrarySortMenu(showsCrateStyle: true) }
                 }
             }
-        }
-    }
-
-    // MARK: Zoom
-
-    /// The pinch follows the fingers a little, rubber-banded, so the switch feels physical.
-    private var pinchScale: CGFloat {
-        let s = pinch
-        return s < 1 ? 1 - (1 - s) * 0.25 : 1 + (s - 1) * 0.12
-    }
-
-    /// Covers shrink away when zooming out (crate → grid) and grow when zooming in, like Photos.
-    private func levelTransition() -> AnyTransition {
-        if reduceMotion { return .opacity }
-        // Zooming out, the grid settles in from larger (we pull back onto it) as the crate shrinks
-        // away; zooming in, the crate grows into place as the grid swells past.
-        let inScale: CGFloat = zoomingOut ? 1.12 : 0.88
-        let outScale: CGFloat = zoomingOut ? 0.88 : 1.12
-        return .asymmetric(insertion: .scale(scale: inScale).combined(with: .opacity),
-                           removal: .scale(scale: outScale).combined(with: .opacity))
-    }
-
-    private var pinchGesture: some Gesture {
-        MagnifyGesture(minimumScaleDelta: 0.02)
-            .onChanged { v in pinch = v.magnification }
-            .onEnded { v in
-                let m = v.magnification
-                withAnimation(Motion.settle) { pinch = 1 }
-                if m < 0.82, state.libraryZoom == .crate { setZoom(.grid) }
-                else if m > 1.2, state.libraryZoom == .grid { setZoom(.crate) }
-            }
-    }
-
-    private func setZoom(_ level: AppState.LibraryZoom) {
-        guard level != state.libraryZoom else { return }
-        zoomingOut = level == .grid
-        if level == .grid { LibraryGrid.pendingFocus = state.current.id }
-        Haptics.selection()
-        withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : Motion.screen) { state.libraryZoom = level }
-    }
-
-    private var zoomButton: some View {
-        let out = state.libraryZoom == .grid
-        return Button { setZoom(out ? .crate : .grid) } label: {
-            Image(systemName: out ? "square.stack" : "square.grid.2x2")
-                .contentTransition(.symbolEffect(.replace))
-        }
-        .accessibilityLabel(out ? "Show crate" : "Show all covers")
-        .accessibilityHint("Pinch to switch, too")
-    }
-
-    /// The level's own options: the crate's style, or the grid's order (Artist groups the grid).
-    private var optionsMenu: some View {
-        Menu {
-            if state.libraryZoom == .crate {
-                Picker("Crate style", selection: $state.crateStyle) {
-                    ForEach(CrateStyle.allCases) { s in Label(s.label, systemImage: s.icon).tag(s) }
-                }
-            }
-            Picker("Sort by", selection: $state.sort) {
-                ForEach(AppState.Sort.allCases, id: \.self) { s in Label(s.label, systemImage: s.icon).tag(s) }
-            }
-        } label: {
-            Image(systemName: state.libraryZoom == .crate ? "slider.horizontal.3" : "arrow.up.arrow.down")
-        }
-        .accessibilityLabel(state.libraryZoom == .crate ? "Crate style and order" : "Sort")
     }
 }
 
-// MARK: - Now-playing mark + primary action (shared by the crate styles and the grid)
+/// One clearly labelled Sort menu with the standard sort symbol (no sliders, which read as
+/// Settings). On the crate it also holds the crate's style, in its own section.
+struct LibrarySortMenu: View {
+    @EnvironmentObject var state: AppState
+    var showsCrateStyle: Bool
+
+    var body: some View {
+        Menu {
+            Section("Sort By") {
+                Picker("Sort By", selection: $state.sort) {
+                    ForEach(AppState.Sort.allCases, id: \.self) { s in Label(s.label, systemImage: s.icon).tag(s) }
+                }
+                .pickerStyle(.inline)
+            }
+            if showsCrateStyle {
+                Section("Crate Style") {
+                    Picker("Crate Style", selection: $state.crateStyle) {
+                        ForEach(CrateStyle.allCases) { s in Label(s.label, systemImage: s.icon).tag(s) }
+                    }
+                    .pickerStyle(.inline)
+                }
+            }
+        } label: {
+            Label("Sort", systemImage: "arrow.up.arrow.down")
+        }
+        .accessibilityLabel("Sort")
+    }
+}
+
+// MARK: - Pull to sync (crate)
+
+/// The crate's pull to re-sync with Bandcamp. The crates report how far the finger has gone past
+/// their first album (`over`); this turns it into the on-screen pull and runs the sync.
+///
+/// Physics (the drag-physics guidance, and Apple's): the pull follows the finger through a rubber
+/// band — `(1 − 1 / (over·c / dim + 1))·dim`, c = 0.55, so it starts at 55 % of the finger's
+/// travel and never reaches `dim` (no wall). It arms at 72 pt shown with one light tick (and
+/// disarms 2 % lower, so it can't chatter), commits only when the finger lifts, holds at 80 % of
+/// the arm distance while syncing, and every release is a critically damped spring that starts
+/// at the finger's own speed.
+@MainActor
+final class CratePull: ObservableObject {
+    enum Phase { case idle, pulling, syncing }
+    @Published private(set) var shown: CGFloat = 0
+    @Published private(set) var armed = false
+    @Published private(set) var phase: Phase = .idle
+
+    static let arm: CGFloat = 72
+    static let hold: CGFloat = arm * 0.8
+
+    static func rubber(_ over: CGFloat, dim: CGFloat) -> CGFloat {
+        guard over > 0, dim > 0 else { return 0 }
+        return (1 - 1 / (over * 0.55 / dim + 1)) * dim
+    }
+
+    /// The finger is `over` points past the first album (0 = back inside the list).
+    func drag(over: CGFloat, dim: CGFloat, connected: Bool) {
+        guard phase != .syncing else { return }
+        phase = .pulling
+        shown = Self.rubber(over, dim: dim)
+        guard connected else { return }   // nothing to sync with: it only stretches
+        let nowArmed = armed ? shown >= Self.arm * 0.98 : shown >= Self.arm
+        if nowArmed && !armed { Haptics.threshold() }
+        armed = nowArmed
+    }
+
+    /// The finger lifted, moving at `velocity` (points/s of finger travel, positive = further out).
+    func release(velocity: CGFloat, dim: CGFloat, state: AppState) {
+        guard phase == .pulling else { return }
+        // On-screen speed of the pull = the rubber band's slope × the finger's speed.
+        let over = shown >= dim ? dim * 10 : shown * dim / (0.55 * max(1, dim - shown))
+        let slope = 0.55 / pow(over * 0.55 / max(1, dim) + 1, 2)
+        let v = velocity * slope
+        if armed {
+            phase = .syncing
+            spring(to: Self.hold, velocity: v)
+            Task {
+                await state.pullSyncBandcamp()
+                spring(to: 0, velocity: 0)
+                phase = .idle
+                armed = false
+            }
+        } else {
+            spring(to: 0, velocity: v)
+            phase = .idle
+            armed = false
+        }
+    }
+
+    /// Critically damped (response 0.42 s, the house sheet spring) from the current speed.
+    private func spring(to target: CGFloat, velocity: CGFloat) {
+        let distance = target - shown
+        // interpolatingSpring takes velocity relative to the distance left.
+        let rel = abs(distance) > 0.5 ? Double(velocity / distance) : 0
+        let k = pow(2 * Double.pi / 0.42, 2)
+        withAnimation(.interpolatingSpring(mass: 1, stiffness: k, damping: 2 * k.squareRoot(),
+                                           initialVelocity: max(-20, min(20, rel)))) {
+            shown = target
+        }
+    }
+}
+
+/// What the pull says: a ring that fills as you pull, an arrow that turns when it's armed, then a
+/// spinner and "Syncing with Bandcamp…". `pointsUp` for the Stack, which is pushed up.
+struct CratePullIndicator: View {
+    @ObservedObject var pull: CratePull
+    var pointsUp = false
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        let progress = min(1, pull.shown / CratePull.arm)
+        let syncing = pull.phase == .syncing
+        VStack(spacing: 6) {
+            ZStack {
+                Circle().stroke(p.text.opacity(0.14), lineWidth: 2.5)
+                Circle().trim(from: 0, to: syncing ? 1 : progress)
+                    .stroke(p.text.opacity(0.85), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                if syncing {
+                    ProgressView().controlSize(.small).tint(p.text)
+                } else {
+                    Image(systemName: pointsUp ? "arrow.up" : "arrow.down")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(p.text)
+                        .rotationEffect(.degrees(pull.armed ? 180 : 0))
+                        .animation(.spring(response: 0.3, dampingFraction: 1), value: pull.armed)
+                }
+            }
+            .frame(width: 30, height: 30)
+            Text(syncing ? "Syncing with Bandcamp…" : pull.armed ? "Release to sync" : "Pull to sync with Bandcamp")
+                .font(.uiSubheadline.weight(.medium))
+                .foregroundStyle(p.muted)
+                .contentTransition(.opacity)
+        }
+        .opacity(syncing ? 1 : min(1, pull.shown / 36))
+        .allowsHitTesting(false)
+        .accessibilityHidden(pull.phase == .idle)
+        .accessibilityLabel(syncing ? "Syncing with Bandcamp" : "Pull to sync with Bandcamp")
+    }
+}
+
+// MARK: - Now-playing mark + primary action (shared by the crate styles)
 
 extension PlayerEngine {
     /// The library album the current track belongs to. Playlist, set and radio queues mix albums,
