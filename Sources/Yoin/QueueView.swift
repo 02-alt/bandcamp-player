@@ -65,7 +65,8 @@ struct QueueView: View {
     #if os(iOS)
     private var iosQueue: some View {
         GeometryReader { geo in
-            if geo.size.width > geo.size.height {
+            // Landscape disabled for now
+            if LandscapeLayouts.enabled && geo.size.width > geo.size.height {
                 // Landscape: big cover on the left; controls + up-next + transport on the right.
                 HStack(spacing: Space.s6) {
                     trackCover(player.current, side: min(geo.size.height - Space.s6 * 2, geo.size.width * 0.42),

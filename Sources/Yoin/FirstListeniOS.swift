@@ -106,7 +106,8 @@ struct FirstListenView: View {
                 let content = min(geo.size.width - Space.s5 * 2, 480)
                 let pagePad = Space.s5
                 ZStack {
-                    if geo.size.width > geo.size.height {
+                    // Landscape disabled for now
+                    if LandscapeLayouts.enabled && geo.size.width > geo.size.height {
                         landscapeLayout
                             .padding(pagePad)
                             .frame(width: geo.size.width, height: geo.size.height)
@@ -179,7 +180,8 @@ struct FirstListenView: View {
             }
             // Test hook: force the interface orientation (no simulators on this Mac).
             // YOIN_ORIENT=landscape | portrait
-            if let o = ProcessInfo.processInfo.environment["YOIN_ORIENT"] {
+            // Landscape disabled for now — the hook is inert while the app is portrait-locked.
+            if LandscapeLayouts.enabled, let o = ProcessInfo.processInfo.environment["YOIN_ORIENT"] {
                 (UIApplication.shared.connectedScenes.first as? UIWindowScene)?
                     .requestGeometryUpdate(.iOS(interfaceOrientations: o == "portrait" ? .portrait : .landscapeRight))
             }

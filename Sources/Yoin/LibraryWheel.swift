@@ -80,7 +80,8 @@ struct LibraryWheel: View {
             // covers receding to the right beside a Now Spinning panel.
             GeometryReader { geo in
                 Group {
-                    if geo.size.width > geo.size.height && vSize == .compact {
+                    // Landscape disabled for now
+                    if LandscapeLayouts.enabled && geo.size.width > geo.size.height && vSize == .compact {
                         // Deck on the left, a dedicated info column on the right — the fan
                         // spans only the space it's given, so the carousel shrinks to make
                         // room and the title/artist read cleanly off the artwork.
