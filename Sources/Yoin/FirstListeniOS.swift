@@ -596,42 +596,55 @@ struct FirstListenView: View {
 
     // MARK: Effects drawer (pull the cover down)
 
-    /// The page dots, plus — while the drawer is closed — a tiny note of the effects that are on,
-    /// sitting under the cover's trailing edge. Tapping it opens the drawer.
+    /// The page dots, plus — while the drawer is closed — a small note under the cover's trailing
+    /// edge: "Effects ⌄" when none are on (so the drawer can be found), else the full names of the
+    /// ones that are. Tapping it opens the drawer, which is also the way back to a truncated list.
     private func dotsRow(width: CGFloat) -> some View {
         dots(current: heroPage)
             .frame(width: width)
             .overlay(alignment: .trailing) {
-                if !activeEffects.isEmpty && heroPage == 1 {
-                    Button { setFX(open: true) } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: "dial.low.fill").font(.system(size: 8, weight: .bold))
-                            Text(activeEffects.joined(separator: " · "))
-                                .font(.system(size: 10, weight: .medium))
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(p.muted2)
-                        .padding(.vertical, 6)   // a fingertip-sized target around tiny type
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.soft(hover: 1.0, press: Press.small, brighten: 0))
-                    .frame(maxWidth: width / 2 - 24, alignment: .trailing)
-                    .opacity(1 - fxProgress)
-                    .transition(.opacity)
-                    .accessibilityLabel("Effects on: \(activeEffects.joined(separator: ", "))")
-                    .accessibilityHint("Shows the effects")
+                if heroPage == 1 {
+                    Button { setFX(open: true) } label: { effectsHint }
+                        .buttonStyle(.soft(hover: 1.0, press: Press.small, brighten: 0))
+                        // The half of the row right of the dots.
+                        .frame(maxWidth: width / 2 - 24, alignment: .trailing)
+                        .opacity(1 - fxProgress)
+                        .transition(.opacity)
+                        .accessibilityLabel(activeEffects.isEmpty
+                            ? "Effects"
+                            : "Effects on: \(activeEffects.joined(separator: ", "))")
+                        .accessibilityHint("Shows the effects")
                 }
             }
             .opacity(1 - fxProgress * 0.8)
             .animation(.easeOut(duration: 0.2), value: activeEffects)
     }
 
-    /// Short names of the effects in play, in the panel's order.
+    private var effectsHint: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Image(systemName: "dial.low.fill").font(.system(size: 10, weight: .semibold))
+            if activeEffects.isEmpty {
+                Text("Effects")
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+            } else {
+                Text(activeEffects.joined(separator: " · "))
+                    .multilineTextAlignment(.trailing)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .font(.system(size: 12, weight: .medium))
+        .foregroundStyle(p.muted)
+        .padding(.vertical, 6)   // a fingertip-sized target around small type
+        .contentShape(Rectangle())
+    }
+
+    /// The effects in play, by their full names, in the panel's order.
     private var activeEffects: [String] {
         var on: [String] = []
-        if player.djMode { on.append("Slowed") }
+        if player.djMode { on.append("Slowed + Reverb") }
         if player.roomEnabled, !player.currentRoom.isNeutral { on.append(player.currentRoom.name) }
-        if player.vinylCrackle { on.append("Crackle") }
+        if player.vinylCrackle { on.append("Vinyl Crackle") }
         return on
     }
 
