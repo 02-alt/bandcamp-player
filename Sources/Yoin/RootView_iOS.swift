@@ -1,9 +1,11 @@
 #if os(iOS)
 import SwiftUI
 
-/// Native iOS shell. A `TabView` (Library / Search / Playlists / Settings), each in its
-/// own `NavigationStack`, with album detail / now-playing / queue as covers & sheets, and
-/// a Tidal-style now-playing bar merged into the tab bar via the iOS 26 bottom accessory.
+/// Native iOS shell. A `TabView` — the Mac's Library · Playlists · Wishlist, plus Search as the
+/// system search tab — each in its own `NavigationStack`, with album, artist and credit pages
+/// pushed onto it. Your profile photo (top trailing) opens the Profile | Friends sheet, which is
+/// also the way into Settings. Now Playing is a cover; the mini-player rides in the iOS 26
+/// tab-bar bottom accessory.
 struct RootView_iOS: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
@@ -27,10 +29,14 @@ struct RootView_iOS: View {
     @State private var wishlistSearchActive = false
     @Environment(\.openURL) private var openURL
     @State private var mapShown = false
-    @State private var artistShown = false
     @State private var recapShown = false
     @State private var importingSongs = false
-    @State private var settingsShown = false
+    /// The Profile | Friends sheet behind the profile-photo toolbar button (and its open half).
+    @State private var peopleShown = false
+    @State private var peopleTab: PeopleTab = .profile
+    /// The artist page pushed on a tab's stack (Now Playing, credit, wishlist and friend album pages
+    /// ask for it through `state.openedArtist`).
+    @State private var artistRoute: ArtistRoute?
     /// Shared namespace so the mini-player pill zooms into the Now Playing screen (Apple Music-style).
     @Namespace private var zoomNS
 
@@ -55,24 +61,24 @@ struct RootView_iOS: View {
             AddToChooserSheet(chooser: chooser).environment(\.palette, p)
         }
         // The buy wall presents from whatever screen is on top: the root only when nothing covers
-        // it; Now Playing, the artist page, Friends, the recap and the map host their own (a
-        // sheet can't present from beneath a cover, so the 30s cap used to stop silently).
-        .previewWallHost(state, active: !player.expanded && !artistShown && !mapShown && !recapShown
-                                        && !settingsShown && !state.friendsBrowserOpen && !state.recapOpen)
+        // it; Now Playing, the people sheet, the recap and the map host their own (a sheet can't
+        // present from beneath a cover, so the 30s cap used to stop silently).
+        .previewWallHost(state, active: !player.expanded && !mapShown && !recapShown
+                                        && !peopleShown && !state.recapOpen)
         .sheet(isPresented: $state.cloudSyncOpen) {
             CloudSyncView().environmentObject(state).environment(\.palette, p)
         }
-        // "Connect Bandcamp" / "What's New" can be requested from inside Settings or Friends, but
+        // "Connect Bandcamp" / "What's New" can be requested from inside the people sheet, but
         // they present from the root, which can't present while a sheet is up — the flag stuck
         // and the button did nothing. Close the covering sheet first, then present.
         .onChange(of: state.showLogin) { _, open in
-            guard open, settingsShown || state.friendsBrowserOpen || recapShown || mapShown else { return }
+            guard open, peopleShown || recapShown || mapShown else { return }
             state.showLogin = false
             closeCoveringScreens()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { state.showLogin = true }
         }
         .onChange(of: state.showWhatsNew) { _, open in
-            guard open, settingsShown || state.friendsBrowserOpen || recapShown || mapShown else { return }
+            guard open, peopleShown || recapShown || mapShown else { return }
             state.showWhatsNew = false
             closeCoveringScreens()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { state.showWhatsNew = true }
@@ -104,7 +110,8 @@ struct RootView_iOS: View {
             case "search": tab = .search
             case "playlists": tab = .playlists
             case "wishlist": tab = .wishlist
-            case "settings": settingsShown = true
+            case "profile", "settings": peopleTab = .profile; peopleShown = true
+            case "friends": peopleTab = .friends; peopleShown = true
             default: break
             }
             // Test hook: YOIN_CREDIT=1 opens the most-credited person's profile; =search shows them
@@ -297,50 +304,55 @@ struct RootView_iOS: View {
             guard open else { return }
             state.showCollectionMap = false
             state.openedAlbumID = nil
-            // Requested from Settings (or Friends/recap): close that first, or the cover can't
+            // Requested from the people sheet (or the recap): close that first, or the cover can't
             // present and `mapShown` sticks — which also blocked the mini-player.
-            settingsShown = false
-            state.friendsBrowserOpen = false
+            peopleShown = false
             recapShown = false
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { mapShown = true }
-        }
-        .fullScreenCover(isPresented: $artistShown, onDismiss: { state.openedArtist = nil; state.openedArtistSourceURL = nil }) {
-            ArtistDetailView(artist: state.openedArtist ?? "").environment(\.palette, p)
         }
     }
 
     private func coverLayerB<V: View>(_ base: V, _ p: Palette) -> some View {
         base
         // The artist page can be requested from anywhere (Now Playing artist tap, external album
-        // page, Artists grid): dismiss any presented Now Playing cover, album, AND the Friends
-        // sheet first — a full-screen cover can't present over another cover or a sheet, which
-        // otherwise leaves `openedArtist` stuck and bricks every later tap.
+        // page, credit profile): close Now Playing, any pushed album and the covering sheets, then
+        // push the artist onto the current tab's stack. The request is consumed (set back to nil)
+        // so asking for the same artist again still fires.
         .onChange(of: state.openedArtist) { _, name in
-            guard name != nil, !artistShown else { return }
+            guard let name else { return }
+            let source = state.openedArtistSourceURL
+            state.openedArtist = nil
+            state.openedArtistSourceURL = nil
             player.expanded = false
             state.openedAlbumID = nil
+            artistRoute = nil
             closeCoveringScreens()   // Now Playing may be open over the map or the recap
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { artistShown = true }
+            let target = tab
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                artistRoute = ArtistRoute(name: name, sourceURL: source, tab: target)
+            }
         }
         // Keep an endless radio station fed as the queue advances.
         .onChange(of: player.index) { _, _ in state.radioTopUpIfNeeded(on: player) }
         // A new queue can start at the same index (0 → 0): check on the track, too.
         .onChange(of: player.current?.id) { _, _ in state.radioTopUpIfNeeded(on: player) }
-        .sheet(isPresented: $state.friendsBrowserOpen) {
-            FriendsRootView().environment(\.palette, p)
+        .sheet(isPresented: $peopleShown) {
+            PeopleSheet(tab: $peopleTab, openRecap: openRecapFromSheet)
+                .environment(\.palette, p)
                 // The sheet covers the tab bar's mini-player, so pin one inside it too.
                 .safeAreaInset(edge: .bottom) { pinnedMiniBar }
+                .preferredColorScheme(state.scheme)   // sheets don't inherit the app appearance — force it
         }
-        // Opening an album from inside a sheet (a friend-album row, or the recap opened from
-        // Settings) closes the sheet so the album page pushed in the tab beneath is visible.
+        // Opening an album from inside a sheet (a most-played row, a friend-album row) closes the
+        // sheet so the album page pushed in the tab beneath is visible.
         .onChange(of: state.openedAlbumID) { _, id in
             guard id != nil else { return }
-            closeCoveringScreens()   // friends, settings, recap, map — the album is pushed beneath
+            closeCoveringScreens()   // people sheet, recap, map — the album is pushed beneath
         }
         // Expanding Now Playing from the sheet's mini-player: close the sheet so the full-screen
         // player can present cleanly (you can't stack a full-screen cover over a sheet).
         .onChange(of: player.expanded) { _, exp in
-            if exp, state.friendsBrowserOpen { state.friendsBrowserOpen = false }
+            if exp, peopleShown { peopleShown = false }
         }
     }
 
@@ -364,36 +376,44 @@ struct RootView_iOS: View {
         .fullScreenCover(item: $state.firstListenAlbum) { album in
             FirstListenView(album: album).environment(\.palette, p)
         }
-        // Settings left the tab bar (Wishlist took its slot); it opens from the Library gear.
-        .sheet(isPresented: $settingsShown) {
-            NavigationStack {
-                SettingsView()
-                    .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button("Done") { settingsShown = false }
-                        }
-                    }
-            }
-            .environment(\.palette, p)
-            .preferredColorScheme(state.scheme)   // sheets don't inherit the app appearance — force it
-        }
     }
 
     /// Dismiss every screen that covers the tabs (sheets and full-screen covers), so something
     /// presented from the root — or pushed in a tab — is actually visible.
     private func closeCoveringScreens() {
-        if settingsShown { settingsShown = false }
-        if state.friendsBrowserOpen { state.friendsBrowserOpen = false }
+        if peopleShown { peopleShown = false }
         if recapShown { recapShown = false }
         if mapShown { mapShown = false }
         state.recapOpen = false
     }
 
-    /// Mini-player pinned inside screens that cover the tab bar's own accessory (friends sheet, map).
+    /// The people sheet's "Full Recap": the recap is a full-screen cover on the root, so close the
+    /// sheet first and present once it's gone.
+    private func openRecapFromSheet() {
+        peopleShown = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { recapShown = true }
+    }
+
+    /// The profile-photo button every tab carries (top trailing): opens the Profile | Friends sheet.
+    @ToolbarContentBuilder
+    private var profileToolbarItem: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            ProfilePhotoButton { peopleShown = true }
+        }
+    }
+
+    /// This tab's artist push: only the tab that asked for the artist shows it.
+    private func artistBinding(_ t: TabID) -> Binding<ArtistRoute?> {
+        Binding(get: { artistRoute?.tab == t ? artistRoute : nil },
+                set: { if $0 == nil, artistRoute?.tab == t { artistRoute = nil } })
+    }
+
+    /// Mini-player pinned inside screens that cover the tab bar's own accessory (people sheet, map).
     private var pinnedMiniBar: some View { PinnedMiniPlayer().environment(\.palette, pal) }
 
-    /// The four tabs with the native system tab bar; the mini-player rides in the iOS 26
-    /// bottom accessory (its own Liquid-Glass pill above the tab bar, Apple Music-style).
+    /// The Mac's three tabs (Library · Playlists · Wishlist) plus the system Search tab, with the
+    /// native tab bar; the mini-player rides in the iOS 26 bottom accessory (its own Liquid-Glass
+    /// pill above the tab bar, Apple Music-style).
     @ViewBuilder
     private func tabs(_ p: Palette) -> some View {
         TabView(selection: $tab) {
@@ -410,65 +430,17 @@ struct RootView_iOS: View {
                             return imported
                         }
                         .toolbar {
-                            // Signed out: Friends needs a Bandcamp account, and an empty library
-                            // has nothing to filter — keep just Settings + Connect.
-                            if state.isConnected {
-                                ToolbarItem(placement: .topBarLeading) {
-                                    Button { state.friendsBrowserOpen = true } label: { Image(systemName: "person.2") }
-                                        .accessibilityLabel("Friends")
-                                }
-                            }
+                            // An empty library has nothing to filter.
                             if !state.albums.isEmpty {
                                 ToolbarItem(placement: .principal) {
                                     LibraryFilterMenu().environment(\.palette, p)
                                 }
                             }
-                            ToolbarItem(placement: .topBarTrailing) {
-                                Button { settingsShown = true } label: { Image(systemName: "gearshape") }
-                                    .accessibilityLabel("Settings")
-                            }
+                            profileToolbarItem
                             connectToolbarItem
                         }
                         .albumDetailDestination(p, ns: zoomNS)
-                }
-            }
-            Tab("Search", systemImage: "magnifyingglass", value: TabID.search) {
-                NavigationStack {
-                    searchResults
-                        .creditDestinations()
-                        .navigationDestination(item: $creditHookRoute) { CreditProfileView(key: $0.key) }
-                        .navigationTitle("Search")
-                        .searchable(text: $query, isPresented: $searchActive,
-                                    placement: .navigationBarDrawer(displayMode: .always),
-                                    prompt: "Albums & artists")
-                        .onChange(of: state.openedAlbumID) { _, id in if id != nil { searchActive = false } }
-                        .onDisappear { searchActive = false }   // any other push (artist, external album)
-                        .toolbar {
-                            ToolbarItem(placement: .topBarLeading) {
-                                Button { mapShown = true } label: { Image(systemName: "map") }
-                                    .accessibilityLabel("Collection map")
-                            }
-                            ToolbarItem(placement: .topBarTrailing) {
-                                Menu {
-                                    Button { importingSongs = true } label: {
-                                        Label("Import songs", systemImage: "square.and.arrow.down")
-                                    }
-                                    Button { Task { await state.syncBandcamp(announce: true) } } label: {
-                                        Label("Refresh Bandcamp albums", systemImage: "arrow.clockwise")
-                                    }
-                                } label: {
-                                    Image(systemName: "plus")
-                                }
-                            }
-                        }
-                        .fileImporter(isPresented: $importingSongs,
-                                      allowedContentTypes: [.audio, .folder],
-                                      allowsMultipleSelection: true) { result in
-                            if case let .success(urls) = result {
-                                for url in urls { state.importSecurityScoped(url) }
-                            }
-                        }
-                        .albumDetailDestination(p, ns: zoomNS)
+                        .artistDestination(artistBinding(.library))
                 }
             }
             Tab("Playlists", systemImage: "music.note.list", value: TabID.playlists) {
@@ -477,6 +449,8 @@ struct RootView_iOS: View {
                         .cabinPage()
                         .navigationTitle("Playlists")
                         .navigationBarTitleDisplayMode(.inline)   // centred, like Search + Wishlist
+                        .toolbar { profileToolbarItem }
+                        .artistDestination(artistBinding(.playlists))
                     // NOTE: albumDetailDestination is applied *inside* the playlist/set detail
                     // (PlaylistsView), not here — at the root it would compete with the
                     // selectedPlaylistID destination and pop back to the list.
@@ -497,7 +471,47 @@ struct RootView_iOS: View {
                                 Button { mapShown = true } label: { Image(systemName: "map") }
                                     .accessibilityLabel("Collection map")
                             }
+                            profileToolbarItem
                         }
+                        .artistDestination(artistBinding(.wishlist))
+                }
+            }
+            // The system search tab: on iPhone it sits apart at the end of the tab bar and its
+            // field moves to the bottom, Apple Music-style.
+            Tab(value: TabID.search, role: .search) {
+                NavigationStack {
+                    searchResults
+                        .creditDestinations()
+                        .navigationDestination(item: $creditHookRoute) { CreditProfileView(key: $0.key) }
+                        .navigationTitle("Search")
+                        .searchable(text: $query, isPresented: $searchActive, prompt: "Albums & artists")
+                        .onChange(of: state.openedAlbumID) { _, id in if id != nil { searchActive = false } }
+                        .onDisappear { searchActive = false }   // any other push (artist, external album)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Menu {
+                                    Button { importingSongs = true } label: {
+                                        Label("Import songs", systemImage: "square.and.arrow.down")
+                                    }
+                                    Button { Task { await state.syncBandcamp(announce: true) } } label: {
+                                        Label("Refresh Bandcamp albums", systemImage: "arrow.clockwise")
+                                    }
+                                } label: {
+                                    Image(systemName: "plus")
+                                }
+                                .accessibilityLabel("Add music")
+                            }
+                            profileToolbarItem
+                        }
+                        .fileImporter(isPresented: $importingSongs,
+                                      allowedContentTypes: [.audio, .folder],
+                                      allowsMultipleSelection: true) { result in
+                            if case let .success(urls) = result {
+                                for url in urls { state.importSecurityScoped(url) }
+                            }
+                        }
+                        .albumDetailDestination(p, ns: zoomNS)
+                        .artistDestination(artistBinding(.search))
                 }
             }
         }
@@ -509,10 +523,11 @@ struct RootView_iOS: View {
         .onChange(of: state.scheme) { _, s in applyInterfaceStyle(s, animated: true) }
         .onAppear { applyInterfaceStyle(state.scheme, animated: false) }
         // Album detail is pushed inside the active tab (not presented), so the native tab
-        // bar + mini-player accessory stay on screen. Clear it when switching tabs so a
-        // stale push doesn't ride along to another tab.
+        // bar + mini-player accessory stay on screen. Clear it (and a pushed artist) when
+        // switching tabs so a stale push doesn't ride along to another tab.
         .onChange(of: tab) { _, _ in
             if state.openedAlbumID != nil { state.openedAlbumID = nil }
+            if artistRoute != nil { artistRoute = nil }
         }
         // Native iOS 26 mini-player: the bar rides in the system bottom accessory (so it's the
         // same size as the tab bar) and, with `.tabBarMinimizeBehavior(.onScrollDown)`, the tab
@@ -931,6 +946,15 @@ private struct LibraryFilterMenu: View {
     }
 }
 
+/// An artist page pushed on one tab's stack: who, a Bandcamp album URL to find their bio and
+/// discography from (the album page or track you came from), and the tab that asked.
+struct ArtistRoute: Hashable, Identifiable {
+    let name: String
+    let sourceURL: String?
+    let tab: RootView_iOS.TabID
+    var id: String { name }
+}
+
 /// Pushes `AlbumDetailView` onto the current tab's navigation stack when an album is opened,
 /// so the native tab bar + mini-player accessory stay visible (vs. a full-screen cover that
 /// would hide them). Driven by the shared `openedAlbumID` so every entry point keeps working.
@@ -1002,6 +1026,13 @@ extension View {
 
     func albumDetailDestination(_ p: Palette, ns: Namespace.ID) -> some View {
         modifier(AlbumDetailDestination(p: p, ns: ns))
+    }
+
+    /// Push the artist page onto this tab's stack while `route` is set.
+    func artistDestination(_ route: Binding<ArtistRoute?>) -> some View {
+        navigationDestination(item: route) { r in
+            ArtistDetailView(artist: r.name, sourceURL: r.sourceURL)
+        }
     }
 
     /// Attach the mini-player bottom accessory only when `show` is true. Toggling the modifier

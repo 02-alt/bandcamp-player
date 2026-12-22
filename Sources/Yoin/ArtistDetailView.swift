@@ -1,12 +1,16 @@
 #if os(iOS)
 import SwiftUI
 
-/// Full-screen artist page: a round hero, the artist's origin + bio (Wikipedia via MusicBrainz,
-/// then Genius / Bandcamp band page), the albums you own by them, and — when you own nothing —
-/// their Bandcamp discography so you can preview & buy. Driven by `state.openedArtist`; presented
-/// as a full-screen cover in `RootView_iOS` (Now Playing artist tap, Artists grid, album pages).
+/// Artist page: a round hero, the artist's origin + bio (Wikipedia via MusicBrainz, then Genius /
+/// Bandcamp band page), the albums you own by them, and — when you own nothing — their Bandcamp
+/// discography so you can preview & buy. Always pushed on a navigation stack: on the tab's stack
+/// by `RootView_iOS` (`state.openedArtist` — Now Playing, credit, wishlist and friend album
+/// pages), or on top of the album page it was opened from.
 struct ArtistDetailView: View {
     let artist: String
+    /// A Bandcamp album URL by this artist from the page you came from, to find the bio and
+    /// discography when you own nothing by them.
+    var sourceURL: String? = nil
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
@@ -40,10 +44,10 @@ struct ArtistDetailView: View {
         return t
     }
     /// Any known Bandcamp album URL for this artist — used to fetch the bio + discography. The
-    /// entry point may hand one in (`openedArtistSourceURL`), e.g. the album page you came from.
+    /// entry point may hand one in (`sourceURL`), e.g. the album page you came from.
     private var sourceItemURL: String? {
         albums.first(where: { $0.bandcampItemURL != nil })?.bandcampItemURL
-            ?? state.openedArtistSourceURL
+            ?? sourceURL
             ?? nowPlayingHere?.previewSourceURL
             ?? state.wishlist.first(where: { matches($0.artist) })?.bandcampItemURL
     }
@@ -71,16 +75,11 @@ struct ArtistDetailView: View {
         .scrollIndicators(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .cabinPage()
-        .overlay(alignment: .topTrailing) { closeButton }
-        // A tapped discography album opens the external album page as a cover over this one
-        // (a NavigationStack here rendered at a constrained width inside the full-screen cover).
-        .fullScreenCover(item: $route) { r in
-            ExternalAlbumCover(album: r.album)
-                .environment(\.palette, p)
+        .navigationBarTitleDisplayMode(.inline)
+        // A tapped discography album pushes the external album page on the same stack.
+        .navigationDestination(item: $route) { r in
+            ExternalAlbumDetailView(album: r.album, note: "On Bandcamp").environment(\.palette, p)
         }
-        #if os(iOS)
-        .previewWallHost(state, active: route == nil)
-        #endif
         .task(id: artist) { await load() }
     }
 
@@ -199,48 +198,12 @@ struct ArtistDetailView: View {
         }
     }
 
-    // MARK: Chrome
-
-    private var closeButton: some View {
-        Button { dismiss() } label: {
-            Image(systemName: "xmark").font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(p.text).frame(width: 36, height: 36)
-                .background(Circle().fill(p.glassFill))
-                .overlay(Circle().strokeBorder(p.edgeSoft, lineWidth: 1))
-        }
-        .buttonStyle(.soft)
-        .padding(.trailing, Space.s4).padding(.top, Space.s4)
-    }
-
     private func openOwned(_ album: Album) {
-        // Library album: request it, then dismiss so it pushes onto the tab stack beneath.
-        state.openedAlbumID = album.id
+        // Library album: pop this page first, then open the album — it pushes on the tab's stack,
+        // or (opened from an album page) that page switches to it. Doing both at once raced the pop.
         dismiss()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { state.openedAlbumID = album.id }
     }
 }
 
-/// The external (not-owned) album page shown over the artist page — a full-width cover with a
-/// back button (ExternalAlbumDetailView is a plain ScrollView, so it fills the screen here; a
-/// NavigationStack inside a full-screen cover renders at a constrained width on iOS 26).
-private struct ExternalAlbumCover: View {
-    let album: Album
-    @Environment(\.palette) private var p
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        ExternalAlbumDetailView(album: album, note: "On Bandcamp")
-            .environment(\.palette, p)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .overlay(alignment: .topLeading) {
-                Button { dismiss() } label: {
-                    Image(systemName: "chevron.left").font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(p.text).frame(width: 36, height: 36)
-                        .background(Circle().fill(p.glassFill))
-                        .overlay(Circle().strokeBorder(p.edgeSoft, lineWidth: 1))
-                }
-                .buttonStyle(.soft)
-                .padding(.leading, Space.s4).padding(.top, Space.s4)
-            }
-    }
-}
 #endif

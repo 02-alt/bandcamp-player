@@ -1561,9 +1561,6 @@ final class AppState: ObservableObject {
         var seen = Set<String>()
     }
 
-    /// Whether the Friends browser sheet is showing (an AppState flag so a friend-album row can
-    /// close it and open the owned album underneath).
-    @Published var friendsBrowserOpen = false
     @Published var friends: [Friend] = []
     @Published var friendsLoad: FriendsLoad = .idle
     @Published var friendColl: [Int: FriendItems] = [:]

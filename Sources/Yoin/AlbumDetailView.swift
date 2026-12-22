@@ -121,12 +121,10 @@ struct AlbumDetailView: View {
                 .environment(\.palette, basePalette).environmentObject(state)
         }
         #if os(iOS)
-        .sheet(isPresented: $showArtist) {
-            // The full artist page (avatar, Play, bio, discography) as a bottom sheet.
-            ArtistDetailView(artist: live.artist)
+        // The full artist page (avatar, Play, bio, discography), pushed on this tab's stack.
+        .navigationDestination(isPresented: $showArtist) {
+            ArtistDetailView(artist: live.artist, sourceURL: live.bandcampItemURL)
                 .environment(\.palette, basePalette)
-                .presentationDetents([.large])
-                .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $firstListenTipShown, onDismiss: { firstListenTipSeen = true }) {
             firstListenTip
