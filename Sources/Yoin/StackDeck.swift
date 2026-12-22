@@ -117,14 +117,20 @@ struct StackDeck: View {
 
     // MARK: Sleeve
 
+    /// A sleeve's corner radius, shared by the face's bottom corners and the spine's far ones.
+    static let sleeveCorner: CGFloat = 3
+    static let faceShape = UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: sleeveCorner,
+                                                  bottomTrailingRadius: sleeveCorner, topTrailingRadius: 0,
+                                                  style: .continuous)
+
     private func face(_ c: Card) -> some View {
-        AlbumArt(album: c.album, corner: 3)
+        // Face and spine are one board folded along the top edge: the face is square where it
+        // meets the spine and rounded only at the bottom, the spine rounded only at its far edge,
+        // so no corner leaves a see-through notch between them.
+        AlbumArt(album: c.album, corner: 0)
             .overlay { SleeveLight(shade: c.shade) }
-            .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 3, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
-            }
+            .clipShape(Self.faceShape)
+            .overlay { Self.faceShape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75) }
             .shadow(color: .black.opacity(0.28), radius: 10, y: 6)
             .modifier(PlayingCoverMark(active: c.album.id == playingID, side: c.side))
     }
@@ -323,6 +329,20 @@ struct StackDeck: View {
     private func appear() {
         guard !appeared else { return }
         appeared = true
+        // QA hook: CABIN_STACK_FRONT=<title words> puts that album in front (screenshots).
+        if let t = ProcessInfo.processInfo.environment["CABIN_STACK_FRONT"] {
+            // Re-applied a few times: the library may still be loading, and a launch sync resets
+            // the front album.
+            let frac = Double(ProcessInfo.processInfo.environment["CABIN_STACK_POS"] ?? "") ?? 0
+            for delay in [0.0, 1.0, 2.5, 4.0, 5.5] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                    guard let i = state.visibleAlbums.firstIndex(where: { $0.title.localizedCaseInsensitiveContains(t) }) else { return }
+                    tween = nil
+                    state.front = i
+                    live = Double(i) + frac
+                }
+            }
+        }
         live = Double(state.front)
         // QA hook: CABIN_STACK_POS=0…1 holds the crate part-way through a flip (screenshots).
         if let f = ProcessInfo.processInfo.environment["CABIN_STACK_POS"].flatMap(Double.init) {
@@ -426,43 +446,84 @@ struct StackCrate: View {
     @Environment(\.palette) private var p
     @Environment(\.horizontalSizeClass) private var hSize
     var coverNS: Namespace.ID?
+    /// The title block's height (measured), for centring the sleeves + title as one group.
+    @State private var titleHeight: CGFloat = 76
+
+    /// Room under the front sleeve for its playing dot before the title starts.
+    private static let titleGap: CGFloat = 22
 
     var body: some View {
-        let a = state.current
-        VStack(spacing: Space.s4) {
-            StackDeck(coverNS: coverNS, widthShare: hSize == .regular ? 0.5 : 0.8)
-                // The pull lifts the deck (you push the first sleeve back into the crate); the
-                // ring and words come up from below it, where an earlier record would.
-                .offset(y: -pull.shown)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.top, Space.s5)
-                .overlay(alignment: .bottom) {
-                    CratePullIndicator(pull: pull, pointsUp: true)
-                        .offset(y: 26 - pull.shown * 0.5)
-                }
-                // Sleeves leaving the front pass over the title, then off the screen.
-                .zIndex(1)
-            VStack(spacing: Space.s2) {
-                ZStack(alignment: .top) {
-                    // Two-line placeholder keeps the deck from jumping between short and long titles.
-                    Text("X\nX").font(.uiTitle.weight(.bold)).hidden().accessibilityHidden(true)
-                    VStack(spacing: 4) {
-                        Text(a.title)
-                            .font(.uiTitle.weight(.bold)).kerning(-0.4)
-                            .foregroundStyle(p.text)
-                            .multilineTextAlignment(.center).lineLimit(2)
-                        Text(a.year.isEmpty ? a.artist : "\(a.artist), \(a.year)")
-                            .font(.system(size: 16, design: .serif).italic())
-                            .foregroundStyle(p.muted).lineLimit(1)
-                    }
-                    .id(a.id)
-                    .transition(.blurReplace)
-                }
+        GeometryReader { geo in
+            let share: CGFloat = hSize == .regular ? 0.5 : 0.8
+            // The deck leaves room for the title under it, so the sleeve is sized the same as before.
+            let deck = CGSize(width: geo.size.width, height: max(200, geo.size.height - titleHeight - Self.titleGap))
+            let faces = StackDeck.restingFaces(in: deck, share: share)
+            let front = faces.first ?? .zero
+            let top = (faces.last?.minY ?? 0) - 14            // the back sleeve's spine
+            // Sleeves and title are one group (the title belongs to the front sleeve), centred.
+            let block = front.maxY + Self.titleGap + titleHeight - top
+            let dy = max(0, (geo.size.height - block) / 2) - top
+            let titleY = front.maxY + dy + Self.titleGap
+            ZStack(alignment: .top) {
+                StackDeck(coverNS: coverNS, widthShare: share)
+                    .frame(width: deck.width, height: deck.height)
+                    .offset(y: dy - pull.shown)
+                title
+                    .padding(.horizontal, Space.s5)
+                    .frame(width: geo.size.width)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { titleHeight = $0 }
+                    .offset(y: titleY - pull.shown)
+                    // Over the deck: a sleeve leaving the front slides down *behind* the title,
+                    // then off the screen.
+                    .zIndex(1)
+                // The pull lifts sleeves and title together (you push the first sleeve back into
+                // the crate); the ring and words come up from below, where an earlier record would.
+                CratePullIndicator(pull: pull, pointsUp: true)
+                    .offset(y: titleY + titleHeight + Space.s3 - pull.shown * 0.55)
+                    .zIndex(2)
             }
-            .padding(.horizontal, Space.s5)
-            .padding(.bottom, Space.s5)
-            .animation(.easeInOut(duration: 0.3), value: a.id)
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
         }
+    }
+
+    private func titleText(_ a: Album, title: Color, artist: Color) -> some View {
+        VStack(spacing: 4) {
+            Text(a.title)
+                .font(.uiTitle.weight(.bold)).kerning(-0.4)
+                .foregroundStyle(title)
+                .multilineTextAlignment(.center).lineLimit(2)
+            Text(a.year.isEmpty ? a.artist : "\(a.artist), \(a.year)")
+                .font(.system(size: 16, design: .serif).italic())
+                .foregroundStyle(artist).lineLimit(1)
+        }
+    }
+
+    private var title: some View {
+        let a = state.current
+        return ZStack(alignment: .top) {
+            // Two-line placeholder keeps the block's height steady between short and long titles.
+            Text("X\nX").font(.uiTitle.weight(.bold)).hidden().accessibilityHidden(true)
+            titleText(a, title: p.text, artist: p.muted)
+                // Readable over any sleeve sliding behind, with no visible shape: a feathered glow
+                // in the page's own colour, the shape of the letters themselves (a blurred copy),
+                // so over the plain background it disappears and over a cover it only darkens
+                // (or, in light mode, lightens) the art right around the strokes.
+                .background {
+                    ZStack {
+                        // Wide and faint, then tight around the strokes for edge contrast (the
+                        // thin grey artist line needs it most over light art).
+                        titleText(a, title: p.page, artist: p.page).blur(radius: 10).opacity(0.55)
+                        titleText(a, title: p.page, artist: p.page).blur(radius: 3).opacity(0.5)
+                    }
+                    .accessibilityHidden(true)
+                }
+                .shadow(color: p.page.opacity(0.35), radius: 2)
+            .id(a.id)
+            .transition(.blurReplace)
+        }
+        .padding(.vertical, Space.s3)
+        .frame(maxWidth: .infinity)
+        .animation(.easeInOut(duration: 0.3), value: a.id)
     }
 }
 
@@ -496,7 +557,11 @@ struct SleeveSpine: View {
                 .padding(.horizontal, h * 0.6)
             }
         }
-        .clipShape(Rectangle())
+        // The far (back) edge carries the sleeve's rounded corners; the fold, where it meets the
+        // face's square top edge, stays square — one continuous board.
+        .clipShape(UnevenRoundedRectangle(topLeadingRadius: StackDeck.sleeveCorner, bottomLeadingRadius: 0,
+                                          bottomTrailingRadius: 0, topTrailingRadius: StackDeck.sleeveCorner,
+                                          style: .continuous))
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .task(id: album.id) {
