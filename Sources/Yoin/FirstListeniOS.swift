@@ -68,6 +68,9 @@ struct FirstListenView: View {
     /// The one-time "effects live under the cover" dip has run (or the user found the drawer).
     @AppStorage("cabin.fxNudgeSeen") private var fxNudgeSeen = false
     @State private var fxDip: CGFloat = 0           // the cover's one-time downward nudge
+    /// The corner hint spells itself out only on the visit that plays the one-time dip; after
+    /// that it's just the icon.
+    @State private var hintSpelledOut = false
 
     private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
@@ -650,23 +653,42 @@ struct FirstListenView: View {
             .animation(.easeOut(duration: 0.2), value: activeEffects)
     }
 
-    private var effectsHint: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Image(systemName: "dial.low.fill").font(.system(size: 10, weight: .semibold))
-            if activeEffects.isEmpty {
-                Text("Effects")
-                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
-            } else {
-                Text(activeEffects.joined(separator: " · "))
-                    .multilineTextAlignment(.trailing)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
+    /// First visit: the icon + "Effects ⌄" or the names of what's on. After that, the icon alone —
+    /// brighter with a small dot when an effect is on (VoiceOver reads the names).
+    @ViewBuilder private var effectsHint: some View {
+        let on = !activeEffects.isEmpty
+        if hintSpelledOut {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Image(systemName: "dial.low.fill").font(.system(size: 10, weight: .semibold))
+                if on {
+                    Text(activeEffects.joined(separator: " · "))
+                        .multilineTextAlignment(.trailing)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("Effects")
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+                }
             }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(p.muted)
+            .padding(.vertical, 6)   // a fingertip-sized target around small type
+            .contentShape(Rectangle())
+        } else {
+            Image(systemName: "dial.low.fill")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(on ? p.text : p.muted2)
+                .overlay(alignment: .topTrailing) {
+                    if on {
+                        Circle().fill(p.accent).frame(width: 5, height: 5)
+                            .overlay(Circle().strokeBorder(p.page, lineWidth: 1))
+                            .offset(x: 3, y: -2)
+                    }
+                }
+                .frame(width: 44, height: 30, alignment: .trailing)   // a fingertip target, flush right
+                .contentShape(Rectangle())
+                .animation(.easeOut(duration: 0.2), value: on)
         }
-        .font(.system(size: 12, weight: .medium))
-        .foregroundStyle(p.muted)
-        .padding(.vertical, 6)   // a fingertip-sized target around small type
-        .contentShape(Rectangle())
     }
 
     /// The effects in play, by their full names, in the panel's order.
@@ -812,6 +834,7 @@ struct FirstListenView: View {
     private func playFXNudge() async {
         let hook = ProcessInfo.processInfo.environment["YOIN_FX_NUDGE"]
         if hook != nil { fxNudgeSeen = false }
+        hintSpelledOut = !fxNudgeSeen
         guard !fxNudgeSeen, !reduceMotion, !(isSession && !introSeen) else { return }
         let landscape = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?
             .effectiveGeometry.interfaceOrientation.isLandscape ?? false
