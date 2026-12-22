@@ -61,6 +61,17 @@ enum ArtworkCache {
         return img
     }
 
+    /// The cover an `AlbumArt` on screen has already loaded, without decoding or downloading
+    /// anything (nil if it hasn't loaded yet). For the cover flight's still image.
+    static func loadedCover(_ album: Album) -> PlatformImage? {
+        if let d = album.artworkData {
+            let fp = "\(d.count):\(d.first ?? 0):\(d.last ?? 0)"
+            return cached("id:\(album.id.uuidString):\(fp):\(Int(coverMaxPixel))" as NSString)
+        }
+        if let url = album.artworkURL { return cached("\(url.absoluteString):\(Int(coverMaxPixel))" as NSString) }
+        return nil
+    }
+
     /// Synchronous embedded decode — used by single-cover consumers (mini-players, Now Playing)
     /// where a one-off decode is fine. Returns a cache hit instantly; otherwise decodes on the
     /// caller's thread (downsampled). Scrolling surfaces should use the async `embedded(...)`.

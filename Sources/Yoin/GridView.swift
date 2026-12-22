@@ -80,7 +80,7 @@ struct SearchGrid: View {
         }
         .buttonStyle(.soft(press: Press.large))
         .coverFlightSource(album.id, scope: .search, flight: state.coverFlight, corner: CoverGrid.corner,
-                           shadow: p.shadow(0.3), radius: 14, y: 10, square: true)
+                           shadowOpacity: CoverFlight.opacity(0.3, p), radius: 14, y: 10, square: true)
         .nativeContextMenu { albumMenuItems(for: album, state: state, player: player) }
     }
 
@@ -197,7 +197,7 @@ struct LibrarySearchResults: View {
                             }
                             .buttonStyle(.soft(press: Press.large))
                             .coverFlightSource(album.id, scope: .search, flight: state.coverFlight, corner: CoverGrid.corner,
-                                               shadow: p.shadow(0.3), radius: 14, y: 10, square: true)
+                                               shadowOpacity: CoverFlight.opacity(0.3, p), radius: 14, y: 10, square: true)
                             .nativeContextMenu { albumMenuItems(for: album, state: state, player: player) }
                         }
                     }

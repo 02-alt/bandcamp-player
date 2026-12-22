@@ -181,6 +181,20 @@ struct RootView_iOS: View {
                         state.openAlbumFromCover(id)
                     }
                 }
+                // CABIN_FLIGHT_SWIPE=<s>: then a scripted swipe right (the swipe-back code path,
+                // fed a 0.3 s finger track instead of touches), released fast.
+                if let b = ProcessInfo.processInfo.environment["CABIN_FLIGHT_SWIPE"].flatMap(Double.init) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + (Double(d) ?? 4) + b) {
+                        state.coverFlight.dragBegan(state: state)
+                        for i in 1...18 {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) / 60) {
+                                let x = CGFloat(i) * 7, y = CGFloat(i) * 2
+                                if i < 18 { state.coverFlight.dragChanged(CGSize(width: x, height: y)) }
+                                else { state.coverFlight.dragEnded(CGSize(width: x, height: y), velocity: CGSize(width: 900, height: 200), state: state) }
+                            }
+                        }
+                    }
+                }
                 // CABIN_FLIGHT_BACK=<s>: then fly back home, as the page's Back button does.
                 if let b = ProcessInfo.processInfo.environment["CABIN_FLIGHT_BACK"].flatMap(Double.init) {
                     DispatchQueue.main.asyncAfter(deadline: .now() + (Double(d) ?? 4) + b) {
@@ -1153,16 +1167,20 @@ private struct AlbumDetailHost: View {
     }
 }
 
-/// The album page under a cover flight: slides with the flight's progress, cover hidden meanwhile.
+/// The album page under a cover flight: its cover hidden while the copy flies, and a swipe right
+/// from anywhere takes it back (the cover follows the finger home).
 private struct FlightPage: ViewModifier {
+    @EnvironmentObject var state: AppState
     @ObservedObject var flight: CoverFlight
     let id: UUID
     let scope: CoverFlight.Scope?
     func body(content: Content) -> some View {
         content
-            .modifier(PageReveal(progress: flight.hiddenID == id ? flight.progress : 1))
             .environment(\.hiddenCoverID, flight.hiddenID)
             .environment(\.coverFlightScope, scope)
+            .gesture(SwipeBack(began: { flight.dragBegan(state: state) },
+                               changed: { flight.dragChanged($0) },
+                               ended: { flight.dragEnded($0, velocity: $1, state: state) }))
     }
 }
 

@@ -468,7 +468,7 @@ struct AlbumDetailView: View {
         }
             // Where a cover flying out of the library lands (and leaves from, on Back); hidden
             // while its copy is in the air.
-            .coverFlightTarget(live.id, flight: state.coverFlight, sleeve: state.crateStyle == .stack, shadow: p.shadow(0.5))
+            .coverFlightTarget(live.id, flight: state.coverFlight)
             .opacity(live.id == hiddenCoverID ? 0 : 1)
             .onTapGesture {
                 withAnimation(reduceMotion ? nil : Motion.zoom) { coverZoomed = true }

@@ -286,7 +286,7 @@ struct LibraryWheel: View {
                         Color.clear.frame(width: big, height: big)
                             .allowsHitTesting(false)
                             .coverFlightSource(centered.id, scope: .library, flight: state.coverFlight, corner: 14,
-                                               shadow: .black.opacity(0.55), radius: 20, y: 12)
+                                               shadowOpacity: 0.55, radius: 20, y: 12)
                     }
                 }
                 // The pull moves the whole wheel down, like a scroll view's overscroll.

@@ -237,7 +237,13 @@ final class AppState: ObservableObject {
             withAnimation(.easeInOut(duration: 0.6)) { self.coverWash = wash }
         }
     }
-    @Published var openedAlbumID: UUID?
+    @Published var openedAlbumID: UUID? {
+        didSet {
+            #if os(iOS)
+            if openedAlbumID == nil { coverFlight.pageClosed() }
+            #endif
+        }
+    }
     /// When set, the artist page opens for this artist name (from the Now Playing artist tap, the
     /// Artists grid, etc.). Presented as a full-screen cover in RootView_iOS.
     @Published var openedArtist: String?

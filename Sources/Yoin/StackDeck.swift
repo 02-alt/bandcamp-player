@@ -87,7 +87,7 @@ struct StackDeck: View {
                         .frame(width: front.width, height: front.height)
                         // Measured before `.position`, which fills the whole deck.
                         .coverFlightSource(state.current.id, scope: .library, flight: state.coverFlight, corner: Self.corner,
-                                           sleeve: true, shadow: .black.opacity(0.28), radius: 10, y: 6)
+                                           sleeve: true, shadowOpacity: 0.28, radius: 10, y: 6)
                         .position(x: front.midX, y: front.midY)
                         .allowsHitTesting(false)
                 }
@@ -139,8 +139,14 @@ struct StackDeck: View {
     /// A sleeve's face. Face and spine are one board folded along the top edge: the face is square
     /// where it meets the spine and rounded only at the bottom, the spine rounded only at its far
     /// edge, so no corner leaves a see-through notch between them. Shared with `SleeveCover`.
-    static func sleeveFace(album: Album, shade: Double) -> some View {
-        AlbumArt(album: album, corner: 0)
+    static func sleeveFace(album: Album, shade: Double, image: UIImage? = nil) -> some View {
+        Group {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()   // drawn synchronously (flight)
+            } else {
+                AlbumArt(album: album, corner: 0)
+            }
+        }
             .overlay { SleeveLight(shade: shade) }
             .clipShape(faceShape)
             .overlay { faceShape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75) }
