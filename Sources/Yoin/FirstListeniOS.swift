@@ -46,6 +46,12 @@ struct FirstListenView: View {
     // UNDER this full-screen cover.
     @State private var fxShown = false
     @State private var addChooser: AppState.AddToChooser?
+    // The effects drawer under the cover (portrait): pull the cover down to slide it out.
+    @State private var fxOpen = false
+    @State private var fxOffset: CGFloat = 0        // how far it's pulled out, 0 … fxPanelHeight
+    @State private var fxBase: CGFloat?             // fxOffset when the current drag began
+    private let fxPanelHeight: CGFloat = 176
+    private var fxProgress: CGFloat { min(1, max(0, fxOffset / fxPanelHeight)) }
     @AppStorage("cabin.firstListenIntroSeen") private var introSeen = false
 
     private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
@@ -102,26 +108,47 @@ struct FirstListenView: View {
                             .padding(pagePad)
                             .frame(width: geo.size.width, height: geo.size.height)
                     } else {
+                        // The cover inside the pager: square, centred in the pager's height.
+                        let pagerH = hero + 28 - Space.s3 - 8
+                        let coverSide = min(content, pagerH)
                         VStack(spacing: Space.s6) {
                             VStack(spacing: Space.s3) {
                                 grabber
                                 header
                             }
+                            .contentShape(Rectangle())
+                            .gesture(dismissDrag)
 
                             // No top Spacer → the cover rides high like Apple Music; the single
                             // bottom Spacer lets the title / scrubber / controls fill the lower half.
                             // The panel + dots together take `hero + 28`.
                             VStack(spacing: Space.s3) {
                                 swipeHero.frame(width: content)
-                                dots(current: heroPage)   // under the panel, so the cover never hides it
+                                dotsRow(width: coverSide)   // under the panel, so the cover never hides it
                             }
                             .frame(width: content, height: hero + 28)
+                            // The effects drawer slides out from under the cover, over what's below.
+                            .overlay(alignment: .top) {
+                                effectsDrawer(coverSide: coverSide)
+                                    .padding(.top, (pagerH - coverSide) / 2)
+                            }
+                            .zIndex(1)
 
-                            titleBlock.frame(maxWidth: content)
-                            scrubber.frame(maxWidth: content)
-                            transport
-                            bottomBar.frame(maxWidth: content)
-                            Spacer(minLength: 0)
+                            // Pull down here (or on the header) to close; the cover's own pull is
+                            // the effects drawer.
+                            VStack(spacing: Space.s6) {
+                                Group {
+                                    titleBlock.frame(maxWidth: content)
+                                    scrubber.frame(maxWidth: content)
+                                }
+                                .opacity(1 - fxProgress)
+                                .allowsHitTesting(!fxOpen)
+                                transport
+                                bottomBar.frame(maxWidth: content)
+                                Spacer(minLength: 0)
+                            }
+                            .contentShape(Rectangle())
+                            .gesture(dismissDrag)
                         }
                         // Extra bottom inset lifts the player off the home-indicator edge.
                         .padding(.horizontal, pagePad)
@@ -131,7 +158,7 @@ struct FirstListenView: View {
                     }
                 }
                 .offset(y: dragOffset)
-                .gesture(dismissDrag)
+                .gesture(dismissDrag, including: geo.size.width > geo.size.height ? .all : .subviews)
             }
 
             if finished { endCard.transition(.opacity) }
@@ -154,6 +181,7 @@ struct FirstListenView: View {
             switch ProcessInfo.processInfo.environment["YOIN_FL_PANEL"] {
             case "lyrics": heroPage = 2; landIndex = 1
             case "info": heroPage = 0; landIndex = 0
+            case "fx": setFX(open: true)
             default: break
             }
             // Test hook: force the interface orientation (no simulators on this Mac).
@@ -215,6 +243,7 @@ struct FirstListenView: View {
         .tabViewStyle(.page(indexDisplayMode: .never))
         .onChange(of: heroPage, initial: true) { _, page in
             if page == 2 { Task { await loadLyrics() } }
+            if page != 1, fxOpen { setFX(open: false) }
         }
     }
 
@@ -316,7 +345,7 @@ struct FirstListenView: View {
     private var coverPage: some View {
         VStack {
             Spacer(minLength: 0)
-            Button { openAlbum() } label: {
+            Button { if fxOpen { setFX(open: false) } else { openAlbum() } } label: {
                 // Square container drives layout; the image fills + clips inside it, so a
                 // non-square (imported) cover is always cropped square, never letterboxed.
                 Color.clear
@@ -330,8 +359,10 @@ struct FirstListenView: View {
             }
             .buttonStyle(.soft(hover: 1.0, press: Press.surface, brighten: 0))
             .contextMenu { coverMenu }
+            .gesture(VerticalPan(onChange: fxDragChanged, onEnd: fxDragEnded))
             .accessibilityLabel("Album cover, \(album.title)")
-            .accessibilityHint("Opens the album. Swipe left for lyrics, right for info. Touch and hold for more actions.")
+            .accessibilityHint("Opens the album. Swipe left for lyrics, right for info, down for effects. Touch and hold for more actions.")
+            .accessibilityAction(named: fxOpen ? "Hide effects" : "Show effects") { setFX(open: !fxOpen) }
             Spacer(minLength: 0)
         }
     }
@@ -561,6 +592,176 @@ struct FirstListenView: View {
                 .frame(width: 26, height: 26)
                 .accessibilityLabel("AirPlay and output device")
         }
+    }
+
+    // MARK: Effects drawer (pull the cover down)
+
+    /// The page dots, plus — while the drawer is closed — a tiny note of the effects that are on,
+    /// sitting under the cover's trailing edge. Tapping it opens the drawer.
+    private func dotsRow(width: CGFloat) -> some View {
+        dots(current: heroPage)
+            .frame(width: width)
+            .overlay(alignment: .trailing) {
+                if !activeEffects.isEmpty && heroPage == 1 {
+                    Button { setFX(open: true) } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "dial.low.fill").font(.system(size: 8, weight: .bold))
+                            Text(activeEffects.joined(separator: " · "))
+                                .font(.system(size: 10, weight: .medium))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(p.muted2)
+                        .padding(.vertical, 6)   // a fingertip-sized target around tiny type
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.soft(hover: 1.0, press: Press.small, brighten: 0))
+                    .frame(maxWidth: width / 2 - 24, alignment: .trailing)
+                    .opacity(1 - fxProgress)
+                    .transition(.opacity)
+                    .accessibilityLabel("Effects on: \(activeEffects.joined(separator: ", "))")
+                    .accessibilityHint("Shows the effects")
+                }
+            }
+            .opacity(1 - fxProgress * 0.8)
+            .animation(.easeOut(duration: 0.2), value: activeEffects)
+    }
+
+    /// Short names of the effects in play, in the panel's order.
+    private var activeEffects: [String] {
+        var on: [String] = []
+        if player.djMode { on.append("Slowed") }
+        if player.roomEnabled, !player.currentRoom.isNeutral { on.append(player.currentRoom.name) }
+        if player.vinylCrackle { on.append("Crackle") }
+        return on
+    }
+
+    /// The panel, tucked under the cover until pulled: a clip at the cover's bottom edge hides
+    /// whatever part hasn't come out yet, so it reads as sliding out from beneath the artwork.
+    private func effectsDrawer(coverSide: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            Color.clear.frame(width: coverSide, height: coverSide).allowsHitTesting(false)
+            fxPanel
+                .frame(width: coverSide, height: fxPanelHeight, alignment: .top)
+                .offset(y: fxOffset - fxPanelHeight)
+                // Room below for the rubber-band past fully open.
+                .frame(width: coverSide, height: fxPanelHeight + 80, alignment: .top)
+                .clipped()
+        }
+        .allowsHitTesting(fxOpen && fxBase == nil)
+        .accessibilityHidden(!fxOpen)
+    }
+
+    private var fxPanel: some View {
+        VStack(alignment: .leading, spacing: Space.s2) {
+            HStack {
+                Text("EFFECTS").font(.system(size: 10, weight: .bold)).kerning(1)
+                    .foregroundStyle(p.muted2)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                // The full card (amount, speed, pitch, reverb) for fine-tuning.
+                Button { fxShown = true } label: {
+                    Image(systemName: "slider.horizontal.3").font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(p.muted)
+                        .frame(width: 28, height: 22).contentShape(Rectangle())
+                }
+                .buttonStyle(.soft(hover: 1.0, press: Press.small, brighten: 0))
+                .accessibilityLabel("Effect settings")
+            }
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: Space.s2), GridItem(.flexible())],
+                      spacing: Space.s2) {
+                fxChip("Slowed + Reverb", on: player.djMode) { toggleSlowed() }
+                ForEach(Room.presets) { r in
+                    fxChip(r.name, on: player.roomEnabled && player.roomPresetName == r.name) { toggleRoom(r) }
+                }
+            }
+            Toggle(isOn: $player.vinylCrackle) {
+                Text("Vinyl crackle").font(.system(size: 13, weight: .medium)).foregroundStyle(p.text)
+            }
+            .tint(p.accent)
+            .controlSize(.small)
+        }
+        .padding(Space.s3)
+        .background(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).fill(.regularMaterial))
+        .overlay(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
+        .padding(.top, Space.s2)   // a hairline of air between the cover and the panel
+        // Pull the panel itself up to put it away, too.
+        .gesture(VerticalPan(onChange: fxDragChanged, onEnd: fxDragEnded))
+    }
+
+    private func fxChip(_ name: String, on: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(name).font(.system(size: 13, weight: .semibold))
+                .lineLimit(1).minimumScaleFactor(0.8)
+                .foregroundStyle(on ? p.accentInk : p.text)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 9).padding(.horizontal, 8)
+                .background(Capsule().fill(on ? p.accent : p.glassFill))
+                .overlay(Capsule().strokeBorder(on ? .clear : p.edgeSoft, lineWidth: 1))
+                .animation(.easeOut(duration: 0.15), value: on)
+        }
+        .buttonStyle(.soft(hover: 1.0, press: Press.small, brighten: 0))
+        .accessibilityAddTraits(on ? [.isSelected] : [])
+    }
+
+    /// Slowed + Reverb on lands on the classic 0.80× with a 40 % tail (speed isn't kept between
+    /// launches; a reverb the user dialled in is).
+    private func toggleSlowed() {
+        if player.djMode {
+            player.djMode = false
+        } else {
+            player.djMode = true
+            if player.speed == 1 { player.speed = 0.80 }
+            if player.reverbMix == 0 { player.reverbMix = 40 }
+        }
+        Haptics.selection()
+    }
+
+    /// One room at a time; tapping the lit one turns rooms off. Stacks with Slowed + Reverb and crackle.
+    private func toggleRoom(_ r: RoomProfile) {
+        if player.roomEnabled && player.roomPresetName == r.name {
+            player.roomEnabled = false
+        } else {
+            player.roomPresetName = r.name
+            player.roomEnabled = true
+        }
+        Haptics.selection()
+    }
+
+    /// Follow the finger 1:1 inside the travel, rubber-band past either end.
+    private func fxDragChanged(_ t: CGFloat) {
+        if fxBase == nil { fxBase = fxOpen ? fxPanelHeight : 0 }
+        fxOffset = rubberBand((fxBase ?? 0) + t, max: fxPanelHeight)
+    }
+
+    /// Decide on where the throw is heading (position + projected momentum), not where it stopped.
+    private func fxDragEnded(_ t: CGFloat, _ v: CGFloat) {
+        let raw = (fxBase ?? (fxOpen ? fxPanelHeight : 0)) + t
+        fxBase = nil
+        // Sheet-rate deceleration (0.995): ~0.2 s of the release velocity.
+        let projected = raw + v / 1000 * (-1 / log(0.995))
+        setFX(open: projected > fxPanelHeight / 2, velocity: v)
+    }
+
+    /// Settle the drawer open or shut with a critically damped spring that leaves at the
+    /// finger's release velocity. Reduce Motion: a short ease instead of the physical spring.
+    private func setFX(open: Bool, velocity v: CGFloat = 0) {
+        let target: CGFloat = open ? fxPanelHeight : 0
+        let distance = target - fxOffset
+        let relative = abs(distance) > 1 ? Double(v / distance) : 0
+        if open != fxOpen { Haptics.selection() }
+        fxOpen = open
+        withAnimation(reduceMotion ? .easeInOut(duration: 0.18)
+                                   : .interpolatingSpring(duration: 0.42, bounce: 0, initialVelocity: relative)) {
+            fxOffset = target
+        }
+    }
+
+    /// Progressive resistance past `0` and `max` (c = 0.55, dimension = the panel's travel).
+    private func rubberBand(_ x: CGFloat, max m: CGFloat) -> CGFloat {
+        func rubber(_ over: CGFloat) -> CGFloat { (1 - 1 / (over * 0.55 / m + 1)) * m }
+        if x < 0 { return -rubber(-x) }
+        if x > m { return m + rubber(x - m) }
+        return x
     }
 
     // MARK: Leaving for a page
@@ -825,4 +1026,45 @@ private struct HoldToSkipButton: View {
         withAnimation(.easeOut(duration: 0.18)) { progress = 0 }
     }
 }
+/// A pan that only starts when the drag is more vertical than horizontal, for a view inside a
+/// paging TabView: the pager waits for it to fail, so left/right swipes still turn pages while a
+/// downward pull belongs to the view. Reports the vertical translation and release velocity.
+private struct VerticalPan: UIGestureRecognizerRepresentable {
+    var onChange: (CGFloat) -> Void
+    var onEnd: (_ translation: CGFloat, _ velocity: CGFloat) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let g = UIPanGestureRecognizer()
+        g.delegate = context.coordinator
+        g.maximumNumberOfTouches = 1
+        return g
+    }
+
+    func handleUIGestureRecognizerAction(_ g: UIPanGestureRecognizer, context: Context) {
+        switch g.state {
+        case .changed:
+            onChange(g.translation(in: nil).y)
+        case .ended, .cancelled, .failed:
+            onEnd(g.translation(in: nil).y, g.state == .ended ? g.velocity(in: nil).y : 0)
+        default:
+            break
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            guard let pan = g as? UIPanGestureRecognizer else { return true }
+            let v = pan.velocity(in: nil)
+            return abs(v.y) > abs(v.x)
+        }
+        /// The pager's (and any enclosing scroll view's) pan waits for this one to fail.
+        func gestureRecognizer(_ g: UIGestureRecognizer,
+                               shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            other.view is UIScrollView && other is UIPanGestureRecognizer
+        }
+    }
+}
+
 #endif

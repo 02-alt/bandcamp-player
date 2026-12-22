@@ -95,6 +95,7 @@ final class PlayerEngine: ObservableObject {
             let m = roomActive ? Float(v) : 1
             activeEQs.removeAll { $0.eq == nil }
             for box in activeEQs { box.eq?.setAmount(m) }
+            vari.dsp?.setAmount(m)
         }
     }
     private static func loadRoomAmount() -> Double {
@@ -178,6 +179,7 @@ final class PlayerEngine: ObservableObject {
     /// Apply an EQ or room change: push new coefficients live if the tap is already (un)attached
     /// as needed, else re-cue to (de)attach.
     private func refreshDSP() {
+        applyDSPToVari()
         let want = dspActive
         if want == eqAttached {
             let g = eqActive ? eqGains : EQ.flat.gains
@@ -192,6 +194,15 @@ final class PlayerEngine: ObservableObject {
         } else {
             eqAttached = want
         }
+    }
+
+    /// The varispeed engine carries its own copy of the EQ/room DSP (see `RoomEffectAU`), so the
+    /// room effects, crackle and EQ keep working — stacked — once Slowed + Reverb takes over a track.
+    private func applyDSPToVari() {
+        guard let dsp = vari.dsp else { return }
+        dsp.set(gains: eqActive ? eqGains : EQ.flat.gains, room: roomActive ? currentRoom : Room.off)
+        dsp.setAmount(roomMix)
+        vari.crackle = crackle
     }
 
     /// Shuffle picks a random next track; repeat-one replays the current track on end.
@@ -454,7 +465,14 @@ final class PlayerEngine: ObservableObject {
         vari.pitchSemitones = pitch
         vari.reverbMix = reverbMix
         vari.onFinish = { [weak self] in self?.trackEnded() }
-        vari.play(fromSeconds: t)
+        applyDSPToVari()
+        guard vari.play(fromSeconds: t) else {
+            // The engine couldn't start (unsupported format / device trouble): play it normally.
+            vari.stop()
+            djActive = false
+            if let track = activeTrack { startAV(track, at: t, playing: isPlaying) }
+            return
+        }
         if !isPlaying { vari.pause() }
         startPositionTimer()
     }
