@@ -85,10 +85,11 @@ struct StackDeck: View {
                 if coverNS != nil, !state.visibleAlbums.isEmpty, let front = Self.restingFaces(in: size, share: widthShare).first {
                     Color.clear
                         .frame(width: front.width, height: front.height)
-                        .position(x: front.midX, y: front.midY)
-                        .allowsHitTesting(false)
+                        // Measured before `.position`, which fills the whole deck.
                         .coverFlightSource(state.current.id, scope: .library, flight: state.coverFlight, corner: Self.corner,
                                            sleeve: true, shadow: .black.opacity(0.28), radius: 10, y: 6)
+                        .position(x: front.midX, y: front.midY)
+                        .allowsHitTesting(false)
                 }
             }
             .frame(width: size.width, height: size.height)

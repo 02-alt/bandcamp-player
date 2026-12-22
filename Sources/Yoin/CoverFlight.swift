@@ -56,8 +56,13 @@ final class CoverFlight: ObservableObject {
     static let slide: CGFloat = 28
     private static let openSpring = Animation.spring(response: 0.46, dampingFraction: 0.86)
     private static let closeSpring = Animation.spring(response: 0.42, dampingFraction: 0.9)
-    private static let freeze: CGFloat? = ProcessInfo.processInfo.environment["CABIN_FLIGHT_FREEZE"]
-        .flatMap(Double.init).map { CGFloat($0) }
+    /// QA: "0.5" holds the opening flight there; "back:0.5" holds the flight home.
+    private static let freeze: (back: Bool, at: CGFloat)? = {
+        guard var v = ProcessInfo.processInfo.environment["CABIN_FLIGHT_FREEZE"] else { return nil }
+        let back = v.hasPrefix("back:")
+        if back { v.removeFirst(5) }
+        return Double(v).map { (back, CGFloat($0)) }
+    }()
 
     /// Where each visible library cover rests (window coordinates), reported by the covers.
     /// Not published: read only when a flight starts.
@@ -78,20 +83,38 @@ final class CoverFlight: ObservableObject {
 
     // MARK: Reports from the views
 
-    func reportSource(_ id: UUID, _ look: Look, scope: Scope) { sources[scope, default: [:]][id] = look }
+    func reportSource(_ id: UUID, _ look: Look, scope: Scope) {
+        sources[scope, default: [:]][id] = look
+        latestSource[scope] = id
+    }
+    /// The cover that reported last on each screen (QA hook: the crate's front / centred cover).
+    private(set) var latestSource: [Scope: UUID] = [:]
 
     func reportPage(_ id: UUID, scope: Scope?, rect: CGRect, look: (corner: CGFloat, sleeve: Bool, shadow: Color, radius: CGFloat, y: CGFloat)) {
         // The page is pushed on every tab's stack; only the one on the cover's screen counts.
         guard let scope, scope == originScope else { return }
+        // The first report can come before the page is placed (centred on the origin): wait for
+        // one that's on screen.
+        let bounds = Self.window?.bounds ?? .zero
+        guard rect.minX >= 0, rect.maxX <= bounds.width + 1, rect.width > 1 else { return }
         pageRect = (id, rect)
-        guard awaitingPage, var f = flight, f.id == id, f.mode == .opening else { return }
-        awaitingPage = false
-        // The page is in at progress 0, i.e. pushed down by `slide`: aim for where it settles.
-        f.to = Look(rect: rect.offsetBy(dx: 0, dy: -Self.slide), corner: look.corner, sleeve: look.sleeve,
-                    shadow: look.shadow, shadowRadius: look.radius, shadowY: look.y)
-        flight = f
-        run(to: 1, Self.openSpring)
+        guard awaitingPage, let f = flight, f.id == id, f.mode == .opening else { return }
+        // The page settles over a frame or two (its width is measured after the first pass):
+        // take off once its cover has stopped moving.
+        landing?.cancel()
+        let go = DispatchWorkItem { [weak self] in
+            guard let self, self.awaitingPage, var f = self.flight, f.id == id, let page = self.pageRect else { return }
+            self.awaitingPage = false
+            // The page is in at progress 0, i.e. pushed down by `slide`: aim for where it settles.
+            f.to = Look(rect: page.rect.offsetBy(dx: 0, dy: -Self.slide), corner: look.corner, sleeve: look.sleeve,
+                        shadow: look.shadow, shadowRadius: look.radius, shadowY: look.y)
+            self.flight = f
+            self.run(to: 1, Self.openSpring)
+        }
+        landing = go
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03, execute: go)
     }
+    private var landing: DispatchWorkItem?
 
     // MARK: Open / close
 
@@ -175,8 +198,8 @@ final class CoverFlight: ObservableObject {
     private func run(to target: CGFloat, _ spring: Animation) {
         generation += 1
         let gen = generation
-        if let freeze = Self.freeze {
-            progress = freeze   // QA: hold mid-flight, never land
+        if let freeze = Self.freeze, freeze.back == (target == 0) {
+            progress = freeze.at   // QA: hold mid-flight, never land
             return
         }
         withAnimation(spring, completionCriteria: .logicallyComplete) {
@@ -319,7 +342,8 @@ private struct FlightFrame: ViewModifier, Animatable {
 }
 
 /// The still of the screen being left. Opening: the library fades out over the page coming in.
-/// Closing: the page fades out (and sinks) over the library coming back.
+/// Closing: the page fades out over the library coming back. Fade only: the still holds the tab
+/// bar too, so sliding it would show the bar twice.
 private struct StillFade: ViewModifier, Animatable {
     var progress: CGFloat
     let isPage: Bool
@@ -331,9 +355,7 @@ private struct StillFade: ViewModifier, Animatable {
 
     func body(content: Content) -> some View {
         let u = min(1, max(0, progress))
-        content
-            .offset(y: isPage ? (1 - progress) * CoverFlight.slide : 0)
-            .opacity(isPage ? u : 1 - u)
+        content.opacity(isPage ? u : 1 - u)
     }
 }
 

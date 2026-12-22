@@ -177,7 +177,15 @@ struct RootView_iOS: View {
                 // Fly the crate's front cover into its page, as a tap would (CABIN_FLIGHT_OPEN=<s>
                 // delay, default 4 s). Pair with CABIN_FLIGHT_FREEZE=0.5 for a mid-morph still.
                 DispatchQueue.main.asyncAfter(deadline: .now() + (Double(d) ?? 4)) {
-                    if !state.visibleAlbums.isEmpty { state.openAlbumFromCover(state.current.id) }
+                    if let id = state.coverFlight.latestSource[.library] ?? state.visibleAlbums.first.map({ _ in state.current.id }) {
+                        state.openAlbumFromCover(id)
+                    }
+                }
+                // CABIN_FLIGHT_BACK=<s>: then fly back home, as the page's Back button does.
+                if let b = ProcessInfo.processInfo.environment["CABIN_FLIGHT_BACK"].flatMap(Double.init) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + (Double(d) ?? 4) + b) {
+                        if !state.coverFlight.close(state: state) { state.openedAlbumID = nil }
+                    }
                 }
             }
             if ProcessInfo.processInfo.environment["YOIN_UNBOX"] != nil {
