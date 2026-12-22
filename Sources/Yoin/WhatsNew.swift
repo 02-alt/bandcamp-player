@@ -28,20 +28,27 @@ enum WhatsNew {
         let detail: String
     }
 
-    /// The highlights of the latest update. Keep it short — three or four lines.
+    /// The highlights of the latest update. Keep it short — six lines at most (the card doesn’t scroll).
     static let items: [Feature] = [
-        Feature(symbol: "lock.shield.fill",
-                title: "Your library is safe",
-                detail: "If your Bandcamp session expires, Cabin now just asks you to sign in again — your albums, playlists and liked songs stay put."),
-        Feature(symbol: "bolt.fill",
-                title: "Faster and smoother",
-                detail: "Less work while music plays, quicker albums and covers, and downloads that no longer freeze the app."),
-        Feature(symbol: "hand.tap.fill",
-                title: "Feels better in the hand",
-                detail: "Snappier buttons, haptics when you like a song or a download finishes, and Shuffle in Play's long-press menu."),
-        Feature(symbol: "accessibility",
-                title: "More accessible",
-                detail: "VoiceOver can now browse the library, scrub songs and leave First Listen, with clearer contrast in light mode."),
+        Feature(symbol: "sparkles",
+                title: "A fresh new look",
+                detail: "Cabin on iPhone now matches the Mac: a true white mode, one clean page layout, three tabs plus Search, and Profile and Friends together in one sheet."),
+        Feature(symbol: "square.stack.fill",
+                title: "Your library is a crate",
+                detail: "Flip through your records in Stack or Ring style, with titles that follow your finger. Pull down to sync with Bandcamp."),
+        Feature(symbol: "magnifyingglass",
+                title: "Search your whole shelf",
+                detail: "Search opens on a grid of every album you own."),
+        Feature(symbol: "slider.horizontal.3",
+                title: "The swipe player is back",
+                detail: "Effects sit right under the cover: Slowed + Reverb, Tube Warmth, Old Radio, Through a Wall and Vinyl Crackle. Room effects now work with Slowed + Reverb too."),
+        Feature(symbol: "rectangle.stack.fill",
+                title: "Better album pages",
+                detail: "A cleaner album page with song lengths. We also removed a few features to keep Cabin simple."),
+        // PR #11 (album morph): delete this entry if that PR isn't in the build.
+        Feature(symbol: "arrow.up.left.and.arrow.down.right",
+                title: "Covers that open up",
+                detail: "Tap a cover and it grows into the album page. Swipe right to put it back."),
     ]
 
     /// True when these notes haven't been seen on this build yet — and advances the marker so
