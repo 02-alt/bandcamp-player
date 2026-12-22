@@ -45,7 +45,6 @@ enum WhatsNew {
         Feature(symbol: "rectangle.stack.fill",
                 title: "Better album pages",
                 detail: "A cleaner album page with song lengths. We also removed a few features to keep Cabin simple."),
-        // PR #11 (album morph): delete this entry if that PR isn't in the build.
         Feature(symbol: "arrow.up.left.and.arrow.down.right",
                 title: "Covers that open up",
                 detail: "Tap a cover and it grows into the album page. Swipe right to put it back."),
