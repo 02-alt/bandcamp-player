@@ -19,6 +19,10 @@ enum WhatsNew {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
     }
 
+    /// The release's name, shown in the title ("What’s New in Cabin Yukon"). `nil` for an
+    /// unnamed release, which falls back to "What’s New in Cabin".
+    static let releaseName: String? = "Yukon"
+
     private static let lastSeenKey = "lastSeenWhatsNewVersion"
 
     struct Feature: Identifiable {
@@ -42,7 +46,7 @@ enum WhatsNew {
                 detail: "Search opens on a grid of every album you own."),
         Feature(symbol: "slider.horizontal.3",
                 title: "The swipe player is back",
-                detail: "Effects sit right under the cover: Slowed + Reverb, Tube Warmth, Old Radio, Through a Wall and Vinyl Crackle. Room effects now work with Slowed + Reverb too."),
+                detail: "Tap the icon at the corner of the cover for Slowed + Reverb, Tube Warmth, Old Radio, Through a Wall and Vinyl Crackle. Fine-tune speed, pitch, reverb, room and crackle, or tap Bypass to hear the original."),
         Feature(symbol: "rectangle.stack.fill",
                 title: "Better album pages",
                 detail: "A cleaner album page with song lengths. We also removed a few features to keep Cabin simple."),
@@ -82,7 +86,7 @@ struct WhatsNewView: View {
         ScrollView {
             VStack(spacing: 0) {
                 VStack(spacing: Space.s1) {
-                    Text("What\u{2019}s New in Cabin")
+                    Text("What\u{2019}s New in Cabin" + (WhatsNew.releaseName.map { " \($0)" } ?? ""))
                         .font(.uiPageTitle.weight(.bold)).kerning(-0.4)
                         .foregroundStyle(p.text)
                         .multilineTextAlignment(.center)
