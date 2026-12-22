@@ -533,7 +533,7 @@ struct RootView_iOS: View {
         // same size as the tab bar) and, with `.tabBarMinimizeBehavior(.onScrollDown)`, the tab
         // bar shrinks on scroll and the player inlines between the tab icons — Apple Music-style.
         .tabBarMinimizeBehavior(.onScrollDown)
-        .playerAccessory(show: player.current != nil || state.firstListenSession != nil) {
+        .playerAccessory(show: player.current != nil || player.loadingAlbumID != nil || state.firstListenSession != nil) {
             MiniNowPlayingBar(inTabBar: true).environment(\.palette, p)
                 .matchedTransitionSource(id: "nowplaying", in: zoomNS)
         }
@@ -720,8 +720,19 @@ private struct MiniNowPlayingBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.palette) private var p
     @Environment(\.openURL) private var openURL
+    /// `.inline` when the tab bar has minimised on scroll and the bar sits between the tab icons.
+    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+    /// A drag across the album line: which song is under the finger (shown as a chip).
+    @State private var scrub: AlbumLineScrub?
 
     private var track: Track? { player.current }
+    /// An album that was asked to play and is still fetching its tracks: the bar shows it (with a
+    /// spinner on Play) instead of the song it's about to replace.
+    private var loadingAlbum: Album? { player.loadingAlbumID.flatMap { state.album(id: $0) } }
+    private var barTitle: String { loadingAlbum?.title ?? track?.title ?? "" }
+    private var barArtist: String { loadingAlbum?.artist ?? track?.artist ?? "" }
+    /// Room for the album line: not while minimised into the tab bar, nor while an album loads.
+    private var showsAlbumLine: Bool { placement != .inline && loadingAlbum == nil && track != nil }
 
     // Continuous rotation baked into `baseAngle` on pause so resuming doesn't jump; the live
     // offset is driven off `spinStart` by the timeline. Mirrors the Now Playing disc.
@@ -769,12 +780,20 @@ private struct MiniNowPlayingBar: View {
         HStack(spacing: Space.s4) {
             HStack(spacing: Space.s4) {
                 spinningDisc(38)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(track?.title ?? "").font(.system(size: 15, weight: .semibold))
-                        .lineLimit(1).foregroundStyle(p.text)
-                    Text(track?.artist ?? "").font(.system(size: 13))
+                VStack(alignment: .leading, spacing: showsAlbumLine ? 1 : 2) {
+                    if let scrub {
+                        AlbumLineChip(scrub: scrub)
+                    } else {
+                        Text(barTitle).font(.system(size: 15, weight: .semibold))
+                            .lineLimit(1).foregroundStyle(p.text)
+                    }
+                    Text(barArtist).font(.system(size: showsAlbumLine ? 12 : 13))
                         .lineLimit(1).foregroundStyle(p.muted)
+                    if showsAlbumLine {
+                        MiniAlbumLine(scrub: $scrub).padding(.top, 3)
+                    }
                 }
+                .animation(.easeOut(duration: 0.15), value: scrub == nil)
             }
             // VoiceOver: "Song, Artist — button: opens Now Playing", with Up Next as an action
             // (the long-press that opens the queue has no other spoken route).
@@ -786,15 +805,15 @@ private struct MiniNowPlayingBar: View {
                 if inTabBar { state.queueOpen = true } else { localQueueShown = true }
             }
             Spacer(minLength: Space.s3)
-            Button { player.toggle() } label: {
-                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 22, weight: .bold)).foregroundStyle(p.text)
-                    .contentTransition(.symbolEffect(.replace))
-            }
+            playPauseButton
             Button { player.next() } label: {
                 Image(systemName: "forward.fill")
-                    .font(.system(size: 20, weight: .bold)).foregroundStyle(p.text)
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(player.hasNext ? p.text : p.muted2)
+                    .frame(width: 36, height: 40).contentShape(Rectangle())
             }
+            .disabled(!player.hasNext)
+            .accessibilityLabel("Next track")
         }
         // The whole bar is the tap target — not just the disc/labels — including the gap
         // between the title and the buttons and the bar's full height.
@@ -808,6 +827,25 @@ private struct MiniNowPlayingBar: View {
             if inTabBar { state.queueOpen = true } else { localQueueShown = true }
         }
         .sheet(isPresented: $localQueueShown) { QueueView() }
+    }
+
+    /// Play / Pause for the playing album; a spinner while an album's tracks resolve or the stream
+    /// buffers, so a slow Bandcamp doesn't look like a dead button.
+    private var playPauseButton: some View {
+        Button { player.toggle() } label: {
+            ZStack {
+                if player.isLoading {
+                    ProgressView().controlSize(.small).tint(p.text)
+                } else {
+                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 22, weight: .bold)).foregroundStyle(p.text)
+                        .contentTransition(.symbolEffect(.replace))
+                }
+            }
+            .frame(width: 36, height: 40).contentShape(Rectangle())
+        }
+        .disabled(player.loadingAlbumID != nil)
+        .accessibilityLabel(player.isLoading ? "Loading" : (player.isPlaying ? "Pause" : "Play"))
     }
 
     /// A minimised First Listen — same clean single row as the normal bar (so it fits the compact
@@ -829,11 +867,7 @@ private struct MiniNowPlayingBar: View {
                 .lineLimit(1)
             }
             Spacer(minLength: Space.s3)
-            Button { player.toggle() } label: {
-                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 22, weight: .bold)).foregroundStyle(p.text)
-                    .contentTransition(.symbolEffect(.replace))
-            }
+            playPauseButton
         }
         .onTapGesture { state.reopenFirstListen() }
     }
@@ -899,7 +933,9 @@ private struct MiniNowPlayingBar: View {
     @ViewBuilder
     private var artwork: some View {
         // Cached, downsampled decode — this is drawn inside the disc's per-frame timeline.
-        if let t = track, let data = t.artworkData,
+        if let a = loadingAlbum {
+            AlbumArt(album: a, corner: 0)
+        } else if let t = track, let data = t.artworkData,
            let img = ArtworkCache.image(for: t.albumID ?? t.id, data: data, maxPixel: 240) {
             Image(platformImage: img).resizable().scaledToFill()
         } else if let url = track?.artworkURL {
@@ -912,6 +948,121 @@ private struct MiniNowPlayingBar: View {
     private var coverFallback: some View {
         LinearGradient(colors: [Color(white: track?.g0 ?? 0.28), Color(white: track?.g1 ?? 0.08)],
                        startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+}
+
+/// A drag across the mini player's album line: the song under the finger and where in it.
+struct AlbumLineScrub: Equatable {
+    var piece: Int
+    var number: Int
+    var title: String
+    var fraction: Double
+    var isCurrent: Bool
+    var x: CGFloat
+}
+
+/// The song-name chip that stands in for the title while you drag across the album line: the song
+/// under the finger, and on the playing song the time you're scrubbing to.
+private struct AlbumLineChip: View {
+    let scrub: AlbumLineScrub
+    @EnvironmentObject private var clock: PlaybackClock
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text("\(scrub.number). \(scrub.title)").lineLimit(1)
+            if scrub.isCurrent, clock.duration > 0 {
+                Text(clockString(scrub.fraction * clock.duration)).monospacedDigit().opacity(0.7)
+            }
+        }
+        .font(.system(size: 12, weight: .semibold))
+        .foregroundStyle(p.accentInk)
+        .padding(.horizontal, 8).padding(.vertical, 2)
+        .background(Capsule().fill(p.accent))
+        .transition(.opacity)
+    }
+}
+
+/// The album line (the Mac player's, for touch): one piece per song of the playing album, the
+/// playing one wider so it has room to scrub. Drag across it: a chip names the song under the
+/// finger; on the playing song it seeks as you go, and letting go on another song plays it.
+private struct MiniAlbumLine: View {
+    @Binding var scrub: AlbumLineScrub?
+    @EnvironmentObject private var player: PlayerEngine
+    @EnvironmentObject private var clock: PlaybackClock
+    @Environment(\.palette) private var p
+
+    private static let gap: CGFloat = 2
+
+    /// Piece frames: the playing song takes 40 % (or an equal share, if that's more), the rest split
+    /// what's left — no hover on a phone, so it stays wide rather than widening under the finger.
+    static func layout(count: Int, current: Int, width: CGFloat) -> [(x: CGFloat, w: CGFloat)] {
+        guard count > 0 else { return [] }
+        let usable = max(0, width - gap * CGFloat(count - 1))
+        let curShare: CGFloat = count == 1 ? 1 : max(1 / CGFloat(count), 0.4)
+        let other = count == 1 ? 0 : usable * (1 - curShare) / CGFloat(count - 1)
+        var x: CGFloat = 0
+        return (0..<count).map { i in
+            let w = i == current ? usable * curShare : other
+            defer { x += w + gap }
+            return (x, w)
+        }
+    }
+
+    private func piece(_ i: Int, current: Int, width w: CGFloat, active: Bool) -> some View {
+        let picked = scrub.map { $0.piece == i && !$0.isCurrent } ?? false
+        let base: Color = i < current ? p.text.opacity(0.75) : p.text.opacity(0.18)
+        let fill: CGFloat = i == current ? max(0, w * CGFloat(clock.duration > 0 ? min(1, clock.time / clock.duration) : 0)) : 0
+        return Capsule().fill(picked ? p.accent : base)
+            .overlay(alignment: .leading) { Capsule().fill(p.text).frame(width: fill) }
+            .frame(width: max(0, w), height: active ? 5 : 3)
+    }
+
+    var body: some View {
+        if let run = player.albumRun {
+            GeometryReader { g in
+                let pieces = Self.layout(count: run.tracks.count, current: run.current, width: g.size.width)
+                let active = scrub != nil
+                ZStack(alignment: .leading) {
+                    ForEach(pieces.indices, id: \.self) { i in
+                        piece(i, current: run.current, width: pieces[i].w, active: active)
+                            .offset(x: pieces[i].x)
+                    }
+                    if let s = scrub {
+                        Capsule().fill(p.text).frame(width: 2, height: 9)
+                            .offset(x: s.x - 1)
+                    }
+                }
+                .frame(width: g.size.width, height: g.size.height, alignment: .leading)
+                .animation(.spring(response: 0.3, dampingFraction: 1), value: active)
+                // A finger-sized target around the thin line (the bar's tap still opens Now Playing).
+                .contentShape(Rectangle().inset(by: -10))
+                .gesture(
+                    DragGesture(minimumDistance: 6)
+                        .onChanged { v in
+                            let x = min(g.size.width, max(0, v.location.x))
+                            let i = pieces.firstIndex { x <= $0.x + $0.w + Self.gap / 2 } ?? (pieces.count - 1)
+                            let f = pieces[i]
+                            let frac = Double(min(1, max(0, (x - f.x) / max(1, f.w))))
+                            if scrub?.piece != i { UISelectionFeedbackGenerator().selectionChanged() }
+                            scrub = AlbumLineScrub(piece: i, number: i + 1, title: run.tracks[i].title,
+                                                   fraction: frac, isCurrent: i == run.current, x: x)
+                            if i == run.current { player.seek(fraction: frac) }
+                        }
+                        .onEnded { _ in
+                            if let s = scrub, !s.isCurrent { player.jump(to: run.offset + s.piece) }
+                            scrub = nil
+                        }
+                )
+            }
+            .frame(height: 6)
+            .accessibilityElement()
+            .accessibilityLabel("Album, song \(run.current + 1) of \(run.tracks.count)")
+            .accessibilityValue(clockString(clock.time))
+            .accessibilityAdjustableAction { direction in
+                player.skip(by: direction == .increment ? 10 : -10)
+            }
+        }
     }
 }
 

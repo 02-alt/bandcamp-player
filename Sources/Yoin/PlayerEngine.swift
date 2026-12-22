@@ -23,6 +23,14 @@ final class PlayerEngine: ObservableObject {
     @Published var queue: [Track] = []
     @Published var index = 0
     @Published var isPlaying = false
+    /// The current stream is waiting on the network (AVPlayer `.waitingToPlayAtSpecifiedRate`).
+    @Published private(set) var isBuffering = false
+    /// An album whose tracks are still being fetched before playback can start (set by AppState).
+    @Published var loadingAlbumID: UUID?
+    /// Something was asked to play but there's no sound yet: tracks still resolving, or the stream
+    /// still buffering. Play buttons show a spinner meanwhile, so a slow Bandcamp doesn't look like
+    /// a dead button (and a second tap doesn't restart the wait).
+    var isLoading: Bool { loadingAlbumID != nil || (isPlaying && isBuffering) }
     /// The playhead lives on `clock`; these proxy to it so every call site keeps working, but the
     /// engine itself no longer republishes at the position-update rate. Views that DISPLAY the
     /// position observe the clock (`@EnvironmentObject var clock: PlaybackClock`).
@@ -209,6 +217,7 @@ final class PlayerEngine: ObservableObject {
     private var player: AVPlayer?
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
+    private var bufferObserver: NSKeyValueObservation?
     private var activeTrack: Track?
 
     // DJ playback (local files only).
@@ -222,6 +231,19 @@ final class PlayerEngine: ObservableObject {
     var current: Track? { queue.indices.contains(index) ? queue[index] : nil }
     var hasPrev: Bool { index > 0 }
     var hasNext: Bool { index + 1 < queue.count }
+
+    /// The run of queued songs from the playing song's album: the album line in the player bar and
+    /// the ruler on Now Playing show this, not a whole mixed queue. `offset` is the run's first
+    /// index in the queue, `current` the playing song's index inside the run.
+    var albumRun: (tracks: [Track], current: Int, offset: Int)? {
+        guard let cur = current else { return nil }
+        let i = index
+        guard let id = cur.albumID else { return ([cur], 0, i) }
+        var lo = i, hi = i
+        while lo > 0, queue[lo - 1].albumID == id { lo -= 1 }
+        while hi + 1 < queue.count, queue[hi + 1].albumID == id { hi += 1 }
+        return (Array(queue[lo...hi]), i - lo, lo)
+    }
     var progress: Double { duration > 0 ? min(1, currentTime / duration) : 0 }
 
     /// DJ engine applies to this track (local file we can stream through AVAudioEngine).
@@ -230,6 +252,7 @@ final class PlayerEngine: ObservableObject {
     // MARK: Transport
 
     func play(_ tracks: [Track], startAt i: Int = 0) {
+        loadingAlbumID = nil   // whatever plays now supersedes an album still being fetched
         guard !tracks.isEmpty else { return }
         queue = tracks
         index = min(max(0, i), tracks.count - 1)
@@ -370,6 +393,12 @@ final class PlayerEngine: ObservableObject {
         pushNowPlaying()
     }
 
+    /// Jump `seconds` forward (or back, negative) within the current song.
+    func skip(by seconds: Double) {
+        guard duration > 0 else { return }
+        seek(fraction: (currentTime + seconds) / duration)
+    }
+
     // MARK: Rate (DJ speed / play-pause)
 
     /// The AVPlayer rate: DJ speed when playing (else 1.0), 0 when paused. Only ever pushed
@@ -492,6 +521,14 @@ final class PlayerEngine: ObservableObject {
         ) { [weak self] _ in
             Task { @MainActor in self?.trackEnded() }
         }
+        // Waiting on the network → the play buttons show a spinner (see `isLoading`).
+        bufferObserver = p.observe(\.timeControlStatus, options: [.new, .initial]) { [weak self] pl, _ in
+            let waiting = pl.timeControlStatus == .waitingToPlayAtSpecifiedRate
+            Task { @MainActor in
+                guard let self, self.player === pl, self.isBuffering != waiting else { return }
+                self.isBuffering = waiting
+            }
+        }
 
         if t > 0 { p.seek(to: CMTime(seconds: t, preferredTimescale: 600)) }
         isPlaying = playing
@@ -585,6 +622,8 @@ final class PlayerEngine: ObservableObject {
     private func teardownAV() {
         if let o = timeObserver { player?.removeTimeObserver(o); timeObserver = nil }
         if let e = endObserver { NotificationCenter.default.removeObserver(e); endObserver = nil }
+        bufferObserver?.invalidate(); bufferObserver = nil
+        isBuffering = false
         // Silence the AVPlayer so a stream doesn't keep playing under a new varispeed (DJ)
         // track. startAV re-attaches an item on the normal path, so clearing here is safe.
         player?.pause()

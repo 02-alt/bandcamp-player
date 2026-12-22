@@ -426,7 +426,6 @@ struct SettingsView: View {
 
             // Playback
             Section {
-                NavigationLink { nowPlayingScreen } label: { Label("Now Playing", systemImage: "play.circle") }
                 NavigationLink { equalizerScreen } label: { Label("Equalizer", systemImage: "slider.horizontal.3") }
                 NavigationLink { djScreen } label: { Label("Slowed + Reverb", systemImage: "dial.medium") }
                 NavigationLink { appearanceScreen } label: { Label("Appearance", systemImage: "paintbrush") }
@@ -481,163 +480,6 @@ struct SettingsView: View {
 
     // MARK: iOS — pushed detail screens (keep the top level short and scannable)
 
-    @ViewBuilder private var nowPlayingScreen: some View {
-        Form {
-            Section {
-                // The button to the right of the volume bar (mirrors the heart on the left).
-                // AirPlay by default.
-                Picker("Volume-bar button", selection: $state.npVolumeAction) {
-                    ForEach(NPCornerAction.allCases) { a in
-                        Label(a.label, systemImage: a == .none ? "circle.dashed" : a.icon).tag(a)
-                    }
-                }
-                // A live mockup reflects the volume-bar button.
-                VStack(spacing: Space.s4) {
-                    cornerPhoneMockup
-                }
-                .padding(.vertical, Space.s2)
-                .frame(maxWidth: .infinity)
-                .fixedSize(horizontal: false, vertical: true)
-                .listRowBackground(Color.clear)
-            } footer: {
-                Text("The volume-bar button (right of the heart) carries a quick action — AirPlay by default.")
-            }
-        }
-        .cabinPage()
-        .navigationTitle("Now Playing")
-        .navigationBarTitleDisplayMode(.inline)
-        .tint(p.accent)
-    }
-
-    // MARK: Volume-bar action visual picker
-
-    // Full logical iPhone-15 point size; the real screen is designed at this size then scaled
-    // down, so its layout/proportions are always correct (never hand-cramped).
-    private let mockDesignW: CGFloat = 393
-    private let mockDesignH: CGFloat = 852
-    private let mockTargetW: CGFloat = 150
-
-    /// A real, dimmed Now-Playing screen inside an iPhone bezel, whose volume-bar button reflects
-    /// the chosen action live.
-    private var cornerPhoneMockup: some View {
-        let scale = mockTargetW / mockDesignW
-        let screenRadius: CGFloat = 56 * scale
-        let bezel: CGFloat = 7
-        // Drive the layout size from a Color.clear box (a definite 150×~325); the scaled full-size
-        // screen rides in an overlay, which never contributes to layout — so `scaleEffect`'s
-        // 393×852 layout footprint can't leak out and inflate the row.
-        return Color.clear
-            .frame(width: mockTargetW, height: mockDesignH * scale)
-            .overlay {
-                nowPlayingFullPreview
-                    .frame(width: mockDesignW, height: mockDesignH)
-                    .scaleEffect(scale)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: screenRadius, style: .continuous))
-            .padding(bezel)
-            .background(RoundedRectangle(cornerRadius: screenRadius + bezel, style: .continuous).fill(.black))
-            .overlay(RoundedRectangle(cornerRadius: screenRadius + bezel, style: .continuous)
-                .strokeBorder(.white.opacity(0.14), lineWidth: 1))
-            .shadow(color: .black.opacity(0.4), radius: 22, y: 12)
-            .animation(.spring(response: 0.32, dampingFraction: 0.7), value: state.npVolumeAction)
-    }
-
-    /// The Now-Playing screen laid out at full phone size (dimmed, header buttons floated on top),
-    /// for `cornerPhoneMockup` to scale down. Static / non-interactive.
-    private var nowPlayingFullPreview: some View {
-        let album = previewAlbum
-        let title = player.current?.title ?? album.title
-        let artist = player.current?.artist ?? album.artist
-        return ZStack {
-            AmbientBackdrop(active: false, page: p.page) { AlbumArt(album: album, corner: 0) }
-            VStack(spacing: 0) {
-                Color.clear.frame(height: 40)                         // status-bar space
-                HStack {
-                    previewCircle("chevron.down")
-                    Spacer()
-                    previewCircle("chevron.down").opacity(0)          // reserve; live button sits above the dim
-                }.padding(.horizontal, 22)
-                Spacer(minLength: 0)
-                AlbumArt(album: album, corner: 18)
-                    .frame(width: mockDesignW * 0.66, height: mockDesignW * 0.66)
-                    .shadow(color: .black.opacity(0.16), radius: 20, y: 8)
-                Spacer(minLength: 0)
-                VStack(spacing: 6) {
-                    Text(title).font(.system(size: 24, weight: .bold)).kerning(-0.4).lineLimit(1)
-                    Text(artist).font(.system(size: 15)).foregroundStyle(p.muted).lineLimit(1)
-                }.padding(.horizontal, 24)
-                VStack(spacing: 8) {
-                    Capsule().fill(p.text.opacity(0.22)).frame(height: 4)
-                        .overlay(alignment: .leading) { Circle().fill(p.text).frame(width: 12, height: 12) }
-                    HStack { Text("0:00"); Spacer(); Text(previewDuration) }
-                        .font(.system(size: 12, design: .monospaced)).foregroundStyle(p.muted2)
-                }.padding(.horizontal, 26).padding(.top, 28)
-                HStack(spacing: 44) {
-                    Image(systemName: "backward.fill").font(.system(size: 22))
-                    Image(systemName: "play.circle.fill").font(.system(size: 64))
-                    Image(systemName: "forward.fill").font(.system(size: 22))
-                }.foregroundStyle(p.text).padding(.top, 30)
-                Spacer(minLength: 0)
-                HStack(spacing: 14) {
-                    Image(systemName: "heart").foregroundStyle(p.muted)
-                    Image(systemName: "speaker.fill")
-                    Capsule().fill(p.text.opacity(0.28)).frame(height: 4)
-                        .overlay(alignment: .leading) { Capsule().fill(p.text).frame(width: 150, height: 4) }
-                    Image(systemName: "speaker.wave.3.fill")
-                    // The customizable volume-bar button, mirroring the heart on the left.
-                    if state.npVolumeAction != .none {
-                        Image(systemName: state.npVolumeAction.icon).foregroundStyle(p.muted)
-                            .contentTransition(.symbolEffect(.replace))
-                            .symbolEffect(.bounce, value: state.npVolumeAction)
-                    }
-                }.font(.system(size: 13)).foregroundStyle(p.text.opacity(0.6))
-                    .padding(.horizontal, 26).padding(.bottom, 40)
-            }
-            .foregroundStyle(p.text)
-            // Dim the whole screen, then float the Dynamic Island + live corner button on top.
-            Rectangle().fill(.black.opacity(0.3))
-            VStack(spacing: 0) {
-                Capsule().fill(.black).frame(width: 118, height: 34).padding(.top, 14)
-                HStack(spacing: 8) {
-                    Spacer()
-                    liveCircle("quote.bubble")
-                    liveCircle("person.2.fill")
-                }.padding(.horizontal, 22).padding(.top, 6)
-                Spacer()
-            }
-        }
-    }
-
-    /// A header glyph floated above the mockup's dim so it reads as "live".
-    private func liveCircle(_ system: String) -> some View {
-        Image(systemName: system).font(.system(size: 18, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: 44, height: 44)
-            .background(Circle().fill(.white.opacity(0.18)))
-            .overlay(Circle().strokeBorder(.white.opacity(0.45), lineWidth: 1.5))
-    }
-
-    /// The album shown in the preview — resolved exactly like the real Now-Playing screen so it
-    /// mirrors what's actually loaded.
-    private var previewAlbum: Album {
-        if let id = player.current?.albumID, let a = state.album(id: id) { return a }
-        return state.nowPlayingAlbum ?? state.current
-    }
-
-    private func previewCircle(_ system: String) -> some View {
-        Image(systemName: system).font(.system(size: 16, weight: .semibold)).foregroundStyle(p.text)
-            .frame(width: 44, height: 44)
-            .background(Circle().fill(p.glassFill))
-            .overlay(Circle().strokeBorder(p.edgeSoft, lineWidth: 1))
-    }
-
-    private var previewDuration: String {
-        let d = player.duration
-        guard d.isFinite, d > 0 else { return "0:00" }
-        let s = Int(d)
-        return String(format: "%d:%02d", s / 60, s % 60)
-    }
-
     @ViewBuilder private var appearanceScreen: some View {
         Form {
             Section {
@@ -648,11 +490,6 @@ struct SettingsView: View {
                     Text("Dark").tag(ColorScheme.dark)
                 }
                 .pickerStyle(.segmented)
-            }
-            Section {
-                Toggle("Ambient player background", isOn: $state.ambientPlayerBG)
-            } footer: {
-                Text("Now Playing fills its background with slowly drifting, blurred copies of the cover — the Apple Music look. Off falls back to a single blurred cover. Automatically disabled under Reduce Motion.")
             }
         }
         .cabinPage()

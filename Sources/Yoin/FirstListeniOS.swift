@@ -3,19 +3,31 @@ import SwiftUI
 import UIKit
 import Combine
 
-/// A focused "listen start to finish" screen for a whole album — the mobile take on the macOS
-/// First Listen. Big cover, a tappable track ruler, clean transport, and a
-/// commit-to-it feel: skipping needs a long-press. Credits / album+artist info / synced lyrics are
-/// a tap away, you can heart tracks as you go, and when the record ends a closing card sums it up.
-/// Opens on `state.firstListenAlbum`; plays the album from the top on appear.
+/// Now Playing — the First Listen screen, the Mac redesign's only Now Playing, adapted for iPhone.
+/// Big flat cover (lyrics can take its place), the song, the album as a tappable ruler, a scrubber,
+/// ±10 s and track transport, and a row of quick actions with a "…" menu (Share Now Playing lives
+/// there).
+///
+/// Two ways in:
+/// • `FirstListenView()` follows whatever plays (presented on `player.expanded`).
+/// • `FirstListenView(album:)` is the First Listen ceremony for one album (`state.firstListenAlbum`):
+///   it plays the album from the top on appear.
+/// While a First Listen session runs for the album on screen, skipping needs a long-press (the
+/// commit-to-it rule), a one-time intro explains that, and a closing card sums the record up.
 struct FirstListenView: View {
     /// Shows the playhead — re-renders on position ticks (nothing else in the tree does).
     @EnvironmentObject private var clock: PlaybackClock
-    let album: Album
+    /// The ceremony's album; nil = follow the player.
+    private let fixedAlbum: Album?
+    init(album: Album? = nil) { fixedAlbum = album }
+
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
-    @Environment(\.palette) private var p
+    @Environment(\.palette) private var basePalette
+    /// Ink-adjusted for the album's bespoke skin so text and controls stay legible on it.
+    private var p: Palette { AlbumTheme.ink(over: basePalette, for: album) ?? basePalette }
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var appeared = false
@@ -30,37 +42,67 @@ struct FirstListenView: View {
     @State private var activeSkip: SkipDir?        // which skip button is being held
     @State private var skipProgress: CGFloat = 0   // 0→1 hold progress, driven by the button
     @State private var showIntro = false           // one-time "hold to skip" intro sheet
+    // Sheets opened from the "…" menu — presented here, since a root-level sheet would open
+    // UNDER this full-screen cover.
+    @State private var fxShown = false
+    @State private var queueShown = false
+    @State private var addChooser: AppState.AddToChooser?
     @AppStorage("cabin.firstListenIntroSeen") private var introSeen = false
 
     private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
-    /// Real top safe-area inset (status bar / Dynamic Island). The backdrop bleeds under it, but the
-    /// grabber + header must sit below it.
-    private var topInset: CGFloat {
-        UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
-            .first { $0.isKeyWindow }?.safeAreaInsets.top ?? 59
-    }
+    // MARK: What's on screen
 
-    private var tracks: [Track] { player.queue }
+    /// The album of the song that's actually playing. Prefer the track's own `albumID` (right even
+    /// in playlist / mix contexts, where `nowPlayingAlbumID` is nil), then the app's pointer.
+    private var album: Album {
+        if let fixedAlbum { return fixedAlbum }
+        if let id = player.current?.albumID, let a = state.album(id: id) { return a }
+        return state.nowPlayingAlbum ?? state.current
+    }
+    /// False for a not-owned track whose album isn't in the library — `album` is then an unrelated
+    /// fallback, so the cover comes from the track itself.
+    private var albumMatchesTrack: Bool {
+        guard fixedAlbum == nil, let id = player.current?.albumID else { return true }
+        return album.id == id
+    }
+    /// A First Listen session is running for the album on screen.
+    private var isSession: Bool {
+        fixedAlbum != nil || (state.firstListenSession.map { $0.id == album.id } ?? false)
+    }
+    private var run: (tracks: [Track], current: Int, offset: Int)? { player.albumRun }
+    private var tracks: [Track] { run?.tracks ?? [] }
+    private var runIndex: Int { run?.current ?? 0 }
     private var current: Track? { player.current }
-    private var currentTitle: String { player.current?.title ?? album.title }
+    private var title: String { current?.title ?? album.title }
+    private var artist: String { current?.artist ?? album.artist }
     private var currentLiked: Bool { current.map { state.isLiked($0) } ?? false }
-    private var lovedTracks: [Track] { tracks.filter { state.isLiked($0) } }
+    private var lovedTracks: [Track] { player.queue.filter { state.isLiked($0) } }
+    private var isPreview: Bool { current?.isPreview ?? false }
+    private var buyURL: URL? { current?.previewSourceURL.flatMap { URL(string: $0) } }
 
     private func clock(_ s: Int) -> String { String(format: "%d:%02d", s / 60, s % 60) }
-    private func mmss(_ s: Double) -> String { let t = max(0, Int(s)); return String(format: "%d:%02d", t / 60, t % 60) }
+    private func mmss(_ s: Double) -> String {
+        guard s.isFinite else { return "0:00" }
+        let t = max(0, Int(s)); return String(format: "%d:%02d", t / 60, t % 60)
+    }
 
     var body: some View {
         ZStack {
             backdrop
+            // Full-bleed reader so landscape is detected on the real screen and the insets are known;
+            // every layout pads itself inside them.
             GeometryReader { geo in
-                if geo.size.width > geo.size.height {
-                    landscapeLayout(geo.size)
-                } else {
-                    portraitLayout
+                Group {
+                    if geo.size.width > geo.size.height {
+                        landscapeLayout(geo)
+                    } else {
+                        portraitLayout(geo)
+                    }
                 }
+                .frame(width: geo.size.width, height: geo.size.height)
             }
+            .ignoresSafeArea()
             .offset(y: dragOffset)
 
             if finished { endCard.transition(.opacity) }
@@ -69,10 +111,12 @@ struct FirstListenView: View {
         // VoiceOver "scrub" (two-finger Z) closes it, like any modal.
         .accessibilityAction(.escape) { dismiss() }
         .task {
-            if state.firstListenSession?.id != album.id { state.firstListenSession = album }
-            if state.nowPlayingAlbumID != album.id || player.queue.isEmpty {
-                state.nowPlayingAlbumID = album.id
-                state.play(album, on: player)
+            if let fixedAlbum {
+                if state.firstListenSession?.id != fixedAlbum.id { state.firstListenSession = fixedAlbum }
+                if state.nowPlayingAlbumID != fixedAlbum.id || player.queue.isEmpty {
+                    state.nowPlayingAlbumID = fixedAlbum.id
+                    state.play(fixedAlbum, on: player)
+                }
             }
             await loadLyrics()
             withAnimation(reduceMotion ? nil : .spring(response: 0.6, dampingFraction: 0.78).delay(0.1)) { appeared = true }
@@ -89,16 +133,17 @@ struct FirstListenView: View {
                 (UIApplication.shared.connectedScenes.first as? UIWindowScene)?
                     .requestGeometryUpdate(.iOS(interfaceOrientations: o == "portrait" ? .portrait : .landscapeRight))
             }
-            if !introSeen {
+            if isSession && !introSeen {
                 try? await Task.sleep(nanoseconds: 500_000_000)   // let the screen settle first
                 withAnimation(.easeOut(duration: 0.25)) { showIntro = true }
             }
         }
-        .onReceive(ticker) { _ in if player.isPlaying && !finished { elapsed += 1 } }
-        .onChange(of: player.index) { _, _ in Task { await loadLyrics() } }
+        .onReceive(ticker) { _ in if isSession && player.isPlaying && !finished { elapsed += 1 } }
+        .onChange(of: player.current?.id) { _, _ in Task { await loadLyrics() } }
         .onChange(of: player.currentTime) { _, t in detectFinish(at: t) }
+        .previewWallHost(state, active: true)   // this is the top screen while it's up
         .sheet(isPresented: $infoShown) {
-            NowPlayingInfoPanel(album: album, title: currentTitle, artist: album.artist, tabsAtBottom: true)
+            NowPlayingInfoPanel(album: album, title: title, artist: artist, tabsAtBottom: true)
                 .environmentObject(state).environmentObject(player).environmentObject(player.clock)
                 .environment(\.palette, p)
                 .padding(.horizontal, Space.s5)
@@ -109,88 +154,105 @@ struct FirstListenView: View {
                 .presentationBackground(.ultraThinMaterial)
                 .presentationCornerRadius(28)
         }
+        .sheet(isPresented: $fxShown) {
+            EffectsSheet()
+                .environment(\.palette, p)
+                .presentationDetents([.medium, .large])
+                .presentationBackground(.ultraThinMaterial)
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $queueShown) { QueueView().environment(\.palette, p) }
+        .sheet(item: $addChooser) { chooser in AddToChooserSheet(chooser: chooser).environment(\.palette, p) }
     }
 
-    /// Phone upright: cover on top, then title, ruler and transport stacked below.
-    private var portraitLayout: some View {
-        VStack(spacing: 0) {
-            // The whole upper block (handle + cover + title + ruler) is the drag-to-dismiss
-            // target — a big, natural grab area like pulling the artwork down in Now Playing.
-            // The controls below stay gesture-free so the skip buttons keep working.
+    // MARK: Layouts
+
+    /// Phone upright (and iPad / narrow split view): cover on top, then the song, ruler, scrubber,
+    /// transport and actions. Everything sizes off the real container, never the screen, and the
+    /// column is capped so an iPad doesn't stretch the controls edge to edge.
+    private func portraitLayout(_ geo: GeometryProxy) -> some View {
+        let inset = geo.safeAreaInsets
+        let regular = geo.size.width >= 600
+        let column = min(geo.size.width - Space.s5 * 2, regular ? 480 : 440)
+        // The controls below the cover take ~380 pt; the cover gets what's left (capped).
+        let room = geo.size.height - inset.top - inset.bottom - 390
+        let side = max(180, min(column, regular ? 480 : 380, room))
+        return VStack(spacing: 0) {
+            // The whole upper block (handle + cover + song + ruler) is the drag-to-dismiss target —
+            // a big, natural grab area like pulling the artwork down in Now Playing. The controls
+            // below stay gesture-free so the skip buttons and scrubber keep working.
             VStack(spacing: 0) {
                 grabber.frame(maxWidth: .infinity).padding(.vertical, Space.s2)
-                    .contentShape(Rectangle()).gesture(dismissDrag)
-                coverOrLyrics(side: min(UIScreen.main.bounds.width * 0.80, 380)).padding(.top, Space.s5)
-                info(maxWidth: UIScreen.main.bounds.width - Space.s5 * 2, compact: false).padding(.top, Space.s6)
-                ruler(maxWidth: UIScreen.main.bounds.width - Space.s6 * 2).padding(.top, Space.s4)
+                coverOrLyrics(side: side).padding(.top, Space.s3)
+                info(compact: false).frame(width: column).padding(.top, Space.s5)
+                if tracks.count > 1 { ruler.frame(width: column).padding(.top, Space.s3) }
             }
             .contentShape(Rectangle())
             // While lyrics are up, their scroll owns vertical drags; pull the grabber to dismiss.
             .gesture(dismissDrag, including: lyricsShown ? .subviews : .all)
 
-            Spacer(minLength: Space.s6)
-            transport
-            secondaryBar.padding(.top, Space.s6)
-            Spacer(minLength: 0).frame(maxHeight: Space.s5)
+            scrubber.frame(width: column).padding(.top, Space.s4)
+            Spacer(minLength: Space.s3)
+            transport(width: column, big: true)
+            Spacer(minLength: Space.s3).frame(maxHeight: Space.s5)
+            secondaryBar
+            Spacer(minLength: 0).frame(maxHeight: Space.s4)
         }
-        .padding(.horizontal, Space.s5)
-        .padding(.top, topInset - Space.s6)
-        .padding(.bottom, Space.s5)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.top, inset.top)
+        .padding(.bottom, max(inset.bottom, Space.s4))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
-    /// Phone on its side: the cover fills the left, sized to the height, with title, ruler and
-    /// transport in a column on the right — so nothing is cropped off the top.
-    private func landscapeLayout(_ size: CGSize) -> some View {
-        let side = min(size.height - Space.s5 * 2, size.width * 0.42)
-        let column = min(size.width - side - Space.s7 - Space.s5 * 2, 460)
+    /// Phone on its side (and iPad landscape): the cover fills the left, sized to the height, with
+    /// the song, ruler, scrubber and transport in a column on the right.
+    private func landscapeLayout(_ geo: GeometryProxy) -> some View {
+        let inset = geo.safeAreaInsets
+        let w = geo.size.width - inset.leading - inset.trailing
+        let h = geo.size.height - inset.top - inset.bottom
+        let side = max(140, min(h - Space.s5 * 2, w * 0.42, 520))
+        let column = max(240, min(w - side - Space.s7 - Space.s5 * 2, 460))
         return HStack(spacing: Space.s7) {
             coverOrLyrics(side: side)
                 .contentShape(Rectangle())
                 .gesture(dismissDrag, including: lyricsShown ? .subviews : .all)
             VStack(spacing: 0) {
                 VStack(spacing: 0) {
-                    info(maxWidth: column, compact: true)
-                    ruler(maxWidth: column).padding(.top, Space.s2)
+                    info(compact: true)
+                    if tracks.count > 1 { ruler.padding(.top, Space.s2) }
                 }
                 .contentShape(Rectangle())
                 .gesture(dismissDrag)
-                Spacer(minLength: Space.s4).frame(maxHeight: Space.s6)
-                transport
-                secondaryBar.padding(.top, Space.s4)
+                scrubber.padding(.top, Space.s3)
+                Spacer(minLength: Space.s2).frame(maxHeight: Space.s5)
+                transport(width: column, big: h > 420)
+                Spacer(minLength: Space.s2).frame(maxHeight: Space.s5)
+                secondaryBar
             }
             .frame(width: column)
         }
         .padding(Space.s5)
-        .frame(width: size.width, height: size.height)
+        .padding(.top, inset.top).padding(.bottom, inset.bottom)
+        .padding(.leading, inset.leading).padding(.trailing, inset.trailing)
     }
 
     // MARK: Pieces
 
+    /// The one ambient background every screen shares, following the playing album.
     private var backdrop: some View {
-        ZStack {
-            p.page
-            // The square cover rides in an overlay on a Color.clear so its scaledToFill size never
-            // feeds layout — otherwise it reports 852×852 and stretches the whole screen square
-            // (content cropped off the top, and landscape never detected).
-            Color.clear
-                .overlay { AlbumArt(album: album, corner: 0).scaledToFill().blur(radius: 90).opacity(0.45) }
-                .overlay(p.page.opacity(0.72))
-        }
-        .clipped().ignoresSafeArea()
+        CabinBackground(album: fixedAlbum)
     }
 
     private var grabber: some View {
-        Capsule().fill(Color.white.opacity(0.32)).frame(width: 40, height: 5)
+        Capsule().fill(p.text.opacity(0.3)).frame(width: 40, height: 5)
             // The only way out was a swipe — expose the grabber as a close button for VoiceOver,
             // Switch Control and Voice Control.
             .accessibilityElement()
-            .accessibilityLabel("Close First Listen")
+            .accessibilityLabel("Close Now Playing")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { dismiss() }
     }
 
-    /// Swipe the top of the sheet down to dismiss (fullScreenCover has no built-in interactive
+    /// Swipe the top of the screen down to dismiss (fullScreenCover has no built-in interactive
     /// dismiss), with the whole screen tracking the drag.
     private var dismissDrag: some Gesture {
         // Read the drag in GLOBAL space: the content is `.offset` by dragOffset, so a local-space
@@ -204,79 +266,205 @@ struct FirstListenView: View {
             }
     }
 
+    /// Flat square cover (non-square imported art is cropped square, never letterboxed).
     private func cover(side: CGFloat) -> some View {
-        AlbumArt(album: album, corner: 22)
+        Color.clear
             .frame(width: side, height: side)
-            .shadow(color: .black.opacity(0.55), radius: 34, y: 20)
-            .scaleEffect(appeared ? 1 : 0.9)
+            .overlay { coverArt }
+            .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                .strokeBorder(.white.opacity(0.08), lineWidth: 1))
+            .shadow(color: .black.opacity(0.35), radius: 28, y: 14)
+            .scaleEffect(appeared ? 1 : 0.94)
             .opacity(appeared ? 1 : 0)
+            .accessibilityHidden(true)
     }
 
-    private func info(maxWidth: CGFloat, compact: Bool) -> some View {
-        VStack(spacing: compact ? 4 : Space.s2) {
-            Text(album.title).font(.system(size: compact ? 21 : 24, weight: .bold)).kerning(-0.4)
-                .multilineTextAlignment(.center).lineLimit(compact ? 1 : 2).truncationMode(.tail)
-                .foregroundStyle(p.text)
-            Text(album.artist).font(.system(size: 15, weight: .medium)).foregroundStyle(p.muted)
-                .lineLimit(1).truncationMode(.tail)
-            if !tracks.isEmpty {
-                HStack(spacing: 8) {
-                    if tracks.count > 1 {
-                        Text("Track \(player.index + 1) of \(tracks.count)")
-                        Text("·")
-                    }
-                    Text("\(mmss(player.currentTime)) / \(mmss(player.duration))").monospacedDigit()
-                }
-                .font(.system(size: 13)).foregroundStyle(p.muted2).lineLimit(1)
-                .padding(.top, 2)
-                Text(currentTitle).font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(p.muted).lineLimit(1).truncationMode(.tail)
-            }
+    @ViewBuilder private var coverArt: some View {
+        if albumMatchesTrack {
+            AlbumArt(album: album, corner: 0)
+        } else if let t = current, let d = t.artworkData,
+                  let img = ArtworkCache.image(for: t.albumID ?? t.id, data: d) {
+            Image(platformImage: img).resizable().scaledToFill()
+        } else if let url = current?.artworkURL {
+            CachedRemoteImage(url: url) { Rectangle().fill(album.cover) }
+        } else {
+            Rectangle().fill(album.cover)
         }
-        // Bound to the content width so long titles wrap to two lines (then ellipsize) instead of
-        // bleeding off the screen edges.
-        .frame(maxWidth: maxWidth)
-        .padding(.bottom, compact ? Space.s2 : Space.s4)
     }
 
-    /// The album as a row of segments — filled for played tracks, the current one filling live.
-    private func ruler(maxWidth: CGFloat) -> some View {
-        HStack(spacing: 3) {
+    /// The song, then "artist — album" (tap for the artist). A First Listen adds its kicker.
+    private func info(compact: Bool) -> some View {
+        VStack(spacing: compact ? 3 : 5) {
+            if isSession && !tracks.isEmpty {
+                HStack(spacing: 4) {
+                    Image(systemName: "sparkles").font(.system(size: 10, weight: .bold))
+                    Text("FIRST LISTEN · TRACK \(runIndex + 1) OF \(tracks.count)")
+                        .font(.system(size: 11, weight: .bold)).kerning(1)
+                }
+                .foregroundStyle(p.accent).lineLimit(1)
+                .padding(.bottom, 2)
+            }
+            HStack(spacing: Space.s2) {
+                Text(title).font(.system(size: compact ? 20 : 23, weight: .bold)).kerning(-0.4)
+                    .foregroundStyle(AlbumTheme.titleStyle(for: album) ?? AnyShapeStyle(p.text))
+                    .multilineTextAlignment(.center).lineLimit(compact ? 1 : 2).truncationMode(.tail)
+                if isPreview { previewPill }
+            }
+            Button { openArtist() } label: {
+                Text(albumMatchesTrack ? "\(artist) — \(album.title)" : artist)
+                    .font(.system(size: 15)).foregroundStyle(p.muted)
+                    .lineLimit(1).truncationMode(.tail)
+            }
+            .buttonStyle(.soft(hover: 1.0, press: Press.surface, brighten: 0))
+            .accessibilityHint("Opens the artist")
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    /// Small badge marking the current track as a not-owned sample.
+    private var previewPill: some View {
+        Text("PREVIEW").font(.system(size: 10, weight: .bold)).kerning(0.5)
+            .foregroundStyle(p.muted)
+            .padding(.horizontal, 7).padding(.vertical, 3)
+            .background(Capsule().fill(p.glassFill))
+            .overlay(Capsule().strokeBorder(p.edgeSoft, lineWidth: 1))
+    }
+
+    /// The album as a row of segments — filled for played songs, the current one filling live.
+    /// Tap one to play it.
+    private var ruler: some View {
+        let offset = run?.offset ?? 0
+        return HStack(spacing: 3) {
             ForEach(tracks.indices, id: \.self) { i in
-                let fill: Double = i < player.index ? 1 : (i == player.index ? player.progress : 0)
+                let fill: Double = i < runIndex ? 1 : (i == runIndex ? player.progress : 0)
                 Capsule().fill(p.text.opacity(0.15))
                     .overlay(alignment: .leading) {
                         GeometryReader { g in
-                            Capsule().fill(i == player.index ? p.accent : p.text.opacity(0.6))
+                            Capsule().fill(i == runIndex ? p.accent : p.text.opacity(0.6))
                                 .frame(width: g.size.width * fill)
                         }
                     }
                     .frame(height: 5)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
                     .contentShape(Rectangle())
-                    .onTapGesture { player.jump(to: i) }
+                    .onTapGesture { if i != runIndex { player.jump(to: offset + i) } }
+                    .accessibilityElement()
+                    .accessibilityLabel("Song \(i + 1), \(tracks[i].title)\(i == runIndex ? ", playing" : "")")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { if i != runIndex { player.jump(to: offset + i) } }
             }
         }
         .animation(.linear(duration: 0.25), value: player.progress)
-        // Hard-cap so the flexible ruler can never bleed past the screen edges.
-        .frame(maxWidth: maxWidth)
     }
 
-    private var transport: some View {
-        HStack(spacing: Space.s7) {
-            HoldToSkipButton(system: "backward.fill", tint: p.text, direction: .prev,
-                             activeDir: $activeSkip, progress: $skipProgress) { player.prev() }
-            Button { player.toggle() } label: {
-                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 26, weight: .bold)).foregroundStyle(p.accentInk)
-                    .contentTransition(.symbolEffect(.replace))
-                    .frame(width: 74, height: 74).background(Circle().fill(p.text))
-            }.buttonStyle(.soft)
-            HoldToSkipButton(system: "forward.fill", tint: p.text, direction: .next,
-                             activeDir: $activeSkip, progress: $skipProgress) { player.next() }
+    /// Scrubber with elapsed / remaining time, like Music.
+    private var scrubber: some View {
+        VStack(spacing: 6) {
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(p.text.opacity(0.15)).frame(height: 4)
+                    Capsule().fill(p.text).frame(width: g.size.width * player.progress, height: 4)
+                    Circle().fill(p.text).frame(width: 12, height: 12)
+                        .offset(x: max(0, g.size.width * player.progress - 6))
+                }
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0).onChanged { v in
+                    player.seek(fraction: v.location.x / max(1, g.size.width))
+                })
+            }
+            .frame(height: 16)
+            .accessibleSeekBar(player)
+            HStack {
+                Text(mmss(player.currentTime))
+                Spacer()
+                Text("-" + mmss(max(0, player.duration - player.currentTime)))
+            }
+            .font(.system(size: 11, design: .monospaced)).foregroundStyle(p.muted)
+            .accessibilityHidden(true)
         }
+    }
+
+    /// −10 s · previous · play · next · +10 s. In a First Listen the track skips need a hold.
+    private func transport(width: CGFloat, big: Bool) -> some View {
+        HStack(spacing: 0) {
+            jumpButton(-10)
+            Spacer(minLength: Space.s2)
+            if isSession {
+                HoldToSkipButton(system: "backward.fill", tint: p.text, direction: .prev,
+                                 activeDir: $activeSkip, progress: $skipProgress) { player.prev() }
+            } else {
+                trackButton("backward.fill", label: "Previous track", enabled: current != nil) { player.prev() }
+            }
+            Spacer(minLength: Space.s2)
+            playButton(big ? 72 : 60)
+            Spacer(minLength: Space.s2)
+            if isSession {
+                HoldToSkipButton(system: "forward.fill", tint: p.text, direction: .next,
+                                 activeDir: $activeSkip, progress: $skipProgress) { player.next() }
+            } else {
+                trackButton("forward.fill", label: "Next track", enabled: player.hasNext) { player.next() }
+            }
+            Spacer(minLength: Space.s2)
+            jumpButton(10)
+        }
+        .frame(width: min(width, 380))
         // The hold feedback floats above the row so a fingertip on a skip button can't hide it.
         .overlay(alignment: .top) {
-            skipIndicator.offset(y: -58).allowsHitTesting(false)
+            if isSession { skipIndicator.offset(y: -58).allowsHitTesting(false) }
+        }
+    }
+
+    @ViewBuilder private func playButton(_ size: CGFloat) -> some View {
+        Button { playOrToggle() } label: {
+            ZStack {
+                Circle().fill(p.text)
+                if player.isLoading {
+                    ProgressView().controlSize(.regular).tint(p.accentInk)
+                } else {
+                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: size * 0.36, weight: .bold)).foregroundStyle(p.accentInk)
+                        .contentTransition(.symbolEffect(.replace))
+                }
+            }
+            .frame(width: size, height: size)
+        }
+        .buttonStyle(.soft)
+        .accessibilityLabel(player.isLoading ? "Loading" : (player.isPlaying ? "Pause" : "Play"))
+    }
+
+    private func trackButton(_ system: String, label: String, enabled: Bool,
+                             _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: system).font(.system(size: 22))
+                .foregroundStyle(enabled ? p.text : p.muted2)
+                .frame(width: 56, height: 56).contentShape(Circle())
+        }
+        .buttonStyle(.soft).disabled(!enabled)
+        .accessibilityLabel(label)
+    }
+
+    /// Skip back / ahead 10 seconds within the song.
+    private func jumpButton(_ seconds: Double) -> some View {
+        Button { player.skip(by: seconds) } label: {
+            Image(systemName: seconds < 0 ? "gobackward.10" : "goforward.10")
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(current == nil ? p.muted2 : p.muted)
+                .frame(width: 44, height: 44).contentShape(Circle())
+        }
+        .buttonStyle(.soft).disabled(current == nil)
+        .accessibilityLabel(seconds < 0 ? "Back 10 seconds" : "Ahead 10 seconds")
+    }
+
+    /// With nothing loaded (a fresh launch) a bare `toggle()` no-ops — start the album on screen.
+    private func playOrToggle() {
+        if player.current == nil {
+            if album.isPlayable { state.play(album, on: player) }
+            else if let first = state.albums.first(where: { $0.isPlayable }) { state.play(first, on: player) }
+        } else {
+            player.toggle()
         }
     }
 
@@ -306,18 +494,76 @@ struct FirstListenView: View {
         .animation(.easeOut(duration: 0.16), value: activeSkip)
     }
 
+    /// Like (or Buy, for a preview) · lyrics · about · AirPlay · more.
     private var secondaryBar: some View {
-        HStack(spacing: Space.s5) {
-            roundButton(currentLiked ? "heart.fill" : "heart", tint: currentLiked ? .pink : p.text) {
-                if let t = current {
-                    state.toggleLikedSong(t)   // haptic fires there, on like only
+        HStack(spacing: Space.s4) {
+            if isPreview {
+                if let url = buyURL {
+                    roundButton("bag.fill", tint: p.text) { openURL(url) }
+                        .accessibilityLabel("Buy on Bandcamp")
                 }
+            } else {
+                roundButton(currentLiked ? "heart.fill" : "heart", tint: currentLiked ? .pink : p.text) {
+                    if let t = current { state.toggleLikedSong(t) }   // haptic fires there, on like only
+                }
+                .disabled(current == nil)
             }
             roundButton(lyricsShown ? "quote.bubble.fill" : "quote.bubble", tint: p.text) {
                 withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) { lyricsShown.toggle() }
             }
             .accessibilityLabel(lyricsShown ? "Show cover" : "Show lyrics")
             roundButton("info.circle", tint: p.text) { infoShown = true }
+                .accessibilityLabel("About this album")
+            AirPlayRoutePicker(tint: UIColor(p.text))
+                .frame(width: 24, height: 24)
+                .frame(width: 46, height: 46)
+                .background(Circle().fill(p.glassFill))
+                .accessibilityLabel("AirPlay and output device")
+            Menu { moreMenu } label: {
+                Image(systemName: "ellipsis").font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(p.text).frame(width: 46, height: 46)
+                    .background(Circle().fill(p.glassFill))
+                    .contentShape(Circle())
+            }
+            .menuIndicator(.hidden)
+            .accessibilityLabel("More actions")
+        }
+    }
+
+    /// The "…" menu: the song's and album's actions, Up Next and Effects, and Share Now Playing.
+    @ViewBuilder private var moreMenu: some View {
+        if isPreview {
+            // Not owned: only offer to support the artist + jump to their page. Library actions
+            // (like, queue, playlist, go-to-album) don't apply to a sample.
+            if let url = buyURL {
+                Button { openURL(url) } label: { Label("Buy on Bandcamp", systemImage: "bag.fill") }
+            }
+            Button { openArtist() } label: { Label("Go to Artist", systemImage: "music.mic") }
+        } else {
+            if let track = current {
+                Button { state.toggleLikedSong(track) } label: {
+                    Label(state.isLiked(track) ? "Unlike Song" : "Like Song",
+                          systemImage: state.isLiked(track) ? "heart.slash" : "heart")
+                }
+            }
+            Button { state.addAlbumToQueue(album, on: player) } label: {
+                Label("Add Album to Queue", systemImage: "text.append")
+            }
+            Button { addChooser = AppState.AddToChooser(album: album, kind: .playlist) } label: {
+                Label("Add to Playlist…", systemImage: "music.note.list")
+            }
+            Divider()
+            Button { openAlbum() } label: { Label("Go to Album", systemImage: "square.stack") }
+            Button { openArtist() } label: { Label("Go to Artist", systemImage: "music.mic") }
+        }
+        Divider()
+        Button { queueShown = true } label: { Label("Up Next", systemImage: "list.bullet") }
+        Button { fxShown = true } label: { Label("Effects…", systemImage: "slider.horizontal.3") }
+        if let track = current {
+            Divider()
+            Button { state.shareNowPlaying(track, album: album) } label: {
+                Label("Share Now Playing", systemImage: "square.and.arrow.up")
+            }
         }
     }
 
@@ -329,6 +575,20 @@ struct FirstListenView: View {
                 .contentTransition(.symbolEffect(.replace))
         }.buttonStyle(.soft)
         .symbolButtonAccessibility(system)
+    }
+
+    // MARK: Leaving for a page
+
+    private func openAlbum() {
+        let id = album.id
+        dismiss()
+        state.openedAlbumID = id
+    }
+
+    private func openArtist() {
+        state.openedArtistSourceURL = current?.previewSourceURL
+        state.openedArtist = artist
+        dismiss()
     }
 
     /// One-time floating card the first time a First Listen opens — explains hold-to-skip so the
@@ -413,8 +673,9 @@ struct FirstListenView: View {
 
     // MARK: End of the record
 
+    /// Only a First Listen session ends on a closing card; plain Now Playing just plays on.
     private func detectFinish(at t: Double) {
-        guard !finished, !tracks.isEmpty, player.index == tracks.count - 1,
+        guard isSession, !finished, !tracks.isEmpty, runIndex == tracks.count - 1, !player.hasNext,
               player.duration > 0, t >= player.duration - 0.75 else { return }
         withAnimation(.easeInOut(duration: 0.4)) { finished = true }
         state.firstListenDone = true   // the mini player now invites thanking the artist

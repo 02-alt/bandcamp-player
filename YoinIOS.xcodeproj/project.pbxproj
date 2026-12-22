@@ -57,9 +57,9 @@
 		A1A1A1A1A1A1A1A1A1A1A106 /* FriendOwnersCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1B106 /* FriendOwnersCache.swift */; };
 		A1A1A1A1A1A1A1A1A1A1A107 /* FriendsViewiOS.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1B107 /* FriendsViewiOS.swift */; };
 		A1A1A1A1A1A1A1A1A1A1A1F3 /* FirstListeniOS.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1B1F3 /* FirstListeniOS.swift */; };
+		A1A1A1A1A1A1A1A1A1A1C0DE /* ShareCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1C0DE /* ShareCard.swift */; };
 		A1A1A1A1A1A1A1A1A1A1A1F2 /* UnboxRevealiOS.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1B1F2 /* UnboxRevealiOS.swift */; };
 		A1A1A1A1A1A1A1A1A1A1A1F1 /* AudioEQ.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1B1F1 /* AudioEQ.swift */; };
-		AMB1AMB1AMB1AMB1AMB10001 /* AmbientBackdrop.swift in Sources */ = {isa = PBXBuildFile; fileRef = AMB1AMB1AMB1AMB1AMB10002 /* AmbientBackdrop.swift */; };
 		ALBUMTHEME0000000000BF01 /* AlbumTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = ALBUMTHEME0000000000FR01 /* AlbumTheme.swift */; };
 		OILSLICKMETAL0000000BF01 /* OilSlick.metal in Sources */ = {isa = PBXBuildFile; fileRef = OILSLICKMETAL0000000FR01 /* OilSlick.metal */; };
 		A1A1A1A1A1A1A1A1A1A1A1E7 /* PeopleSheetiOS.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1B1E7 /* PeopleSheetiOS.swift */; };
@@ -95,9 +95,9 @@
 		B1B1B1B1B1B1B1B1B1B1B106 /* FriendOwnersCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FriendOwnersCache.swift; sourceTree = "<group>"; };
 		B1B1B1B1B1B1B1B1B1B1B107 /* FriendsViewiOS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FriendsViewiOS.swift; sourceTree = "<group>"; };
 		B1B1B1B1B1B1B1B1B1B1B1F3 /* FirstListeniOS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirstListeniOS.swift; sourceTree = "<group>"; };
+		B1B1B1B1B1B1B1B1B1B1C0DE /* ShareCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareCard.swift; sourceTree = "<group>"; };
 		B1B1B1B1B1B1B1B1B1B1B1F2 /* UnboxRevealiOS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnboxRevealiOS.swift; sourceTree = "<group>"; };
 		B1B1B1B1B1B1B1B1B1B1B1F1 /* AudioEQ.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioEQ.swift; sourceTree = "<group>"; };
-		AMB1AMB1AMB1AMB1AMB10002 /* AmbientBackdrop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AmbientBackdrop.swift; sourceTree = "<group>"; };
 		ALBUMTHEME0000000000FR01 /* AlbumTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlbumTheme.swift; sourceTree = "<group>"; };
 		OILSLICKMETAL0000000FR01 /* OilSlick.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = OilSlick.metal; sourceTree = "<group>"; };
 		B1B1B1B1B1B1B1B1B1B1B1E7 /* PeopleSheetiOS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PeopleSheetiOS.swift; sourceTree = "<group>"; };
@@ -244,9 +244,9 @@
 				B1B1B1B1B1B1B1B1B1B1B106 /* FriendOwnersCache.swift */,
 				B1B1B1B1B1B1B1B1B1B1B107 /* FriendsViewiOS.swift */,
 				B1B1B1B1B1B1B1B1B1B1B1F3 /* FirstListeniOS.swift */,
+				B1B1B1B1B1B1B1B1B1B1C0DE /* ShareCard.swift */,
 				B1B1B1B1B1B1B1B1B1B1B1F2 /* UnboxRevealiOS.swift */,
 				B1B1B1B1B1B1B1B1B1B1B1F1 /* AudioEQ.swift */,
-				AMB1AMB1AMB1AMB1AMB10002 /* AmbientBackdrop.swift */,
 				ALBUMTHEME0000000000FR01 /* AlbumTheme.swift */,
 				OILSLICKMETAL0000000FR01 /* OilSlick.metal */,
 				B1B1B1B1B1B1B1B1B1B1B1E7 /* PeopleSheetiOS.swift */,
@@ -354,9 +354,9 @@
 				A1A1A1A1A1A1A1A1A1A1A106 /* FriendOwnersCache.swift in Sources */,
 				A1A1A1A1A1A1A1A1A1A1A107 /* FriendsViewiOS.swift in Sources */,
 				A1A1A1A1A1A1A1A1A1A1A1F3 /* FirstListeniOS.swift in Sources */,
+				A1A1A1A1A1A1A1A1A1A1C0DE /* ShareCard.swift in Sources */,
 				A1A1A1A1A1A1A1A1A1A1A1F2 /* UnboxRevealiOS.swift in Sources */,
 				A1A1A1A1A1A1A1A1A1A1A1F1 /* AudioEQ.swift in Sources */,
-				AMB1AMB1AMB1AMB1AMB10001 /* AmbientBackdrop.swift in Sources */,
 				ALBUMTHEME0000000000BF01 /* AlbumTheme.swift in Sources */,
 				OILSLICKMETAL0000000BF01 /* OilSlick.metal in Sources */,
 				A1A1A1A1A1A1A1A1A1A1A1E7 /* PeopleSheetiOS.swift in Sources */,
