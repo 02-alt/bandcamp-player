@@ -299,6 +299,9 @@ final class PlayerEngine: ObservableObject {
     /// Fired when the playhead moves to a new track, so radio mode can top up the queue
     /// before it runs dry (see AppState.radioTopUpIfNeeded).
     var queueAdvanced: (@MainActor () -> Void)?
+    /// Play was asked for with nothing loaded (the bar, menu, media keys): the app picks up where
+    /// you left off (`AppState.playFromIdle`).
+    var playFromIdle: (@MainActor () -> Void)?
 
     /// Surfaces a user-facing playback problem (dead/stalled stream) — wired to a notice.
     var onError: (@MainActor (String) -> Void)?
@@ -353,12 +356,13 @@ final class PlayerEngine: ObservableObject {
 
     // MARK: Transport
 
-    func play(_ tracks: [Track], startAt i: Int = 0) {
+    /// `from`: start that many seconds in (resuming where you left off).
+    func play(_ tracks: [Track], startAt i: Int = 0, from time: Double = 0) {
         loadingAlbumID = nil   // whatever plays now supersedes an album still being fetched
         guard !tracks.isEmpty else { return }
         queue = tracks
         index = min(max(0, i), tracks.count - 1)
-        startCurrent()
+        startCurrent(at: max(0, time))
     }
 
     /// Fill in the queue around the track that's already playing — a playlist starts on its
@@ -375,6 +379,7 @@ final class PlayerEngine: ObservableObject {
     }
 
     func toggle() {
+        guard current != nil else { playFromIdle?(); return }
         cancelCrossfade()
         if !isPlaying, playedOut, current != nil { startCurrent(); return }
         if djActive {
@@ -384,7 +389,7 @@ final class PlayerEngine: ObservableObject {
             return
         }
         guard let p = player else { if let t = current { play([t]) }; return }
-        if isPlaying { p.pause(); isPlaying = false; lastAppliedRate = 0 }
+        if isPlaying { p.pause(); isPlaying = false; lastAppliedRate = 0; saveResumePoint() }
         else { isPlaying = true; applyRate() }
         pushNowPlaying()
     }
@@ -580,7 +585,8 @@ final class PlayerEngine: ObservableObject {
 
     // MARK: Engine setup / switching
 
-    private func startCurrent() {
+    private func startCurrent(at start: Double = 0) {
+        installResumeSaver()
         playedOut = false
         cancelCrossfade()
         finalizeActive()
@@ -591,7 +597,7 @@ final class PlayerEngine: ObservableObject {
 
         guard let track = current else { return }
         activeTrack = track
-        currentTime = 0
+        currentTime = start
         duration = 0
         isPlaying = true
 
@@ -599,12 +605,13 @@ final class PlayerEngine: ObservableObject {
         // run with the file's format. `vari.load` now validates that and returns false otherwise,
         // so an unsupported format falls back to AVPlayer instead of stalling silently.
         if wantsDJ(track), vari.load(track.streamURL) {
-            startVari(track, at: 0)
+            startVari(track, at: start)
         } else {
-            startAV(track, at: 0, playing: true)
+            startAV(track, at: start, playing: true)
         }
         pushNowPlaying()
         queueAdvanced?()
+        saveResumePoint()
     }
 
     /// Play the current track through the varispeed (DJ) engine.
@@ -924,6 +931,50 @@ final class PlayerEngine: ObservableObject {
     }
 
     private func stopPositionTimer() { positionTimer?.invalidate(); positionTimer = nil }
+
+    // MARK: Resume (pick up where you left off)
+
+    /// The last song and moment, kept across launches. Albums are re-resolved on resume (Bandcamp
+    /// stream URLs expire), so only the album, the track's place in it and the time are stored.
+    struct ResumePoint: Codable, Equatable {
+        var albumID: UUID
+        var trackIndex: Int
+        var title: String
+        var time: Double
+    }
+
+    static let resumeKey = "cabin.resume"
+
+    static var savedResume: ResumePoint? {
+        UserDefaults.standard.data(forKey: resumeKey).flatMap { try? JSONDecoder().decode(ResumePoint.self, from: $0) }
+    }
+
+    private var resumeTimer: Timer?
+    private var lastResume: ResumePoint?
+
+    /// Saves every few seconds while playing and once more on quit, so even a force-quit loses
+    /// at most a few seconds.
+    private func installResumeSaver() {
+        guard resumeTimer == nil else { return }
+        resumeTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { if let self, self.isPlaying { self.saveResumePoint() } }
+        }
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.saveResumePoint() }
+        }
+    }
+
+    func saveResumePoint() {
+        guard let t = current, let album = t.albumID, let i = t.trackIndex else { return }
+        // Within the last few seconds counts as heard: next time starts the following song.
+        let done = duration > 0 && currentTime > duration - 5
+        let point = ResumePoint(albumID: album, trackIndex: done ? i + 1 : i, title: done ? "" : t.title,
+                                time: done ? 0 : (currentTime * 10).rounded() / 10)
+        guard point != lastResume, let data = try? JSONEncoder().encode(point) else { return }
+        lastResume = point
+        UserDefaults.standard.set(data, forKey: Self.resumeKey)
+    }
 
     // MARK: Housekeeping
 

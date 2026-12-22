@@ -178,11 +178,7 @@ struct MiniPlayerView: View {
     }
 
     private func playOrToggle() {
-        if player.current == nil, let first = state.albums.first(where: { $0.isPlayable }) {
-            state.play(first, on: player)
-        } else {
-            player.toggle()
-        }
+        if player.current == nil { state.playFromIdle(on: player) } else { player.toggle() }
     }
 
     private func timeString(_ t: Double) -> String { PlayerControls.timeString(t) }

@@ -107,7 +107,9 @@ struct CabinApp: App {
                 .environmentObject(player.clock)
                 .environmentObject(updater)
                 .environmentObject(ipod)
-                .preferredColorScheme(state.scheme)
+                // Now Playing / First Listen are always dark: the window goes dark under them too, so
+                // its toolbar glass (close, mini player, volume) isn't light glass with pale icons.
+                .preferredColorScheme(player.expanded || state.firstListenAlbum != nil ? .dark : state.scheme)
                 // Floor at Apple Music's minimum: every screen is designed to fit here without
                 // clipping, so none needs a squeezed "tiny window" mode (that's the Mini Player's job).
                 .frame(minWidth: WindowSize.minimum.width, idealWidth: WindowSize.ideal.width,
@@ -136,6 +138,11 @@ struct CabinApp: App {
                     player.queueAdvanced = { [weak state, weak player] in
                         guard let state, let player else { return }
                         state.radioTopUpIfNeeded(on: player)
+                    }
+                    // Play with nothing loaded picks up where you left off.
+                    player.playFromIdle = { [weak state, weak player] in
+                        guard let state, let player else { return }
+                        state.playFromIdle(on: player)
                     }
                     // Surface a dead/stalled stream instead of hanging silently.
                     player.onError = { [weak state] msg in state?.showNotice(msg) }
@@ -177,6 +184,7 @@ struct CabinApp: App {
                         }
                     case "recap": state.screen = .recap
                     case "settings": state.screen = .settings
+                    case "nowplaying": player.expanded = true
                     case "album":   // CABIN_ALBUM=<title> picks the album (else the first)
                         let want = ProcessInfo.processInfo.environment["CABIN_ALBUM"]?.lowercased()
                         state.openedAlbumID = (want.flatMap { w in state.albums.first { $0.title.lowercased().contains(w) } }
@@ -195,6 +203,16 @@ struct CabinApp: App {
                     default: break
                     }
                     state.runZoomHook()
+                    // QA hook: CABIN_AUTOPLAY=1 starts the first album playing (benches under playback);
+                    // CABIN_AUTOPLAY_DELAY=<s> waits first (to record the idle player growing into the full one).
+                    if ProcessInfo.processInfo.environment["CABIN_AUTOPLAY"] != nil, let a = state.visibleAlbums.first {
+                        let wait = ProcessInfo.processInfo.environment["CABIN_AUTOPLAY_DELAY"].flatMap(Double.init) ?? 0
+                        // CABIN_AUTOPLAY=resume presses the idle Play instead (picks up where you left off).
+        let resume = ProcessInfo.processInfo.environment["CABIN_AUTOPLAY"] == "resume"
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
+            if resume { state.playFromIdle(on: player) } else { state.play(a, on: player) }
+        }
+                    }
                     // QA hook: CABIN_RECAP_LINK=cabin://recap#… opens a received recap (arrival card);
                     // add CABIN_RECAP_LINK_PAGE=1 to go straight to where it lives (friend page or page).
                     if let link = ProcessInfo.processInfo.environment["CABIN_RECAP_LINK"], let url = URL(string: link) {
@@ -1423,8 +1441,23 @@ final class AppState: ObservableObject {
         Task { await syncBandcamp() }
     }
 
+    /// Play with nothing loaded: pick up where you left off — the last song, at the same moment.
+    /// With no saved place (first launch, or that album has gone), the crate's front album.
+    func playFromIdle(on player: PlayerEngine) {
+        if let r = PlayerEngine.savedResume,
+           let album = albums.first(where: { $0.id == r.albumID }) ?? wishlist.first(where: { $0.id == r.albumID }),
+           album.isPlayable {
+            play(album, on: player, resume: r)
+        } else if current.isPlayable {
+            play(current, on: player)
+        } else if let first = albums.first(where: { $0.isPlayable }) {
+            play(first, on: player)
+        }
+    }
+
     /// Start playing an album (resolves its tracks), remembering which album it is.
-    func play(_ album: Album, on player: PlayerEngine) {
+    /// `resume`: start on that song at that moment instead of the top.
+    func play(_ album: Album, on player: PlayerEngine, resume: PlayerEngine.ResumePoint? = nil) {
         stopRadio(on: player)
         nowPlayingAlbumID = album.id
         // Remember albums that live outside the owned library / wishlist (a friend's item),
@@ -1439,7 +1472,15 @@ final class AppState: ObservableObject {
             let tracks = await resolveTracks(for: album)
             guard player.loadingAlbumID == album.id else { return }   // something else was played meanwhile
             player.loadingAlbumID = nil
-            player.play(tracks)
+            guard let r = resume else { player.play(tracks); return }
+            // The saved place still points at that song (same title), or else the album's top.
+            if tracks.indices.contains(r.trackIndex), r.title.isEmpty || tracks[r.trackIndex].title == r.title {
+                player.play(tracks, startAt: r.trackIndex, from: r.time)
+            } else if let i = tracks.firstIndex(where: { !r.title.isEmpty && $0.title == r.title }) {
+                player.play(tracks, startAt: i, from: r.time)
+            } else {
+                player.play(tracks)
+            }
         }
     }
 

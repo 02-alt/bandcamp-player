@@ -26,7 +26,9 @@ struct AirPlayButton: NSViewRepresentable {
 
 /// The floating player: one Liquid Glass capsule over the albums, detached from the window edges.
 ///
-/// Two states, driven by one `Motion.fluid` spring so a change can turn round mid-way:
+/// Three states, the size changes driven by a `Motion.fluid` spring so a change can turn round mid-way:
+///   • idle — nothing loaded yet (on launch): one fixed state, like Apple Music's logo bar — a quiet
+///     Cabin mark where the disc goes, no song text, ◀ ▶ dimmed. Play picks up where you left off.
 ///   • full — disc + song + album line · ◀ ▶︎ ▶ on the window's centre line · favourite, volume, AirPlay, Up Next
 ///   • small — shrinks when you scroll down a page (Apple's minimise-on-scroll, never on a timer);
 ///     grows back on scroll up or a click. Always small in a window too narrow for the full one.
@@ -40,6 +42,7 @@ struct PlayerBar: View {
     @Environment(\.palette) private var p
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var float = FloatState()
+    @State private var titleHover = false
 
     private var np: NowPlayingSubject { state.nowPlaying(player.current) }
     private var album: Album { np.album }
@@ -57,6 +60,8 @@ struct PlayerBar: View {
     /// Too narrow for the full capsule: stay small.
     private var forcedSmall: Bool { state.windowWidth - 2 * Space.page < FloatGeometry.minFull }
     private var small: Bool { float.small || forcedSmall }
+    /// Nothing loaded: the bar shows the Cabin mark, not the browsed album (QA: CABIN_PLAYER=idle keeps it).
+    private var idling: Bool { (player.current == nil && !player.isLoading) || FloatState.forceIdle }
     /// Only pages that scroll vertically shrink the player — not the crate, whose covers move sideways.
     private var scrollPage: Bool { state.screen != .crate || state.anyDetailOpen }
 
@@ -95,26 +100,51 @@ struct PlayerBar: View {
     // MARK: Parts
 
     private var disc: some View {
-        Button {
-            withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { player.expanded = true }
-        } label: {
-            Vinyl(cover: album.cover, artwork: coverImage, artworkURL: np.coverURL, spinning: player.isPlaying)
+        ZStack {
+            if idling {
+                // Nothing loaded: a quiet Cabin mark holds the disc's place (like Apple Music's logo).
+                Circle().fill(p.text.opacity(0.06)).frame(width: 40, height: 40)
+                    // Thinner than the icon's stroke so the grooves stay apart at this size.
+                    .overlay(CabinMark().stroke(p.muted, style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+                        .overlay(CabinMark.dot.fill(p.muted)).frame(width: 26, height: 26))
+                    .accessibilityHidden(true)
+                    .transition(.opacity)
+            } else {
+                Button {
+                    withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { player.expanded = true }
+                } label: {
+                    Vinyl(cover: album.cover, artwork: coverImage, artworkURL: np.coverURL, spinning: player.isPlaying)
+                }
+                .buttonStyle(.soft).tip("Open now playing")
+                .transition(.opacity)
+            }
         }
-        .buttonStyle(.soft).tip("Open now playing")
+        .frame(width: 48, height: 48)
+        .animation(.easeOut(duration: 0.25), value: idling)
     }
 
-    private var titleView: some View {
+    @ViewBuilder private var titleView: some View {
+        if idling { Color.clear } else { titleButton }
+    }
+
+    private var titleButton: some View {
         Button { openNowPlayingAlbum() } label: {
             Text(np.title).font(.uiBody.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
+                .underline(titleHover, color: p.text.opacity(0.5))
                 .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
         }
+        .onHover { titleHover = $0 }
         .buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0)).help(np.title)
         .appContextMenu {
             player.current.map { nowPlayingTrackMenuItems(for: $0, state: state, player: player, includeEffects: true) } ?? []
         }
     }
 
-    private var artistView: some View {
+    @ViewBuilder private var artistView: some View {
+        if idling { Color.clear } else { artistLine }
+    }
+
+    private var artistLine: some View {
         HStack(spacing: Space.s1) {
             if state.radioActive {
                 Image(systemName: "dot.radiowaves.left.and.right").font(.system(size: 8, weight: .bold))
@@ -127,7 +157,7 @@ struct PlayerBar: View {
     }
 
     /// ◀ ▶︎ ▶ are bare glyphs (no disc behind play): the transport reads as one quiet group on the
-    /// glass and play stands out by size alone. Pointing still shows a soft well.
+    /// glass and play stands out by size alone. Pointing shows a soft round well (`WellButtonStyle`).
     private func transportButton(_ symbol: String, size: CGFloat, frame: CGFloat, enabled: Bool,
                                  tip: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -136,15 +166,15 @@ struct PlayerBar: View {
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: frame, height: frame).contentShape(Circle())
         }
-        .buttonStyle(.soft(press: Press.small)).disabled(!enabled).tip(tip)
+        .buttonStyle(.well).disabled(!enabled).tip(tip)
     }
 
     private var prevButton: some View {
-        transportButton("backward.fill", size: 17, frame: 32, enabled: player.current != nil, tip: "Previous track") { player.prev() }
+        transportButton("backward.fill", size: 17, frame: 32, enabled: player.current != nil && !idling, tip: "Previous track") { player.prev() }
     }
 
     private var nextButton: some View {
-        transportButton("forward.fill", size: 17, frame: 32, enabled: player.hasNext, tip: "Next track") { player.next() }
+        transportButton("forward.fill", size: 17, frame: 32, enabled: player.hasNext && !idling, tip: "Next track") { player.next() }
     }
 
     @ViewBuilder private var playButton: some View {
@@ -153,7 +183,7 @@ struct PlayerBar: View {
                 .accessibilityElement().accessibilityLabel("Loading")
         } else {
             transportButton(player.isPlaying ? "pause.fill" : "play.fill", size: 22, frame: 36, enabled: true,
-                            tip: player.isPlaying ? "Pause" : "Play") { playOrToggle() }
+                            tip: playTip) { playOrToggle() }
         }
     }
 
@@ -166,16 +196,17 @@ struct PlayerBar: View {
                     .contentTransition(.symbolEffect(.replace))
                     .bounceOnLike(liked, item: player.current?.id)
                     .frame(width: 32, height: 32).contentShape(Circle())
-            }.buttonStyle(.soft(press: Press.small)).disabled(player.current == nil).tip("Favourite song")
+            }.buttonStyle(.well).disabled(player.current == nil).tip("Favourite song")
                 .accessibilityValue((player.current.map { state.isLiked($0) } ?? false) ? "On" : "Off")
             VolumeControl()
             AirPlayButton(color: NSColor(p.muted), activeColor: NSColor(p.text))
                 .frame(width: 18, height: 18).frame(width: 32, height: 32)
+                .modifier(HoverWell())
                 .help("AirPlay / output device").accessibilityLabel("AirPlay and output device")
             Button { withAnimation(.easeInOut(duration: 0.2)) { state.queueOpen.toggle() } } label: {
                 Image(systemName: "list.bullet").font(.uiBody).foregroundStyle(state.queueOpen ? p.text : p.muted)
                     .frame(width: 32, height: 32).contentShape(Circle())
-            }.buttonStyle(.soft(press: Press.small)).tip("Up Next")
+            }.buttonStyle(.well(on: state.queueOpen)).tip("Up Next")
                 .accessibilityValue(state.queueOpen ? "Shown" : "Hidden")
         }
         .fixedSize()
@@ -185,7 +216,7 @@ struct PlayerBar: View {
         Button { expand() } label: {
             Image(systemName: "chevron.up").font(.system(size: 12, weight: .semibold)).foregroundStyle(p.text)
                 .frame(width: 32, height: 32).contentShape(Circle())
-        }.buttonStyle(.soft(press: Press.small)).tip("Show full player")
+        }.buttonStyle(.well).tip("Show full player")
     }
 
     private func expand() { float.small = false; float.scrollRun = 0 }
@@ -197,12 +228,35 @@ struct PlayerBar: View {
     }
 
     private func playOrToggle() {
-        guard player.current == nil else { player.toggle(); return }
-        // Nothing loaded yet: play what the bar is showing — the fronted crate album (state.current).
-        if state.current.isPlayable {
-            state.play(state.current, on: player)
-        } else if let first = state.albums.first(where: { $0.isPlayable }) {
-            state.play(first, on: player)
+        // Nothing loaded yet: pick up where you left off.
+        if player.current == nil { state.playFromIdle(on: player) } else { player.toggle() }
+    }
+
+    private var playTip: String {
+        if player.isPlaying { return "Pause" }
+        if idling, let r = PlayerEngine.savedResume, !r.title.isEmpty { return "Resume “\(r.title)”" }
+        return idling ? "Resume" : "Play"
+    }
+}
+
+/// Cabin's mark (the app icon's grooves): three concentric arcs open to the right, drawn on the
+/// icon's 1024 grid and scaled to the frame; `dot` is the spindle.
+struct CabinMark: Shape {
+    func path(in rect: CGRect) -> Path {
+        let k = min(rect.width, rect.height) / 1024
+        let c = CGPoint(x: rect.midX, y: rect.midY)
+        var path = Path()
+        for r in [372.0, 272.0, 172.0] {
+            path.addRelativeArc(center: c, radius: r * k, startAngle: .degrees(52), delta: .degrees(256))
+        }
+        return path
+    }
+
+    static let dot = SpindleDot()
+    struct SpindleDot: Shape {
+        func path(in rect: CGRect) -> Path {
+            let r = 44 * min(rect.width, rect.height) / 1024
+            return Path(ellipseIn: CGRect(x: rect.midX - r, y: rect.midY - r, width: 2 * r, height: 2 * r))
         }
     }
 }
@@ -211,6 +265,7 @@ struct PlayerBar: View {
 @MainActor final class FloatState: ObservableObject {
     @Published var small = false
     @Published var hovering = false
+    static let forceIdle = ProcessInfo.processInfo.environment["CABIN_PLAYER"] == "idle"
     /// A seek drag is in progress — the player doesn't shrink under it.
     var dragging = false
     /// Off on screens that don't scroll vertically (the crate).
@@ -731,6 +786,7 @@ private struct SpinningLabel: NSViewRepresentable {
 private struct VolumeControl: View {
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
+    @State private var sliderHover = false
 
     private var icon: String {
         if player.volume <= 0.001 { return "speaker.slash.fill" }
@@ -746,16 +802,19 @@ private struct VolumeControl: View {
             } label: {
                 Image(systemName: icon).font(.uiBody).foregroundStyle(p.muted)
                     .contentTransition(.symbolEffect(.replace))
-                    .frame(width: 18, alignment: .leading)
-                    .hitPadding()
-            }.buttonStyle(.soft)
+                    .frame(width: 18, height: 18)
+                    .frame(width: 28, height: 28).contentShape(Circle())
+                    .padding(.horizontal, -5)          // the well overhangs; the row keeps its spacing
+            }.buttonStyle(.well)
                 .tip(player.volume <= 0.001 ? "Unmute" : "Mute")
 
             GeometryReader { geo in
+                let bar: CGFloat = sliderHover ? 6 : 4
                 ZStack(alignment: .leading) {
-                    Capsule().fill(p.text.opacity(0.14)).frame(height: 4)
-                    Capsule().fill(p.text).frame(width: geo.size.width * player.volume, height: 4)
+                    Capsule().fill(p.text.opacity(sliderHover ? 0.2 : 0.14)).frame(height: bar)
+                    Capsule().fill(p.text).frame(width: geo.size.width * player.volume, height: bar)
                 }
+                .animation(Motion.hover, value: sliderHover)
                 .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .gesture(
@@ -765,6 +824,7 @@ private struct VolumeControl: View {
                 )
             }
             .frame(width: 72, height: 20)
+            .onHover { sliderHover = $0 }
             .accessibilityElement()
             .accessibilityLabel("Volume")
             .accessibilityValue("\(Int(player.volume * 100)) percent")
@@ -792,5 +852,60 @@ struct ButtonSpinner: View {
         ProgressView().progressViewStyle(.circular).controlSize(.small)
             .environment(\.colorScheme, p.scheme == .dark ? .light : .dark)
             .accessibilityLabel("Loading")
+    }
+}
+
+// MARK: - Hover well
+
+/// The player's icon buttons are bare glyphs on the glass. Pointing at one fills a soft round well
+/// behind it (the TIDAL / Music pattern), pressing deepens it and sinks the glyph a touch.
+/// `on` keeps a faint well for a toggle that's switched on (Up Next open). Disabled: no well.
+struct WellButtonStyle: ButtonStyle {
+    var on = false
+    /// QA: CABIN_PLAYER=wells draws every well as if pointed at (no synthetic hover needed).
+    static let qaShowAll = ProcessInfo.processInfo.environment["CABIN_PLAYER"] == "wells"
+    func makeBody(configuration: Configuration) -> some View { WellBody(configuration: configuration, on: on) }
+
+    private struct WellBody: View {
+        let configuration: Configuration
+        let on: Bool
+        @Environment(\.palette) private var p
+        @Environment(\.isEnabled) private var enabled
+        @State private var hovering = false
+
+        private var fill: Double {
+            guard enabled else { return 0 }
+            if configuration.isPressed { return 0.16 }
+            if hovering || WellButtonStyle.qaShowAll { return 0.09 }
+            return on ? 0.07 : 0
+        }
+
+        var body: some View {
+            configuration.label
+                .background(Circle().fill(p.text.opacity(fill)))
+                .scaleEffect(configuration.isPressed ? Press.small : 1)
+                .animation(configuration.isPressed ? Motion.pressIn : Motion.pressOut, value: configuration.isPressed)
+                .animation(Motion.hover, value: hovering)
+                .animation(Motion.hover, value: on)
+                .onHover { hovering = $0 }
+                .modifier(LinkCursor())
+        }
+    }
+}
+
+extension ButtonStyle where Self == WellButtonStyle {
+    static var well: WellButtonStyle { .init() }
+    static func well(on: Bool) -> WellButtonStyle { .init(on: on) }
+}
+
+/// The same well for a control that isn't a SwiftUI Button (the system AirPlay picker).
+private struct HoverWell: ViewModifier {
+    @Environment(\.palette) private var p
+    @State private var hovering = false
+    func body(content: Content) -> some View {
+        content
+            .background(Circle().fill(p.text.opacity(hovering || WellButtonStyle.qaShowAll ? 0.09 : 0)))
+            .animation(Motion.hover, value: hovering)
+            .onHover { hovering = $0 }
     }
 }
