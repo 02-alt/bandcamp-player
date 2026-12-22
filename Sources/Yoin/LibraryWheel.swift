@@ -12,6 +12,7 @@ struct LibraryWheel: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Over-dragging past the first album = pull to re-sync with Bandcamp.
     @EnvironmentObject var pull: CratePull
+    @Environment(\.hiddenCoverID) private var hiddenCoverID
     /// Compact height = iPhone landscape, where the crate is the fanned shelf whatever the style.
     @Environment(\.verticalSizeClass) private var vSize
     /// Shared namespace so a tapped cover zooms into the album detail (Apple-Music hero).
@@ -278,13 +279,14 @@ struct LibraryWheel: View {
                             .offset(y: radius * sin(rad))
                             .zIndex(-abs(rel))
                     }
-                    // Fixed, invisible hero source at the centre — the zoom into album detail grows
-                    // from here. Keeping it OFF the moving covers stops the focused cover from
-                    // popping to a promoted layer mid-scroll.
-                    if let coverNS, let centered {
+                    // Fixed, invisible marker of where the centred cover rests: the cover that
+                    // flies into the album page starts here. Off the moving covers, so reporting
+                    // it doesn't touch them mid-scroll.
+                    if coverNS != nil, let centered {
                         Color.clear.frame(width: big, height: big)
                             .allowsHitTesting(false)
-                            .matchedTransitionSource(id: centered.id, in: coverNS)
+                            .coverFlightSource(centered.id, scope: .library, flight: state.coverFlight, corner: 14,
+                                               shadow: .black.opacity(0.55), radius: 20, y: 12)
                     }
                 }
                 // The pull moves the whole wheel down, like a scroll view's overscroll.
@@ -441,6 +443,8 @@ struct LibraryWheel: View {
         } label: {
             AlbumArt(album: album, corner: 14)
                 .frame(width: side, height: side)
+                // Its copy is flying to (or from) the album page.
+                .opacity(focused && album.id == hiddenCoverID ? 0 : 1)
                 .modifier(PlayingCoverMark(active: album.id == playingID, side: side))
                 // Only the focused cover casts a (blurred, expensive) shadow — the squished
                 // off-centre covers are mostly hidden behind it, so skip theirs entirely.

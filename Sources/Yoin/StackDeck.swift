@@ -16,6 +16,7 @@ struct StackDeck: View {
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.hiddenCoverID) private var hiddenCoverID
     /// The album pages' zoom namespace: the front sleeve is the cover its page zooms out of.
     var coverNS: Namespace.ID?
     /// Share of the deck's width the front sleeve may take (wider on a phone).
@@ -69,7 +70,8 @@ struct StackDeck: View {
                                     .projectionEffect(c.face)
                             }
                             .frame(width: w, height: w)
-                            .opacity(c.opacity)
+                            // Its copy is flying to (or from) the album page.
+                            .opacity(c.album.id == hiddenCoverID ? 0 : c.opacity)
                             .zIndex(c.z)
                             .allowsHitTesting(false)
                         }
@@ -79,13 +81,15 @@ struct StackDeck: View {
                         if done { introStart = nil }
                     }
                 }
-                // The front sleeve's resting face: the album page zooms out of (and back into) it.
-                if let coverNS, !state.visibleAlbums.isEmpty, let front = Self.restingFaces(in: size, share: widthShare).first {
+                // The front sleeve's resting face: the cover that flies into the album page.
+                if coverNS != nil, !state.visibleAlbums.isEmpty, let front = Self.restingFaces(in: size, share: widthShare).first {
                     Color.clear
                         .frame(width: front.width, height: front.height)
+                        // Measured before `.position`, which fills the whole deck.
+                        .coverFlightSource(state.current.id, scope: .library, flight: state.coverFlight, corner: Self.corner,
+                                           sleeve: true, shadow: .black.opacity(0.28), radius: 10, y: 6)
                         .position(x: front.midX, y: front.midY)
                         .allowsHitTesting(false)
-                        .matchedTransitionSource(id: state.current.id, in: coverNS)
                 }
             }
             .frame(width: size.width, height: size.height)
@@ -128,15 +132,41 @@ struct StackDeck: View {
     static let spineShape = UnevenRoundedRectangle(topLeadingRadius: corner, topTrailingRadius: corner, style: .continuous)
 
     private func face(_ c: Card) -> some View {
-        // Face and spine are one board folded along the top edge: the face is square where it
-        // meets the spine and rounded only at the bottom, the spine rounded only at its far edge,
-        // so no corner leaves a see-through notch between them.
-        AlbumArt(album: c.album, corner: 0)
-            .overlay { SleeveLight(shade: c.shade) }
-            .clipShape(Self.faceShape)
-            .overlay { Self.faceShape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75) }
-            .shadow(color: .black.opacity(0.28), radius: 10, y: 6)
+        Self.sleeveFace(album: c.album, shade: c.shade)
             .modifier(PlayingCoverMark(active: c.album.id == playingID, side: c.side))
+    }
+
+    /// A sleeve's face. Face and spine are one board folded along the top edge: the face is square
+    /// where it meets the spine and rounded only at the bottom, the spine rounded only at its far
+    /// edge, so no corner leaves a see-through notch between them. Shared with `SleeveCover`.
+    static func sleeveFace(album: Album, shade: Double) -> some View {
+        AlbumArt(album: album, corner: 0)
+            .overlay { SleeveLight(shade: shade) }
+            .clipShape(faceShape)
+            .overlay { faceShape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75) }
+            .shadow(color: .black.opacity(0.28), radius: 10, y: 6)
+    }
+
+    /// Spine thickness as a share of the sleeve's width.
+    static var boardShare: CGFloat { CGFloat(board) }
+
+    /// The front sleeve at rest, for a sleeve `W` wide, in its own W × W frame: the face's and the
+    /// spine's projections (as the deck draws them) and the face's on-screen bounds. Everything
+    /// scales with W, so `SleeveCover` draws the same sleeve at any size.
+    static func restingSleeve(W: Double) -> (face: ProjectionTransform, top: ProjectionTransform, bbox: CGRect) {
+        let d = camera * W
+        let lean = Self.lean * .pi / 180
+        let floorY = Self.floorY(W)
+        let cam = Cam(d: d, cy: floorY - W * cos(lean) - above * W)
+        let ex = V3(1, 0, 0), ey = V3(0, cos(lean), sin(lean))
+        let normal = V3(0, -sin(lean), cos(lean))
+        let topLeft = V3(-W / 2, floorY - W * cos(lean), -W * sin(lean))
+        let face = cam.project(origin: topLeft, e1: ex, e2: ey, viewW: W, viewH: W)
+        let top = cam.project(origin: topLeft - normal * (board * W), e1: ex, e2: normal, viewW: W, viewH: board * W)
+        let w = CGFloat(W)
+        let pts = [CGPoint(x: 0, y: 0), CGPoint(x: w, y: 0), CGPoint(x: w, y: w), CGPoint(x: 0, y: w)].map { $0.applying(face) }
+        let xs = pts.map(\.x), ys = pts.map(\.y)
+        return (face, top, CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!))
     }
 
     /// Light from above: the top of each sleeve catches it, the bottom falls off a touch, and
