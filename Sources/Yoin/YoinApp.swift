@@ -1,4 +1,5 @@
 import SwiftUI
+
 #if canImport(AppKit)
 import AppKit
 #endif
@@ -9,6 +10,13 @@ import WebKit
 #if canImport(ZIPFoundation)
 import ZIPFoundation
 #endif
+
+/// Landscape disabled for now: the app is portrait-locked (Info-iOS.plist) until the landscape
+/// layouts are redone. The landscape code stays in place behind this flag — flip it (and restore
+/// the landscape orientations in Info-iOS.plist) to bring it back.
+enum LandscapeLayouts {
+    static let enabled = false
+}
 
 #if os(macOS)
 /// Forces the SPM executable to behave like a normal foreground app (window + Dock icon).

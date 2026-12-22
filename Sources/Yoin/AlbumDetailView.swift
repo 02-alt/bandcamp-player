@@ -197,7 +197,8 @@ struct AlbumDetailView: View {
         // size class (updates cleanly on rotation) but size the landscape columns off geometry.
         GeometryReader { geo in
             Group {
-                if vSize == .compact {
+                // Landscape disabled for now
+                if LandscapeLayouts.enabled && vSize == .compact {
                     landscapeContent(size: geo.size)
                 } else {
                     // Content extends under the status bar; SwiftUI's automatic top safe-area inset
