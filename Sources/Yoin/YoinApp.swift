@@ -1060,7 +1060,8 @@ final class AppState: ObservableObject {
 
     /// Start playing an album (resolves its tracks), remembering which album it is.
     /// Play an album front to back — or, `shuffled`, in a random order starting on a random song.
-    func play(_ album: Album, on player: PlayerEngine, shuffled: Bool = false) {
+    /// `startAt` begins on that track (a song picked from Library search).
+    func play(_ album: Album, on player: PlayerEngine, shuffled: Bool = false, startAt: Int = 0) {
         nowPlayingAlbumID = album.id
         // Already fetching this album (a second tap while Bandcamp is slow): keep waiting.
         guard player.loadingAlbumID != album.id else { return }
@@ -1073,7 +1074,7 @@ final class AppState: ObservableObject {
                 player.shuffle = false   // the order itself is shuffled; don't randomise twice
                 player.play(tracks.shuffled())
             } else {
-                player.play(tracks)
+                player.play(tracks, startAt: min(max(0, startAt), max(0, tracks.count - 1)))
             }
         }
     }
@@ -2558,6 +2559,27 @@ final class AppState: ObservableObject {
                           artworkData: album.artworkData, albumID: album.id, trackIndex: 0, g0: album.g0, g1: album.g1)]
         }
         return trackCache[album.id]
+    }
+
+    /// Library search's songs: tracks we already know (imported files, and the tracklists of
+    /// albums whose Bandcamp page has been loaded — persisted across launches) whose title
+    /// matches. No network: it searches only what's on this phone.
+    func librarySongs(matching query: String, limit: Int = 40) -> [(album: Album, index: Int, track: Track)] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return [] }
+        var out: [(album: Album, index: Int, track: Track)] = []
+        var seen = Set<String>()
+        for album in albums where seen.insert(album.dedupeKey).inserted {
+            let tracks: [Track]
+            if let locals = album.localTracks, !locals.isEmpty, let t = cachedTracks(for: album) { tracks = t }
+            else if let t = trackCache[album.id] { tracks = t }
+            else { continue }
+            for (i, t) in tracks.enumerated() where t.title.localizedCaseInsensitiveContains(q) {
+                out.append((album, i, t))
+                if out.count >= limit { return out }
+            }
+        }
+        return out
     }
 
     /// Record an album's pre-order state. When a pre-order turns into a release, say so — the
