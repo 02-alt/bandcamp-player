@@ -75,11 +75,12 @@ struct SearchGrid: View {
     }
 
     private func cell(_ album: Album) -> some View {
-        Button { state.openAlbumFromCover(album.id) } label: {
+        Button { state.openAlbumFromCover(album.id, from: .search) } label: {
             GridCover(album: album, owners: state.owners(of: album))
         }
         .buttonStyle(.soft(press: Press.large))
-        .matchedTransitionSource(id: album.id, in: coverNS)
+        .coverFlightSource(album.id, scope: .search, flight: state.coverFlight, corner: CoverGrid.corner,
+                           shadow: p.shadow(0.3), radius: 14, y: 10, square: true)
         .nativeContextMenu { albumMenuItems(for: album, state: state, player: player) }
     }
 
@@ -191,11 +192,12 @@ struct LibrarySearchResults: View {
                     let g = CoverGrid.columns(for: width)
                     LazyVGrid(columns: g.columns, alignment: .leading, spacing: CoverGrid.rowSpacing(for: width)) {
                         ForEach(albums) { album in
-                            Button { state.openAlbumFromCover(album.id) } label: {
+                            Button { state.openAlbumFromCover(album.id, from: .search) } label: {
                                 GridCover(album: album, owners: state.owners(of: album))
                             }
                             .buttonStyle(.soft(press: Press.large))
-                            .matchedTransitionSource(id: album.id, in: coverNS)
+                            .coverFlightSource(album.id, scope: .search, flight: state.coverFlight, corner: CoverGrid.corner,
+                                               shadow: p.shadow(0.3), radius: 14, y: 10, square: true)
                             .nativeContextMenu { albumMenuItems(for: album, state: state, player: player) }
                         }
                     }

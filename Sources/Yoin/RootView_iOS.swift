@@ -173,6 +173,13 @@ struct RootView_iOS: View {
                     state.openedAlbumID = (match ?? state.albums.first)?.id
                 }
             }
+            if let d = ProcessInfo.processInfo.environment["CABIN_FLIGHT_OPEN"] {
+                // Fly the crate's front cover into its page, as a tap would (CABIN_FLIGHT_OPEN=<s>
+                // delay, default 4 s). Pair with CABIN_FLIGHT_FREEZE=0.5 for a mid-morph still.
+                DispatchQueue.main.asyncAfter(deadline: .now() + (Double(d) ?? 4)) {
+                    if !state.visibleAlbums.isEmpty { state.openAlbumFromCover(state.current.id) }
+                }
+            }
             if ProcessInfo.processInfo.environment["YOIN_UNBOX"] != nil {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
                     state.unboxAlbums = Array(state.albums.prefix(2))
@@ -432,7 +439,7 @@ struct RootView_iOS: View {
             Tab("Library", systemImage: "square.grid.2x2.fill", value: TabID.library) {
                 NavigationStack {
                     // The crate (Ring or Stack); the grid of every cover is the Search tab.
-                    LibraryView(coverNS: zoomNS)
+                    LibraryView(coverNS: zoomNS).hidesFlyingCover(state.coverFlight)
                         .cabinPage()
                         .navigationBarTitleDisplayMode(.inline)
                         // iPad/Files: drop audio files or folders onto the library to import them,
@@ -452,7 +459,7 @@ struct RootView_iOS: View {
                             profileToolbarItem
                             connectToolbarItem
                         }
-                        .albumDetailDestination(p, ns: zoomNS)
+                        .albumDetailDestination(p, ns: zoomNS, scope: .library)
                         .artistDestination(artistBinding(.library))
                 }
             }
@@ -496,7 +503,7 @@ struct RootView_iOS: View {
                 NavigationStack {
                     // Your whole library as a cover grid; typing narrows it to your own artists,
                     // albums, songs and credited people.
-                    SearchGrid(query: query, coverNS: searchNS)
+                    SearchGrid(query: query, coverNS: searchNS).hidesFlyingCover(state.coverFlight)
                     .cabinPage()
                     .creditDestinations()
                     .navigationDestination(item: $creditHookRoute) { CreditProfileView(key: $0.key) }
@@ -518,7 +525,7 @@ struct RootView_iOS: View {
                     }
                     // Its own zoom namespace: the crate's front cover shares album ids with the
                     // grid, and duplicate zoom sources across tabs misfire.
-                    .albumDetailDestination(p, ns: searchNS)
+                    .albumDetailDestination(p, ns: searchNS, scope: .search)
                     .artistDestination(artistBinding(.search))
                 }
             }
@@ -1085,6 +1092,7 @@ private struct AlbumDetailDestination: ViewModifier {
     @EnvironmentObject var state: AppState
     let p: Palette
     let ns: Namespace.ID
+    let scope: CoverFlight.Scope?
 
     func body(content: Content) -> some View {
         content.navigationDestination(isPresented: Binding(
@@ -1094,7 +1102,7 @@ private struct AlbumDetailDestination: ViewModifier {
             // Resolve the album reactively inside the destination — a plain
             // `openedAlbum ?? .placeholder` is captured once at push time, so any moment
             // where the lookup is briefly nil locks in the "Nothing here" placeholder.
-            AlbumDetailHost(p: p, ns: ns)
+            AlbumDetailHost(p: p, ns: ns, scope: scope)
         }
     }
 }
@@ -1105,6 +1113,7 @@ private struct AlbumDetailHost: View {
     @EnvironmentObject var state: AppState
     let p: Palette
     let ns: Namespace.ID
+    let scope: CoverFlight.Scope?
 
     private static var windowTopInset: CGFloat {
         UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
@@ -1126,12 +1135,9 @@ private struct AlbumDetailHost: View {
                     // drawer's height, which showed as a big empty band above the controls.
                     .safeAreaPadding(.top, Self.windowTopInset)
                     .ignoresSafeArea(.container, edges: .top)
-                    // Opened from a library cover (crate front or grid cell): the page zooms out of
-                    // that cover and back into it. NB: `.navigationTransition(.zoom)` silently drops
-                    // the push when no matching `matchedTransitionSource` is on screen, so every
-                    // other entry point (search, artist page, wishlist, YOIN_OPEN…) — which never
-                    // sets a zoom source — keeps the default push.
-                    .modifier(ZoomFromCover(sourceID: state.albumZoomPushID, ns: ns))
+                    // Opened from a library cover: the page rises into place under the cover
+                    // flying into it (CoverFlight), and its own cover waits hidden till it lands.
+                    .modifier(FlightPage(flight: state.coverFlight, id: album.id, scope: scope))
             } else {
                 Color.clear.onAppear { state.openedAlbumID = nil }
             }
@@ -1139,16 +1145,16 @@ private struct AlbumDetailHost: View {
     }
 }
 
-/// The album page's zoom out of the library cover it was opened from (nil = the default push).
-private struct ZoomFromCover: ViewModifier {
-    let sourceID: UUID?
-    let ns: Namespace.ID
+/// The album page under a cover flight: slides with the flight's progress, cover hidden meanwhile.
+private struct FlightPage: ViewModifier {
+    @ObservedObject var flight: CoverFlight
+    let id: UUID
+    let scope: CoverFlight.Scope?
     func body(content: Content) -> some View {
-        if let sourceID {
-            content.navigationTransition(.zoom(sourceID: sourceID, in: ns))
-        } else {
-            content
-        }
+        content
+            .modifier(PageReveal(progress: flight.hiddenID == id ? flight.progress : 1))
+            .environment(\.hiddenCoverID, flight.hiddenID)
+            .environment(\.coverFlightScope, scope)
     }
 }
 
@@ -1161,8 +1167,9 @@ extension View {
         }
     }
 
-    func albumDetailDestination(_ p: Palette, ns: Namespace.ID) -> some View {
-        modifier(AlbumDetailDestination(p: p, ns: ns))
+    /// `scope`: the screen whose covers fly into this page (nil = none, e.g. Playlists).
+    func albumDetailDestination(_ p: Palette, ns: Namespace.ID, scope: CoverFlight.Scope? = nil) -> some View {
+        modifier(AlbumDetailDestination(p: p, ns: ns, scope: scope))
     }
 
     /// Push the artist page onto this tab's stack while `route` is set.

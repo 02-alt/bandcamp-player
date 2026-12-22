@@ -103,12 +103,19 @@ struct GridCover<Badge: View>: View {
     var subtitle: String? = nil
     @ViewBuilder var badge: () -> Badge
     @Environment(\.palette) private var p
+    #if os(iOS)
+    @Environment(\.hiddenCoverID) private var hiddenCoverID
+    #else
+    private let hiddenCoverID: UUID? = nil
+    #endif
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s2) {
             AlbumArt(album: album, corner: CoverGrid.corner)
                 .aspectRatio(1, contentMode: .fit)
                 .overlay(alignment: .bottomTrailing) { badge() }
+                // Its copy is flying to (or from) the album page.
+                .opacity(album.id == hiddenCoverID ? 0 : 1)
                 .tileShadow()
             VStack(alignment: .leading, spacing: 2) {
                 Text(album.title).font(.uiSubheadline.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)

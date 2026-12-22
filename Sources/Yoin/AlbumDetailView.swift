@@ -39,6 +39,9 @@ struct AlbumDetailView: View {
     @State private var editShown = false
     @State private var trackRef: TrackRef?
     @State private var coverZoomed = false
+    #if os(iOS)
+    @Environment(\.hiddenCoverID) private var hiddenCoverID
+    #endif
     @State private var extras: BandcampClient.Extras?
     @State private var showArtist = false
     /// Cached per-album listening rollup (count + first/last), computed once on open.
@@ -188,7 +191,10 @@ struct AlbumDetailView: View {
     @ViewBuilder private var header: some View {
         #if os(iOS)
         HStack {
-            Button { state.openedAlbumID = nil } label: {
+            Button {
+                // Opened from a library cover: the cover flies home into it.
+                if !state.coverFlight.close(state: state) { state.openedAlbumID = nil }
+            } label: {
                 Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(controlInk)
                     .frame(width: Self.topControl, height: Self.topControl)
@@ -446,10 +452,24 @@ struct AlbumDetailView: View {
 
     /// Tappable album cover (shared by both iOS layouts) — drives the zoom lightbox.
     private func iosCover(size: CGFloat) -> some View {
-        AlbumArt(album: live, corner: 22)
-            .frame(width: size, height: size)
-            .matchedGeometryEffect(id: "albumCover", in: coverNS)
-            .heroShadow()
+        Group {
+            if state.crateStyle == .stack {
+                // Stack mode: the crate's own sleeve (face, spine, fold), so the cover that flew
+                // out of the crate is the same object here. Its shadow is the sleeve's.
+                SleeveCover(album: live)
+                    .frame(width: size, height: size * SleeveCover.aspect)
+                    .matchedGeometryEffect(id: "albumCover", in: coverNS)
+            } else {
+                AlbumArt(album: live, corner: 22)
+                    .frame(width: size, height: size)
+                    .matchedGeometryEffect(id: "albumCover", in: coverNS)
+                    .heroShadow()
+            }
+        }
+            // Where a cover flying out of the library lands (and leaves from, on Back); hidden
+            // while its copy is in the air.
+            .coverFlightTarget(live.id, flight: state.coverFlight, sleeve: state.crateStyle == .stack, shadow: p.shadow(0.5))
+            .opacity(live.id == hiddenCoverID ? 0 : 1)
             .onTapGesture {
                 withAnimation(reduceMotion ? nil : Motion.zoom) { coverZoomed = true }
             }

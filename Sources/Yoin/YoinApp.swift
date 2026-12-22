@@ -200,13 +200,16 @@ final class AppState: ObservableObject {
                    ?? UserDefaults.standard.string(forKey: "cabin.crateStyle") ?? "") ?? .ring {
         didSet { UserDefaults.standard.set(crateStyle.rawValue, forKey: "cabin.crateStyle") }
     }
-    /// The album a library cover was just tapped on, so its page can zoom out of that cover
-    /// (`.navigationTransition(.zoom)` drops the push when no matching source is on screen, so
-    /// every other entry point opens with the plain push). Not published: read at push time.
-    var albumZoomSourceID: UUID?
-    /// Open an album from a library cover that is a zoom source (`matchedTransitionSource`).
-    func openAlbumFromCover(_ id: UUID) {
-        albumZoomSourceID = id
+    #if os(iOS)
+    /// Library covers flying into (and out of) album pages. See CoverFlight.swift.
+    let coverFlight = CoverFlight()
+    #endif
+    /// Open an album from a library cover (crate front, grid cell): the cover itself flies into
+    /// the page. Without a cover to fly from (or with Reduce Motion), the plain push.
+    func openAlbumFromCover(_ id: UUID, from scope: CoverFlight.Scope = .library) {
+        #if os(iOS)
+        if coverFlight.open(id, from: scope, state: self) { return }
+        #endif
         openedAlbumID = id
     }
     @Published var nowPlayingAlbumID: UUID? {
@@ -234,20 +237,7 @@ final class AppState: ObservableObject {
             withAnimation(.easeInOut(duration: 0.6)) { self.coverWash = wash }
         }
     }
-    @Published var openedAlbumID: UUID? {
-        didSet {
-            // Snapshot, as the page is pushed, whether it zooms out of a library cover; it keeps
-            // that transition while it's up (a "More from" album swaps in place), and pops into it.
-            if openedAlbumID == nil {
-                albumZoomSourceID = nil
-                albumZoomPushID = nil
-            } else if oldValue == nil {
-                albumZoomPushID = albumZoomSourceID == openedAlbumID ? openedAlbumID : nil
-            }
-        }
-    }
-    /// The cover the pushed album page zooms from (see `albumZoomSourceID`); nil = a plain push.
-    private(set) var albumZoomPushID: UUID?
+    @Published var openedAlbumID: UUID?
     /// When set, the artist page opens for this artist name (from the Now Playing artist tap, the
     /// Artists grid, etc.). Presented as a full-screen cover in RootView_iOS.
     @Published var openedArtist: String?
