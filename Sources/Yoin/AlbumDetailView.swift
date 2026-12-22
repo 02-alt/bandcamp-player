@@ -177,15 +177,24 @@ struct AlbumDetailView: View {
         #endif
     }
 
+    #if os(iOS)
+    /// The floating top controls' size: Apple's 44 × 44 pt minimum hit target (HIG, Buttons /
+    /// Accessibility), drawn as Liquid Glass so they read over any artwork.
+    static let topControl: CGFloat = 44
+    /// Space between the top controls and the cover beneath: the standard 16 pt.
+    static let topControlGap: CGFloat = Space.s4
+    #endif
+
     @ViewBuilder private var header: some View {
         #if os(iOS)
         HStack {
             Button { state.openedAlbumID = nil } label: {
                 Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(controlInk)
-                    .frame(width: 40, height: 40)
+                    .frame(width: Self.topControl, height: Self.topControl)
                     .modifier(SkinControlChip(glass: themedControls, glassFill: p.glassFill, edgeSoft: p.edgeSoft, tint: controlGlassTint, top: true))
             }.pressStyle(onInteractiveGlass: true)
+            .accessibilityLabel("Back")
             Spacer()
             headerActions
         }
@@ -294,7 +303,9 @@ struct AlbumDetailView: View {
             VStack(spacing: 0) {
                 coverInfo
                     .padding(.horizontal, pageMargin)
-                    .padding(.top, 44 + Space.s2)   // clear the floating controls
+                    // Clear the floating controls, plus the standard gap, so the cover never
+                    // crowds them.
+                    .padding(.top, Space.s2 + Self.topControl + Self.topControlGap)
                     .padding(.bottom, Space.s6)
                 // The tracklist/extras/receipt sit straight on the shared background (its veil and
                 // wall keep the grey text legible), like every other page.
@@ -371,9 +382,10 @@ struct AlbumDetailView: View {
             Button { state.openedAlbumID = nil } label: {
                 Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(controlInk)
-                    .frame(width: 40, height: 40)
+                    .frame(width: Self.topControl, height: Self.topControl)
                     .modifier(SkinControlChip(glass: themedControls, glassFill: p.glassFill, edgeSoft: p.edgeSoft, tint: controlGlassTint, top: true))
             }.pressStyle(onInteractiveGlass: true)
+            .accessibilityLabel("Back")
             Spacer()
             circleButton("person.2.fill", size: 44) { creditsShown = true }
             Button {
@@ -912,8 +924,8 @@ struct AlbumDetailView: View {
     private var headerActions: some View {
         HStack(spacing: 0) {
             if showsDownload {
-                downloadButton(size: 40, bare: true)
-                Rectangle().fill(controlInk.opacity(0.18)).frame(width: 1, height: 20)
+                downloadButton(size: Self.topControl, bare: true)
+                Rectangle().fill(controlInk.opacity(0.18)).frame(width: 1, height: 22)
             }
             Menu {
                 Button { creditsShown = true } label: { Label("Credits", systemImage: "person.2.fill") }
@@ -945,10 +957,12 @@ struct AlbumDetailView: View {
                     state.deleteAlbums([live.id]); state.openedAlbumID = nil
                 } label: { Label("Remove from library", systemImage: "trash") }
             } label: {
-                Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold))
+                Image(systemName: "ellipsis").font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(controlInk)
-                    .frame(width: 40, height: 40)
+                    .frame(width: Self.topControl, height: Self.topControl)
+                    .contentShape(Rectangle())
             }
+            .accessibilityLabel("More")
         }
         // Several buttons share this capsule: plain (non-interactive) glass, so each button
         // presses on its own instead of the whole capsule lighting up.

@@ -42,10 +42,23 @@ struct LibraryGrid: View {
                     }
                 }
                 .measureWidth { width = $0 }
+                // Cells record their covers in this content space (it scrolls with them); its own
+                // frame is the one callback per scroll frame — for the crate ⇄ grid morph.
+                .coordinateSpace(.named(ZoomGeometry.gridSpace))
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(ZoomGeometry.space)) } action: {
+                    ZoomGeometry.shared.gridContent = $0
+                }
                 .padding(.horizontal, pageMargin)
                 .padding(.bottom, Space.s6)
             }
             .scrollIndicators(.hidden)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(ZoomGeometry.space)) } action: {
+                ZoomGeometry.shared.gridViewport = $0
+            }
+            // A new order, filter or width moves every cell: forget the old places.
+            .onChange(of: state.sort) { _, _ in ZoomGeometry.shared.gridCells = [:] }
+            .onChange(of: state.filter) { _, _ in ZoomGeometry.shared.gridCells = [:] }
+            .onChange(of: width) { _, _ in ZoomGeometry.shared.gridCells = [:] }
             // Zoomed out from the crate: open on the crate's front album, not the top.
             .onAppear {
                 if let id = Self.pendingFocus {
@@ -59,12 +72,17 @@ struct LibraryGrid: View {
 
     private func cell(_ album: Album) -> some View {
         Button {
+            guard LibraryTouch.allowsTap else { return }   // the end of a spread, not a tap
             if let i = state.visibleAlbums.firstIndex(where: { $0.id == album.id }) { state.front = i }
             state.openAlbumFromCover(album.id)
         } label: {
             GridCover(album: album, owners: state.owners(of: album))
         }
         .buttonStyle(.soft(press: Press.large))
+        // The cover is the cell's top square: record it for the crate ⇄ grid morph.
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(ZoomGeometry.gridSpace)) } action: { f in
+            ZoomGeometry.shared.gridCells[album.id] = CGRect(x: f.minX, y: f.minY, width: f.width, height: f.width)
+        }
         .matchedTransitionSource(id: album.id, in: coverNS)
         .nativeContextMenu { albumMenuItems(for: album, state: state, player: player) }
         .id(album.id)

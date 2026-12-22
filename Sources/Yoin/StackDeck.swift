@@ -38,7 +38,7 @@ struct StackDeck: View {
     /// When the rise-in intro started (nil once it's over): the sleeves rise into the crate one
     /// after another, the back one first. Once per launch.
     @State private var introStart: Date?
-    private static var didIntro = false
+    static var didIntro = false
 
     private var playingID: UUID? { player.playingAlbumID(fallback: state.nowPlayingAlbumID) }
 
@@ -80,6 +80,10 @@ struct StackDeck: View {
                 }
             }
             .frame(width: size.width, height: size.height)
+            // Where the deck sits, for the crate ⇄ grid morph.
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(ZoomGeometry.space)) } action: {
+                ZoomGeometry.shared.stack = ($0, widthShare)
+            }
             // Clip only below the deck: the front sleeve leaves (and the intro arrives) through
             // the bottom edge, like flipping records out of a crate's front.
             .mask(Rectangle().padding(.top, -size.height).padding(.horizontal, -size.width))
@@ -337,6 +341,8 @@ struct StackDeck: View {
                     tween = nil
                 }
                 didDrag = true
+                // Two fingers are a pinch (crate ⇄ grid): hold the deck where it was.
+                if LibraryTouch.sawMultiTouch || LibraryTouch.pinching { live = dragStart ?? live; return }
                 let tr = value.translation
                 let travel = abs(tr.height) >= abs(tr.width) ? tr.height : -tr.width
                 live = (dragStart ?? live) + travel / pxPerAlbum(w)
@@ -345,6 +351,8 @@ struct StackDeck: View {
                 dragStart = nil
                 if let f = dragFront, f != state.front {
                     follow(front: state.front)
+                } else if LibraryTouch.sawMultiTouch || LibraryTouch.pinching {
+                    settle(velocity: 0)
                 } else {
                     let v = value.velocity
                     settle(velocity: (abs(v.height) >= abs(v.width) ? v.height : -v.width) / pxPerAlbum(w))
@@ -362,7 +370,7 @@ struct StackDeck: View {
 
     /// Tap the front sleeve to open it; tap one behind to bring it forward.
     private func tap(_ location: CGPoint, w: CGFloat, size: CGSize) {
-        guard !didDrag else { return }
+        guard !didDrag, LibraryTouch.allowsTap else { return }
         let pos = position(at: Date())
         guard let hit = card(at: location, pos: pos, w: w, size: size) else { return }
         if hit.id == Int(pos.rounded()) && abs(pos - Double(hit.id)) < 0.3 {
@@ -387,10 +395,10 @@ struct StackDeck: View {
 }
 
 /// The Stack style laid out for a phone: the crate on top, the front album's title, artist (serif
-/// italic, like a magazine cover line) and Play / favourite / more beneath it.
+/// italic, like a magazine cover line) beneath it. No button row: tap the sleeve to open it,
+/// long-press for its menu.
 struct StackCrate: View {
     @EnvironmentObject var state: AppState
-    @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
     @Environment(\.horizontalSizeClass) private var hSize
     var coverNS: Namespace.ID?
@@ -403,7 +411,7 @@ struct StackCrate: View {
                 .padding(.top, Space.s5)
             VStack(spacing: Space.s2) {
                 ZStack(alignment: .top) {
-                    // Two-line placeholder keeps the buttons from jumping between short and long titles.
+                    // Two-line placeholder keeps the deck from jumping between short and long titles.
                     Text("X\nX").font(.uiTitle.weight(.bold)).hidden().accessibilityHidden(true)
                     VStack(spacing: 4) {
                         Text(a.title)
@@ -417,54 +425,11 @@ struct StackCrate: View {
                     .id(a.id)
                     .transition(.blurReplace)
                 }
-                HStack(spacing: Space.s3) {
-                    CrateIconButton(system: a.isFavourite ? "heart.fill" : "heart",
-                                    label: a.isFavourite ? "Remove favourite" : "Favourite") {
-                        state.toggleFavourite(a.id)
-                    }
-                    CratePlayButton(album: a)
-                    Menu {
-                        ForEach(albumMenuItems(for: a, state: state, player: player)) { item in
-                            if item.isDivider { Divider() } else if item.children == nil {
-                                Button(action: item.action) { Label(item.title, systemImage: item.systemImage) }
-                            }
-                        }
-                    } label: {
-                        CrateIconLabel(system: "ellipsis")
-                    }
-                    .accessibilityLabel("More")
-                }
-                .padding(.top, Space.s3)
             }
             .padding(.horizontal, Space.s5)
             .padding(.bottom, Space.s5)
             .animation(.easeInOut(duration: 0.3), value: a.id)
         }
-    }
-}
-
-/// A round icon control beside the crate's Play button.
-struct CrateIconButton: View {
-    let system: String
-    let label: String
-    let action: () -> Void
-    var body: some View {
-        Button(action: action) { CrateIconLabel(system: system) }
-            .buttonStyle(.soft(press: Press.small))
-            .accessibilityLabel(label)
-    }
-}
-
-struct CrateIconLabel: View {
-    let system: String
-    @Environment(\.palette) private var p
-    var body: some View {
-        Image(systemName: system).font(.system(size: 16, weight: .medium))
-            .foregroundStyle(p.text)
-            .contentTransition(.symbolEffect(.replace))
-            .frame(width: 42, height: 42)
-            .background(Circle().fill(p.text.opacity(0.08)))
-            .contentShape(Circle().inset(by: -2))   // 44 pt touch target
     }
 }
 
