@@ -51,7 +51,19 @@ struct FirstListenView: View {
     @State private var fxOffset: CGFloat = 0        // how far it's pulled out, 0 … fxPanelHeight
     @State private var fxBase: CGFloat?             // fxOffset when the current drag began
     private let fxPanelHeight: CGFloat = 176
+    /// The one value the whole pull runs on: 0 closed … 1 open (clamped; the rubber-band lives in
+    /// `fxOffset`, read through `fxStretch`).
     private var fxProgress: CGFloat { min(1, max(0, fxOffset / fxPanelHeight)) }
+    /// Unclamped progress past fully open (rubber-banded), so the stretch shows in the panel.
+    private var fxStretch: CGFloat { max(0, fxOffset / fxPanelHeight) }
+    /// The cover's scale and lift as the drawer opens: 100 % → 85 %, rising 12 pt.
+    private let fxCoverScale: CGFloat = 0.85
+    private let fxCoverRise: CGFloat = 12
+    private var coverScale: CGFloat { 1 - (1 - fxCoverScale) * fxProgress }
+    /// 0 → 1 across one stretch of the pull (for staggered fades).
+    private func fxRamp(_ from: CGFloat, _ to: CGFloat) -> CGFloat {
+        min(1, max(0, (fxProgress - from) / (to - from)))
+    }
     @AppStorage("cabin.firstListenIntroSeen") private var introSeen = false
 
     private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
@@ -127,22 +139,27 @@ struct FirstListenView: View {
                                 dotsRow(width: coverSide)   // under the panel, so the cover never hides it
                             }
                             .frame(width: content, height: hero + 28)
-                            // The effects drawer slides out from under the cover, over what's below.
+                            // The effects panel unfolds into the room the shrinking cover opens.
                             .overlay(alignment: .top) {
                                 effectsDrawer(coverSide: coverSide)
-                                    .padding(.top, (pagerH - coverSide) / 2)
+                                    .padding(.top, (pagerH - coverSide) / 2 + coverSide * coverScale)
                             }
+                            .offset(y: -fxCoverRise * fxProgress)
                             .zIndex(1)
 
                             // Pull down here (or on the header) to close; the cover's own pull is
                             // the effects drawer.
                             VStack(spacing: Space.s6) {
-                                Group {
-                                    titleBlock.frame(maxWidth: content)
-                                    scrubber.frame(maxWidth: content)
-                                }
-                                .opacity(1 - fxProgress)
-                                .allowsHitTesting(!fxOpen)
+                                // Out of the panel's way before it gets there: the title by
+                                // 30 % of the pull, the scrubber by 60 %, both easing down.
+                                titleBlock.frame(maxWidth: content)
+                                    .opacity(1 - fxRamp(0, 0.3))
+                                    .offset(y: 16 * fxProgress)
+                                    .allowsHitTesting(!fxOpen)
+                                scrubber.frame(maxWidth: content)
+                                    .opacity(1 - fxRamp(0.1, 0.6))
+                                    .offset(y: 16 * fxProgress)
+                                    .allowsHitTesting(!fxOpen)
                                 transport
                                 bottomBar.frame(maxWidth: content)
                                 Spacer(minLength: 0)
@@ -183,6 +200,11 @@ struct FirstListenView: View {
             case "info": heroPage = 0; landIndex = 0
             case "fx": setFX(open: true)
             default: break
+            }
+            // Test hook: YOIN_FX_PROGRESS=0.3 freezes the effects pull at that point (screenshots).
+            if let v = ProcessInfo.processInfo.environment["YOIN_FX_PROGRESS"].flatMap(Double.init) {
+                fxOffset = fxPanelHeight * v
+                fxOpen = v >= 1
             }
             // Test hook: force the interface orientation (no simulators on this Mac).
             // YOIN_ORIENT=landscape | portrait
@@ -358,6 +380,8 @@ struct FirstListenView: View {
                     .shadow(color: .black.opacity(0.16), radius: 14, y: 5)
             }
             .buttonStyle(.soft(hover: 1.0, press: Press.surface, brighten: 0))
+            // Pulling the drawer shrinks the cover toward its top edge, opening room below.
+            .scaleEffect(coverScale, anchor: .top)
             .contextMenu { coverMenu }
             .gesture(VerticalPan(onChange: fxDragChanged, onEnd: fxDragEnded))
             .accessibilityLabel("Album cover, \(album.title)")
@@ -616,7 +640,7 @@ struct FirstListenView: View {
                         .accessibilityHint("Shows the effects")
                 }
             }
-            .opacity(1 - fxProgress * 0.8)
+            .opacity(1 - fxRamp(0, 0.15))   // the panel takes this row first
             .animation(.easeOut(duration: 0.2), value: activeEffects)
     }
 
@@ -648,20 +672,27 @@ struct FirstListenView: View {
         return on
     }
 
-    /// The panel, tucked under the cover until pulled: a clip at the cover's bottom edge hides
-    /// whatever part hasn't come out yet, so it reads as sliding out from beneath the artwork.
+    /// The panel, unfolding from the cover's (moving) bottom edge: a full card whose height grows
+    /// with the pull, its contents clipped inside it. The header row is always whole — the card
+    /// starts at header height and fades in over the first stretch of the pull.
     private func effectsDrawer(coverSide: CGFloat) -> some View {
-        VStack(spacing: 0) {
-            Color.clear.frame(width: coverSide, height: coverSide).allowsHitTesting(false)
-            fxPanel
-                .frame(width: coverSide, height: fxPanelHeight, alignment: .top)
-                .offset(y: fxOffset - fxPanelHeight)
-                // Room below for the rubber-band past fully open.
-                .frame(width: coverSide, height: fxPanelHeight + 80, alignment: .top)
-                .clipped()
-        }
-        .allowsHitTesting(fxOpen && fxBase == nil)
-        .accessibilityHidden(!fxOpen)
+        let header: CGFloat = 40          // gap + padding + the EFFECTS row
+        let card = fxPanelHeight - Space.s2
+        let visible = header + (card - header) * fxStretch
+        return fxPanel
+            .frame(width: coverSide, height: card, alignment: .top)
+            .frame(width: coverSide, height: max(header, visible), alignment: .top)
+            .clipped()
+            .background(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).fill(.regularMaterial))
+            .overlay(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
+            .padding(.top, Space.s2)      // a hairline of air between the cover and the panel
+            .opacity(min(1, fxStretch / 0.12))
+            .scaleEffect(0.96 + 0.04 * fxProgress, anchor: .top)
+            // Pull the panel itself up to put it away, too.
+            .gesture(VerticalPan(onChange: fxDragChanged, onEnd: fxDragEnded))
+            .allowsHitTesting(fxOpen && fxBase == nil)
+            .accessibilityHidden(!fxOpen)
     }
 
     private var fxPanel: some View {
@@ -694,11 +725,6 @@ struct FirstListenView: View {
             .controlSize(.small)
         }
         .padding(Space.s3)
-        .background(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).fill(.regularMaterial))
-        .overlay(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
-        .padding(.top, Space.s2)   // a hairline of air between the cover and the panel
-        // Pull the panel itself up to put it away, too.
-        .gesture(VerticalPan(onChange: fxDragChanged, onEnd: fxDragEnded))
     }
 
     private func fxChip(_ name: String, on: Bool, _ action: @escaping () -> Void) -> some View {
