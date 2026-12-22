@@ -20,6 +20,9 @@ struct StackDeck: View {
     var coverNS: Namespace.ID?
     /// Share of the deck's width the front sleeve may take (wider on a phone).
     var widthShare: CGFloat = 0.62
+    /// The sleeve in front *during* a drag (nil = `state.front`, once the deck commits), so the
+    /// title can follow the finger before you let go.
+    var onPreview: (Int?) -> Void = { _ in }
 
     // Geometry, in units of the sleeve width W.
     private static let camera = 3.6       // perspective distance
@@ -38,6 +41,7 @@ struct StackDeck: View {
     @State private var didDrag = false
     @State private var appeared = false
     @State private var deckHeight: CGFloat = 600
+    @State private var lastPreview: Int?
     /// Pushing on past the first album = pull to re-sync with Bandcamp.
     @EnvironmentObject var pull: CratePull
     /// When the rise-in intro started (nil once it's over): the sleeves rise into the crate one
@@ -281,10 +285,26 @@ struct StackDeck: View {
         tween = t
         live = target
         commitFront(target)
+        endPreview()
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(dur + 0.02))
             if tween?.id == t.id { tween = nil }
         }
+    }
+
+    /// The drag passed a new sleeve into the front: tell the title, with a light tick.
+    private func preview(_ pos: Double) {
+        let idx = clamped(Int(pos.rounded()))
+        guard idx != (lastPreview ?? state.front) else { return }
+        lastPreview = idx
+        onPreview(idx)
+        Haptics.selection()
+    }
+
+    private func endPreview() {
+        guard lastPreview != nil else { return }
+        lastPreview = nil
+        onPreview(nil)
     }
 
     private func commitFront(_ pos: Double) {
@@ -383,6 +403,7 @@ struct StackDeck: View {
                     live = raw
                     if pull.phase == .pulling { pull.drag(over: 0, dim: deckHeight, connected: state.isConnected) }
                 }
+                preview(live)
             }
             .onEnded { value in
                 dragStart = nil
@@ -401,6 +422,7 @@ struct StackDeck: View {
                     settle(velocity: (abs(v.height) >= abs(v.width) ? v.height : -v.width) / pxPerAlbum(w))
                 }
                 dragFront = nil
+                if tween == nil { endPreview() }   // settled where it was: no commit to hand over to
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { didDrag = false }
             }
     }
@@ -446,6 +468,8 @@ struct StackCrate: View {
     @Environment(\.palette) private var p
     @Environment(\.horizontalSizeClass) private var hSize
     var coverNS: Namespace.ID?
+    /// The sleeve in front mid-drag (nil = `state.front`): the title follows it live.
+    @State private var preview: Int?
     /// The title block's height (measured), for centring the sleeves + title as one group.
     @State private var titleHeight: CGFloat = 76
 
@@ -465,7 +489,7 @@ struct StackCrate: View {
             let dy = max(0, (geo.size.height - block) / 2) - top
             let titleY = front.maxY + dy + Self.titleGap
             ZStack(alignment: .top) {
-                StackDeck(coverNS: coverNS, widthShare: share)
+                StackDeck(coverNS: coverNS, widthShare: share) { preview = $0 }
                     .frame(width: deck.width, height: deck.height)
                     .offset(y: dy - pull.shown)
                 title
@@ -499,7 +523,8 @@ struct StackCrate: View {
     }
 
     private var title: some View {
-        let a = state.current
+        let list = state.visibleAlbums
+        let a = preview.flatMap { list.indices.contains($0) ? list[$0] : nil } ?? state.current
         return ZStack(alignment: .top) {
             // Two-line placeholder keeps the block's height steady between short and long titles.
             Text("X\nX").font(.uiTitle.weight(.bold)).hidden().accessibilityHidden(true)
@@ -519,11 +544,12 @@ struct StackCrate: View {
                 }
                 .shadow(color: p.page.opacity(0.35), radius: 2)
             .id(a.id)
-            .transition(.blurReplace)
+            // Quick and light, so a fast drag through many sleeves doesn't flicker.
+            .transition(.opacity.combined(with: .offset(y: 4)))
         }
         .padding(.vertical, Space.s3)
         .frame(maxWidth: .infinity)
-        .animation(.easeInOut(duration: 0.3), value: a.id)
+        .animation(.easeOut(duration: 0.16), value: a.id)
     }
 }
 

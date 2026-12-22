@@ -57,6 +57,9 @@ struct LibraryWheel: View {
                 guard settleTask?.isCancelled ?? true, drag == 0, abs(CGFloat(f) - pos) > 0.5 else { return }
                 pos = CGFloat(f)
             }
+            // A light tick each time the finger brings a new album to the centre (not during the
+            // glide after release, which would rattle).
+            .onChange(of: focusIndex) { _, _ in if drag != 0 { Haptics.selection() } }
             // The list shrank under us (sync, delete, un-favourite) — keep the focus on a real cover.
             .onChange(of: albums.count) { _, n in
                 let maxIndex = CGFloat(max(0, n - 1))
@@ -219,18 +222,24 @@ struct LibraryWheel: View {
     private var wheel: some View {
         VStack(spacing: 0) {
             if let album = centered {
-                VStack(spacing: 2) {
-                    Text(album.title).font(.system(size: 18, weight: .bold)).kerning(-0.3)
-                        .lineLimit(1).foregroundStyle(p.text)
-                    Text(album.artist).font(.system(size: 14))
-                        .lineLimit(1).foregroundStyle(p.muted)
-                    if let pre = album.preorder { preorderPill(pre).padding(.top, 4) }
+                // Follows the wheel live (it reads the in-flight position): a quick, light
+                // crossfade per album so a fast drag doesn't flicker.
+                ZStack {
+                    VStack(spacing: 2) {
+                        Text(album.title).font(.system(size: 18, weight: .bold)).kerning(-0.3)
+                            .lineLimit(1).foregroundStyle(p.text)
+                        Text(album.artist).font(.system(size: 14))
+                            .lineLimit(1).foregroundStyle(p.muted)
+                        if let pre = album.preorder { preorderPill(pre).padding(.top, 4) }
+                    }
+                    .id(album.id)
+                    .transition(.opacity.combined(with: .offset(y: 3)))
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, Space.s5)
                 .padding(.top, Space.s3)
                 .padding(.bottom, Space.s2)
-                .animation(.easeOut(duration: 0.2), value: album.id)
+                .animation(.easeOut(duration: 0.16), value: album.id)
             }
             // The cover wheel fills the rest, as before the redesign: no Play / Shuffle /
             // Favourite row under it (tap the cover for the album, long-press for its menu).
