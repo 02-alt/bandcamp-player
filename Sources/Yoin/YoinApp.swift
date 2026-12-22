@@ -405,12 +405,6 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// The button to the right of the volume bar on the Now Playing screen (mirrors the heart on
-    /// the left). Default `.airplay`. Persisted.
-    @Published var npVolumeAction: NPCornerAction =
-        NPCornerAction(rawValue: UserDefaults.standard.string(forKey: "yoin.npVolumeAction") ?? "") ?? .airplay {
-        didSet { UserDefaults.standard.set(npVolumeAction.rawValue, forKey: "yoin.npVolumeAction") }
-    }
 
     /// Apple-Music-style ambient player background: layered, slowly orbiting copies of the
     /// cover, heavily blurred + oversaturated. When off (or under Reduce Motion) the Now
@@ -988,8 +982,13 @@ final class AppState: ObservableObject {
     /// Play an album front to back — or, `shuffled`, in a random order starting on a random song.
     func play(_ album: Album, on player: PlayerEngine, shuffled: Bool = false) {
         nowPlayingAlbumID = album.id
+        // Already fetching this album (a second tap while Bandcamp is slow): keep waiting.
+        guard player.loadingAlbumID != album.id else { return }
+        player.loadingAlbumID = album.id
         Task {
             let tracks = await resolveTracks(for: album)
+            guard player.loadingAlbumID == album.id else { return }   // something else was played meanwhile
+            player.loadingAlbumID = nil
             if shuffled {
                 player.shuffle = false   // the order itself is shuffled; don't randomise twice
                 player.play(tracks.shuffled())
