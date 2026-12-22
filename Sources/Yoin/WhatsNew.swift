@@ -28,7 +28,8 @@ enum WhatsNew {
         let detail: String
     }
 
-    /// The highlights of the latest update. Keep it short — six lines at most (the card doesn’t scroll).
+    /// The highlights of the latest update. Keep it short — a few rows, a sentence or two each.
+    /// The sheet scrolls if they don't fit, but Apple's What's New sheets never need to.
     static let items: [Feature] = [
         Feature(symbol: "sparkles",
                 title: "A fresh new look",
@@ -63,82 +64,78 @@ enum WhatsNew {
     }
 }
 
-/// The card itself — release-note highlights for the running build, in Yoin's theme. Presented
-/// as a sheet on the first launch after an update and from the "Release notes" button in Settings.
+/// The sheet itself, laid out like the Mac's (and Apple's own) What's New sheets: a centred title,
+/// rows of a tinted symbol beside a short title and detail, and a single Continue button.
+/// On iPhone the rows scroll when they don't fit (long notes, large Dynamic Type, landscape) while
+/// Continue stays pinned above the home indicator. No close button — Continue is the way on, and a
+/// swipe down dismisses too, like any sheet.
 struct WhatsNewView: View {
     @Environment(\.palette) private var p
     let onClose: () -> Void
 
-    var body: some View {
-        #if os(iOS)
-        // A floating Liquid Glass card centred over a frosted backdrop (tap outside to dismiss).
-        ZStack {
-            Rectangle().fill(.ultraThinMaterial).ignoresSafeArea()
-                .overlay(Color.black.opacity(0.2).ignoresSafeArea())
-                .contentShape(Rectangle())
-                .onTapGesture { onClose() }
-            card
-                .frame(maxWidth: 460)
-                .padding(Space.s5)
-        }
-        #else
-        card
-        #endif
-    }
+    /// The Mac's 28 pt symbol in a 44 pt column, scaled with the body text so rows stay balanced
+    /// at every Dynamic Type size.
+    @ScaledMetric(relativeTo: .body) private var symbolSize: CGFloat = 28
+    @ScaledMetric(relativeTo: .body) private var symbolColumn: CGFloat = 44
 
-    private var card: some View {
-        VStack(alignment: .leading, spacing: Space.s5) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("What's New").font(.system(size: 22, weight: .bold)).kerning(-0.3)
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                VStack(spacing: Space.s1) {
+                    Text("What\u{2019}s New in Cabin")
+                        .font(.uiPageTitle.weight(.bold)).kerning(-0.4)
                         .foregroundStyle(p.text)
+                        .multilineTextAlignment(.center)
                         .accessibilityAddTraits(.isHeader)
                     if let v = WhatsNew.version {
-                        Text("Version \(v)").font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(p.muted2)
+                        Text("Version \(v)").font(.uiSubheadline).foregroundStyle(p.muted2)
                     }
                 }
-                Spacer()
-                IconButton(system: "xmark", action: onClose)
-                    .accessibilityLabel("Close what's new")
-            }
+                .padding(.bottom, Space.s7)
 
-            VStack(alignment: .leading, spacing: Space.s4) {
-                ForEach(WhatsNew.items) { item in
-                    HStack(alignment: .top, spacing: Space.s4) {
-                        Image(systemName: item.symbol)
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(p.accent)
-                            .frame(width: 34, height: 34)
-                            .background(Circle().fill(p.glassFill))
-                            .overlay(Circle().strokeBorder(p.edgeSoft, lineWidth: 1))
-                            .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(item.title).font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(p.text)
-                            Text(item.detail).font(.system(size: 12))
-                                .foregroundStyle(p.muted)
-                                .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: Space.s5) {
+                    ForEach(WhatsNew.items) { item in
+                        HStack(alignment: .top, spacing: Space.s4) {
+                            Image(systemName: item.symbol)
+                                .font(.system(size: symbolSize, weight: .regular))
+                                .symbolRenderingMode(.hierarchical)
+                                .foregroundStyle(p.accent)
+                                .frame(width: symbolColumn, alignment: .center)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.title).font(.uiBody.weight(.semibold))
+                                    .foregroundStyle(p.text)
+                                Text(item.detail).font(.uiBody)
+                                    .foregroundStyle(p.muted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        Spacer(minLength: 0)
+                        .accessibilityElement(children: .combine)
                     }
-                    .accessibilityElement(children: .combine)
                 }
             }
-
-            Button(action: onClose) {
-                Text("Continue").font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(p.accentInk)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 11)
-                    .background(Capsule().fill(p.accent))
-            }
-            .buttonStyle(.soft(press: Press.large))
-            .keyboardShortcut(.defaultAction)
-            .accessibilityLabel("Continue")
+            .frame(maxWidth: 500)   // the Mac sheet's width: a comfortable measure in landscape / iPad
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, Space.s6)
+            .padding(.top, Space.s7)
+            .padding(.bottom, Space.s5)
         }
-        .padding(Space.s6)
-        .macFrame(width: 430)
-        .glass(radius: Radius.card, glow: true)   // floating Liquid Glass — no flat grey fill
+        .scrollBounceBehavior(.basedOnSize)   // only scrolls when the rows don't fit
+        .scrollIndicators(.hidden)
+        .safeAreaBar(edge: .bottom) {
+            Button(action: onClose) {
+                Text("Continue").font(.uiBody.weight(.semibold))
+                    .frame(maxWidth: 500)
+            }
+            .buttonStyle(.glassProminent).tint(p.accent).foregroundStyle(p.accentInk)
+            .controlSize(.large)
+            .keyboardShortcut(.defaultAction)
+            .padding(.horizontal, Space.s6)
+            .padding(.top, Space.s3)
+            .padding(.bottom, Space.s4)
+        }
+        .scrollEdgeEffectStyle(.soft, for: .bottom)
+        .presentationBackground(p.page)
     }
 }

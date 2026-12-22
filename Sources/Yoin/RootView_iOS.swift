@@ -54,10 +54,10 @@ struct RootView_iOS: View {
         .sheet(isPresented: $state.showLogin) {
             BandcampLoginSheet().environment(\.palette, p)
         }
-        .fullScreenCover(isPresented: $state.showWhatsNew) {
+        .sheet(isPresented: $state.showWhatsNew) {
+            // A full-height sheet in the page colour, like the Mac's (WhatsNewView sets the background).
             WhatsNewView { state.showWhatsNew = false }
                 .environment(\.palette, p)
-                .presentationBackground(.clear)   // let the card float over the frosted backdrop
         }
         .sheet(item: $state.addToChooser) { chooser in
             AddToChooserSheet(chooser: chooser).environment(\.palette, p)
@@ -152,7 +152,9 @@ struct RootView_iOS: View {
                 MetadataPrefs.geniusToken = tok
             }
             if ProcessInfo.processInfo.environment["YOIN_PLAY"] != nil, let a = state.albums.first {
-                player.queue = [Track(title: a.title, artist: a.artist,
+                // CABIN_MINI_TITLE overrides the song title (to see the mini player's marquee).
+                let title = ProcessInfo.processInfo.environment["CABIN_MINI_TITLE"] ?? a.title
+                player.queue = [Track(title: title, artist: a.artist,
                                       streamURL: URL(string: "https://example.com/x.mp3")!,
                                       artworkURL: a.artworkURL, albumID: a.id, g0: a.g0, g1: a.g1)]
                 player.index = 0
@@ -184,16 +186,33 @@ struct RootView_iOS: View {
                         state.openAlbumFromCover(id)
                     }
                 }
+                // CABIN_FLIGHT_PLAY=<s>: then press the page's Play (the player changes under the page).
+                if let b = ProcessInfo.processInfo.environment["CABIN_FLIGHT_PLAY"].flatMap(Double.init) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + (Double(d) ?? 4) + b) {
+                        if let id = state.albumMorph.page?.id, let a = state.album(id: id) { state.play(a, on: player) }
+                    }
+                }
                 // CABIN_FLIGHT_SWIPE=<s>: then a scripted swipe right (the swipe-back code path,
-                // fed a 0.3 s finger track instead of touches), released fast.
+                // fed a 0.3 s finger track instead of touches), released fast. CABIN_FLIGHT_SWIPE_MODE:
+                // `short` = a fifth of the way, released still (springs back); `cancel` = cancelled
+                // half-way by the system (springs back). MORPHSTATE lines show where it ended.
                 if let b = ProcessInfo.processInfo.environment["CABIN_FLIGHT_SWIPE"].flatMap(Double.init) {
+                    let mode = ProcessInfo.processInfo.environment["CABIN_FLIGHT_SWIPE_MODE"] ?? ""
+                    let step: CGFloat = mode == "short" ? 2.2 : mode == "cancel" ? 10 : 7
                     DispatchQueue.main.asyncAfter(deadline: .now() + (Double(d) ?? 4) + b) {
                         state.albumMorph.dragBegan()
                         for i in 1...18 {
                             DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) / 60) {
-                                let x = CGFloat(i) * 7, y = CGFloat(i) * 2
-                                if i < 18 { state.albumMorph.dragChanged(CGSize(width: x, height: y)) }
-                                else { state.albumMorph.dragEnded(CGSize(width: x, height: y), velocity: CGSize(width: 900, height: 200)) }
+                                let size = CGSize(width: CGFloat(i) * step, height: CGFloat(i) * 2)
+                                guard i == 18 else { state.albumMorph.dragChanged(size); return }
+                                switch mode {
+                                case "cancel": state.albumMorph.dragCancelled()
+                                case "short": state.albumMorph.dragEnded(size, velocity: .zero)
+                                default: state.albumMorph.dragEnded(size, velocity: CGSize(width: 900, height: 200))
+                                }
+                                for w in [0.1, 1.5] {
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + w) { print("MORPHSTATE +\(w)s \(state.albumMorph.debugState)") }
+                                }
                             }
                         }
                     }
@@ -208,6 +227,7 @@ struct RootView_iOS: View {
                 if let b = ProcessInfo.processInfo.environment["CABIN_FLIGHT_BACK"].flatMap(Double.init) {
                     DispatchQueue.main.asyncAfter(deadline: .now() + (Double(d) ?? 4) + b) {
                         if state.albumMorph.page != nil { state.albumMorph.close() } else { state.openedAlbumID = nil }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { print("MORPHSTATE back +1.5s \(state.albumMorph.debugState)") }
                     }
                 }
             }
@@ -270,6 +290,11 @@ struct RootView_iOS: View {
                 // Defer so the accessory's zoom source is laid out first (mimics a real tap).
                 // A number delays it further (e.g. YOIN_NP=3 to expand over the recap/map).
                 DispatchQueue.main.asyncAfter(deadline: .now() + (Double(np) ?? 0.6)) { player.expanded = true }
+            }
+            // Test hook: CABIN_MINI_INLINE=1 scrolls the visible list down, which minimises the tab
+            // bar so the mini player sits inline (screenshots of that state; no synthetic touches).
+            if ProcessInfo.processInfo.environment["CABIN_MINI_INLINE"] != nil {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { scrollVisibleListDown() }
             }
             if ProcessInfo.processInfo.environment["YOIN_WHATSNEW"] != nil {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { state.showWhatsNew = true }
@@ -697,6 +722,36 @@ struct RootView_iOS: View {
 
 /// Open Now Playing. If `expanded` is somehow already true (a presentation that never happened),
 /// flip it off first so the tap still opens the player instead of being a no-op.
+/// Test hook helper: scroll the tallest on-screen scroll view down, as a user's swipe would.
+@MainActor private func scrollVisibleListDown() {
+    guard let window = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.keyWindow else { return }
+    func all(_ v: UIView) -> [UIScrollView] {
+        let own: [UIScrollView] = (v as? UIScrollView).map { [$0] } ?? []
+        return own + v.subviews.flatMap(all)
+    }
+    func visible(_ v: UIView) -> Bool {
+        var cur: UIView? = v
+        while let c = cur { if c.isHidden || c.alpha < 0.01 { return false }; cur = c.superview }
+        return true
+    }
+    func onScreen(_ v: UIView) -> CGFloat {
+        let r = v.convert(v.bounds, to: window).intersection(window.bounds)
+        return r.isNull ? 0 : r.width * r.height
+    }
+    let candidates = all(window).filter {
+        $0.contentSize.height > $0.bounds.height + 200 && visible($0) && onScreen($0) > 0
+    }
+    guard let sv = candidates.max(by: { onScreen($0) < onScreen($1) }) else { return }
+    let maxY = sv.contentSize.height - sv.bounds.height + sv.adjustedContentInset.bottom
+    // Frame by frame, like a finger's scroll (a single jump doesn't minimise the tab bar).
+    Task { @MainActor in
+        for _ in 0..<40 {
+            sv.contentOffset.y = min(maxY, sv.contentOffset.y + 12)
+            try? await Task.sleep(for: .milliseconds(16))
+        }
+    }
+}
+
 @MainActor func expandNowPlaying(_ player: PlayerEngine) {
     guard player.expanded else { player.expanded = true; return }
     player.expanded = false
@@ -726,8 +781,10 @@ struct PinnedMiniPlayer: View {
 }
 
 /// Compact now-playing bar for the native iOS 26 tab-bar bottom accessory (so it's sized like the
-/// tab bar and inlines with it when the bar minimizes on scroll). The cover shows as a slowly
-/// spinning disc; tap to expand to Now Playing.
+/// tab bar and inlines with it when the bar minimizes on scroll). Laid out like the system's own
+/// (Apple Music): a small rounded cover, the song over its artist, then the controls. Inline
+/// (between the minimised tab buttons) it keeps only Play/Pause; expanded it adds Next and the
+/// song's progress line. Tap to expand to Now Playing.
 private struct MiniNowPlayingBar: View {
     /// Shows the playhead — re-renders on position ticks (nothing else in the tree does).
     @EnvironmentObject private var clock: PlaybackClock
@@ -749,7 +806,11 @@ private struct MiniNowPlayingBar: View {
     private var barTitle: String { loadingAlbum?.title ?? track?.title ?? "" }
     private var barArtist: String { loadingAlbum?.artist ?? track?.artist ?? "" }
     /// Room for the progress line: not while minimised into the tab bar, nor while an album loads.
-    private var showsProgress: Bool { placement != .inline && loadingAlbum == nil && track != nil }
+    private var showsProgress: Bool { !isInline && loadingAlbum == nil && track != nil }
+    /// Minimised into the tab bar, sitting between its buttons (narrow: cover, titles, Play/Pause).
+    private var isInline: Bool { placement == .inline }
+    /// The cover tile: 32 pt inline like Apple Music's, a touch larger in the full-width bar.
+    private var artSize: CGFloat { isInline ? 32 : 36 }
 
     // Continuous rotation baked into `baseAngle` on pause so resuming doesn't jump; the live
     // offset is driven off `spinStart` by the timeline. Mirrors the Now Playing disc.
@@ -767,7 +828,12 @@ private struct MiniNowPlayingBar: View {
                 normalBar
             }
         }
-        .padding(.horizontal, Space.s4)
+        // The cover sits as far in from the glass edge as it does from the top and bottom; the
+        // trailing button's own 44 pt target supplies the space on the right.
+        .padding(.leading, 12)
+        .padding(.trailing, isInline ? 6 : 8)
+        // A fixed-height accessory: let the type grow, but not past what two lines can hold.
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .contentShape(Rectangle())
         .onAppear { if player.isPlaying, spinStart == nil { spinStart = Date() } }
         .onChange(of: player.isPlaying) { _, playing in
@@ -794,13 +860,12 @@ private struct MiniNowPlayingBar: View {
 
     /// Standard now-playing bar. Tap grows to Now Playing; long-press opens the queue.
     private var normalBar: some View {
-        HStack(spacing: Space.s4) {
-            HStack(spacing: Space.s4) {
-                spinningDisc(38)
-                VStack(alignment: .leading, spacing: showsProgress ? 1 : 2) {
-                    Text(barTitle).font(.system(size: 15, weight: .semibold))
-                        .lineLimit(1).foregroundStyle(p.text)
-                    Text(barArtist).font(.system(size: showsProgress ? 12 : 13))
+        HStack(spacing: 0) {
+            HStack(spacing: isInline ? 8 : 10) {
+                coverTile(artSize)
+                VStack(alignment: .leading, spacing: 0) {
+                    MarqueeText(text: barTitle, font: .subheadline.weight(.semibold), color: p.text)
+                    Text(barArtist).font(.footnote)
                         .lineLimit(1).foregroundStyle(p.muted)
                     if showsProgress {
                         MiniProgressLine().padding(.top, 4)
@@ -816,16 +881,19 @@ private struct MiniNowPlayingBar: View {
             .accessibilityAction(named: "Show Up Next") {
                 if inTabBar { state.queueOpen = true } else { localQueueShown = true }
             }
-            Spacer(minLength: Space.s3)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .layoutPriority(1)   // the titles get the room; the buttons keep their fixed targets
             playPauseButton
-            Button { player.next() } label: {
-                Image(systemName: "forward.fill")
-                    .font(.system(size: 20, weight: .bold))
-                    .foregroundStyle(player.hasNext ? p.text : p.muted2)
-                    .frame(width: 36, height: 40).contentShape(Rectangle())
+            if !isInline {
+                Button { player.next() } label: {
+                    Image(systemName: "forward.fill")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(player.hasNext ? p.text : p.muted2)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .disabled(!player.hasNext)
+                .accessibilityLabel("Next track")
             }
-            .disabled(!player.hasNext)
-            .accessibilityLabel("Next track")
         }
         // The whole bar is the tap target — not just the disc/labels — including the gap
         // between the title and the buttons and the bar's full height.
@@ -850,11 +918,11 @@ private struct MiniNowPlayingBar: View {
                     ProgressView().controlSize(.small).tint(p.text)
                 } else {
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 22, weight: .bold)).foregroundStyle(p.text)
+                        .font(.title3.weight(.semibold)).foregroundStyle(p.text)
                         .contentTransition(.symbolEffect(.replace))
                 }
             }
-            .frame(width: 36, height: 40).contentShape(Rectangle())
+            .frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .disabled(player.loadingAlbumID != nil)
         .accessibilityLabel(player.isLoading ? "Loading" : (player.isPlaying ? "Pause" : "Play"))
@@ -865,20 +933,22 @@ private struct MiniNowPlayingBar: View {
     /// sparkles "First listen · Track N of M" kicker, and there's no skip (commit-to-it rule).
     /// Tapping reopens the ceremony.
     private func firstListenBar(_ session: Album) -> some View {
-        HStack(spacing: Space.s4) {
-            firstListenDisc(38)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(track?.title ?? session.title).font(.system(size: 15, weight: .semibold))
-                    .lineLimit(1).foregroundStyle(p.text)
+        HStack(spacing: isInline ? 10 : 12) {
+            firstListenDisc(isInline ? 32 : 38)
+            VStack(alignment: .leading, spacing: 0) {
+                MarqueeText(text: track?.title ?? session.title, font: .subheadline.weight(.semibold),
+                            color: p.text)
                 HStack(spacing: 4) {
-                    Image(systemName: "sparkles").font(.system(size: 10, weight: .bold))
+                    Image(systemName: "sparkles").font(.caption2.weight(.bold))
                         .foregroundStyle(p.accent)
-                    Text("First listen · Track \(player.index + 1) of \(max(1, player.queue.count))")
-                        .font(.system(size: 13)).foregroundStyle(p.muted)
+                    Text(isInline ? "Track \(player.index + 1) of \(max(1, player.queue.count))"
+                                  : "First listen · Track \(player.index + 1) of \(max(1, player.queue.count))")
+                        .font(.footnote).foregroundStyle(p.muted)
                 }
                 .lineLimit(1)
             }
-            Spacer(minLength: Space.s3)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .layoutPriority(1)
             playPauseButton
         }
         .onTapGesture { state.reopenFirstListen() }
@@ -900,22 +970,25 @@ private struct MiniNowPlayingBar: View {
     /// After the record finishes: invite the listener to thank the artist on Bandcamp. Tap opens
     /// the album's Bandcamp page; the ✕ ends the session.
     private func feedbackBar(_ session: Album) -> some View {
-        HStack(spacing: Space.s4) {
+        HStack(spacing: isInline ? 10 : 12) {
             ZStack {
-                Circle().fill(.pink.opacity(0.18))
-                Image(systemName: "heart.fill").font(.system(size: 15)).foregroundStyle(.pink)
+                RoundedRectangle(cornerRadius: artSize * 0.19, style: .continuous).fill(.pink.opacity(0.18))
+                Image(systemName: "heart.fill").font(.subheadline).foregroundStyle(.pink)
             }
-            .frame(width: 38, height: 38)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("That's the record").font(.system(size: 15, weight: .semibold))
+            .frame(width: artSize, height: artSize)
+            VStack(alignment: .leading, spacing: 0) {
+                Text("That's the record").font(.subheadline.weight(.semibold))
                     .lineLimit(1).foregroundStyle(p.text)
-                Text("Tap to thank \(session.artist) on Bandcamp")
-                    .font(.system(size: 12)).lineLimit(1).foregroundStyle(p.muted)
+                Text("Thank \(session.artist) on Bandcamp")
+                    .font(.footnote).lineLimit(1).foregroundStyle(p.muted)
             }
-            Spacer(minLength: Space.s3)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .layoutPriority(1)
             Button { state.endFirstListen() } label: {
-                Image(systemName: "xmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(p.muted)
+                Image(systemName: "xmark").font(.body.weight(.semibold)).foregroundStyle(p.muted)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
             }
+            .accessibilityLabel("End First Listen")
         }
         .onTapGesture {
             if let url = session.bandcampItemURL.flatMap(URL.init) { openURL(url) }
@@ -926,6 +999,16 @@ private struct MiniNowPlayingBar: View {
         let n = player.queue.count
         guard n > 0 else { return 0 }
         return (Double(player.index) + player.progress) / Double(n)
+    }
+
+    /// The cover as a small rounded square (continuous corners), like the system's mini players.
+    private func coverTile(_ size: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: size * 0.19, style: .continuous)
+        return artwork
+            .frame(width: size, height: size)
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(.white.opacity(0.1), lineWidth: 0.5))
+            .accessibilityHidden(true)
     }
 
     /// Circular album disc that turns slowly while playing (paused when stopped/scrubbing away).
@@ -960,6 +1043,77 @@ private struct MiniNowPlayingBar: View {
     private var coverFallback: some View {
         LinearGradient(colors: [Color(white: track?.g0 ?? 0.28), Color(white: track?.g1 ?? 0.08)],
                        startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+}
+
+/// One line of text that, when it doesn't fit, scrolls sideways like the system's mini player:
+/// it waits, glides left at a reading pace until the start comes round again, then waits again.
+/// The edges fade instead of cutting. Reduce Motion: it holds still with the trailing fade.
+private struct MarqueeText: View {
+    let text: String
+    let font: Font
+    let color: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var textWidth: CGFloat = 0
+    @State private var boxWidth: CGFloat = 0
+    @State private var offset: CGFloat = 0
+
+    private let gap: CGFloat = 32       // space before the text comes round again
+    private let fade: CGFloat = 12      // width of the edge fades
+    private let speed: CGFloat = 30     // points per second
+    private var overflows: Bool { textWidth > boxWidth + 0.5 && boxWidth > 0 }
+
+    var body: some View {
+        // The hidden copy gives the line its height and takes whatever width it's offered.
+        Text(text).font(font).lineLimit(1).hidden()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { boxWidth = $0 }
+            .overlay(alignment: .leading) {
+                HStack(spacing: gap) {
+                    label
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { textWidth = $0 }
+                    if overflows && !reduceMotion { label }
+                }
+                .offset(x: offset)
+            }
+            .clipped()
+            .mask { edgeMask }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(text)
+            .task(id: "\(text)|\(overflows)|\(reduceMotion)") { await run() }
+    }
+
+    private var label: some View {
+        Text(text).font(font).foregroundStyle(color).lineLimit(1).fixedSize()
+    }
+
+    /// Fade only the edges text actually runs past: the trailing one while it overflows, the
+    /// leading one while it's moving.
+    private var edgeMask: some View {
+        let lead = (overflows && offset < 0) ? fade : 0
+        let trail = overflows ? fade : 0
+        return HStack(spacing: 0) {
+            LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
+                .frame(width: lead)
+            Rectangle()
+            LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                .frame(width: trail)
+        }
+    }
+
+    private func run() async {
+        offset = 0
+        guard overflows, !reduceMotion else { return }
+        let distance = textWidth + gap
+        let duration = Double(distance / speed)
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(2.5))
+            guard !Task.isCancelled else { return }
+            withAnimation(.linear(duration: duration)) { offset = -distance }
+            try? await Task.sleep(for: .seconds(duration))
+            guard !Task.isCancelled else { return }
+            offset = 0   // the second copy is now exactly where the first started: a seamless reset
+        }
     }
 }
 
@@ -1083,7 +1237,7 @@ private struct AlbumDetailHost: View {
                     .albumPageChrome()
                     // The back button is hidden, and the system's edge swipe with it: a swipe right
                     // from anywhere goes back, as on a page that came out of a cover.
-                    .gesture(SwipeBack(began: {}, changed: { _ in }, ended: { t, v in
+                    .gesture(SwipeBack(began: { _ in }, changed: { _ in }, ended: { t, v in
                         if v.width > 500 || t.width > 120 { state.openedAlbumID = nil }
                     }))
             } else {
@@ -1116,9 +1270,18 @@ extension View {
     /// Attach the mini-player bottom accessory only when `show` is true. Toggling the modifier
     /// itself (rather than its content) fully removes the accessory pill when nothing plays —
     /// a conditionally *empty* accessory otherwise leaves a blank pill on iOS 26.
+    /// On iOS 26.1+ it's switched in place, so the tab view stays the same view when the player
+    /// comes and goes: as a conditional modifier, tapping Play rebuilt the whole tab view, every
+    /// tab's screens with it (an open album page and a swipe under the finger included).
     @ViewBuilder
     func playerAccessory<C: View>(show: Bool, @ViewBuilder _ content: () -> C) -> some View {
-        if show { tabViewBottomAccessory { content() } } else { self }
+        if #available(iOS 26.1, *) {
+            tabViewBottomAccessory(isEnabled: show) { content() }
+        } else if show {
+            tabViewBottomAccessory { content() }
+        } else {
+            self
+        }
     }
 }
 

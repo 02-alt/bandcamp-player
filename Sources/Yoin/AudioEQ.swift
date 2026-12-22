@@ -131,8 +131,10 @@ final class AudioEQ: @unchecked Sendable {
     /// random so two tracks don't open on the same click.
     private var crackle: CrackleLoop?
     private var crackleAt: Double = -1
-    /// Same level as the Mac: faint on purpose.
-    static let crackleGain: Float = 0.28
+    /// The noise's gain at full level. The level slider's default (50 %) lands on the Mac's fixed
+    /// 0.28: faint on purpose.
+    static let crackleFullGain: Float = 0.56
+    private var crackleGain: Float = 0.28
 
     init(gains: [Float], room: RoomProfile = Room.off, amount: Float = 1) {
         self.gains = gains
@@ -180,6 +182,13 @@ final class AudioEQ: @unchecked Sendable {
     func setCrackle(_ loop: CrackleLoop?) {
         os_unfair_lock_lock(lock)
         crackle = loop
+        os_unfair_lock_unlock(lock)
+    }
+
+    /// The surface noise's level, 0 (silent) … 1 (twice the Mac's level). Live, like the amount.
+    func setCrackleLevel(_ level: Float) {
+        os_unfair_lock_lock(lock)
+        crackleGain = Self.crackleFullGain * max(0, min(1, level))
         os_unfair_lock_unlock(lock)
     }
 
@@ -324,6 +333,7 @@ final class AudioEQ: @unchecked Sendable {
         let trim = satTrim
         let mix = wetMix
         let noise = crackle
+        let noiseGain = crackleGain
         let sr = sampleRate
         os_unfair_lock_unlock(lock)
         guard let setup else { return }
@@ -354,7 +364,7 @@ final class AudioEQ: @unchecked Sendable {
                 let base = floats + c
                 let stride = vDSP_Stride(ch)
                 noise?.mix(into: base, stride: ch, count: count, channel: channelIndex,
-                           from: noiseAt, step: noiseStep, gain: Self.crackleGain)
+                           from: noiseAt, step: noiseStep, gain: noiseGain)
                 // Stash the dry (pre-effect) signal for the wet/dry blend below.
                 if blend, channelIndex < scratch.count {
                     scratch[channelIndex].withUnsafeMutableBufferPointer { s in

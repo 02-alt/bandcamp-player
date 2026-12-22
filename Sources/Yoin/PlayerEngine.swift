@@ -59,11 +59,46 @@ final class PlayerEngine: ObservableObject {
     /// Extra pitch shift in semitones on top of the speed-coupled drop (0 = none). Applies to
     /// the varispeed engine only (downloaded files); AVPlayer streams get the speed drop alone.
     @Published var pitch: Double = UserDefaults.standard.double(forKey: djPitchKey) {
-        didSet { UserDefaults.standard.set(pitch, forKey: djPitchKey); vari.pitchSemitones = pitch }
+        didSet { UserDefaults.standard.set(pitch, forKey: djPitchKey); vari.pitchSemitones = livePitch }
     }
     /// Reverb wet/dry mix, 0 (dry) … 100 (fully wet). Varispeed engine only.
     @Published var reverbMix: Double = UserDefaults.standard.double(forKey: djReverbKey) {
-        didSet { UserDefaults.standard.set(reverbMix, forKey: djReverbKey); vari.reverbMix = reverbMix }
+        didSet { UserDefaults.standard.set(reverbMix, forKey: djReverbKey); vari.reverbMix = liveReverb }
+    }
+
+    // MARK: Mix + Bypass (the Effects sheet's last row)
+    /// How much of the effects' wet signal you hear, 0 … 1: scales the reverb, the room amount and
+    /// the crackle level together (speed and pitch aren't a blend, so they stay). Persisted.
+    @Published var fxMix: Double = PlayerEngine.loadFXMix() {
+        didSet { UserDefaults.standard.set(min(1, max(0, fxMix)), forKey: "cabin.fxMix"); applyLiveFX() }
+    }
+    private static func loadFXMix() -> Double {
+        UserDefaults.standard.object(forKey: "cabin.fxMix") == nil
+            ? 1 : min(1, max(0, UserDefaults.standard.double(forKey: "cabin.fxMix")))
+    }
+    /// While held: the song as it is — normal speed, no pitch, reverb, room or crackle — without
+    /// changing any setting or switching engines, so letting go snaps straight back. Not persisted.
+    @Published var fxBypass = false { didSet { if fxBypass != oldValue { applyLiveFX() } } }
+
+    private var mixScale: Double { fxBypass ? 0 : min(1, max(0, fxMix)) }
+    /// What the engines actually get, after Mix and Bypass.
+    private var liveSpeed: Double { fxBypass ? 1 : speed }
+    private var livePitch: Double { fxBypass ? 0 : pitch }
+    private var liveReverb: Double { reverbMix * mixScale }
+    private var liveCrackleLevel: Float { Float(min(1, max(0, crackleLevel)) * mixScale) }
+
+    /// Push the live (mixed / bypassed) values to every running stage. Cheap: rate, unit params and
+    /// tap gains only — no re-cue, no engine switch.
+    private func applyLiveFX() {
+        applyRate()
+        vari.pitchSemitones = livePitch
+        vari.reverbMix = liveReverb
+        let m = roomMix
+        let c = liveCrackleLevel
+        activeEQs.removeAll { $0.eq == nil }
+        for box in activeEQs { box.eq?.setAmount(m); box.eq?.setCrackleLevel(c) }
+        vari.dsp?.setAmount(m)
+        vari.dsp?.setCrackleLevel(c)
     }
 
     // MARK: Equalizer (10-band, applied via an MTAudioProcessingTap on the AVPlayer path)
@@ -92,7 +127,7 @@ final class PlayerEngine: ObservableObject {
         didSet {
             let v = min(1, max(0, roomAmount))
             UserDefaults.standard.set(v, forKey: "yoin.roomAmount")
-            let m = roomActive ? Float(v) : 1
+            let m = roomMix
             activeEQs.removeAll { $0.eq == nil }
             for box in activeEQs { box.eq?.setAmount(m) }
             vari.dsp?.setAmount(m)
@@ -105,11 +140,26 @@ final class PlayerEngine: ObservableObject {
     /// The room profile actually in effect (Off when the feature is disabled).
     var currentRoom: RoomProfile { roomEnabled ? Room.preset(named: roomPresetName) : Room.off }
     private var roomActive: Bool { !currentRoom.isNeutral }
-    private var roomMix: Float { roomActive ? Float(min(1, max(0, roomAmount))) : 1 }
+    private var roomMix: Float { roomActive ? Float(min(1, max(0, roomAmount)) * mixScale) : 1 }
     /// Record surface noise under the music, whatever is playing and whichever effect is on.
     /// Mixed into the track by the EQ tap, so it follows volume, pause and AirPlay.
     @Published var vinylCrackle: Bool = UserDefaults.standard.bool(forKey: "vinylCrackle") {
         didSet { UserDefaults.standard.set(vinylCrackle, forKey: "vinylCrackle"); applyCrackle() }
+    }
+    /// How loud the surface noise sits under the music, 0 … 1 (0.5 = the Mac's fixed level).
+    @Published var crackleLevel: Double = PlayerEngine.loadCrackleLevel() {
+        didSet {
+            let v = min(1, max(0, crackleLevel))
+            UserDefaults.standard.set(v, forKey: "cabin.crackleLevel")
+            activeEQs.removeAll { $0.eq == nil }
+            let c = liveCrackleLevel
+            for box in activeEQs { box.eq?.setCrackleLevel(c) }
+            vari.dsp?.setCrackleLevel(c)
+        }
+    }
+    private static func loadCrackleLevel() -> Double {
+        UserDefaults.standard.object(forKey: "cabin.crackleLevel") == nil
+            ? 0.5 : min(1, max(0, UserDefaults.standard.double(forKey: "cabin.crackleLevel")))
     }
     /// The recording to mix in, once it's wanted and decoded.
     private var crackle: CrackleLoop? { vinylCrackle ? CrackleLoop.loaded : nil }
@@ -167,6 +217,7 @@ final class PlayerEngine: ObservableObject {
         let eq = AudioEQ(gains: eqActive ? eqGains : EQ.flat.gains,
                          room: roomActive ? currentRoom : Room.off, amount: roomMix)
         eq.setCrackle(crackle)
+        eq.setCrackleLevel(liveCrackleLevel)
         activeEQs.removeAll { $0.eq == nil }
         activeEQs.append(WeakEQ(eq))
         if let mix = eq.audioMix(for: item) {
@@ -186,7 +237,7 @@ final class PlayerEngine: ObservableObject {
             let r = roomActive ? currentRoom : Room.off
             let m = roomMix
             activeEQs.removeAll { $0.eq == nil }
-            for box in activeEQs { box.eq?.set(gains: g, room: r); box.eq?.setAmount(m); box.eq?.setCrackle(crackle) }
+            for box in activeEQs { box.eq?.set(gains: g, room: r); box.eq?.setAmount(m); box.eq?.setCrackle(crackle); box.eq?.setCrackleLevel(liveCrackleLevel) }
         } else if !djActive, let track = activeTrack, player != nil {
             let pos = currentTime, was = isPlaying
             teardownAV()
@@ -202,6 +253,7 @@ final class PlayerEngine: ObservableObject {
         guard let dsp = vari.dsp else { return }
         dsp.set(gains: eqActive ? eqGains : EQ.flat.gains, room: roomActive ? currentRoom : Room.off)
         dsp.setAmount(roomMix)
+        dsp.setCrackleLevel(liveCrackleLevel)
         vari.crackle = crackle
     }
 
@@ -415,12 +467,12 @@ final class PlayerEngine: ObservableObject {
     /// The AVPlayer rate: DJ speed when playing (else 1.0), 0 when paused. Only ever pushed
     /// once the item is buffered (see `startAV`) — setting a non-1.0 rate on an *unbuffered*
     /// remote stream is what stalls it at 0:00.
-    private var activeRate: Float { isPlaying ? Float(djMode ? speed : 1.0) : 0 }
+    private var activeRate: Float { isPlaying ? Float(djMode ? liveSpeed : 1.0) : 0 }
 
     /// Push the current speed to whichever engine is active. The varispeed engine bends
     /// pitch live and smoothly; AVPlayer's rate is a best-effort fallback.
     private func applyRate() {
-        if djActive { vari.rate = speed; return }
+        if djActive { vari.rate = liveSpeed; return }
         guard let p = player else { return }
         let target = activeRate
         guard abs(target - lastAppliedRate) > 0.0005 else { return }
@@ -461,9 +513,9 @@ final class PlayerEngine: ObservableObject {
         duration = vari.duration
         pushNowPlaying()
         vari.volume = Float(volume)
-        vari.rate = speed
-        vari.pitchSemitones = pitch
-        vari.reverbMix = reverbMix
+        vari.rate = liveSpeed
+        vari.pitchSemitones = livePitch
+        vari.reverbMix = liveReverb
         vari.onFinish = { [weak self] in self?.trackEnded() }
         applyDSPToVari()
         guard vari.play(fromSeconds: t) else {

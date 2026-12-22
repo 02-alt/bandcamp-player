@@ -54,14 +54,22 @@ final class AlbumMorph {
         var source: Look?
     }
 
-    /// The album page open over a tab's root (observed by the overlays).
-    private(set) var page: Page?
+    /// The album page open over a tab's root (observed by the overlays). Drawn while it's set.
+    private(set) var page: Page? { didSet { sync() } }
     /// The page has laid its cover out: the cover is out of the library and on its way.
     private(set) var ready = false
     /// 0 = in the library, 1 = on the page. Read only by the few views that move with it.
     private(set) var t = 0.0
-    /// The end it's heading for. The overlay takes touches only while it's 1.
-    private(set) var goal = 1.0
+    /// The end it's heading for.
+    private(set) var goal = 1.0 { didSet { sync() } }
+    /// The overlay takes touches: a page is drawn and it isn't on its way home. One value, derived
+    /// from the same state that draws it, so a drawn page at rest always takes touches (heading home
+    /// always runs to the end and removes the page).
+    private(set) var interactive = false
+    private func sync() {
+        let i = page != nil && (goal == 1 || dragFrom != nil)
+        if i != interactive { interactive = i }
+    }
 
     /// The library cover that's out of its place on `scope` (the page is drawing it).
     func hiddenID(in scope: Scope) -> UUID? {
@@ -83,7 +91,11 @@ final class AlbumMorph {
     @ObservationIgnored private var lastFrame: CFTimeInterval = 0
     @ObservationIgnored private var restFrames = 0
     /// Where the progress was when the finger came down (nil = not dragging).
-    @ObservationIgnored private var dragFrom: Double?
+    @ObservationIgnored private var dragFrom: Double? { didSet { sync() } }
+    /// The swipe's recognizer, watched while dragging: if its view is rebuilt under the finger (or
+    /// it stops without an end), the swipe is settled anyway, never left half-way.
+    @ObservationIgnored private weak var dragRecognizer: UIGestureRecognizer?
+    @ObservationIgnored private var watchdog: Timer?
     @ObservationIgnored private var openedAt: CFTimeInterval = 0
     @ObservationIgnored private var generation = 0
 
@@ -143,8 +155,11 @@ final class AlbumMorph {
     /// Open `id`'s page out of its cover on `scope`. False = no cover to morph from (push it).
     func open(_ id: UUID, from scope: Scope, state: AppState) -> Bool {
         if let p = page {
-            // Tapped again on its way home: turn round.
-            if p.id == id, p.scope == scope, goal == 0, ready { retarget(1); return true }
+            if p.id == id, p.scope == scope, ready {
+                // Tapped again on its way home: turn round. (On its way in: already coming.)
+                if goal == 0 { retarget(1) }
+                return true
+            }
             drop()
         }
         guard !UIAccessibility.isReduceMotionEnabled, let src = sources[scope]?[id], state.album(id: id) != nil,
@@ -198,6 +213,7 @@ final class AlbumMorph {
     /// Forget the page at once (a tab switch).
     func drop() {
         guard page != nil else { return }
+        stopWatchdog()
         stopLink()
         FramePacer.shared.stop()
         dragFrom = nil
@@ -215,17 +231,58 @@ final class AlbumMorph {
         }
     }
 
+    /// QA (CABIN_FLIGHT_PACE=1): where the morph stands.
+    var debugState: String {
+        "page=\(page.map { "\($0.id.uuidString.prefix(4)) src=\($0.source != nil)" } ?? "nil") ready=\(ready) t=\(String(format: "%.3f", t)) goal=\(goal) interactive=\(interactive) dragging=\(dragFrom != nil) moving=\(link != nil)"
+    }
+
     // MARK: Swipe back
 
     /// Finger travel that takes the whole way from page to library.
     private var dragDistance: Double { Double(Self.window?.bounds.width ?? 390) * 0.8 }
 
-    func dragBegan() {
-        guard page != nil, ready, goal == 1 else { return }
+    /// `recognizer`: the swipe's (nil = a scripted swipe, QA).
+    func dragBegan(_ recognizer: UIGestureRecognizer? = nil) {
+        guard page != nil, ready, goal == 1, dragFrom == nil else { return }
         checkHome()
         stopLink()
         dragFrom = t
+        dragRecognizer = recognizer
         FramePacer.shared.start("swipe")
+        guard recognizer != nil else { return }
+        stopWatchdog()
+        watchdog = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkDrag() }
+        }
+    }
+
+    /// The swipe stopped without an end of its own (its view was rebuilt under the finger, or it
+    /// was cancelled without telling us): settle it from where it is.
+    private func checkDrag() {
+        guard dragFrom != nil else { stopWatchdog(); return }
+        if let g = dragRecognizer, g.view?.window != nil, g.state == .began || g.state == .changed { return }
+        FramePacer.shared.note("swipe lost")
+        dragEnded(.zero, velocity: .zero)
+    }
+
+    private func stopWatchdog() { watchdog?.invalidate(); watchdog = nil }
+
+    /// The system took the swipe away (a call, an alert): back onto the page.
+    func dragCancelled() {
+        guard dragFrom != nil else { return }
+        dragFrom = nil
+        stopWatchdog()
+        velocity = 0
+        goal = 1
+        run(response: length)
+    }
+
+    /// After the overlay's views were rebuilt (the player appearing used to rebuild the tab view):
+    /// the morph must be at rest at its end, or on its way there.
+    func heal() {
+        guard page != nil, ready else { return }
+        if dragFrom != nil { checkDrag(); return }
+        if link == nil, t != goal { run(response: goal == 0 ? 0.7 * length : length) }
     }
 
     func dragChanged(_ translation: CGSize) {
@@ -238,6 +295,7 @@ final class AlbumMorph {
     func dragEnded(_ translation: CGSize, velocity v: CGSize) {
         guard dragFrom != nil else { return }
         dragFrom = nil
+        stopWatchdog()
         velocity = -Double(v.width) / dragDistance
         let home = v.width > 500 || (t < 2.0 / 3 && v.width > -200)
         goal = home ? 0 : 1
@@ -345,12 +403,13 @@ struct AlbumOverlay: View {
                 AlbumDetailView(album: album)
                     .environment(\.albumOverlay, true)
                     .albumPageChrome()
-                    .gesture(SwipeBack(began: { morph.dragBegan() }, changed: { morph.dragChanged($0) },
-                                       ended: { morph.dragEnded($0, velocity: $1) }))
+                    .gesture(SwipeBack(began: { morph.dragBegan($0) }, changed: { morph.dragChanged($0) },
+                                       ended: { morph.dragEnded($0, velocity: $1) }, cancelled: { morph.dragCancelled() }))
                     .containerBackground(.clear, for: .navigation)
             }
             // Touches go back to the library as soon as it's heading home.
-            .allowsHitTesting(morph.goal == 1)
+            .allowsHitTesting(morph.interactive)
+            .onAppear { morph.heal() }
         }
     }
 }
@@ -511,9 +570,10 @@ struct AlbumPageCover: View {
 /// page's vertical scroll (the scroll views wait for it to fail, which it does at once on a
 /// vertical move), and not inside a strip that's scrolled sideways (that scrolls back first).
 struct SwipeBack: UIGestureRecognizerRepresentable {
-    var began: () -> Void
+    var began: (UIGestureRecognizer) -> Void
     var changed: (CGSize) -> Void
     var ended: (CGSize, CGSize) -> Void
+    var cancelled: () -> Void = {}
 
     func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
         let g = UIPanGestureRecognizer()
@@ -528,10 +588,10 @@ struct SwipeBack: UIGestureRecognizerRepresentable {
         let t = g.translation(in: nil), v = g.velocity(in: nil)
         let ts = CGSize(width: t.x, height: t.y)
         switch g.state {
-        case .began: began(); changed(ts)
+        case .began: began(g); changed(ts)
         case .changed: changed(ts)
         case .ended: ended(ts, CGSize(width: v.x, height: v.y))
-        case .cancelled, .failed: ended(.zero, .zero)
+        case .cancelled, .failed: cancelled()
         default: break
         }
     }
@@ -568,7 +628,7 @@ struct PageWarmup: View {
             if let album, !done {
                 NavigationStack {
                     AlbumDetailView(album: album, warmup: true)
-                        .gesture(SwipeBack(began: {}, changed: { _ in }, ended: { _, _ in }))
+                        .gesture(SwipeBack(began: { _ in }, changed: { _ in }, ended: { _, _ in }))
                         .containerBackground(.clear, for: .navigation)
                 }
                 .frame(width: 390, height: 844)
