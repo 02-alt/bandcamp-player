@@ -31,16 +31,19 @@ enum WhatsNew {
 
     /// The highlights of the latest update. Keep it short — three or four rows, each detail a
     /// sentence that fits on two lines (Apple's What's New sheets never run longer).
+    /// The release's name, shown in the sheet's title ("What's New in Cabin Yukon"); nil for none.
+    static let releaseName: String? = "Yukon"
+
     static let items: [Feature] = [
-        Feature(symbol: "square.and.pencil",
-                title: "An Opening Every Time",
-                detail: "Cabin opens with the drawn crate on every launch, and the player works while it plays."),
-        Feature(symbol: "map",
-                title: "A Steadier Map",
-                detail: "Switching the collection map to Wishlist no longer freezes Cabin."),
-        Feature(symbol: "square.stack",
-                title: "Cleaner Sleeves",
-                detail: "In the Stack, each sleeve\u{2019}s spine and cover now meet cleanly at the corners."),
+        Feature(symbol: "arrow.counterclockwise",
+                title: "Pick Up Where You Left Off",
+                detail: "Press Play after opening Cabin and it carries on with the same song, at the same moment."),
+        Feature(symbol: "capsule",
+                title: "A Quieter Player",
+                detail: "Until something plays, the player shows the Cabin mark, and its buttons light up softly as you point at them."),
+        Feature(symbol: "checkmark.circle",
+                title: "Small Fixes",
+                detail: "Settings and your recap scroll on under the player, and First Listen\u{2019}s buttons stay clear in white mode."),
     ]
 
     /// True when these notes haven't been seen on this build yet — and advances the marker so
@@ -66,7 +69,7 @@ struct WhatsNewView: View {
     var body: some View {
         VStack(spacing: 0) {
             VStack(spacing: Space.s1) {
-                Text("What\u{2019}s New in Cabin")
+                Text("What\u{2019}s New in Cabin\(WhatsNew.releaseName.map { " \($0)" } ?? "")")
                     .font(.system(size: 28, weight: .bold)).kerning(-0.4)
                     .foregroundStyle(p.text)
                     .multilineTextAlignment(.center)
