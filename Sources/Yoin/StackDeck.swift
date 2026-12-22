@@ -86,7 +86,7 @@ struct StackDeck: View {
                     Color.clear
                         .frame(width: front.width, height: front.height)
                         // Measured before `.position`, which fills the whole deck.
-                        .coverFlightSource(state.current.id, scope: .library, flight: state.coverFlight, corner: Self.corner,
+                        .albumMorphSource(state.current.id, scope: .library, morph: state.albumMorph, corner: Self.corner,
                                            sleeve: true, shadowOpacity: 0.28, radius: 10, y: 6)
                         .position(x: front.midX, y: front.midY)
                         .allowsHitTesting(false)

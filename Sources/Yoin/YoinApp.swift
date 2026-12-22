@@ -201,14 +201,14 @@ final class AppState: ObservableObject {
         didSet { UserDefaults.standard.set(crateStyle.rawValue, forKey: "cabin.crateStyle") }
     }
     #if os(iOS)
-    /// Library covers flying into (and out of) album pages. See CoverFlight.swift.
-    let coverFlight = CoverFlight()
+    /// Library covers turning into album pages (and back). See AlbumMorph.swift.
+    let albumMorph = AlbumMorph()
     #endif
-    /// Open an album from a library cover (crate front, grid cell): the cover itself flies into
-    /// the page. Without a cover to fly from (or with Reduce Motion), the plain push.
-    func openAlbumFromCover(_ id: UUID, from scope: CoverFlight.Scope = .library) {
+    /// Open an album from a library cover (crate front, grid cell): the cover becomes the page,
+    /// over the screen it's on. Without a cover to morph from (or with Reduce Motion), the plain push.
+    func openAlbumFromCover(_ id: UUID, from scope: AlbumMorph.Scope = .library) {
         #if os(iOS)
-        if coverFlight.open(id, from: scope, state: self) { return }
+        if albumMorph.open(id, from: scope, state: self) { return }
         #endif
         openedAlbumID = id
     }
@@ -243,9 +243,12 @@ final class AppState: ObservableObject {
     var openedAlbumID: UUID? {
         get { albumRoute.id }
         set {
+            #if os(iOS)
+            if albumMorph.page == nil, albumRoute.overlay { albumRoute.overlay = false }
+            #endif
             albumRoute.id = newValue
             #if os(iOS)
-            if newValue == nil { coverFlight.pageClosed() }
+            albumMorph.routeChanged(to: newValue)
             #endif
         }
     }
@@ -3154,4 +3157,6 @@ func logSafe(_ error: Error) -> String {
 @MainActor
 final class AlbumRoute: ObservableObject {
     @Published var id: UUID?
+    /// The open album is on a tab's overlay (it came out of a cover, see `AlbumMorph`): not pushed.
+    @Published var overlay = false
 }
