@@ -237,13 +237,19 @@ final class AppState: ObservableObject {
             withAnimation(.easeInOut(duration: 0.6)) { self.coverWash = wash }
         }
     }
-    @Published var openedAlbumID: UUID? {
-        didSet {
+    /// The open album page. Not one of AppState's published values: it lives in `albumRoute`, so
+    /// opening a page re-renders only what shows it (the destinations, a few observers) instead
+    /// of every view on AppState. That whole-app pass cost ~45 ms on an iPhone 15, mid-flight.
+    var openedAlbumID: UUID? {
+        get { albumRoute.id }
+        set {
+            albumRoute.id = newValue
             #if os(iOS)
-            if openedAlbumID == nil { coverFlight.pageClosed() }
+            if newValue == nil { coverFlight.pageClosed() }
             #endif
         }
     }
+    let albumRoute = AlbumRoute()
     /// When set, the artist page opens for this artist name (from the Now Playing artist tap, the
     /// Artists grid, etc.). Presented as a full-screen cover in RootView_iOS.
     @Published var openedArtist: String?
@@ -3141,4 +3147,11 @@ func logSafe(_ error: Error) -> String {
     let ns = error as NSError
     if let e = error as? BandcampError { return "BandcampError.\(e)" }
     return "\(ns.domain) \(ns.code)"
+}
+
+
+/// Which album page is open (see `AppState.openedAlbumID`). Observe it where a view has to react.
+@MainActor
+final class AlbumRoute: ObservableObject {
+    @Published var id: UUID?
 }

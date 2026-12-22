@@ -30,7 +30,9 @@ struct AlbumDetailView: View {
     /// Lengths read from local files (imports, downloads), which carry no `duration` of their own.
     @State private var fileDurations: [URL: TimeInterval] = [:]
     /// The page's width (the window's, or the Split View pane's), for sizing the cover.
-    @State private var pageWidth: CGFloat = 0
+    /// Starts at the window's width (on iOS), so the first layout is the real one: starting at 0
+    /// laid the whole page out twice as it opened.
+    @State private var pageWidth: CGFloat = Self.initialWidth
     /// Lengths read earlier this session, so reopening a downloaded album shows them at once.
     @MainActor private static var knownDurations: [URL: TimeInterval] = [:]
     /// Cover-derived palette for the bespoke album skin (empty → the skin's built-in ramp).
@@ -65,13 +67,33 @@ struct AlbumDetailView: View {
     /// Identifies a track for the per-track credits sheet.
     private struct TrackRef: Identifiable { let id = UUID(); let title: String; let index: Int }
 
+    private static var initialWidth: CGFloat {
+        #if os(iOS)
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.keyWindow?.bounds.width ?? 0
+        #else
+        0
+        #endif
+    }
     private var isCurrentAlbum: Bool { state.nowPlayingAlbumID == album.id }
     /// The live album from state, so cover/title/credits update as enrichment lands.
     private var live: Album { state.album(id: album.id) ?? album }
     /// Public Bandcamp page to share (nil for imported albums with no online page).
     private var shareURL: URL? { live.bandcampItemURL.flatMap { URL(string: $0) } }
 
+    /// Built once, hidden, shortly after launch (`PageWarmup`): no tasks, no sheets. Opening the
+    /// first album of a session cost ~100 ms of one-time setup (types, symbols, glass), which
+    /// stalled the cover flight; a second open costs ~2 frames.
+    var warmup = false
+
     var body: some View {
+        if warmup {
+            page.onAppear { tracks = state.cachedTracks(for: album) ?? [] }
+        } else {
+            decorated
+        }
+    }
+
+    private var page: some View {
         ZStack(alignment: .top) {
             // The shared background, taken from this album's cover: its bespoke skin when it has one
             // (Honestly Nevermind, Forever Alone…), else the cover-washed wall (white) or glow (dark).
@@ -82,6 +104,10 @@ struct AlbumDetailView: View {
             // Tap-to-zoom cover lightbox.
             if coverZoomed { lightbox }
         }
+    }
+
+    private var decorated: some View {
+        page
         #if os(iOS)
         .task(id: album.id) {
             // Test hook: YOIN_FLTIP=1 replays the tip — once per launch, not every time the page reappears.
@@ -226,8 +252,14 @@ struct AlbumDetailView: View {
                     // Three-quarters of the page's width, capped so an iPad (or a wide Split View)
                     // doesn't get a cover taller than the screen.
                     if !coverZoomed { iosCover(size: min(max(pageWidth, 280) * 0.74, 460)) }
-                    iosMeta.modifier(FlightReveal(flight: state.coverFlight, id: live.id, order: 0))
-                    iosActions.modifier(FlightReveal(flight: state.coverFlight, id: live.id, order: 0.5))
+                    // Also after the landing: while the cover flies, the page is only its background,
+                    // the cover's place and the Back/More controls.
+                    AfterLanding(flight: state.coverFlight, id: live.id, placeholder: 0) {
+                        VStack(spacing: Space.s5) {
+                            iosMeta.modifier(FlightReveal(flight: state.coverFlight, id: live.id, order: 0))
+                            iosActions.modifier(FlightReveal(flight: state.coverFlight, id: live.id, order: 0.5))
+                        }
+                    }
                 }
                 .frame(maxWidth: .infinity)
                 #else
@@ -315,12 +347,16 @@ struct AlbumDetailView: View {
                     .padding(.bottom, Space.s6)
                 // The tracklist/extras/receipt sit straight on the shared background (its veil and
                 // wall keep the grey text legible), like every other page.
-                VStack(alignment: .leading, spacing: 0) {
-                    trackListContent
-                    playedStat.padding(.top, Space.s5)
-                    moreFromArtist
-                    aboutSection
-                    receiptStrip
+                // Built once the cover has landed (it's below the fold): the tracklist alone was
+                // ~55 ms of main thread, which stalled the flight.
+                AfterLanding(flight: state.coverFlight, id: live.id) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        trackListContent
+                        playedStat.padding(.top, Space.s5)
+                        moreFromArtist
+                        aboutSection
+                        receiptStrip
+                    }
                 }
                 .modifier(FlightReveal(flight: state.coverFlight, id: live.id, order: 1))
                 .padding(.horizontal, pageMargin)

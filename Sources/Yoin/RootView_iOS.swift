@@ -87,6 +87,9 @@ struct RootView_iOS: View {
         }
         .overlay(alignment: .top) { noticeBanner(p) }
         .overlay { ContextMenuLayer().environment(\.palette, p) }
+        // One hidden album page, built and dropped after launch, so the first cover flight
+        // doesn't pay SwiftUI's first-time setup mid-air.
+        .background { PageWarmup().environment(\.palette, p) }
         .environment(\.pageMargin, pageMargin)
         .task { if state.isConnected { await state.buildFriendOwnership() } }
         // Fill in missing credits (credit profiles) slowly — foreground, Wi-Fi, not Low Power.
@@ -193,6 +196,12 @@ struct RootView_iOS: View {
                                 else { state.coverFlight.dragEnded(CGSize(width: x, height: y), velocity: CGSize(width: 900, height: 200), state: state) }
                             }
                         }
+                    }
+                }
+                // CABIN_FLIGHT_REOPEN=<s>: and open it again that long after (a warm second open).
+                if let r = ProcessInfo.processInfo.environment["CABIN_FLIGHT_REOPEN"].flatMap(Double.init) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + (Double(d) ?? 4) + r) {
+                        if let id = state.coverFlight.latestSource[.library] { state.openAlbumFromCover(id) }
                     }
                 }
                 // CABIN_FLIGHT_BACK=<s>: then fly back home, as the page's Back button does.
@@ -379,10 +388,10 @@ struct RootView_iOS: View {
         }
         // Opening an album from inside a sheet (a most-played row, a friend-album row) closes the
         // sheet so the album page pushed in the tab beneath is visible.
-        .onChange(of: state.openedAlbumID) { _, id in
+        .modifier(OnAlbumRoute(route: state.albumRoute) { id in
             guard id != nil else { return }
             closeCoveringScreens()   // people sheet, recap, map — the album is pushed beneath
-        }
+        })
         // Expanding Now Playing from the sheet's mini-player: close the sheet so the full-screen
         // player can present cleanly (you can't stack a full-screen cover over a sheet).
         .onChange(of: player.expanded) { _, exp in
@@ -537,7 +546,7 @@ struct RootView_iOS: View {
                                 prompt: "Albums, artists, songs")
                     // Opening a result deactivates the field (the query stays): an active search
                     // keeps its bar's height reserved over the pushed page.
-                    .onChange(of: state.openedAlbumID) { _, id in if id != nil { searchActive = false } }
+                    .modifier(OnAlbumRoute(route: state.albumRoute) { id in if id != nil { searchActive = false } })
                     .onDisappear { searchActive = false }   // any other push (artist, person)
                     .toolbar {
                         if !state.albums.isEmpty {
@@ -1117,15 +1126,39 @@ private struct AlbumDetailDestination: ViewModifier {
     let scope: CoverFlight.Scope?
 
     func body(content: Content) -> some View {
+        content.modifier(RoutedAlbumDestination(route: state.albumRoute, p: p, ns: ns, scope: scope) {
+            state.openedAlbumID = nil
+        })
+    }
+}
+
+/// (Its own modifier so only it re-renders when the open album changes, not the screen around.)
+private struct RoutedAlbumDestination: ViewModifier {
+    @ObservedObject var route: AlbumRoute
+    let p: Palette
+    let ns: Namespace.ID
+    let scope: CoverFlight.Scope?
+    let close: () -> Void
+
+    func body(content: Content) -> some View {
         content.navigationDestination(isPresented: Binding(
-            get: { state.openedAlbumID != nil },
-            set: { if !$0 { state.openedAlbumID = nil } }
+            get: { route.id != nil },
+            set: { if !$0 { close() } }
         )) {
             // Resolve the album reactively inside the destination — a plain
             // `openedAlbum ?? .placeholder` is captured once at push time, so any moment
             // where the lookup is briefly nil locks in the "Nothing here" placeholder.
-            AlbumDetailHost(p: p, ns: ns, scope: scope)
+            AlbumDetailHost(route: route, p: p, ns: ns, scope: scope)
         }
+    }
+}
+
+/// Runs `action` when the open album changes, without re-rendering the view it's attached to.
+private struct OnAlbumRoute: ViewModifier {
+    @ObservedObject var route: AlbumRoute
+    let action: (UUID?) -> Void
+    func body(content: Content) -> some View {
+        content.onChange(of: route.id) { _, id in action(id) }
     }
 }
 
@@ -1133,6 +1166,7 @@ private struct AlbumDetailDestination: ViewModifier {
 /// no longer maps to a library album (e.g. an external/removed album) rather than showing a blank.
 private struct AlbumDetailHost: View {
     @EnvironmentObject var state: AppState
+    @ObservedObject var route: AlbumRoute
     let p: Palette
     let ns: Namespace.ID
     let scope: CoverFlight.Scope?

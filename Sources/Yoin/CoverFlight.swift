@@ -46,6 +46,9 @@ final class CoverFlight: ObservableObject {
 
     /// The cover hidden in place while its copy is in the air (library and page alike).
     @Published private(set) var hiddenID: UUID?
+    /// The album whose page is opening under a flight: it builds what's below the fold only once
+    /// the cover has landed (`AfterLanding`), so the main thread stays free while it flies.
+    @Published private(set) var landing: UUID?
     /// The album page whose text is held back (it comes in after the cover, and leaves first).
     @Published private(set) var veiled: UUID?
     /// This flight's length D (surface-morph: by distance), for the page's reveal timing.
@@ -148,6 +151,7 @@ final class CoverFlight: ObservableObject {
         duration = Self.length(src.rect, known ?? src.rect.insetBy(dx: -40, dy: -40))
         openedAt = CACurrentMediaTime()
         veiled = id
+        landing = id
         FramePacer.shared.start("open")
         let fl = FlightLayer(frame: window.bounds)
         window.addSubview(fl)
@@ -170,7 +174,14 @@ final class CoverFlight: ObservableObject {
             fl.setStill(still, alpha: 1)
             page?.still = still
             waitingForPage = true
-            Self.unanimated { state.openedAlbumID = id }
+            // The push a frame after the still, so the two don't share one frame's budget.
+            Self.afterFrames(1) { [self] in
+                guard generation == gen, phase == .opening else { return }
+                let t1 = CACurrentMediaTime()
+                FramePacer.shared.note("push")
+                Self.unanimated { state.openedAlbumID = id }
+                FramePacer.shared.mark("push (sync part)", (CACurrentMediaTime() - t1) * 1000)
+            }
             // The page never reported its cover (an odd layout): land without the flight.
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [self] in
                 if generation == gen, waitingForPage { waitingForPage = false; finishOpen(gen: gen, force: true) }
@@ -182,6 +193,7 @@ final class CoverFlight: ObservableObject {
     /// The page has laid out under the still: aim the cover at its real spot, then fade the still.
     private func pageLaidOut(_ rect: CGRect) {
         guard let p = page, let fl = layer, let root = Self.window?.rootViewController?.view else { return }
+        FramePacer.shared.note("laidOut")
         waitingForPage = false
         let gen = generation
         page?.look.rect = rect
@@ -205,6 +217,7 @@ final class CoverFlight: ObservableObject {
             guard generation == gen, phase == .opening, let fl = layer else { return }
             if let f = Self.freeze, !f.back { fl.still?.alpha = 1 - f.at; return }
             veiled = nil
+            FramePacer.shared.note("fade+reveal")
             let left = max(0.2, duration - (CACurrentMediaTime() - openedAt))
             let a = UIViewPropertyAnimator(duration: left, curve: .easeOut) { fl.still?.alpha = 0 }
             a.addCompletion { [self] _ in finishOpen(gen: gen) }
@@ -235,6 +248,8 @@ final class CoverFlight: ObservableObject {
         phase = .open
         hiddenID = nil
         veiled = nil
+        // The page builds the rest a moment after the swap, not in the same frame.
+        Self.afterFrames(3) { [self] in landing = nil }
         // Keep the layer two frames more, till the page has drawn its own cover under it.
         let fl = layer
         layer = nil
@@ -385,9 +400,17 @@ final class CoverFlight: ObservableObject {
 
     /// The page went away some other way (a plain Back after a "More from" swap, a hook).
     func pageClosed() {
+        landing = nil
         guard phase == .open else { return }
         page = nil
         phase = .idle
+    }
+
+    /// Pays the first-time costs of a flight ahead of the first tap (the still, the sleeve
+    /// renderer), at idle after launch.
+    func warmUp(_ album: Album) {
+        _ = Self.window?.rootViewController?.view.snapshotView(afterScreenUpdates: false)
+        if let art = ArtworkCache.loadedCover(album) { _ = Self.sleeveImage(album, art, width: 200) }
     }
 
     // MARK: Helpers
@@ -718,6 +741,50 @@ struct FlightReveal: ViewModifier {
     }
 }
 
+/// Builds one album page, hidden behind everything, a few seconds after launch, then drops it:
+/// the first real open then costs what later ones do (see `AlbumDetailView.warmup`).
+struct PageWarmup: View {
+    @EnvironmentObject var state: AppState
+    @State private var album: Album?
+    @State private var done = false
+
+    var body: some View {
+        ZStack {
+            if let album, !done {
+                AlbumDetailView(album: album, warmup: true)
+                    .gesture(SwipeBack(began: {}, changed: { _ in }, ended: { _, _ in }))
+                    .frame(width: 390, height: 844)
+                    .opacity(0.01)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .task {
+            try? await Task.sleep(for: .seconds(2.5))
+            guard !state.visibleAlbums.isEmpty else { done = true; return }
+            album = state.current
+            try? await Task.sleep(for: .seconds(1))
+            state.coverFlight.warmUp(state.current)
+            done = true
+        }
+    }
+}
+
+/// Holds back part of the album page until its cover has landed, then fades it in.
+struct AfterLanding<Content: View>: View {
+    @ObservedObject var flight: CoverFlight
+    let id: UUID
+    var placeholder: CGFloat = 400
+    @ViewBuilder var content: () -> Content
+    var body: some View {
+        if flight.landing == id {
+            Color.clear.frame(height: placeholder)
+        } else {
+            content().transition(.opacity.animation(.easeOut(duration: 0.2)))
+        }
+    }
+}
+
 private struct FlightHiding: ViewModifier {
     @ObservedObject var flight: CoverFlight
     func body(content: Content) -> some View { content.environment(\.hiddenCoverID, flight.hiddenID) }
@@ -796,7 +863,11 @@ final class FramePacer: NSObject {
     func mark(_ what: String, _ ms: Double) {
         guard Self.enabled else { return }
         print("FLIGHTPACE \(what) \(String(format: "%.1f", ms)) ms")
+        events.append("\(what)@\(gaps.count)")
     }
+    /// A step of the flight, noted against the frame it happened in.
+    func note(_ what: String) { if Self.enabled, link != nil { events.append("\(what)@\(gaps.count)") } }
+    private var events: [String] = []
 
     @objc private func tick(_ l: CADisplayLink) {
         if last > 0 { gaps.append((l.timestamp - last) * 1000) }
@@ -810,6 +881,8 @@ final class FramePacer: NSObject {
         guard !gaps.isEmpty else { return }
         let frame = gaps.sorted()[gaps.count / 2]
         let dropped = gaps.reduce(0) { $0 + max(0, Int(($1 / frame).rounded()) - 1) }
+        print("FLIGHTPACE \(label) frames: " + gaps.map { String(format: "%.0f", $0) }.joined(separator: " ") + " | " + events.joined(separator: " "))
+        events = []
         print("FLIGHTPACE \(label): \(gaps.count) frames, median \(String(format: "%.1f", frame)) ms, dropped \(dropped), worst \(String(format: "%.1f", gaps.max() ?? 0)) ms")
     }
 }
