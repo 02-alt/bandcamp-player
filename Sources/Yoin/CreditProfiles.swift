@@ -615,25 +615,31 @@ struct CreditPersonRoute: Hashable, Identifiable { let key: String; var id: Stri
 struct SheetAlbumRoute: Hashable, Identifiable { let id: UUID }
 struct SheetArtistRoute: Hashable, Identifiable { let name: String; var id: String { name } }
 
-/// A library album page pushed inside a sheet's own NavigationStack (credits, a person's page):
-/// its Back button and edge swipe pop back to the page it came from instead of closing the sheet.
+/// A library album page pushed on the current NavigationStack — a sheet's own (credits, a person's
+/// page) or a tab's (over an artist page): its Back button and edge swipe pop back to the page it
+/// came from, instead of closing the sheet or skipping the page underneath.
 struct SheetAlbumPage: View {
     let id: UUID
     @EnvironmentObject private var state: AppState
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.creditLeave) private var inSheet
 
     var body: some View {
         if let album = state.album(id: id) {
-            AlbumDetailView(album: album)
+            if inSheet != nil { page(album) } else { page(album).albumPageChrome() }   // full-bleed on a tab
+        } else {
+            ContentUnavailableView("Album Unavailable", systemImage: "square.stack")
+        }
+    }
+
+    private func page(_ album: Album) -> some View {
+        AlbumDetailView(album: album)
                 .environment(\.albumBack) { dismiss() }
                 .toolbarVisibility(.hidden, for: .navigationBar)
                 .navigationBarBackButtonHidden(true)
                 .gesture(SwipeBack(began: { _ in }, changed: { _ in }, ended: { t, v in
                     if v.width > 500 || t.width > 120 { dismiss() }
                 }))
-        } else {
-            ContentUnavailableView("Album Unavailable", systemImage: "square.stack")
-        }
     }
 }
 

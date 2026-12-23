@@ -14,7 +14,6 @@ struct ArtistDetailView: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
 
     @State private var bio: ArtistBio?
@@ -202,13 +201,10 @@ struct ArtistDetailView: View {
         }
     }
 
+    /// Library album: push it on top of this page (in a sheet or on a tab), so Back comes straight
+    /// back here — the artist page is never closed under it.
     private func openOwned(_ album: Album) {
-        // Inside a sheet's stack (credits, a person's page): push it here so Back returns.
-        if creditLeave != nil { pushedAlbum = SheetAlbumRoute(id: album.id); return }
-        // Library album: pop this page first, then open the album — it pushes on the tab's stack,
-        // or (opened from an album page) that page switches to it. Doing both at once raced the pop.
-        dismiss()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { state.openedAlbumID = album.id }
+        pushedAlbum = SheetAlbumRoute(id: album.id)
     }
 }
 
