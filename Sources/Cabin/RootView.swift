@@ -127,10 +127,11 @@ struct RootView: View {
         }
     }
 
-    /// Back closes the page on top of the detail stack.
+    /// Back closes the page on top of the detail stack — and reopens what it was opened from
+    /// (Now Playing, search, Up Next…), so you land where you clicked.
     private func closeTopDetail() {
         guard detailOpen else { state.closePlaylistPage(); return }   // a page over the Playlists hub
-        withAnimation(.easeInOut(duration: 0.2)) { state.detail.pop() }
+        withAnimation(.easeInOut(duration: 0.2)) { state.goBack(player: player) }
     }
 
     var body: some View {

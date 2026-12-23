@@ -80,8 +80,9 @@ struct SearchOverlay: View {
 
     /// Open an album's detail page and dismiss the search overlay.
     private func open(_ album: Album) {
+        let origin = state.currentOrigin()   // Back reopens search, with this query
         state.endSearchFlight()
-        state.openedAlbumID = album.id
+        state.detail.push(.album(album.id), id: state.reopeningEntry(album.id), origin: origin)
         // (While its cover flies out, the flight fades this page; else it just fades.)
         if state.albumFlight != nil { state.searchOpen = false }
         else { withAnimation(.easeInOut(duration: 0.2)) { state.searchOpen = false } }

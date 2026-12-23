@@ -238,6 +238,16 @@ struct CabinApp: App {
                     if let c = ProcessInfo.processInfo.environment["CABIN_CREDIT"] {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { state.openedCreditPerson = CreditNames.key(c) }
                     }
+                    // QA hook: CABIN_BACKTEST=<s> — from wherever the other hooks left the window (e.g.
+                    // CABIN_NP=1 CABIN_PANEL=credits), open a credit profile at <s> and press Back 4 s later.
+                    if let d = ProcessInfo.processInfo.environment["CABIN_BACKTEST"].flatMap(Double.init) {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + d) {
+                            let key = CreditIndex.shared.people.keys.sorted().first
+                                ?? CreditNames.key(ProcessInfo.processInfo.environment["CABIN_CREDIT"] ?? "")
+                            state.openCreditProfile(key, player: player)
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { state.goBack(player: player) }
+                        }
+                    }
                     // QA hook: CABIN_MINI=1 opens the mini player a moment after launch.
                     if ProcessInfo.processInfo.environment["CABIN_MINI"] == "1" {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { MiniPlayerController.shared.show() }
@@ -3378,9 +3388,7 @@ final class AppState: ObservableObject {
 
     /// Close the friends drawer and open an owned album's detail page.
     func goToLibraryAlbum(_ id: UUID) {
-        friendsOpen = false
-        openedFriend = nil
-        openedAlbumID = id
+        openAlbum(id)   // closes the drawer; Back reopens it on the same friend
     }
 
     /// Followed friends who own this album (empty when unknown / not built yet). O(1) — reads the

@@ -334,9 +334,8 @@ func nowPlayingTrackMenuItems(for track: Track, state: AppState, player: PlayerE
                                  systemImage: album.isFavourite ? "heart.slash" : "heart") { state.toggleFavourite(album.id) })
         items.append(.divider())
         items.append(AppMenuItem(title: "Go to Album", systemImage: "square.stack") {
-            if player.expanded { withAnimation(.easeInOut(duration: 0.2)) { player.expanded = false } }
-            if state.queueOpen { withAnimation(.easeInOut(duration: 0.2)) { state.queueOpen = false } }
-            withAnimation(.easeInOut(duration: 0.2)) { state.openedAlbumID = album.id }
+            // Closes Now Playing / Up Next; Back reopens them.
+            withAnimation(.easeInOut(duration: 0.2)) { state.openAlbum(album.id, player: player) }
         })
     } else if let np = state.nowPlayingAlbum, np.source == .bandcamp,
               state.libraryAlbum(forBandcampURL: np.bandcampItemURL) == nil,

@@ -552,16 +552,16 @@ private struct FirstListenScreen: View {
     @State private var notesTab: NotesTab = .artist
     // Apple Music–style player (below the 1470×900 landmark): at most one side panel open at a time.
     @State private var openPanel: SidePanel? = nil
-    private enum SidePanel: Hashable { case lyrics, credits }
+    private enum SidePanel: String, Hashable { case lyrics, credits }
     @State private var moreFrame: CGRect = .zero
     // Wide-but-short window: a two-column layout (cover left, player right) whose right column
     // switches between the transport, the lyrics and the credits.
     @State private var landscapeTab: LandscapeTab = .player
-    private enum LandscapeTab: Hashable { case player, lyrics, credits }
+    private enum LandscapeTab: String, Hashable { case player, lyrics, credits }
     // Editorial (wide+tall) right column: the lower section switches between the tracklist and
     // synced lyrics. Tracklist by default; the Lyrics tab only appears when the track has them.
     @State private var editorialSection: EditorialSection = .tracklist
-    private enum EditorialSection: Hashable { case tracklist, lyrics }
+    private enum EditorialSection: String, Hashable { case tracklist, lyrics }
     @State private var artistBio: ArtistBio? = nil
     @State private var bioLoaded = false
     @State private var albumAbout: ArtistBio? = nil   // Genius album description (fallback for the About tab)
@@ -767,6 +767,11 @@ private struct FirstListenScreen: View {
         .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.9), value: landscape)
         .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.9), value: big)
         .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.9), value: small)
+        .onDisappear {
+            NowPlayingMemory.panels = .init(open: openPanel?.rawValue, landscape: landscapeTab.rawValue,
+                                            editorial: editorialSection.rawValue, notesTab: notesTab.rawValue,
+                                            showNotes: showNotes, showLyrics: showLyrics)
+        }
         .onAppear {
             withAnimation(.easeOut(duration: 0.5)) { appeared = true }
             // Screenshot/QA hook: CABIN_PANEL=credits|lyrics opens a side panel in the small player.
@@ -774,6 +779,18 @@ private struct FirstListenScreen: View {
             case "credits": openPanel = .credits; notesTab = .credits
             case "lyrics": openPanel = .lyrics
             default: break
+            }
+            // Back from a page opened here (a credited name → their profile): reopen as it was.
+            if NowPlayingMemory.restorePending, let m = NowPlayingMemory.panels {
+                openPanel = m.open.flatMap(SidePanel.init(rawValue:))
+                landscapeTab = LandscapeTab(rawValue: m.landscape) ?? .player
+                editorialSection = EditorialSection(rawValue: m.editorial) ?? .tracklist
+                notesTab = NotesTab(rawValue: m.notesTab) ?? .artist
+                showNotes = m.showNotes; showLyrics = m.showLyrics
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { NowPlayingMemory.restorePending = false }
+            } else {
+                NowPlayingMemory.restorePending = false
+                NowPlayingMemory.offsets = [:]
             }
             if let source {
                 if restartPlayback, !started, state.firstListenAutoplayed != source.id {
@@ -834,7 +851,7 @@ private struct FirstListenScreen: View {
     // MARK: Liner notes / credits — the left "Notes" card (tabbed)
 
     /// The tabs inside the left Notes card: the artist bio, the album's own notes, and credits.
-    private enum NotesTab: Hashable {
+    private enum NotesTab: String, Hashable {
         case artist, album, credits
         var title: String {
             switch self {
@@ -901,6 +918,7 @@ private struct FirstListenScreen: View {
                     .id(active)   // cross-fade the body when the tab changes
                     .transition(.opacity)
             }
+            .modifier(RememberedNowPlayingScroll(key: "notes"))
         }
         // Floating text — no card background; a soft shadow keeps it legible over any cover.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
