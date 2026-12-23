@@ -2818,10 +2818,12 @@ final class AppState: ObservableObject {
             }, progress: { [weak self] got, total in
                 Task { @MainActor in
                     guard let self, self.downloads[id] == .downloading else { return }
+                    // No Content-Length: fall back to the size Bandcamp listed; neither → 0 (unknown).
                     let t = total > 0 ? total : (self.downloadSizes[id] ?? 0)
                     let old = self.downloadProgress[id]
-                    // ~0.5 % steps: smooth bar, no flood of view updates.
-                    if old == nil || t == 0 || abs(Double(got - (old?.received ?? 0))) > Double(t) * 0.005 || got >= t {
+                    // Publish in ~0.5 % steps (or every 256 KB when the total is unknown).
+                    let step = t > 0 ? Double(t) * 0.005 : 262_144
+                    if old == nil || old?.received == 0 || abs(Double(got - (old?.received ?? 0))) >= step || (t > 0 && got >= t) {
                         self.downloadProgress[id] = DownloadProgress(received: got, total: t)
                     }
                 }
@@ -2857,9 +2859,10 @@ final class AppState: ObservableObject {
         let fileURL = resolved.url
         if let bytes = resolved.bytes { size?(bytes) }
 
-        let delegate = progress.map { DownloadProgressDelegate($0) }
-        let (tmp, resp) = try await BandcampClient.session.download(for: client.authorizedRequest(fileURL),
-                                                                    delegate: delegate)
+        let (tmp, resp) = try await ProgressDownload.run(client.authorizedRequest(fileURL)) { got, total in
+            progress?(got, total)
+        }
+        defer { try? FileManager.default.removeItem(at: tmp) }
         if let http = resp as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw BandcampError.badResponse(http.statusCode)
         }

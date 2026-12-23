@@ -184,17 +184,29 @@ struct EffectsSheet: View {
             } else if let album, dl == .downloading {
                 let prog = qa == "downloading"
                     ? AppState.DownloadProgress(received: 173_000_000, total: 412_000_000) : state.downloadProgress[album.id]
+                let got = prog?.received ?? 0, total = prog?.total ?? 0
+                // Preparing (fetching the download link) → bytes (percent when the size is known,
+                // MB with a moving bar when it isn't) → finishing (unpacking the files).
+                let phase = got == 0 ? "Preparing…" : (total > 0 && got >= total ? "Finishing…" : "Downloading the album")
                 VStack(alignment: .leading, spacing: Space.s2) {
                     HStack {
-                        Text("Downloading the album").font(.subheadline.weight(.semibold)).foregroundStyle(p.text)
+                        Text(phase).font(.subheadline.weight(.semibold)).foregroundStyle(p.text)
+                            .contentTransition(.opacity)
                         Spacer()
-                        if let prog, prog.total > 0 {
-                            Text("\(Self.mb(prog.received)) of \(Self.mb(prog.total))")
+                        if got > 0 {
+                            Text(total > 0 ? "\(Int(min(1, Double(got) / Double(total)) * 100)) % · \(Self.mb(got)) of \(Self.mb(total))"
+                                           : Self.mb(got))
                                 .font(.footnote.monospacedDigit()).foregroundStyle(p.muted)
+                                .contentTransition(.numericText())
                         }
                     }
-                    ProgressView(value: prog.map { $0.total > 0 ? min(1, Double($0.received) / Double($0.total)) : 0 } ?? 0)
-                        .tint(p.text)
+                    if got > 0, total > 0, got < total {
+                        ProgressView(value: min(1, Double(got) / Double(total)))
+                            .tint(p.text)
+                            .animation(.linear(duration: 0.2), value: got)
+                    } else {
+                        IndeterminateBar()
+                    }
                 }
                 .padding(.horizontal, Space.s4).padding(.vertical, Space.s3)
                 .accessibilityElement(children: .combine)
@@ -220,6 +232,12 @@ struct EffectsSheet: View {
                 .task(id: album.id) {
                     await state.fetchDownloadSize(album)
                     if qa == "cellular" { try? await Task.sleep(for: .seconds(1)); cellularAsk = true }
+                    // QA hook: YOIN_FX_DOWNLOAD=1 presses Download once (the real flow, no forcing).
+                    if ProcessInfo.processInfo.environment["YOIN_FX_DOWNLOAD"] != nil, !Self.qaDownloadPressed {
+                        Self.qaDownloadPressed = true
+                        try? await Task.sleep(for: .seconds(1.5))
+                        startDownload(album)
+                    }
                 }
                 .confirmationDialog(cellularTitle(album), isPresented: $cellularAsk, titleVisibility: .visible) {
                     Button("Download") { state.download(album) }
@@ -247,6 +265,8 @@ struct EffectsSheet: View {
         if let bytes = state.downloadSizes[album.id] { return "Download \(Self.mb(bytes)) on cellular?" }
         return "Download this album on cellular?"
     }
+
+    nonisolated(unsafe) private static var qaDownloadPressed = false
 
     static func mb(_ bytes: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
@@ -278,6 +298,30 @@ struct EffectsSheet: View {
 }
 
 // MARK: - Effects sheet pieces
+
+/// A thin bar with a segment sliding back and forth: work is happening, amount unknown.
+private struct IndeterminateBar: View {
+    @Environment(\.palette) private var p
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var moving = false
+    var body: some View {
+        GeometryReader { g in
+            Capsule().fill(p.text.opacity(0.15))
+                .overlay(alignment: .leading) {
+                    Capsule().fill(p.text)
+                        .frame(width: g.size.width * 0.3)
+                        .offset(x: reduceMotion ? g.size.width * 0.35 : (moving ? g.size.width * 0.7 : 0))
+                        .opacity(reduceMotion ? (moving ? 1 : 0.35) : 1)
+                }
+                .clipShape(Capsule())
+        }
+        .frame(height: 4)
+        .onAppear {
+            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { moving = true }
+        }
+        .accessibilityLabel("In progress")
+    }
+}
 
 /// A calm rounded card (Cabin's card surface: white on the light wall, a faint glass tint in dark).
 private struct FXCard<Content: View>: View {
