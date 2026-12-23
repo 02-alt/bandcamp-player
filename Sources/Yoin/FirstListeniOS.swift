@@ -498,26 +498,28 @@ struct FirstListenView: View {
                                  activeDir: $activeSkip, progress: $skipProgress) { player.prev() }
             } else {
                 Button { player.prev() } label: {
-                    Image(systemName: "backward.fill").font(.system(size: 20))
+                    Image(systemName: "backward.fill").font(.system(size: 34))
                         .foregroundStyle(player.current == nil ? p.muted2 : p.text)
-                        .frame(width: 44, height: 44)
-                }.buttonStyle(.soft).disabled(player.current == nil)
+                        .frame(width: 64, height: 64)
+                        .contentShape(Circle())
+                }.buttonStyle(.transport).disabled(player.current == nil)
                 .accessibilityLabel("Previous track")
             }
 
+            // Apple Music-style: a plain, large glyph — no circle behind it at rest.
             Button { playOrToggle() } label: {
                 ZStack {
-                    Circle().fill(p.accent)
                     if player.isLoading {
-                        ProgressView().tint(p.accentInk)
+                        ProgressView().controlSize(.large).tint(p.text)
                     } else {
-                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 22))
-                            .foregroundStyle(p.accentInk)
+                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 46))
+                            .foregroundStyle(p.text)
                             .contentTransition(.symbolEffect(.replace))
                     }
                 }
-                .frame(width: 68, height: 68)
-            }.buttonStyle(.soft)
+                .frame(width: 76, height: 76)
+                .contentShape(Circle())
+            }.buttonStyle(.transport)
             .accessibilityLabel(player.isLoading ? "Loading" : (player.isPlaying ? "Pause" : "Play"))
 
             if isSession {
@@ -525,10 +527,11 @@ struct FirstListenView: View {
                                  activeDir: $activeSkip, progress: $skipProgress) { player.next() }
             } else {
                 Button { player.next() } label: {
-                    Image(systemName: "forward.fill").font(.system(size: 20))
+                    Image(systemName: "forward.fill").font(.system(size: 34))
                         .foregroundStyle(player.hasNext ? p.text : p.muted2)
-                        .frame(width: 44, height: 44)
-                }.buttonStyle(.soft).disabled(!player.hasNext)
+                        .frame(width: 64, height: 64)
+                        .contentShape(Circle())
+                }.buttonStyle(.transport).disabled(!player.hasNext)
                 .accessibilityLabel("Next track")
             }
         }
@@ -934,10 +937,10 @@ private struct HoldToSkipButton: View {
             Circle().trim(from: 0, to: holding ? progress : 0)
                 .stroke(tint, style: StrokeStyle(lineWidth: 3, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-            Image(systemName: system).font(.system(size: 22)).foregroundStyle(tint)
+            Image(systemName: system).font(.system(size: 34)).foregroundStyle(tint)
                 .scaleEffect(holding ? 0.84 : 1)
         }
-        .frame(width: 56, height: 56)
+        .frame(width: 64, height: 64)
         .contentShape(Circle())
         .animation(.easeOut(duration: 0.18), value: holding)
         .gesture(
