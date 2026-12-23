@@ -13,6 +13,9 @@ struct PlaylistsView: View {
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
     @Environment(\.pageMargin) private var pageMargin
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var hSize
+    #endif
     @Namespace private var albumNS
 
     private var selected: Playlist? {
@@ -166,8 +169,11 @@ struct PlaylistsView: View {
                         railHeader("Sets").id("sets")
                         // Liked Albums (every hearted album) leads the row, then your own sets.
                         LazyVGrid(columns: gridCols, alignment: .leading, spacing: Space.s5) {
-                            setCard(state.likedAlbumsSet, side: cell)
-                            ForEach(sets) { setCard($0, side: cell) }
+                            // Spines as thick as the Library crate's on this screen (its sleeve is
+                            // 0.8 of the width on a phone, 0.5 on iPad; the spine is a board of that).
+                            let spine = StackDeck.boardShare * geo.size.width * (hSize == .regular ? 0.5 : 0.8)
+                            setCard(state.likedAlbumsSet, side: cell, spine: spine)
+                            ForEach(sets) { setCard($0, side: cell, spine: spine) }
                             if sets.isEmpty { newSetCard(side: cell) }
                         }
                     }
@@ -375,32 +381,19 @@ struct PlaylistsView: View {
         .frame(width: side, alignment: .leading)
     }
 
-    /// A set as fanned record sleeves (up to three covers) — reads as a box of albums.
-    private func setCard(_ pl: Playlist, side: CGFloat) -> some View {
-        let covers = Array(pl.coverTracks.prefix(3))
-        let sleeve = side * 0.66
+    /// A set as its records' spines piled up from the bottom of the card (`SetSpineCard`).
+    private func setCard(_ pl: Playlist, side: CGFloat, spine: CGFloat) -> some View {
+        let fit = SetSpineCard.lines(side: side, spine: spine)
         return VStack(alignment: .leading, spacing: Space.s2) {
             Button { state.selectedPlaylistID = pl.id } label: {
-                ZStack {
-                    RoundedRectangle(cornerRadius: CoverGrid.corner, style: .continuous).fill(p.glassFill)
-                    if covers.isEmpty {
-                        Image(systemName: pl.id == AppState.likedAlbumsID ? "heart.fill" : "square.stack.3d.up.fill")
-                            .font(.system(size: 34)).foregroundStyle(p.muted2)
-                    }
-                    ForEach(Array(covers.enumerated().reversed()), id: \.offset) { i, t in
-                        // Front sleeve centred and upright; the next ones peek out left and right behind it.
-                        let spread: Double = [0, -1, 1][i]
-                        PlaylistMosaic(tracks: [t], side: sleeve)
-                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
-                            .rotationEffect(.degrees(spread * 9))
-                            .offset(x: spread * side * 0.13, y: abs(spread) * 4)
-                    }
-                }
-                .frame(width: side, height: side)
-                .clipShape(RoundedRectangle(cornerRadius: CoverGrid.corner, style: .continuous))
+                SetSpineCard(name: pl.name,
+                             albums: pl.albumRefs.prefix(fit).map(spineAlbum),
+                             count: pl.albumRefs.count,
+                             liked: pl.id == AppState.likedAlbumsID,
+                             side: side, spine: spine)
             }
             .buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0))
+            .accessibilityLabel("\(pl.name), \(pl.itemCountLabel)")
             .overlay(alignment: .bottomTrailing) {
                 if !pl.isEmpty { playBubble(dark: true) { play(pl) }.padding(Space.s2) }
             }
@@ -408,6 +401,17 @@ struct PlaylistsView: View {
             cardCaption(pl)
         }
         .frame(width: side, alignment: .leading)
+    }
+
+    /// A set's record as a library album for its spine: the live album, or (if a re-sync orphaned
+    /// the reference) one rebuilt from what the set stored, so the spine still has its cover colour.
+    private func spineAlbum(_ ref: SetAlbum) -> Album {
+        if let live = state.album(id: ref.id) { return live }
+        var a = Album(title: ref.title, artist: ref.artist, year: "", format: "", lossless: false, g0: ref.g0, g1: ref.g1)
+        a.id = ref.id
+        a.artworkURL = ref.artworkURL
+        a.artworkData = ref.artworkData
+        return a
     }
 
     private func cardCaption(_ pl: Playlist) -> some View {
@@ -1597,6 +1601,106 @@ struct RadioView: View {
             .padding(.vertical, 4).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+#endif
+
+#if os(iOS)
+/// A Set's card in Playlists: its records as the Library crate's spines (`SleeveSpine`, at the
+/// crate's thickness), lying one above the other from the bottom of the card like a pile of records.
+/// When they don't all fit, the top line says how many more. The room a small set leaves above the
+/// pile carries the set's name in big condensed type, on a soft tint of the top record's spine
+/// colour. An empty set shows its name, how to fill it, and one dashed spine where the first goes.
+struct SetSpineCard: View {
+    let name: String
+    /// The records that can show (at most `lines` of them), first record at the bottom.
+    let albums: [Album]
+    /// All the records in the set.
+    let count: Int
+    var liked = false
+    let side: CGFloat
+    let spine: CGFloat
+    @Environment(\.palette) private var p
+    @State private var tint: Color?
+
+    private static let gap: CGFloat = 0.5
+
+    /// How many spines fit in a card.
+    static func lines(side: CGFloat, spine: CGFloat) -> Int {
+        max(1, Int((side + gap) / (spine + gap)))
+    }
+
+    var body: some View {
+        let fit = Self.lines(side: side, spine: spine)
+        let overflow = count > fit
+        let pile = Array(albums.prefix(overflow ? fit - 1 : fit))
+        let used = CGFloat(max(1, pile.count + (overflow ? 1 : 0))) * (spine + Self.gap)
+        let room = side - used
+        ZStack(alignment: .bottom) {
+            p.glassFill
+            if room > side * 0.2 {
+                // The leftover room: the top record's colour fading up, and the set's name.
+                LinearGradient(colors: [(tint ?? .clear).opacity(0.38), .clear], startPoint: .bottom, endPoint: .top)
+                    .frame(height: room)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .animation(.easeOut(duration: 0.25), value: tint)
+                label(room: room)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+            VStack(spacing: Self.gap) {
+                if overflow { moreLine(count - pile.count) }
+                ForEach(Array(pile.enumerated().reversed()), id: \.element.id) { i, album in
+                    // A pile, not a stack of shelves: each record lies a touch off true.
+                    let nudge = CGFloat((i * 37) % 7 - 3)
+                    SleeveSpine(album: album)
+                        .frame(width: side - 4 - abs(nudge), height: spine)
+                        .offset(x: nudge / 2)
+                }
+                if count == 0 {
+                    StackDeck.spineShape
+                        .strokeBorder(p.muted2.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                        .frame(height: spine)
+                        .padding(.horizontal, 2)
+                }
+            }
+        }
+        .frame(width: side, height: side)
+        .clipShape(RoundedRectangle(cornerRadius: CoverGrid.corner, style: .continuous))
+        .task(id: pile.last?.id) {
+            guard let top = pile.last else { tint = nil; return }
+            if let cached = SleeveTone.cached(top) { tint = cached.color; return }
+            tint = await SleeveTone.top(of: top)?.color
+        }
+    }
+
+    private func label(room: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: side * 0.02) {
+            Text(name.uppercased())
+                .font(.system(size: min(side * 0.16, room * 0.3), weight: .heavy).width(.condensed))
+                .foregroundStyle(p.text.opacity(0.88))
+                .lineLimit(2).minimumScaleFactor(0.6)
+                .lineSpacing(-2)
+            Text(count == 0 ? (liked ? "Heart an album to add it" : "+ Add albums")
+                            : (count == 1 ? "1 album" : "\(count) albums"))
+                .font(.system(size: side * 0.065))
+                .foregroundStyle(p.muted)
+                .lineLimit(1)
+        }
+        .padding(side * 0.08)
+        .frame(maxHeight: room, alignment: .topLeading)
+        .clipped()
+    }
+
+    /// The top line when the set is bigger than the card: how many records aren't showing.
+    private func moreLine(_ n: Int) -> some View {
+        Text("+\(n) more")
+            .font(.system(size: spine * 0.52, weight: .bold).width(.condensed))
+            .foregroundStyle(p.muted)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, spine * 0.6)
+            .frame(height: spine)
+            .background(StackDeck.spineShape.fill(p.text.opacity(0.1)))
+            .padding(.horizontal, 2)
     }
 }
 #endif
