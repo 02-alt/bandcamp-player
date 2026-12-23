@@ -1608,9 +1608,11 @@ struct RadioView: View {
 #if os(iOS)
 /// A Set's card in Playlists: its records as the Library crate's spines (`SleeveSpine`, at the
 /// crate's thickness), lying one above the other from the bottom of the card like a pile of records.
-/// When they don't all fit, the top line says how many more. The room a small set leaves above the
-/// pile carries the set's name in big condensed type, on a soft tint of the top record's spine
-/// colour. An empty set shows its name, how to fill it, and one dashed spine where the first goes.
+/// Every spine runs the card's full width, edge to edge. When they don't all fit, the top line says
+/// how many more. Room left above the pile carries the set's name in big condensed type, on a soft
+/// tint of the top record's spine colour; less than a line and a half of room is shared out between
+/// the spines instead, so the card never ends in a blank strip. An empty set shows its name, how to
+/// fill it, and one dashed spine where the first goes.
 struct SetSpineCard: View {
     let name: String
     /// The records that can show (at most `lines` of them), first record at the bottom.
@@ -1634,11 +1636,15 @@ struct SetSpineCard: View {
         let fit = Self.lines(side: side, spine: spine)
         let overflow = count > fit
         let pile = Array(albums.prefix(overflow ? fit - 1 : fit))
-        let used = CGFloat(max(1, pile.count + (overflow ? 1 : 0))) * (spine + Self.gap)
+        let rows = max(1, pile.count + (overflow ? 1 : 0))
+        let used = CGFloat(rows) * (spine + Self.gap)
         let room = side - used
+        let named = room >= spine * 1.5
+        // Too little room for the name: spread it between the spines so the pile reaches the top.
+        let gap = Self.gap + (named ? 0 : max(0, room) / CGFloat(rows))
         ZStack(alignment: .bottom) {
             p.glassFill
-            if room > side * 0.2 {
+            if named {
                 // The leftover room: the top record's colour fading up, and the set's name.
                 LinearGradient(colors: [(tint ?? .clear).opacity(0.38), .clear], startPoint: .bottom, endPoint: .top)
                     .frame(height: room)
@@ -1647,20 +1653,16 @@ struct SetSpineCard: View {
                 label(room: room)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-            VStack(spacing: Self.gap) {
+            VStack(spacing: gap) {
                 if overflow { moreLine(count - pile.count) }
-                ForEach(Array(pile.enumerated().reversed()), id: \.element.id) { i, album in
-                    // A pile, not a stack of shelves: each record lies a touch off true.
-                    let nudge = CGFloat((i * 37) % 7 - 3)
+                ForEach(pile.reversed()) { album in
                     SleeveSpine(album: album)
-                        .frame(width: side - 4 - abs(nudge), height: spine)
-                        .offset(x: nudge / 2)
+                        .frame(width: side, height: spine)
                 }
                 if count == 0 {
                     StackDeck.spineShape
                         .strokeBorder(p.muted2.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                        .frame(height: spine)
-                        .padding(.horizontal, 2)
+                        .frame(width: side, height: spine)
                 }
             }
         }
@@ -1673,7 +1675,22 @@ struct SetSpineCard: View {
         }
     }
 
-    private func label(room: CGFloat) -> some View {
+    @ViewBuilder private func label(room: CGFloat) -> some View {
+        if room < side * 0.32 {
+            // A big set's last strip of room: the name alone, on one line, centred in it.
+            Text(name.uppercased())
+                .font(.system(size: min(side * 0.16, room * 0.62), weight: .heavy).width(.condensed))
+                .foregroundStyle(p.text.opacity(0.88))
+                .lineLimit(1).minimumScaleFactor(0.6)
+                .padding(.horizontal, side * 0.08)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: room)
+        } else {
+            fullLabel(room: room)
+        }
+    }
+
+    private func fullLabel(room: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: side * 0.02) {
             Text(name.uppercased())
                 .font(.system(size: min(side * 0.16, room * 0.3), weight: .heavy).width(.condensed))
@@ -1698,9 +1715,8 @@ struct SetSpineCard: View {
             .foregroundStyle(p.muted)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, spine * 0.6)
-            .frame(height: spine)
+            .frame(width: side, height: spine)
             .background(StackDeck.spineShape.fill(p.text.opacity(0.1)))
-            .padding(.horizontal, 2)
     }
 }
 #endif
