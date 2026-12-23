@@ -53,9 +53,6 @@ struct FirstListenView: View {
     /// Bumped to play the one-time glint on the corner icon (a pop and a ring).
     @State private var glintTrigger = 0
     @State private var glintHold = false            // test hook: freeze the glint mid-way
-    /// The corner hint spells itself out only on the visit that plays the one-time glint; after
-    /// that it's just the icon.
-    @State private var hintSpelledOut = false
 
     private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
@@ -590,8 +587,8 @@ struct FirstListenView: View {
 
     // MARK: Effects (the corner icon → one Effects sheet)
 
-    /// The page dots, plus a small effects control under the cover's trailing edge: on the first
-    /// visit "Effects" or the full names of what's on, after that the icon alone. Tapping it is the
+    /// The page dots, plus a small effects control under the cover's trailing edge: the icon alone,
+    /// never a text label (VoiceOver reads "Effects" or what's on). Tapping it is the
     /// one way into the Effects sheet (besides the cover's touch-and-hold menu).
     private func dotsRow(width: CGFloat) -> some View {
         dots(current: heroPage)
@@ -612,41 +609,21 @@ struct FirstListenView: View {
             .animation(.easeOut(duration: 0.2), value: activeEffects)
     }
 
-    /// First visit: the icon + "Effects" or the names of what's on. After that, the icon alone —
-    /// brighter with a small dot when an effect is on (VoiceOver reads the names). The whole hint
-    /// carries the one-time glint (see `playFXNudge`).
+    /// The icon alone — brighter with a small dot when an effect is on (VoiceOver reads the names).
+    /// It carries the one-time glint (see `playFXNudge`).
     private var effectsHint: some View {
         let on = !activeEffects.isEmpty
-        return Group {
-            if hintSpelledOut {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    glintIcon(size: 10, base: p.muted)
-                    if on {
-                        Text(activeEffects.joined(separator: " · "))
-                            .multilineTextAlignment(.trailing)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        Text("Effects")
-                    }
+        return glintIcon(size: 13, base: on ? p.text : p.muted2)
+            .overlay(alignment: .topTrailing) {
+                if on {
+                    Circle().fill(p.accent).frame(width: 5, height: 5)
+                        .overlay(Circle().strokeBorder(p.page, lineWidth: 1))
+                        .offset(x: 3, y: -2)
                 }
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(p.muted)
-                .padding(.vertical, 6)   // a fingertip-sized target around small type
-            } else {
-                glintIcon(size: 13, base: on ? p.text : p.muted2)
-                    .overlay(alignment: .topTrailing) {
-                        if on {
-                            Circle().fill(p.accent).frame(width: 5, height: 5)
-                                .overlay(Circle().strokeBorder(p.page, lineWidth: 1))
-                                .offset(x: 3, y: -2)
-                        }
-                    }
-                .frame(width: 44, height: 30, alignment: .trailing)   // a fingertip target, flush right
-                .animation(.easeOut(duration: 0.2), value: on)
             }
-        }
-        .contentShape(Rectangle())
+            .frame(width: 44, height: 44, alignment: .trailing)   // a fingertip target, flush right
+            .contentShape(Rectangle())
+            .animation(.easeOut(duration: 0.2), value: on)
     }
 
     /// The effects icon with its one-time glint, a sonar that says "tap me": the icon lights up to
@@ -729,7 +706,6 @@ struct FirstListenView: View {
     private func playFXNudge() async {
         let hook = ProcessInfo.processInfo.environment["YOIN_FX_NUDGE"]
         if hook != nil { fxNudgeSeen = false }
-        hintSpelledOut = !fxNudgeSeen
         guard !fxNudgeSeen, !(isSession && !introSeen) else { return }
         let landscape = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?
             .effectiveGeometry.interfaceOrientation.isLandscape ?? false
