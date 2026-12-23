@@ -167,7 +167,10 @@ struct RootView_iOS: View {
             if let tok = ProcessInfo.processInfo.environment["YOIN_GENIUS_TOKEN"], !tok.isEmpty {
                 MetadataPrefs.geniusToken = tok
             }
-            if ProcessInfo.processInfo.environment["YOIN_PLAY"] != nil, let a = state.albums.first {
+            if let hook = ProcessInfo.processInfo.environment["YOIN_PLAY"],
+               let a = hook == "small"
+                   ? state.albums.filter(\.canDownload).min(by: { (state.cachedTracks(for: $0)?.count ?? 99) < (state.cachedTracks(for: $1)?.count ?? 99) })
+                   : state.albums.first {
                 // CABIN_MINI_TITLE overrides the song title (to see the mini player's marquee).
                 let title = ProcessInfo.processInfo.environment["CABIN_MINI_TITLE"] ?? a.title
                 player.queue = [Track(title: title, artist: a.artist,

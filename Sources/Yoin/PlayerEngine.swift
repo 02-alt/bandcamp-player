@@ -637,6 +637,23 @@ final class PlayerEngine: ObservableObject {
     }
 
     /// Toggling DJ mode mid-track: hand playback between engines at the current position.
+    /// An album finished downloading under the queue: point its tracks at the local files. If the
+    /// effects need the file engine (pitch / reverb), the playing song hands off to it right away at
+    /// the same position — the same swap a Slowed toggle does.
+    func adoptLocalFiles(albumID: UUID, files: [URL]) {
+        var changed = false
+        for i in queue.indices where queue[i].albumID == albumID && !queue[i].streamURL.isFileURL {
+            guard let ti = queue[i].trackIndex, files.indices.contains(ti) else { continue }
+            queue[i].streamURL = files[ti]
+            changed = true
+        }
+        guard changed, let cur = current, cur.albumID == albumID, cur.streamURL.isFileURL,
+              let active = activeTrack, active.id == cur.id, !active.streamURL.isFileURL else { return }
+        // The stream keeps playing until the effects need the file; a later Slowed toggle swaps then.
+        activeTrack = cur
+        if djMode { switchEngineForDJChange() }
+    }
+
     private func switchEngineForDJChange() {
         guard let track = activeTrack ?? current, activeTrack != nil else { return }
         let shouldDJ = wantsDJ(track)

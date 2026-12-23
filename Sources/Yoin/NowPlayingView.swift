@@ -11,9 +11,14 @@ struct NowPlayingView: View {
 /// Now Playing's one effects surface, opened from the effects icon under the cover (or the cover's
 /// touch-and-hold menu): a calm card per effect on a Liquid Glass sheet. Each card has its switch
 /// in the header, presets or rooms as pills, and ruler sliders for the amounts. The last row holds
-/// Bypass (hold to hear the song dry) and Mix. Every control acts live.
+/// Compare (hold to hear the song dry) and Mix. Every control acts live.
 struct EffectsSheet: View {
     @EnvironmentObject var player: PlayerEngine
+    @EnvironmentObject var state: AppState
+    @State private var cellularAsk = false
+    /// The playing song is a local file: pitch + reverb (the varispeed engine) can run on it.
+    private var fileBacked: Bool { player.current?.streamURL.isFileURL ?? true }
+    private var fxAlbum: Album? { state.album(id: player.current?.albumID) }
     @Environment(\.palette) private var p
     @Environment(\.dismiss) private var dismiss
 
@@ -29,7 +34,7 @@ struct EffectsSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: Space.s3) {
-                    // Holding Bypass dims the cards: the settings are only set aside, not changed.
+                    // Holding Compare dims the cards: the settings are only set aside, not changed.
                     Group {
                         slowedCard
                         roomCard
@@ -38,7 +43,7 @@ struct EffectsSheet: View {
                     .opacity(player.fxBypass ? 0.45 : 1)
                     .animation(.easeOut(duration: 0.12), value: player.fxBypass)
                     bypassCard
-                    Text("Pitch and reverb work on downloaded songs; speed works on streams too. Mix sets how much reverb, room and crackle you hear.")
+                    Text("Speed, Room and Vinyl Crackle work on streams; pitch and reverb need the album on this iPhone. Mix sets how much reverb, room and crackle you hear.")
                         .font(.footnote).foregroundStyle(p.muted2)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, Space.s2)
@@ -83,16 +88,26 @@ struct EffectsSheet: View {
                             majorEvery: 5, accessibilityStep: 0.05,
                             readout: { String(format: "%.2f×", $0) },
                             spoken: { String(format: "%.2f times", $0) })
+            }
+            .disabled(!player.djMode)
+            // Outside the Slowed switch's dimming: you can fetch the album before turning it on.
+            if !fileBacked {
+                FXDivider()
+                needsAlbumRow
+            }
+            Group {
                 FXDivider()
                 RulerSlider(title: "Pitch", value: $player.pitch, range: -12...12, step: 1, detent: 0, ticks: 25,
                             majorEvery: 6, accessibilityStep: 1,
                             readout: { $0 == 0 ? "0 st" : String(format: "%+.0f st", $0) },
                             spoken: { $0 == 0 ? "No shift" : String(format: "%+.0f semitones", $0) })
+                    .disabled(!fileBacked)
                 FXDivider()
                 RulerSlider(title: "Reverb", value: $player.reverbMix, range: 0...100, step: 1, detent: 0, ticks: 21,
                             majorEvery: 5, accessibilityStep: 5,
                             readout: { String(format: "%.0f %%", $0) },
                             spoken: { String(format: "%.0f percent", $0) })
+                    .disabled(!fileBacked)
             }
             .disabled(!player.djMode)
         }
@@ -135,11 +150,11 @@ struct EffectsSheet: View {
         }
     }
 
-    /// Bypass + Mix: hold Bypass to hear the song as it is; Mix scales the wet effects together.
+    /// Compare + Mix: hold Compare to hear the song as it is; Mix scales the wet effects together.
     private var bypassCard: some View {
         FXCard {
             HStack(spacing: 0) {
-                BypassButton(active: player.fxBypass) { player.fxBypass = $0 }
+                CompareButton(active: player.fxBypass) { player.fxBypass = $0 }
                     .padding(.leading, Space.s4)
                 RulerSlider(title: "Mix", showsLabel: false, value: $player.fxMix, range: 0...1, detent: 0,
                             ticks: 21, majorEvery: 5, accessibilityStep: 0.05,
@@ -149,6 +164,114 @@ struct EffectsSheet: View {
             }
             .disabled(!anythingOn)
         }
+    }
+
+    // MARK: Pitch + reverb need the album
+
+    /// The one row that says why Pitch and Reverb are off on a stream, and fixes it: download the
+    /// album (real byte progress), then playback moves onto the file and they come on.
+    @ViewBuilder private var needsAlbumRow: some View {
+        let album = fxAlbum
+        // QA hook: YOIN_FX_ROW=notowned|offline|downloading|failed|cellular forces a state (screenshots).
+        let qa = ProcessInfo.processInfo.environment["YOIN_FX_ROW"]
+        let owned = qa == "notowned" ? false : album.map { state.ownsAlbum($0) && player.current?.isPreview != true } ?? false
+        let dl: AppState.DownloadState? = qa == "downloading" ? .downloading : qa == "failed" ? .failed("qa")
+            : album.flatMap { state.downloads[$0.id] }
+        let online = qa == "offline" ? false : state.isOnline
+        Group {
+            if !owned {
+                fxNote("Pitch and reverb work on albums you own.", icon: "lock")
+            } else if let album, dl == .downloading {
+                let prog = qa == "downloading"
+                    ? AppState.DownloadProgress(received: 173_000_000, total: 412_000_000) : state.downloadProgress[album.id]
+                let got = prog?.received ?? 0, total = prog?.total ?? 0
+                // Preparing (fetching the download link) → bytes (percent when the size is known,
+                // MB with a moving bar when it isn't) → finishing (unpacking the files).
+                let phase = got == 0 ? "Preparing…" : (total > 0 && got >= total ? "Finishing…" : "Downloading…")
+                VStack(alignment: .leading, spacing: Space.s2) {
+                    HStack {
+                        Text(phase).font(.subheadline.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
+                            .contentTransition(.opacity)
+                        Spacer()
+                        if got > 0 {
+                            Text(total > 0 ? "\(Int(min(1, Double(got) / Double(total)) * 100)) % · \(Self.mb(got)) of \(Self.mb(total))"
+                                           : Self.mb(got))
+                                .font(.footnote.monospacedDigit()).foregroundStyle(p.muted)
+                                .contentTransition(.numericText())
+                        }
+                    }
+                    if got > 0, total > 0, got < total {
+                        ProgressView(value: min(1, Double(got) / Double(total)))
+                            .tint(p.text)
+                            .animation(.linear(duration: 0.2), value: got)
+                    } else {
+                        IndeterminateBar()
+                    }
+                }
+                .padding(.horizontal, Space.s4).padding(.vertical, Space.s3)
+                .accessibilityElement(children: .combine)
+            } else if !online {
+                fxNote("You're offline. Download when you're back online.", icon: "wifi.slash")
+            } else if let album, album.canDownload || qa != nil {
+                let failed: Bool = { if case .failed = dl { return true }; return false }()
+                HStack(spacing: Space.s3) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(failed ? "Couldn't download" : "Pitch and reverb need the album")
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(p.text)
+                        if !failed, let bytes = state.downloadSizes[album.id] {
+                            Text(Self.mb(bytes)).font(.footnote).foregroundStyle(p.muted)
+                        }
+                    }
+                    Spacer(minLength: Space.s2)
+                    Button(failed ? "Retry" : "Download") { startDownload(album) }
+                        .buttonStyle(.glass)
+                        .controlSize(.small)
+                        .fontWeight(.semibold)
+                }
+                .padding(.horizontal, Space.s4).padding(.vertical, Space.s3)
+                .task(id: album.id) {
+                    await state.fetchDownloadSize(album)
+                    if qa == "cellular" { try? await Task.sleep(for: .seconds(1)); cellularAsk = true }
+                    // QA hook: YOIN_FX_DOWNLOAD=1 presses Download once (the real flow, no forcing).
+                    if ProcessInfo.processInfo.environment["YOIN_FX_DOWNLOAD"] != nil, !Self.qaDownloadPressed {
+                        Self.qaDownloadPressed = true
+                        try? await Task.sleep(for: .seconds(1.5))
+                        startDownload(album)
+                    }
+                }
+                .confirmationDialog(cellularTitle(album), isPresented: $cellularAsk, titleVisibility: .visible) {
+                    Button("Download") { state.download(album) }
+                    Button("Cancel", role: .cancel) {}
+                }
+            } else if album?.isDownloaded == true {
+                fxNote("Album downloaded. Pitch and reverb start with the next song.", icon: "checkmark.circle")
+            } else {
+                fxNote("Pitch and reverb work on downloaded albums.", icon: "arrow.down.circle")
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: dl)
+    }
+
+    private func fxNote(_ text: String, icon: String) -> some View {
+        Label(text, systemImage: icon)
+            .font(.footnote).foregroundStyle(p.muted)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Space.s4).padding(.vertical, Space.s3)
+    }
+
+    private func startDownload(_ album: Album) {
+        if state.isCellular { cellularAsk = true } else { state.download(album) }
+    }
+
+    private func cellularTitle(_ album: Album) -> String {
+        if let bytes = state.downloadSizes[album.id] { return "Download \(Self.mb(bytes)) on cellular?" }
+        return "Download this album on cellular?"
+    }
+
+    nonisolated(unsafe) private static var qaDownloadPressed = false
+
+    static func mb(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
     // MARK: Actions
@@ -177,6 +300,30 @@ struct EffectsSheet: View {
 }
 
 // MARK: - Effects sheet pieces
+
+/// A thin bar with a segment sliding back and forth: work is happening, amount unknown.
+private struct IndeterminateBar: View {
+    @Environment(\.palette) private var p
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var moving = false
+    var body: some View {
+        GeometryReader { g in
+            Capsule().fill(p.text.opacity(0.15))
+                .overlay(alignment: .leading) {
+                    Capsule().fill(p.text)
+                        .frame(width: g.size.width * 0.3)
+                        .offset(x: reduceMotion ? g.size.width * 0.35 : (moving ? g.size.width * 0.7 : 0))
+                        .opacity(reduceMotion ? (moving ? 1 : 0.35) : 1)
+                }
+                .clipShape(Capsule())
+        }
+        .frame(height: 4)
+        .onAppear {
+            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { moving = true }
+        }
+        .accessibilityLabel("In progress")
+    }
+}
 
 /// A calm rounded card (Cabin's card surface: white on the light wall, a faint glass tint in dark).
 private struct FXCard<Content: View>: View {
@@ -253,12 +400,12 @@ private struct FXPills: View {
 }
 
 /// Hold to hear the song without effects; let go and they're back. VoiceOver toggles it instead.
-private struct BypassButton: View {
+private struct CompareButton: View {
     let active: Bool
     let set: (Bool) -> Void
     @Environment(\.palette) private var p
     var body: some View {
-        Text("BYPASS")
+        Text("COMPARE")
             .font(.caption.weight(.semibold).monospaced()).kerning(0.6)
             .foregroundStyle(active ? p.accentInk : p.muted)
             .padding(.horizontal, Space.s3)
@@ -273,9 +420,9 @@ private struct BypassButton: View {
             }
             .animation(.easeOut(duration: 0.12), value: active)
             .accessibilityElement()
-            .accessibilityLabel("Bypass")
+            .accessibilityLabel("Compare")
             .accessibilityValue(active ? "On, effects off" : "Off")
-            .accessibilityHint("Hold, or double-tap to toggle, to hear the song without effects")
+            .accessibilityHint("Hear the song without effects. Hold, or double-tap to toggle.")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { set(!active) }
     }
@@ -287,7 +434,7 @@ private struct BypassButton: View {
 /// Ticks under the finger on the detent. VoiceOver: adjustable, swipe up/down by `accessibilityStep`.
 private struct RulerSlider: View {
     let title: String
-    /// Off when something else names the row (the Bypass button beside Mix); VoiceOver still reads it.
+    /// Off when something else names the row (the Compare button beside Mix); VoiceOver still reads it.
     var showsLabel = true
     @Binding var value: Double
     let range: ClosedRange<Double>
