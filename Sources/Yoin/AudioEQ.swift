@@ -129,6 +129,15 @@ final class AudioEQ: @unchecked Sendable {
     /// bar. `wetMix` is the render-thread snapshot; `scratch` holds the per-channel dry copy used
     /// only when the effect is dialled below full (allocated in prepare, never on the audio thread).
     private var wetMix: Float = 1
+    /// Output loudness (RMS of the first channel, after the effects) of the last block, for the
+    /// Groove ring's swell. Written by the render thread under `lock`.
+    private var meter: Float = 0
+    var level: Float {
+        os_unfair_lock_lock(lock)
+        let v = meter
+        os_unfair_lock_unlock(lock)
+        return v
+    }
     private var scratch: [[Float]] = []
     private var maxFrames: Int = 4096
 
@@ -361,6 +370,7 @@ final class AudioEQ: @unchecked Sendable {
         // Handles both non-interleaved (one buffer per channel) and interleaved (one buffer,
         // mNumberChannels > 1) float32 layouts.
         var channelIndex = 0
+        var rms: Float = 0
         for buffer in abl {
             let ch = Int(buffer.mNumberChannels)
             guard let data = buffer.mData else { continue }
@@ -398,9 +408,13 @@ final class AudioEQ: @unchecked Sendable {
                         vDSP_vsma(s.baseAddress!, 1, &dry, base, stride, base, stride, n)
                     }
                 }
+                if channelIndex == 0 { vDSP_rmsqv(base, stride, &rms, n) }
                 channelIndex += 1
             }
         }
+        os_unfair_lock_lock(lock)
+        meter = rms
+        os_unfair_lock_unlock(lock)
     }
 
     deinit {

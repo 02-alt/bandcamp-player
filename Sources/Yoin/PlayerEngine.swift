@@ -273,19 +273,31 @@ final class PlayerEngine: ObservableObject {
     /// curve is edited instead.
     func setEQBand(_ index: Int, _ db: Float) {
         guard EQ.bands.indices.contains(index) else { return }
-        if var a = albumEQ {
-            if a.preset != "Album" { a = AlbumEQ(preset: "Album", gains: eqGains) }
-            a.gains[index] = max(-12, min(12, db))
-            if !eqEnabled { eqEnabled = true }
-            storeAlbumEQ(a)
+        var g = eqGains
+        g[index] = db
+        setEQGains(g)
+    }
+
+    /// Set the whole curve at once (the Groove ring's dice): one DSP refresh, not ten. Goes to the
+    /// album's own curve when it keeps one, else to the global "Custom".
+    func setEQGains(_ gains: [Float]) {
+        guard gains.count == EQ.bands.count else { return }
+        let g = gains.map { max(-12, min(12, $0)) }
+        if !eqEnabled { eqEnabled = true }
+        if albumEQ != nil {
+            storeAlbumEQ(AlbumEQ(preset: "Album", gains: g))
             return
         }
-        if eqPresetName != "Custom" { eqCustomGains = eqGains }
-        guard eqCustomGains.indices.contains(index) else { return }
-        eqCustomGains[index] = max(-12, min(12, db))
-        UserDefaults.standard.set(eqCustomGains.map { String($0) }.joined(separator: ","), forKey: "yoin.eqCustom")
-        if !eqEnabled { eqEnabled = true }
+        eqCustomGains = g
+        UserDefaults.standard.set(g.map { String($0) }.joined(separator: ","), forKey: "yoin.eqCustom")
         if eqPresetName != "Custom" { eqPresetName = "Custom" } else { refreshDSP() }
+    }
+
+    /// How loud the output is right now (RMS, roughly 0…0.5), measured by the EQ tap of the playing
+    /// track. nil when no tap runs (no effect on, or the varispeed engine is playing).
+    func outputLevel() -> Float? {
+        guard !djActive, eqAttached else { return nil }
+        return activeEQs.last?.eq?.level
     }
 
     /// Result of trying to attach the EQ/room DSP to an item: no FX wanted, attached synchronously,

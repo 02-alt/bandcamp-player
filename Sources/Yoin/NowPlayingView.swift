@@ -911,9 +911,10 @@ struct NowPlayingInfoPanel: View {
 
 // MARK: - Equalizer: the Groove ring
 
-/// The Effects sheet's Equalizer page: the album's record with the EQ drawn as a ring around it.
-/// Each band is a point on the ring; drag it out to boost, in to cut. Below: keep this EQ for the
-/// album, and the presets. Same engine + state as Settings › Equalizer, and every change is live.
+/// The Effects sheet's Equalizer page: the EQ as a ring, its inside a Liquid Glass blob tinted by
+/// the cover that swells with the music. Each band is a point on the ring; drag it out to boost, in
+/// to cut, double-tap it to put it back to 0. 🎲 rolls a curve. Below: keep this EQ for the album,
+/// and the presets. Same engine + state as Settings › Equalizer, and every change is live.
 private struct EQRingPage: View {
     var detent: Binding<PresentationDetent>?
     let close: () -> Void
@@ -942,12 +943,31 @@ private struct EQRingPage: View {
     var body: some View {
         ScrollView {
             VStack(spacing: Space.s3) {
-                GrooveRing(gains: player.eqGains, album: album, track: player.current,
-                           spinning: player.isPlaying, dragging: $dragging) { band, db in
-                    player.setEQBand(band, db)
+                GrooveRing(gains: player.eqGains,
+                           tint: state.coverWash?.glow ?? state.coverWash?.wall?.color,
+                           playing: player.isPlaying,
+                           level: { player.outputLevel() },
+                           dragging: $dragging,
+                           onChange: { band, db in player.setEQBand(band, db) })
+                    .padding(.horizontal, Space.s1)
+                HStack(spacing: Space.s2) {
+                    Text(player.eqEnabled ? EQCurveName.of(player.eqGains) : "Off")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(p.text)
+                        .contentTransition(.interpolate)
+                        .padding(.horizontal, Space.s4)
+                        .frame(minHeight: 36)
+                        .glassEffect(.regular, in: .capsule)
+                    Button { roll() } label: {
+                        Text("🎲").font(.system(size: 18))
+                            .frame(width: 36, height: 36)
+                            .glassEffect(.regular.interactive(), in: .circle)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Surprise me")
+                    .accessibilityHint("Rolls a random curve")
                 }
-                .padding(.horizontal, Space.s2)
-                readout
+                .animation(.easeOut(duration: 0.2), value: EQCurveName.of(player.eqGains))
                 FXCard {
                     Toggle(isOn: Binding(get: { player.albumEQ != nil }, set: {
                         player.keepEQForAlbum($0)
@@ -968,7 +988,7 @@ private struct EQRingPage: View {
                     presetChips
                         .padding(.vertical, Space.s3)
                 }
-                Text("Drag a point out to boost that band, in to cut it. Kept EQs come back whenever the album plays. Settings › Equalizer shows the same curve.")
+                Text("Drag a point out to boost that band, in to cut it; double-tap it to reset. Kept EQs come back whenever the album plays. Settings › Equalizer shows the same curve.")
                     .font(.footnote).foregroundStyle(p.muted2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, Space.s2)
@@ -978,6 +998,9 @@ private struct EQRingPage: View {
         }
         .scrollIndicators(.hidden)
         .scrollBounceBehavior(.basedOnSize)
+        // A held point owns the touch: no scrolling, and the sheet can't be pulled down or resized.
+        .scrollDisabled(dragging != nil)
+        .interactiveDismissDisabled(dragging != nil)
         .navigationTitle("Equalizer")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -988,23 +1011,17 @@ private struct EQRingPage: View {
         .onAppear { if detent?.wrappedValue != .large { detent?.wrappedValue = .large } }
     }
 
-    /// While dragging: the band and its gain. Otherwise: the preset in effect.
-    private var readout: some View {
-        Group {
-            if let i = dragging, player.eqGains.indices.contains(i) {
-                Text("\(GrooveRing.hz(EQ.bands[i]))  ·  \(GrooveRing.db(player.eqGains[i]))")
-                    .contentTransition(.numericText())
-            } else {
-                Text(player.eqEnabled ? Self.label(player.eqActivePreset, genre: album?.genre) : "Off · drag a point to start")
-            }
+    /// 🎲: a random but musical curve — a smooth line through random low / mid / high levels, with
+    /// a little wiggle, never past ±8 dB.
+    private func roll() {
+        let low = Float.random(in: -4...7), mid = Float.random(in: -5...4), high = Float.random(in: -4...7)
+        let g: [Float] = (0..<EQ.bands.count).map { i in
+            let t = Float(i) / Float(EQ.bands.count - 1)
+            let base = t < 0.5 ? low + (mid - low) * (t / 0.5) : mid + (high - mid) * ((t - 0.5) / 0.5)
+            return max(-8, min(8, ((base + Float.random(in: -1.5...1.5)) * 2).rounded() / 2))
         }
-        .font(.subheadline.weight(.semibold).monospacedDigit())
-        .foregroundStyle(p.text)
-        .padding(.horizontal, Space.s4)
-        .frame(minHeight: 34)
-        .background(Capsule().fill(p.text.opacity(0.06)))
-        .animation(.easeOut(duration: 0.12), value: dragging)
-        .accessibilityHidden(dragging != nil)
+        withAnimation(.spring(duration: 0.55, bounce: 0.35)) { player.setEQGains(g) }
+        Haptics.like()
     }
 
     private var presetChips: some View {
@@ -1048,40 +1065,78 @@ private struct EQRingPage: View {
     }
 }
 
-/// The record with the EQ ring around it. The ring's zero line sits just outside the record; each
-/// band's point moves along its spoke (out = boost, in = cut, ±12 dB). A drag anywhere picks the
-/// nearest spoke, so the touch targets are whole wedges, and moves it relative to where it began.
+/// The bands in plain words, for the tag shown while a point is held.
+private enum EQBandInfo {
+    static let names = ["Sub", "Bass", "Punch", "Warmth", "Body", "Voices", "Presence", "Clarity", "Sparkle", "Air"]
+    static let hints = ["rumble you feel", "thump & kick", "bass guitar body", "fullness", "boxy, wooden",
+                        "vocals & snare", "bite & attack", "edge", "cymbals & s-sounds", "shimmer & space"]
+}
+
+/// One word for the shape of a curve: "Warm", "Bright", "Scooped"…
+enum EQCurveName {
+    static func of(_ g: [Float]) -> String {
+        guard g.count == 10 else { return "Custom" }
+        if g.allSatisfy({ abs($0) < 0.5 }) { return "Flat" }
+        let avg: (ArraySlice<Float>) -> Float = { $0.reduce(0, +) / Float($0.count) }
+        let low = avg(g[0...2]), mid = avg(g[3...6]), high = avg(g[7...9])
+        if low > 1.5, high > 1.5, mid < min(low, high) - 1.5 { return "Scooped" }
+        if mid > 1.5, mid > low + 1, mid > high + 1 { return low < -1 && high < -1 ? "Radio" : "Forward" }
+        if low > 1.5, high > 1.5 { return "Loud" }
+        if low > 1.5, low > high + 1 { return low > 5 ? "Deep" : "Warm" }
+        if high > 1.5, high > low + 1 { return high > 5 ? "Crisp" : "Bright" }
+        if mid < -1.5, mid < low - 1, mid < high - 1 { return "Hollow" }
+        if low < -1.5 { return "Thin" }
+        if high < -1.5 { return "Dark" }
+        return "Gentle"
+    }
+}
+
+/// The EQ ring. Its inside is a Liquid Glass blob (lightly tinted by the cover) that swells with
+/// the music; its zero line is the dashed circle, and each band's point moves along its spoke (out =
+/// boost, in = cut, ±12 dB). A drag anywhere picks the nearest spoke, so the touch targets are whole
+/// wedges, and moves it relative to where it began. Double-tap a point to reset it.
 private struct GrooveRing: View {
     let gains: [Float]
-    let album: Album?
-    let track: Track?
-    let spinning: Bool
+    let tint: Color?
+    let playing: Bool
+    let level: () -> Float?
     @Binding var dragging: Int?
     let onChange: (Int, Float) -> Void
 
     @Environment(\.palette) private var p
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dragStart: (band: Int, gain: Float, dist: CGFloat)?
+    @State private var swell = Swell()
 
-    private static let range: Float = 12
-    private static let n = EQ.bands.count
+    nonisolated private static let range: Float = 12
+    nonisolated private static let n = 10   // EQ.bands.count
 
     static func hz(_ f: Double) -> String { f >= 1000 ? "\(Int(f / 1000))k" : "\(Int(f))" }
+    static func hzLong(_ f: Double) -> String { f >= 1000 ? "\(Int(f / 1000)) kHz" : "\(Int(f)) Hz" }
     static func db(_ g: Float) -> String { abs(g) < 0.05 ? "0 dB" : String(format: "%+.1f dB", g) }
-    static func angle(_ i: Int) -> Double { -Double.pi / 2 + Double(i) * 2 * .pi / Double(n) }
+    nonisolated static func angle(_ i: Int) -> Double { -Double.pi / 2 + Double(i) * 2 * .pi / Double(n) }
 
     /// Radii for a ring of side `side`.
     struct Geo {
         let side: CGFloat
         var half: CGFloat { side / 2 }
-        var span: CGFloat { side * 0.085 }              // 12 dB in points
-        var zero: CGFloat { half - 34 - span }          // the 0 dB line
-        var disc: CGFloat { zero - span - 9 }           // the record's radius
-        var labels: CGFloat { half - 13 }
+        var span: CGFloat { side * 0.13 }               // 12 dB in points
+        var zero: CGFloat { half - 30 - span }          // the 0 dB line
+        var labels: CGFloat { half - 12 }
         func r(_ g: Float) -> CGFloat { zero + CGFloat(max(-GrooveRing.range, min(GrooveRing.range, g)) / GrooveRing.range) * span }
         func point(_ i: Int, _ g: Float, _ c: CGPoint) -> CGPoint {
             let a = GrooveRing.angle(i), rr = r(g)
             return CGPoint(x: c.x + cos(a) * rr, y: c.y + sin(a) * rr)
+        }
+    }
+
+    /// Follows the output level smoothly between frames (a plain object: updating it mustn't
+    /// re-render anything by itself).
+    final class Swell {
+        var value: Double = 0
+        func step(toward target: Double) -> Double {
+            value += (target - value) * (target > value ? 0.35 : 0.08)   // quick rise, slow fall
+            return value
         }
     }
 
@@ -1090,12 +1145,12 @@ private struct GrooveRing: View {
             let side = min(g.size.width, g.size.height)
             let geo = Geo(side: side)
             let c = CGPoint(x: g.size.width / 2, y: g.size.height / 2)
+            let radii = AnimatableVector(gains.map { Double(geo.r($0)) })
             ZStack {
                 // Guides: the 0 dB line, and faint ±12 dB bounds.
                 Circle().stroke(p.text.opacity(0.06), lineWidth: 1).frame(width: geo.r(12) * 2, height: geo.r(12) * 2)
                 Circle().stroke(p.text.opacity(0.18), style: StrokeStyle(lineWidth: 1, dash: [2, 4]))
                     .frame(width: geo.zero * 2, height: geo.zero * 2)
-                // Spokes, lit while their band is held.
                 ForEach(0..<Self.n, id: \.self) { i in
                     Path { path in
                         path.move(to: geo.point(i, -12, c))
@@ -1103,31 +1158,88 @@ private struct GrooveRing: View {
                     }
                     .stroke(p.text.opacity(dragging == i ? 0.35 : 0.07), lineWidth: dragging == i ? 2 : 1)
                 }
-                // The curve: a soft fill under the record, its outline on top.
-                RingShape(radii: AnimatableVector(gains.map { Double(geo.r($0)) }))
-                    .fill(p.text.opacity(0.10))
-                RecordDisc(album: album, track: track, spinning: spinning && !reduceMotion)
-                    .frame(width: geo.disc * 2, height: geo.disc * 2)
-                    .shadow(color: p.shadow(0.35), radius: 14, y: 6)
-                    .accessibilityHidden(true)
-                RingShape(radii: AnimatableVector(gains.map { Double(geo.r($0)) }))
-                    .stroke(p.text, style: StrokeStyle(lineWidth: 2.5, lineJoin: .round))
+                blob(radii, glow: geo.zero)
+                RingShape(radii: radii)
+                    .stroke(p.text.opacity(0.9), style: StrokeStyle(lineWidth: 2, lineJoin: .round))
                 ForEach(0..<Self.n, id: \.self) { i in
                     let gi = gains.indices.contains(i) ? gains[i] : 0
                     handle(i, gain: gi).position(geo.point(i, gi, c))
                     Text(Self.hz(EQ.bands[i]))
                         .font(.system(size: 10, weight: dragging == i ? .bold : .medium, design: .monospaced))
                         .foregroundStyle(dragging == i ? p.text : p.muted2)
+                        .opacity(dragging == nil || dragging == i ? 1 : 0.3)
                         .position(x: c.x + cos(Self.angle(i)) * geo.labels, y: c.y + sin(Self.angle(i)) * geo.labels)
                         .accessibilityHidden(true)
                 }
+                if let i = dragging, gains.indices.contains(i) {
+                    tag(i, gain: gains[i], geo: geo, center: c, bounds: g.size)
+                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                }
             }
+            .animation(.easeOut(duration: 0.15), value: dragging)
             .frame(width: g.size.width, height: g.size.height)
             .contentShape(Rectangle())
             .gesture(drag(geo: geo, center: c))
+            .simultaneousGesture(SpatialTapGesture(count: 2).onEnded { v in reset(at: v.location, geo: geo, center: c) })
         }
         .aspectRatio(1, contentMode: .fit)
         .frame(maxWidth: 420)
+    }
+
+    /// The glass inside the curve. It swells (a few %) with the measured loudness; with no meter
+    /// (no effect on yet) it breathes slowly while the song plays. Still when paused / Reduce Motion.
+    private func blob(_ radii: AnimatableVector, glow: CGFloat) -> some View {
+        // Clear glass over a soft cover-coloured glow: the glass needs something to bend, or it
+        // reads as a flat grey disc on the plain sheet.
+        let glass: Glass = tint.map { Glass.clear.tint($0.opacity(0.22)) } ?? .clear
+        let glowColor = tint ?? p.text
+        return TimelineView(.animation(minimumInterval: 1 / 30, paused: !playing || reduceMotion)) { ctx in
+            let s: Double = {
+                guard playing, !reduceMotion else { return swell.step(toward: 0) }
+                if let l = level() { return swell.step(toward: min(1, Double(l) * 3.5)) }
+                let t = ctx.date.timeIntervalSinceReferenceDate
+                return swell.step(toward: 0.35 + 0.25 * sin(t * 2 * .pi / 3.2))
+            }()
+            ZStack {
+                Circle()
+                    .fill(RadialGradient(colors: [glowColor.opacity(0.75), glowColor.opacity(0.25), .clear],
+                                         center: .center, startRadius: 0, endRadius: glow * 1.05))
+                    .frame(width: glow * 2.1, height: glow * 2.1)
+                    .scaleEffect(0.85 + 0.3 * s)
+                    .opacity(0.55 + 0.45 * s)
+                Color.clear
+                    .glassEffect(glass, in: RingShape(radii: radii))
+                    .scaleEffect(1 + 0.045 * s)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    /// The held band in plain words, floating just above its point: a finger comes from below, so
+    /// above is the one place it never covers. Kept inside the ring's width; near the top it may
+    /// rise over the title for as long as the point is held.
+    private func tag(_ i: Int, gain: Float, geo: Geo, center c: CGPoint, bounds: CGSize) -> some View {
+        let w: CGFloat = 196, h: CGFloat = 52
+        let hp = geo.point(i, gain, c)
+        let x = min(max(hp.x, w / 2), bounds.width - w / 2)
+        let y = max(hp.y - 30 - h / 2, -h / 2 + 8)
+        return VStack(alignment: .leading, spacing: 2) {
+            Text("\(EQBandInfo.names[i]) · \(Self.hzLong(EQ.bands[i])) · \(Self.db(gain))")
+                .font(.subheadline.weight(.bold).monospacedDigit())
+                .contentTransition(.numericText())
+            Text(EQBandInfo.hints[i]).font(.caption)
+                .foregroundStyle(p.accentInk.opacity(0.7))
+        }
+        .foregroundStyle(p.accentInk)
+        .lineLimit(1)
+        .padding(.horizontal, Space.s3)
+        .frame(width: w, height: h, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(p.accent))
+        .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
+        .position(x: x, y: y)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     private func handle(_ i: Int, gain: Float) -> some View {
@@ -1142,7 +1254,7 @@ private struct GrooveRing: View {
         .scaleEffect(held ? 1.15 : 1)
         .animation(.spring(duration: 0.25, bounce: 0.4), value: held)
         .accessibilityElement()
-        .accessibilityLabel("\(Self.hz(EQ.bands[i])) hertz")
+        .accessibilityLabel("\(EQBandInfo.names[i]), \(Self.hzLong(EQ.bands[i])), \(EQBandInfo.hints[i])")
         .accessibilityValue(Self.db(gain))
         .accessibilityAdjustableAction { dir in
             switch dir {
@@ -1151,22 +1263,33 @@ private struct GrooveRing: View {
             @unknown default: break
             }
         }
+        .accessibilityAction(named: "Reset to 0 dB") { onChange(i, 0) }
+    }
+
+    /// Nearest spoke by angle: each band owns a 36° wedge.
+    private func band(at loc: CGPoint, center c: CGPoint) -> Int {
+        let a = atan2(Double(loc.y - c.y), Double(loc.x - c.x))
+        return (0..<Self.n).min { Self.wrapped(a - Self.angle($0)) < Self.wrapped(a - Self.angle($1)) } ?? 0
+    }
+
+    /// Double-tap near a point: back to 0 dB, with a springy pop.
+    private func reset(at loc: CGPoint, geo: Geo, center c: CGPoint) {
+        let i = band(at: loc, center: c)
+        guard gains.indices.contains(i), gains[i] != 0 else { return }
+        let pt = geo.point(i, gains[i], c)
+        guard hypot(loc.x - pt.x, loc.y - pt.y) < 44 else { return }
+        withAnimation(.spring(duration: 0.4, bounce: 0.45)) { onChange(i, 0) }
+        Haptics.threshold()
     }
 
     private func drag(geo: Geo, center c: CGPoint) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { v in
-                let dx = v.location.x - c.x, dy = v.location.y - c.y
-                let dist = (dx * dx + dy * dy).squareRoot()
+                let dist = hypot(v.location.x - c.x, v.location.y - c.y)
                 if dragStart == nil {
-                    let sx = v.startLocation.x - c.x, sy = v.startLocation.y - c.y
-                    let a = atan2(Double(sy), Double(sx))
-                    // Nearest spoke by angle: each band owns a 36° wedge.
-                    let band = (0..<Self.n).min { lhs, rhs in
-                        Self.wrapped(a - Self.angle(lhs)) < Self.wrapped(a - Self.angle(rhs))
-                    } ?? 0
+                    let band = band(at: v.startLocation, center: c)
                     let start = gains.indices.contains(band) ? gains[band] : 0
-                    dragStart = (band, start, (sx * sx + sy * sy).squareRoot())
+                    dragStart = (band, start, hypot(v.startLocation.x - c.x, v.startLocation.y - c.y))
                     dragging = band
                     Haptics.selection()
                 }
@@ -1238,49 +1361,5 @@ private struct AnimatableVector: VectorArithmetic {
         return AnimatableVector((0..<n).map { i in
             op(i < l.values.count ? l.values[i] : 0, i < r.values.count ? r.values[i] : 0)
         })
-    }
-}
-
-/// The playing album as a record: black vinyl with grooves, the cover as its label. Turns slowly
-/// while the song plays.
-private struct RecordDisc: View {
-    let album: Album?
-    let track: Track?
-    let spinning: Bool
-
-    var body: some View {
-        TimelineView(.animation(paused: !spinning)) { ctx in
-            let turn = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 9) / 9 * 360
-            disc.rotationEffect(.degrees(spinning ? turn : 0))
-        }
-    }
-
-    private var disc: some View {
-        GeometryReader { g in
-            let d = min(g.size.width, g.size.height)
-            ZStack {
-                Circle().fill(RadialGradient(colors: [Color(white: 0.13), Color(white: 0.03)],
-                                             center: .center, startRadius: d * 0.1, endRadius: d * 0.5))
-                ForEach(0..<7, id: \.self) { i in
-                    Circle().strokeBorder(Color.white.opacity(i % 2 == 0 ? 0.06 : 0.035), lineWidth: 1)
-                        .padding(d * 0.04 + CGFloat(i) * d * 0.026)
-                }
-                Circle().fill(AngularGradient(colors: [.clear, .white.opacity(0.07), .clear, .clear, .white.opacity(0.05), .clear],
-                                              center: .center))
-                label.frame(width: d * 0.5, height: d * 0.5).clipShape(Circle())
-                Circle().fill(Color(white: 0.04)).frame(width: d * 0.035, height: d * 0.035)
-            }
-            .frame(width: d, height: d)
-        }
-    }
-
-    @ViewBuilder private var label: some View {
-        if let album {
-            AlbumArt(album: album, corner: 0)
-        } else if let url = track?.artworkURL {
-            CachedRemoteImage(url: url) { Color(white: 0.3) }
-        } else {
-            Color(white: 0.3)
-        }
     }
 }
