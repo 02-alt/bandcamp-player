@@ -170,7 +170,9 @@ final class PlayerEngine: ObservableObject {
         } else { refreshDSP() }
     }
     /// Anything to process at all? If not, the track plays without our tap.
-    private var dspActive: Bool { eqActive || roomActive || crackle != nil }
+    /// An enabled EQ keeps its tap even while flat: going Flat → a boost then just pushes new
+    /// coefficients (no re-cue hiccup on the first drag), and the Equalizer page gets its spectrum.
+    private var dspActive: Bool { eqEnabled || roomActive || crackle != nil }
     /// True when the EQ is on and actually shaping the sound (a non-flat curve).
     private var eqActive: Bool { eqEnabled && eqGains.contains { abs($0) > 0.01 } }
 
@@ -215,8 +217,8 @@ final class PlayerEngine: ObservableObject {
     var eqActivePreset: String { albumEQ?.preset ?? eqPresetName }
 
     /// Pick a preset. With an album EQ kept, the album remembers it; otherwise it's the global one.
-    /// "Album" keeps the current curve as this album's own. `enable` turns the EQ on (the Groove
-    /// ring does; Settings has its own switch).
+    /// "Album" keeps the current curve as this album's own. `enable` turns the EQ on (the Equalizer
+    /// page does; Settings has its own switch).
     func selectEQPreset(_ name: String, enable: Bool = false) {
         if enable, !eqEnabled { eqEnabled = true }
         if name == "Album" {
@@ -278,7 +280,7 @@ final class PlayerEngine: ObservableObject {
         setEQGains(g)
     }
 
-    /// Set the whole curve at once (the Groove ring's dice): one DSP refresh, not ten. Goes to the
+    /// Set the whole curve at once (the Equalizer page's dice): one DSP refresh, not ten. Goes to the
     /// album's own curve when it keeps one, else to the global "Custom".
     func setEQGains(_ gains: [Float]) {
         guard gains.count == EQ.bands.count else { return }
@@ -293,11 +295,13 @@ final class PlayerEngine: ObservableObject {
         if eqPresetName != "Custom" { eqPresetName = "Custom" } else { refreshDSP() }
     }
 
-    /// How loud the output is right now (RMS, roughly 0…0.5), measured by the EQ tap of the playing
-    /// track. nil when no tap runs (no effect on, or the varispeed engine is playing).
-    func outputLevel() -> Float? {
-        guard !djActive, eqAttached else { return nil }
-        return activeEQs.last?.eq?.level
+    /// The playing track's spectrum as `count` raw bars, from the EQ tap's latest output. nil when no
+    /// tap runs (EQ and effects off, or the varispeed engine is playing).
+    func spectrum(count: Int) -> [Float]? {
+        guard !djActive, eqAttached, let eq = activeEQs.last?.eq else { return nil }
+        let r = eq.recentSamples()
+        let bars = Spectrum.bars(r.samples, sampleRate: r.sampleRate, count: count)
+        return bars.isEmpty ? nil : bars
     }
 
     /// Result of trying to attach the EQ/room DSP to an item: no FX wanted, attached synchronously,

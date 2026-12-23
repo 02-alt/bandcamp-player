@@ -502,12 +502,12 @@ struct SettingsView: View {
         Form {
             Section {
                 Toggle("Equalizer", isOn: $player.eqEnabled)
-                // Same state as the Groove ring (Now Playing › Effects › Equalizer): while the playing
+                // Same state as the Equalizer page (Now Playing › Effects › Equalizer): while the playing
                 // album keeps its own EQ, the picker edits that album's choice.
                 Picker("Preset", selection: Binding(get: { player.eqActivePreset },
                                                     set: { player.selectEQPreset($0) })) {
                     Text("Auto").tag("Auto")
-                    ForEach(EQ.presets) { Text($0.name).tag($0.name) }
+                    ForEach(EQ.all) { Text($0.name).tag($0.name) }
                     if player.albumEQ != nil { Text("Album").tag("Album") } else { Text("Custom").tag("Custom") }
                 }
                 if player.albumEQ != nil {

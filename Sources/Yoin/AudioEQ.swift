@@ -23,29 +23,63 @@ enum EQ {
     static let bands: [Double] = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
 
     static let flat = EQPreset(name: "Flat", gains: Array(repeating: 0, count: 10))
+    /// Sound shapes.
     static let presets: [EQPreset] = [
         flat,
         EQPreset(name: "Bass Boost", gains: [6, 5, 4, 2, 0, 0, 0, 0, 0, 0]),
         EQPreset(name: "Treble",     gains: [0, 0, 0, 0, 0, 0, 1, 2, 3, 4]),
         EQPreset(name: "Vocal",      gains: [-2, -1, 0, 1, 3, 3, 2, 1, 0, -1]),
-        EQPreset(name: "Rock",       gains: [4, 3, 1, -1, -1, 0, 1, 2, 3, 3]),
-        EQPreset(name: "Pop",        gains: [2, 1, 0, 1, 2, 2, 1, 0, 1, 2]),
-        EQPreset(name: "Jazz",       gains: [3, 2, 1, 1, -1, -1, 0, 1, 2, 2]),
         EQPreset(name: "Loudness",   gains: [5, 4, 2, 0, -1, -1, 0, 2, 4, 5]),
     ]
+    /// Styles of music (also what "Auto" picks from an album's Bandcamp tags).
+    /// Bands: 32 · 64 · 125 · 250 · 500 · 1k · 2k · 4k · 8k · 16k Hz.
+    static let styles: [EQPreset] = [
+        EQPreset(name: "Rock",       gains: [4, 3, 1, -1, -1, 0, 1, 2, 3, 3]),      // V: kick + guitars' bite
+        EQPreset(name: "Pop",        gains: [2, 1, 0, 1, 2, 2, 1, 0, 1, 2]),        // vocals forward, a little sheen
+        EQPreset(name: "Hip-Hop",    gains: [6, 5, 3, 1, -1, -1, 1, 1, 2, 2]),      // sub + kick, clear voice
+        EQPreset(name: "Electronic", gains: [5, 4, 2, 0, -2, 0, 1, 2, 4, 4]),       // deep low end, crisp top
+        EQPreset(name: "Jazz",       gains: [3, 2, 1, 1, -1, -1, 0, 1, 2, 2]),      // warm bass, airy cymbals
+        EQPreset(name: "Classical",  gains: [2, 1, 0, 0, -1, -1, 0, 1, 2, 3]),      // gentle smile, hall air
+        EQPreset(name: "Folk",       gains: [1, 2, 2, 1, 0, 0, 2, 3, 2, 1]),        // body + string detail
+        EQPreset(name: "Metal",      gains: [5, 4, 2, -1, -3, -1, 2, 4, 4, 3]),     // scooped mids, chug + edge
+        EQPreset(name: "R&B",        gains: [3, 5, 3, 1, -1, 0, 1, 1, 2, 1]),       // round bass, smooth voice
+        EQPreset(name: "Lo-fi",      gains: [2, 3, 3, 2, 1, 0, -2, -4, -6, -8]),    // warm and dusty, no highs
+        EQPreset(name: "Spoken",     gains: [-6, -4, -2, 0, 2, 3, 3, 2, 0, -2]),    // podcasts: voice, no rumble
+    ]
+    static let all: [EQPreset] = presets + styles
 
-    static func preset(named name: String) -> EQPreset { presets.first { $0.name == name } ?? flat }
+    static func preset(named name: String) -> EQPreset { all.first { $0.name == name } ?? flat }
 
-    /// Pick a preset from an album's genre tag (the "Auto" mode).
-    static func auto(forGenre genre: String) -> EQPreset {
-        let g = genre.lowercased()
-        if g.contains("rock") || g.contains("metal") || g.contains("punk") { return preset(named: "Rock") }
-        if g.contains("jazz") || g.contains("blues") || g.contains("soul") { return preset(named: "Jazz") }
-        if g.contains("pop") { return preset(named: "Pop") }
-        if g.contains("hip") || g.contains("rap") || g.contains("bass") || g.contains("electronic") || g.contains("techno") || g.contains("house") { return preset(named: "Bass Boost") }
-        if g.contains("class") || g.contains("acoustic") || g.contains("folk") || g.contains("ambient") { return preset(named: "Vocal") }
-        return flat
+    /// Bandcamp tag keywords → style, checked in this order for each tag (the album's first tag
+    /// that matches wins), so "jazz piano" is Jazz and "synthpop" is Pop.
+    private static let styleKeys: [(style: String, keys: [String])] = [
+        ("Lo-fi",      ["lo-fi", "lofi", "lo fi", "chillhop"]),
+        ("Spoken",     ["spoken", "podcast", "audiobook", "poetry", "comedy"]),
+        ("Metal",      ["metal", "doom", "sludge", "grind", "djent", "deathcore"]),
+        ("Hip-Hop",    ["hip hop", "hip-hop", "hiphop", "rap", "trap", "boom bap", "grime", "drill"]),
+        ("R&B",        ["r&b", "rnb", "soul", "funk", "gospel", "motown"]),
+        ("Jazz",       ["jazz", "bebop", "swing", "big band"]),
+        ("Classical",  ["classical", "orchestra", "chamber", "opera", "baroque", "piano", "ambient", "drone", "modern composition"]),
+        ("Folk",       ["folk", "acoustic", "singer-songwriter", "country", "americana", "bluegrass"]),
+        ("Pop",        ["pop"]),
+        ("Rock",       ["rock", "punk", "indie", "grunge", "shoegaze", "emo", "hardcore", "noise"]),
+        ("Electronic", ["electronic", "techno", "house", "edm", "dubstep", "drum and bass", "dnb", "jungle", "idm",
+                        "trance", "electro", "dance", "garage", "breakbeat", "synth", "bass music", "footwork"]),
+    ]
+
+    /// The style matching an album's genre tags (comma-separated, as stored), or nil.
+    static func style(forGenre genre: String) -> EQPreset? {
+        for tag in genre.lowercased().split(separator: ",") {
+            let t = tag.trimmingCharacters(in: .whitespaces)
+            if let hit = styleKeys.first(where: { $0.keys.contains { t.contains($0) } }) {
+                return preset(named: hit.style)
+            }
+        }
+        return nil
     }
+
+    /// Pick a preset from an album's genre tags (the "Auto" mode); Flat when nothing matches.
+    static func auto(forGenre genre: String) -> EQPreset { style(forGenre: genre) ?? flat }
 }
 
 /// A "room / vinyl" tone-shaping profile: a low-pass "muffle" + high-pass rolloff (like hearing
@@ -129,14 +163,15 @@ final class AudioEQ: @unchecked Sendable {
     /// bar. `wetMix` is the render-thread snapshot; `scratch` holds the per-channel dry copy used
     /// only when the effect is dialled below full (allocated in prepare, never on the audio thread).
     private var wetMix: Float = 1
-    /// Output loudness (RMS of the first channel, after the effects) of the last block, for the
-    /// Groove ring's swell. Written by the render thread under `lock`.
-    private var meter: Float = 0
-    var level: Float {
+    /// The last `Spectrum.size` output samples of the first channel (after the effects), for the
+    /// Equalizer page's live spectrum. Preallocated; the render thread copies into it under `lock`.
+    private var recent = [Float](repeating: 0, count: Spectrum.size)
+    /// A copy of the latest samples and their sample rate (main thread, for the spectrum).
+    func recentSamples() -> (samples: [Float], sampleRate: Double) {
         os_unfair_lock_lock(lock)
-        let v = meter
+        let r = (recent, sampleRate)
         os_unfair_lock_unlock(lock)
-        return v
+        return r
     }
     private var scratch: [[Float]] = []
     private var maxFrames: Int = 4096
@@ -370,7 +405,8 @@ final class AudioEQ: @unchecked Sendable {
         // Handles both non-interleaved (one buffer per channel) and interleaved (one buffer,
         // mNumberChannels > 1) float32 layouts.
         var channelIndex = 0
-        var rms: Float = 0
+        var tapped: UnsafeMutablePointer<Float>?
+        var tappedStride = 1
         for buffer in abl {
             let ch = Int(buffer.mNumberChannels)
             guard let data = buffer.mData else { continue }
@@ -408,13 +444,23 @@ final class AudioEQ: @unchecked Sendable {
                         vDSP_vsma(s.baseAddress!, 1, &dry, base, stride, base, stride, n)
                     }
                 }
-                if channelIndex == 0 { vDSP_rmsqv(base, stride, &rms, n) }
+                if channelIndex == 0 { tapped = base; tappedStride = ch }
                 channelIndex += 1
             }
         }
-        os_unfair_lock_lock(lock)
-        meter = rms
-        os_unfair_lock_unlock(lock)
+        // Keep the block's last samples for the spectrum (no allocation: copies into `recent`).
+        if let tapped {
+            let m = min(count, Spectrum.size)
+            os_unfair_lock_lock(lock)
+            recent.withUnsafeMutableBufferPointer { r in
+                if m < Spectrum.size {   // short block: slide the old samples down first
+                    memmove(r.baseAddress!, r.baseAddress! + m, (Spectrum.size - m) * MemoryLayout<Float>.size)
+                }
+                cblas_scopy(Int32(m), tapped + (count - m) * tappedStride, Int32(tappedStride),
+                            r.baseAddress! + (Spectrum.size - m), 1)
+            }
+            os_unfair_lock_unlock(lock)
+        }
     }
 
     deinit {
@@ -603,3 +649,51 @@ final class RoomEffectAU: AUAudioUnit {
 }
 
 private func fourCC(_ s: String) -> OSType { s.utf8.reduce(0) { ($0 << 8) | OSType($1) } }
+
+// MARK: - Spectrum (the Equalizer page's faint live bars)
+
+/// A small FFT over the EQ tap's latest output samples, folded into log-spaced bars.
+enum Spectrum {
+    static let size = 2048
+    private static let log2n: vDSP_Length = 11
+    nonisolated(unsafe) private static let setup = vDSP_create_fftsetup(log2n, FFTRadix(kFFTRadix2))
+    private static let window: [Float] = {
+        var w = [Float](repeating: 0, count: size)
+        vDSP_hann_window(&w, vDSP_Length(size), Int32(vDSP_HANN_NORM))
+        return w
+    }()
+
+    /// `count` bars from 30 Hz to 16 kHz, tilted +3 dB/octave so music's natural slope reads level.
+    /// Raw magnitudes: the caller normalises them.
+    static func bars(_ samples: [Float], sampleRate: Double, count: Int) -> [Float] {
+        guard samples.count == size, let setup, count > 0, sampleRate > 0 else { return [] }
+        var windowed = [Float](repeating: 0, count: size)
+        vDSP_vmul(samples, 1, window, 1, &windowed, 1, vDSP_Length(size))
+        let half = size / 2
+        var re = [Float](repeating: 0, count: half), im = [Float](repeating: 0, count: half)
+        var mags = [Float](repeating: 0, count: half)
+        re.withUnsafeMutableBufferPointer { rp in
+            im.withUnsafeMutableBufferPointer { ip in
+                var split = DSPSplitComplex(realp: rp.baseAddress!, imagp: ip.baseAddress!)
+                windowed.withUnsafeBufferPointer { wp in
+                    wp.baseAddress!.withMemoryRebound(to: DSPComplex.self, capacity: half) {
+                        vDSP_ctoz($0, 2, &split, 1, vDSP_Length(half))
+                    }
+                }
+                vDSP_fft_zrip(setup, &split, 1, log2n, FFTDirection(FFT_FORWARD))
+                vDSP_zvmags(&split, 1, &mags, 1, vDSP_Length(half))
+            }
+        }
+        let binHz = sampleRate / Double(size)
+        let lo = log2(30.0), hi = log2(16_000.0)
+        return (0..<count).map { b in
+            let f0 = pow(2, lo + (hi - lo) * Double(b) / Double(count))
+            let f1 = pow(2, lo + (hi - lo) * Double(b + 1) / Double(count))
+            let i0 = max(1, Int(f0 / binHz)), i1 = min(half - 1, max(i0, Int(f1 / binHz)))
+            var sum: Float = 0
+            for i in i0...i1 { sum += mags[i] }
+            let mean = sum / Float(i1 - i0 + 1)
+            return sqrtf(mean) * Float(sqrt((f0 + f1) / 2 / 100))
+        }
+    }
+}

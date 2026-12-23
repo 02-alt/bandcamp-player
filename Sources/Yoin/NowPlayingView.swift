@@ -58,7 +58,7 @@ struct EffectsSheet: View {
             }
             .scrollIndicators(.hidden)
             .navigationDestination(isPresented: $eqOpen) {
-                EQRingPage(detent: detent, close: { dismiss() })
+                EQCurvePage(detent: detent, close: { dismiss() })
             }
             .navigationTitle("Effects")
             .navigationBarTitleDisplayMode(.inline)
@@ -158,14 +158,14 @@ struct EffectsSheet: View {
         }
     }
 
-    /// "Equalizer · <preset> ›": opens the Groove ring.
+    /// "Equalizer · <preset> ›": opens the Equalizer page.
     private var eqRow: some View {
         FXCard {
             Button { eqOpen = true } label: {
                 HStack(spacing: Space.s2) {
                     Text("Equalizer").font(.headline).foregroundStyle(p.text)
                     Spacer(minLength: Space.s2)
-                    Text(player.eqEnabled ? EQRingPage.label(player.eqActivePreset, genre: fxAlbum?.genre) : "Off")
+                    Text(player.eqEnabled ? EQCurvePage.label(player.eqActivePreset, genre: fxAlbum?.genre) : "Off")
                         .font(.subheadline).foregroundStyle(p.muted).lineLimit(1)
                     Image(systemName: "chevron.right")
                         .font(.footnote.weight(.semibold)).foregroundStyle(p.muted2)
@@ -175,7 +175,7 @@ struct EffectsSheet: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityHint("Opens the Groove ring")
+            .accessibilityHint("Opens the equalizer")
         }
     }
 
@@ -909,13 +909,13 @@ struct NowPlayingInfoPanel: View {
 }
 
 
-// MARK: - Equalizer: the Groove ring
+// MARK: - Equalizer: one curve
 
-/// The Effects sheet's Equalizer page: the EQ as a ring, its inside a Liquid Glass blob tinted by
-/// the cover that swells with the music. Each band is a point on the ring; drag it out to boost, in
-/// to cut, double-tap it to put it back to 0. 🎲 rolls a curve. Below: keep this EQ for the album,
-/// and the presets. Same engine + state as Settings › Equalizer, and every change is live.
-private struct EQRingPage: View {
+/// The Effects sheet's Equalizer page: the 10-band EQ as one curve, low on the left to high on the
+/// right, over a faint live spectrum of the song. Drag a point up to boost, down to cut; double-tap
+/// it to reset. Below: keep this EQ for the album, and the presets (sound shapes, then styles of
+/// music). Same engine + state as Settings › Equalizer, and every change is live.
+private struct EQCurvePage: View {
     var detent: Binding<PresentationDetent>?
     let close: () -> Void
     @EnvironmentObject var player: PlayerEngine
@@ -925,49 +925,44 @@ private struct EQRingPage: View {
 
     private var album: Album? { state.album(id: player.current?.albumID) }
 
-    /// The preset row: the album's own curve, Auto (by genre), Flat, then the named presets.
-    private var presetNames: [String] {
-        var names = ["Album", "Auto"] + EQ.presets.map(\.name)
-        if player.eqActivePreset == "Custom" { names.insert("Custom", at: 2) }
-        return names
-    }
-
-    /// What a preset is called on screen: "Auto · Rock" names the genre it follows.
+    /// What a preset is called on screen: "Auto · Folk" names the style the album's tags matched.
     static func label(_ preset: String, genre: String?) -> String {
         guard preset == "Auto" else { return preset }
-        guard let g = genre?.split(separator: ",").first.map({ $0.trimmingCharacters(in: .whitespaces) }),
-              !g.isEmpty else { return "Auto" }
-        return "Auto · \(g.capitalized)"
+        guard let style = genre.flatMap(EQ.style(forGenre:)) else { return "Auto" }
+        return "Auto · \(style.name)"
     }
 
     var body: some View {
         ScrollView {
             VStack(spacing: Space.s3) {
-                GrooveRing(gains: player.eqGains,
-                           tint: state.coverWash?.glow ?? state.coverWash?.wall?.color,
-                           playing: player.isPlaying,
-                           level: { player.outputLevel() },
-                           dragging: $dragging,
-                           onChange: { band, db in player.setEQBand(band, db) })
-                    .padding(.horizontal, Space.s1)
-                HStack(spacing: Space.s2) {
-                    Text(player.eqEnabled ? EQCurveName.of(player.eqGains) : "Off")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(p.text)
-                        .contentTransition(.interpolate)
-                        .padding(.horizontal, Space.s4)
-                        .frame(minHeight: 36)
-                        .glassEffect(.regular, in: .capsule)
-                    Button { roll() } label: {
-                        Text("🎲").font(.system(size: 18))
-                            .frame(width: 36, height: 36)
-                            .glassEffect(.regular.interactive(), in: .circle)
+                FXCard {
+                    FXHeader(title: "Equalizer", isOn: Binding(get: { player.eqEnabled }, set: {
+                        player.eqEnabled = $0
+                        Haptics.selection()
+                    }))
+                    EQCurveEditor(gains: player.eqGains, enabled: player.eqEnabled, playing: player.isPlaying,
+                                  spectrum: { player.spectrum(count: $0) }, dragging: $dragging,
+                                  onChange: { band, db in player.setEQBand(band, db) })
+                        .frame(height: 216)
+                        .padding(.horizontal, Space.s3)
+                    HStack(spacing: Space.s2) {
+                        Text(player.eqEnabled ? EQCurveName.of(player.eqGains) : "Off")
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(p.muted)
+                            .contentTransition(.interpolate)
+                            .animation(.easeOut(duration: 0.2), value: EQCurveName.of(player.eqGains))
+                        Spacer()
+                        Button { roll() } label: {
+                            Text("🎲").font(.system(size: 17))
+                                .frame(width: 34, height: 34)
+                                .glassEffect(.regular.interactive(), in: .circle)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Surprise me")
+                        .accessibilityHint("Rolls a random curve")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Surprise me")
-                    .accessibilityHint("Rolls a random curve")
+                    .padding(.horizontal, Space.s4)
+                    .padding(.vertical, Space.s2)
                 }
-                .animation(.easeOut(duration: 0.2), value: EQCurveName.of(player.eqGains))
                 FXCard {
                     Toggle(isOn: Binding(get: { player.albumEQ != nil }, set: {
                         player.keepEQForAlbum($0)
@@ -985,10 +980,14 @@ private struct EQRingPage: View {
                     .frame(minHeight: 56)
                     .disabled(player.current?.albumID == nil)
                     FXDivider()
-                    presetChips
-                        .padding(.vertical, Space.s3)
+                    chipRow(soundNames).padding(.top, Space.s3)
+                    Text("STYLES")
+                        .font(.caption2.weight(.semibold)).kerning(0.8).foregroundStyle(p.muted2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, Space.s4).padding(.top, Space.s3)
+                    chipRow(EQ.styles.map(\.name)).padding(.top, Space.s1).padding(.bottom, Space.s3)
                 }
-                Text("Drag a point out to boost that band, in to cut it; double-tap it to reset. Kept EQs come back whenever the album plays. Settings › Equalizer shows the same curve.")
+                Text("Drag a point up to boost that band, down to cut it; double-tap it to reset. Auto picks a style from the album's tags. Kept EQs come back whenever the album plays.")
                     .font(.footnote).foregroundStyle(p.muted2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, Space.s2)
@@ -1011,6 +1010,13 @@ private struct EQRingPage: View {
         .onAppear { if detent?.wrappedValue != .large { detent?.wrappedValue = .large } }
     }
 
+    /// First chip row: the album's own curve, Auto, Flat, (Custom while in use), the sound shapes.
+    private var soundNames: [String] {
+        var names = ["Album", "Auto", "Flat"]
+        if player.eqActivePreset == "Custom" { names.append("Custom") }
+        return names + EQ.presets.dropFirst().map(\.name)
+    }
+
     /// 🎲: a random but musical curve — a smooth line through random low / mid / high levels, with
     /// a little wiggle, never past ±8 dB.
     private func roll() {
@@ -1020,19 +1026,19 @@ private struct EQRingPage: View {
             let base = t < 0.5 ? low + (mid - low) * (t / 0.5) : mid + (high - mid) * ((t - 0.5) / 0.5)
             return max(-8, min(8, ((base + Float.random(in: -1.5...1.5)) * 2).rounded() / 2))
         }
-        withAnimation(.spring(duration: 0.55, bounce: 0.35)) { player.setEQGains(g) }
+        withAnimation(.spring(duration: 0.55, bounce: 0.3)) { player.setEQGains(g) }
         Haptics.like()
     }
 
-    private var presetChips: some View {
+    private func chipRow(_ names: [String]) -> some View {
         let active = player.eqEnabled ? player.eqActivePreset : nil
         return ScrollViewReader { proxy in
             ScrollView(.horizontal) {
                 HStack(spacing: Space.s2) {
-                    ForEach(presetNames, id: \.self) { name in
+                    ForEach(names, id: \.self) { name in
                         let on = name == active
                         Button {
-                            withAnimation(.spring(duration: 0.45, bounce: 0.3)) {
+                            withAnimation(.spring(duration: 0.45, bounce: 0.25)) {
                                 player.selectEQPreset(name, enable: true)
                             }
                             Haptics.selection()
@@ -1060,7 +1066,7 @@ private struct EQRingPage: View {
                 .animation(.easeOut(duration: 0.15), value: active)
             }
             .scrollIndicators(.hidden)
-            .onAppear { if let active { proxy.scrollTo(active, anchor: .center) } }
+            .onAppear { if let active, names.contains(active) { proxy.scrollTo(active, anchor: .center) } }
         }
     }
 }
@@ -1091,139 +1097,120 @@ enum EQCurveName {
     }
 }
 
-/// The EQ ring. Its inside is a Liquid Glass blob (lightly tinted by the cover) that swells with
-/// the music; its zero line is the dashed circle, and each band's point moves along its spoke (out =
-/// boost, in = cut, ±12 dB). A drag anywhere picks the nearest spoke, so the touch targets are whole
-/// wedges, and moves it relative to where it began. Double-tap a point to reset it.
-private struct GrooveRing: View {
+/// The curve itself: 0 dB across the middle, ±12 dB to the edges, the 10 bands spread low → high.
+/// A drag anywhere picks the nearest band's column (so each handle's touch target is its whole
+/// column) and moves it relative to where it began. Double-tap a point to reset it. Behind it, the
+/// song's spectrum as faint bars (after the EQ, so a boost shows).
+private struct EQCurveEditor: View {
     let gains: [Float]
-    let tint: Color?
+    let enabled: Bool
     let playing: Bool
-    let level: () -> Float?
+    let spectrum: (Int) -> [Float]?
     @Binding var dragging: Int?
     let onChange: (Int, Float) -> Void
 
     @Environment(\.palette) private var p
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var dragStart: (band: Int, gain: Float, dist: CGFloat)?
-    @State private var swell = Swell()
+    @State private var dragStart: (band: Int, gain: Float, y: CGFloat)?
+    @State private var bars = BarFollower()
 
     nonisolated private static let range: Float = 12
-    nonisolated private static let n = 10   // EQ.bands.count
+    nonisolated private static let n = 10
+    nonisolated private static let barCount = 48
 
     static func hz(_ f: Double) -> String { f >= 1000 ? "\(Int(f / 1000))k" : "\(Int(f))" }
     static func hzLong(_ f: Double) -> String { f >= 1000 ? "\(Int(f / 1000)) kHz" : "\(Int(f)) Hz" }
     static func db(_ g: Float) -> String { abs(g) < 0.05 ? "0 dB" : String(format: "%+.1f dB", g) }
-    nonisolated static func angle(_ i: Int) -> Double { -Double.pi / 2 + Double(i) * 2 * .pi / Double(n) }
 
-    /// Radii for a ring of side `side`.
+    /// Where things sit in a plot of `size`.
     struct Geo {
-        let side: CGFloat
-        var half: CGFloat { side / 2 }
-        var span: CGFloat { side * 0.13 }               // 12 dB in points
-        var zero: CGFloat { half - 30 - span }          // the 0 dB line
-        var labels: CGFloat { half - 12 }
-        func r(_ g: Float) -> CGFloat { zero + CGFloat(max(-GrooveRing.range, min(GrooveRing.range, g)) / GrooveRing.range) * span }
-        func point(_ i: Int, _ g: Float, _ c: CGPoint) -> CGPoint {
-            let a = GrooveRing.angle(i), rr = r(g)
-            return CGPoint(x: c.x + cos(a) * rr, y: c.y + sin(a) * rr)
-        }
+        let size: CGSize
+        static let inset: CGFloat = 20, top: CGFloat = 14, bottom: CGFloat = 24
+        var plotH: CGFloat { size.height - Self.top - Self.bottom }
+        var mid: CGFloat { Self.top + plotH / 2 }
+        var perDB: CGFloat { plotH / 2 / CGFloat(EQCurveEditor.range) }
+        func x(_ i: Int) -> CGFloat { Self.inset + CGFloat(i) * (size.width - 2 * Self.inset) / CGFloat(EQCurveEditor.n - 1) }
+        func y(_ g: Float) -> CGFloat { mid - CGFloat(max(-EQCurveEditor.range, min(EQCurveEditor.range, g))) * perDB }
     }
 
-    /// Follows the output level smoothly between frames (a plain object: updating it mustn't
-    /// re-render anything by itself).
-    final class Swell {
-        var value: Double = 0
-        func step(toward target: Double) -> Double {
-            value += (target - value) * (target > value ? 0.35 : 0.08)   // quick rise, slow fall
-            return value
+    /// Smooths the bars between frames and normalises them to their recent peak (a plain object:
+    /// updating it mustn't re-render anything by itself).
+    final class BarFollower {
+        var values = [Float](repeating: 0, count: EQCurveEditor.barCount)
+        var peak: Float = 1e-3
+        func step(_ raw: [Float]?) -> [Float] {
+            let target = raw ?? []
+            if let m = target.max() { peak = max(m, peak * 0.995) }
+            for i in values.indices {
+                let t = i < target.count ? min(1, target[i] / peak) : 0
+                values[i] += (t - values[i]) * (t > values[i] ? 0.5 : 0.12)
+            }
+            return values
         }
     }
 
     var body: some View {
         GeometryReader { g in
-            let side = min(g.size.width, g.size.height)
-            let geo = Geo(side: side)
-            let c = CGPoint(x: g.size.width / 2, y: g.size.height / 2)
-            let radii = AnimatableVector(gains.map { Double(geo.r($0)) })
-            ZStack {
-                // Guides: the 0 dB line, and faint ±12 dB bounds.
-                Circle().stroke(p.text.opacity(0.06), lineWidth: 1).frame(width: geo.r(12) * 2, height: geo.r(12) * 2)
-                Circle().stroke(p.text.opacity(0.18), style: StrokeStyle(lineWidth: 1, dash: [2, 4]))
-                    .frame(width: geo.zero * 2, height: geo.zero * 2)
-                ForEach(0..<Self.n, id: \.self) { i in
-                    Path { path in
-                        path.move(to: geo.point(i, -12, c))
-                        path.addLine(to: geo.point(i, 12, c))
-                    }
-                    .stroke(p.text.opacity(dragging == i ? 0.35 : 0.07), lineWidth: dragging == i ? 2 : 1)
+            let geo = Geo(size: g.size)
+            let radii = AnimatableVector(gains.map(Double.init))
+            ZStack(alignment: .topLeading) {
+                spectrumBars(geo)
+                // Grid: ±6 / ±12 faint, 0 dB a little stronger.
+                ForEach([-12, -6, 6, 12], id: \.self) { d in
+                    Rectangle().fill(p.text.opacity(0.05)).frame(height: 1)
+                        .offset(y: geo.y(Float(d)))
                 }
-                blob(radii, glow: geo.zero)
-                RingShape(radii: radii)
-                    .stroke(p.text.opacity(0.9), style: StrokeStyle(lineWidth: 2, lineJoin: .round))
+                Rectangle().fill(p.text.opacity(0.16)).frame(height: 1).offset(y: geo.mid)
+                CurveShape(gains: radii, geo: geo, closed: true).fill(p.text.opacity(0.07))
+                CurveShape(gains: radii, geo: geo, closed: false)
+                    .stroke(p.text.opacity(enabled ? 1 : 0.4), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
                 ForEach(0..<Self.n, id: \.self) { i in
                     let gi = gains.indices.contains(i) ? gains[i] : 0
-                    handle(i, gain: gi).position(geo.point(i, gi, c))
+                    handle(i, gain: gi).position(x: geo.x(i), y: geo.y(gi))
                     Text(Self.hz(EQ.bands[i]))
                         .font(.system(size: 10, weight: dragging == i ? .bold : .medium, design: .monospaced))
                         .foregroundStyle(dragging == i ? p.text : p.muted2)
                         .opacity(dragging == nil || dragging == i ? 1 : 0.3)
-                        .position(x: c.x + cos(Self.angle(i)) * geo.labels, y: c.y + sin(Self.angle(i)) * geo.labels)
+                        .position(x: geo.x(i), y: g.size.height - 8)
                         .accessibilityHidden(true)
                 }
                 if let i = dragging, gains.indices.contains(i) {
-                    tag(i, gain: gains[i], geo: geo, center: c, bounds: g.size)
+                    tag(i, gain: gains[i], geo: geo)
                         .transition(.opacity.combined(with: .scale(scale: 0.9)))
                 }
             }
             .animation(.easeOut(duration: 0.15), value: dragging)
-            .frame(width: g.size.width, height: g.size.height)
+            .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
             .contentShape(Rectangle())
-            .gesture(drag(geo: geo, center: c))
-            .simultaneousGesture(SpatialTapGesture(count: 2).onEnded { v in reset(at: v.location, geo: geo, center: c) })
+            .gesture(drag(geo))
+            .simultaneousGesture(SpatialTapGesture(count: 2).onEnded { v in reset(at: v.location, geo: geo) })
         }
-        .aspectRatio(1, contentMode: .fit)
-        .frame(maxWidth: 420)
     }
 
-    /// The glass inside the curve. It swells (a few %) with the measured loudness; with no meter
-    /// (no effect on yet) it breathes slowly while the song plays. Still when paused / Reduce Motion.
-    private func blob(_ radii: AnimatableVector, glow: CGFloat) -> some View {
-        // Clear glass over a soft cover-coloured glow: the glass needs something to bend, or it
-        // reads as a flat grey disc on the plain sheet.
-        let glass: Glass = tint.map { Glass.clear.tint($0.opacity(0.22)) } ?? .clear
-        let glowColor = tint ?? p.text
-        return TimelineView(.animation(minimumInterval: 1 / 30, paused: !playing || reduceMotion)) { ctx in
-            let s: Double = {
-                guard playing, !reduceMotion else { return swell.step(toward: 0) }
-                if let l = level() { return swell.step(toward: min(1, Double(l) * 3.5)) }
-                let t = ctx.date.timeIntervalSinceReferenceDate
-                return swell.step(toward: 0.35 + 0.25 * sin(t * 2 * .pi / 3.2))
-            }()
-            ZStack {
-                Circle()
-                    .fill(RadialGradient(colors: [glowColor.opacity(0.75), glowColor.opacity(0.25), .clear],
-                                         center: .center, startRadius: 0, endRadius: glow * 1.05))
-                    .frame(width: glow * 2.1, height: glow * 2.1)
-                    .scaleEffect(0.85 + 0.3 * s)
-                    .opacity(0.55 + 0.45 * s)
-                Color.clear
-                    .glassEffect(glass, in: RingShape(radii: radii))
-                    .scaleEffect(1 + 0.045 * s)
+    /// The song's spectrum as faint bars rising from the bottom of the plot. Live while the song
+    /// plays and the EQ tap runs; empty otherwise.
+    private func spectrumBars(_ geo: Geo) -> some View {
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: !playing || reduceMotion)) { _ in
+            let v = bars.step(playing && !reduceMotion ? spectrum(Self.barCount) : nil)
+            Canvas { ctx, size in
+                let w = size.width / CGFloat(v.count)
+                let base = Geo.top + geo.plotH
+                for (i, h) in v.enumerated() where h > 0.01 {
+                    let bh = CGFloat(h) * geo.plotH * 0.7
+                    let r = CGRect(x: CGFloat(i) * w + w * 0.2, y: base - bh, width: w * 0.6, height: bh)
+                    ctx.fill(Path(roundedRect: r, cornerRadius: w * 0.3), with: .color(p.text.opacity(0.08)))
+                }
             }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 
-    /// The held band in plain words, floating just above its point: a finger comes from below, so
-    /// above is the one place it never covers. Kept inside the ring's width; near the top it may
-    /// rise over the title for as long as the point is held.
-    private func tag(_ i: Int, gain: Float, geo: Geo, center c: CGPoint, bounds: CGSize) -> some View {
+    /// The held band in plain words, floating just above its point (a finger comes from below).
+    private func tag(_ i: Int, gain: Float, geo: Geo) -> some View {
         let w: CGFloat = 196, h: CGFloat = 52
-        let hp = geo.point(i, gain, c)
-        let x = min(max(hp.x, w / 2), bounds.width - w / 2)
-        let y = max(hp.y - 30 - h / 2, -h / 2 + 8)
+        let x = min(max(geo.x(i), w / 2), geo.size.width - w / 2)
+        let y = geo.y(gain) - 30 - h / 2
         return VStack(alignment: .leading, spacing: 2) {
             Text("\(EQBandInfo.names[i]) · \(Self.hzLong(EQ.bands[i])) · \(Self.db(gain))")
                 .font(.subheadline.weight(.bold).monospacedDigit())
@@ -1246,12 +1233,11 @@ private struct GrooveRing: View {
         let held = dragging == i
         return ZStack {
             Circle().fill(p.text.opacity(held ? 0.16 : 0)).frame(width: 40, height: 40)
-            Circle().fill(p.text).frame(width: 15, height: 15)
-                .overlay(Circle().fill(p.page).frame(width: 5, height: 5))
+            Circle().fill(p.text).frame(width: held ? 16 : 13, height: held ? 16 : 13)
+                .overlay(Circle().fill(p.page).frame(width: 4, height: 4))
                 .shadow(color: .black.opacity(0.3), radius: 3, y: 1)
         }
         .frame(width: 44, height: 44)
-        .scaleEffect(held ? 1.15 : 1)
         .animation(.spring(duration: 0.25, bounce: 0.4), value: held)
         .accessibilityElement()
         .accessibilityLabel("\(EQBandInfo.names[i]), \(Self.hzLong(EQ.bands[i])), \(EQBandInfo.hints[i])")
@@ -1266,35 +1252,30 @@ private struct GrooveRing: View {
         .accessibilityAction(named: "Reset to 0 dB") { onChange(i, 0) }
     }
 
-    /// Nearest spoke by angle: each band owns a 36° wedge.
-    private func band(at loc: CGPoint, center c: CGPoint) -> Int {
-        let a = atan2(Double(loc.y - c.y), Double(loc.x - c.x))
-        return (0..<Self.n).min { Self.wrapped(a - Self.angle($0)) < Self.wrapped(a - Self.angle($1)) } ?? 0
+    /// The band whose column is nearest to `x`.
+    private func band(atX x: CGFloat, geo: Geo) -> Int {
+        (0..<Self.n).min { abs(geo.x($0) - x) < abs(geo.x($1) - x) } ?? 0
     }
 
     /// Double-tap near a point: back to 0 dB, with a springy pop.
-    private func reset(at loc: CGPoint, geo: Geo, center c: CGPoint) {
-        let i = band(at: loc, center: c)
-        guard gains.indices.contains(i), gains[i] != 0 else { return }
-        let pt = geo.point(i, gains[i], c)
-        guard hypot(loc.x - pt.x, loc.y - pt.y) < 44 else { return }
+    private func reset(at loc: CGPoint, geo: Geo) {
+        let i = band(atX: loc.x, geo: geo)
+        guard gains.indices.contains(i), gains[i] != 0, abs(loc.y - geo.y(gains[i])) < 44 else { return }
         withAnimation(.spring(duration: 0.4, bounce: 0.45)) { onChange(i, 0) }
         Haptics.threshold()
     }
 
-    private func drag(geo: Geo, center c: CGPoint) -> some Gesture {
+    private func drag(_ geo: Geo) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { v in
-                let dist = hypot(v.location.x - c.x, v.location.y - c.y)
                 if dragStart == nil {
-                    let band = band(at: v.startLocation, center: c)
-                    let start = gains.indices.contains(band) ? gains[band] : 0
-                    dragStart = (band, start, hypot(v.startLocation.x - c.x, v.startLocation.y - c.y))
-                    dragging = band
+                    let b = band(atX: v.startLocation.x, geo: geo)
+                    dragStart = (b, gains.indices.contains(b) ? gains[b] : 0, v.startLocation.y)
+                    dragging = b
                     Haptics.selection()
                 }
                 guard let s = dragStart else { return }
-                var g = s.gain + Float((dist - s.dist) / geo.span) * Self.range
+                var g = s.gain + Float((s.y - v.location.y) / geo.perDB)
                 g = max(-Self.range, min(Self.range, (g * 2).rounded() / 2))   // half-dB steps
                 if abs(g) < 0.75 { g = 0 }                                      // a detent at 0 dB
                 let old = gains.indices.contains(s.band) ? gains[s.band] : 0
@@ -1307,44 +1288,39 @@ private struct GrooveRing: View {
                 dragging = nil
             }
     }
-
-    private static func wrapped(_ a: Double) -> Double {
-        let x = abs(a).truncatingRemainder(dividingBy: 2 * .pi)
-        return min(x, 2 * .pi - x)
-    }
 }
 
-/// The closed, smooth outline through each band's point (a Catmull-Rom loop). Its radii animate,
-/// so a preset change morphs the ring instead of snapping.
-private struct RingShape: Shape {
-    var radii: AnimatableVector
+/// The curve through the 10 points (flat tangents at each point, so it never overshoots a band);
+/// `closed` also runs back along 0 dB for the fill. Its gains animate, so a preset morphs the curve.
+private struct CurveShape: Shape {
+    var gains: AnimatableVector
+    let geo: EQCurveEditor.Geo
+    let closed: Bool
     var animatableData: AnimatableVector {
-        get { radii }
-        set { radii = newValue }
+        get { gains }
+        set { gains = newValue }
     }
 
     func path(in rect: CGRect) -> Path {
-        let n = radii.values.count
-        guard n > 2 else { return Path() }
-        let c = CGPoint(x: rect.midX, y: rect.midY)
-        let pts: [CGPoint] = (0..<n).map { i in
-            let a = -Double.pi / 2 + Double(i) * 2 * .pi / Double(n)
-            return CGPoint(x: c.x + cos(a) * radii.values[i], y: c.y + sin(a) * radii.values[i])
-        }
+        let n = gains.values.count
+        guard n > 1 else { return Path() }
+        let pts = (0..<n).map { CGPoint(x: geo.x($0), y: geo.y(Float(gains.values[$0]))) }
         var path = Path()
         path.move(to: pts[0])
-        for i in 0..<n {
-            let p0 = pts[(i - 1 + n) % n], p1 = pts[i], p2 = pts[(i + 1) % n], p3 = pts[(i + 2) % n]
-            let c1 = CGPoint(x: p1.x + (p2.x - p0.x) / 6, y: p1.y + (p2.y - p0.y) / 6)
-            let c2 = CGPoint(x: p2.x - (p3.x - p1.x) / 6, y: p2.y - (p3.y - p1.y) / 6)
-            path.addCurve(to: p2, control1: c1, control2: c2)
+        for i in 0..<(n - 1) {
+            let cx = (pts[i].x + pts[i + 1].x) / 2
+            path.addCurve(to: pts[i + 1], control1: CGPoint(x: cx, y: pts[i].y), control2: CGPoint(x: cx, y: pts[i + 1].y))
         }
-        path.closeSubpath()
+        if closed {
+            path.addLine(to: CGPoint(x: pts[n - 1].x, y: geo.mid))
+            path.addLine(to: CGPoint(x: pts[0].x, y: geo.mid))
+            path.closeSubpath()
+        }
         return path
     }
 }
 
-/// A list of numbers SwiftUI can interpolate (the ring's radii).
+/// A list of numbers SwiftUI can interpolate (the curve's gains).
 private struct AnimatableVector: VectorArithmetic {
     var values: [Double]
     init(_ values: [Double]) { self.values = values }
