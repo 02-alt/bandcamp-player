@@ -14,7 +14,6 @@ struct ArtistDetailView: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
 
     @State private var bio: ArtistBio?
@@ -22,6 +21,9 @@ struct ArtistDetailView: View {
     @State private var discography: [Album] = []
     @State private var discoLoading = false
     @State private var route: ExternalRoute?
+    @State private var pushedAlbum: SheetAlbumRoute?
+    @State private var pushedArtist: SheetArtistRoute?
+    @Environment(\.creditLeave) private var creditLeave
 
     @Environment(\.pageMargin) private var pageMargin
 
@@ -80,6 +82,7 @@ struct ArtistDetailView: View {
         .navigationDestination(item: $route) { r in
             ExternalAlbumDetailView(album: r.album, note: "On Bandcamp").environment(\.palette, p)
         }
+        .sheetPushes(album: $pushedAlbum, artist: $pushedArtist)
         .task(id: artist) { await load() }
     }
 
@@ -198,11 +201,10 @@ struct ArtistDetailView: View {
         }
     }
 
+    /// Library album: push it on top of this page (in a sheet or on a tab), so Back comes straight
+    /// back here — the artist page is never closed under it.
     private func openOwned(_ album: Album) {
-        // Library album: pop this page first, then open the album — it pushes on the tab's stack,
-        // or (opened from an album page) that page switches to it. Doing both at once raced the pop.
-        dismiss()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { state.openedAlbumID = album.id }
+        pushedAlbum = SheetAlbumRoute(id: album.id)
     }
 }
 

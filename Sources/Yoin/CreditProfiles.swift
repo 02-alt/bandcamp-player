@@ -215,6 +215,10 @@ struct CreditProfileView: View {
     @Environment(\.creditLeave) private var leave
     @State private var showAllSongs = false
     @State private var bandcampSearch: URL?
+    /// Inside a sheet (credits, Now Playing's person page) albums and artists push onto the
+    /// sheet's own stack, so Back comes straight back here with the scroll position intact.
+    @State private var pushedAlbum: SheetAlbumRoute?
+    @State private var pushedArtist: SheetArtistRoute?
 
     var body: some View {
         Group {
@@ -243,6 +247,15 @@ struct CreditProfileView: View {
         .navigationBarTitleDisplayMode(.inline)
         .cabinPage()
         .sheet(item: $bandcampSearch) { url in SafariView(url: url).ignoresSafeArea() }
+        .sheetPushes(album: $pushedAlbum, artist: $pushedArtist)
+        // QA hook: YOIN_CREDIT_PUSH=1 pushes the first record they're on (checks Back in sheets).
+        .task {
+            guard ProcessInfo.processInfo.environment["YOIN_CREDIT_PUSH"] != nil, leave != nil,
+                  let person = index.people[key],
+                  let id = index.guestCredits(person).first?.albumID else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            open(id)
+        }
     }
 
     // MARK: Header
@@ -289,7 +302,7 @@ struct CreditProfileView: View {
                     Label("Share", systemImage: "square.and.arrow.up")
                 }
                 if let artist = index.artistName(for: person.key) {
-                    Button { go { state.openedArtist = artist } } label: {
+                    Button { openArtist(artist) } label: {
                         Label("Artist Page", systemImage: "person.crop.circle")
                     }
                 }
@@ -480,11 +493,15 @@ struct CreditProfileView: View {
     }
 
     /// Leave the profile for an album page — closing the hosting sheet first when there is one.
-    private func open(_ albumID: UUID) { go { state.openedAlbumID = albumID } }
-
-    private func go(_ action: @escaping () -> Void) {
-        if let leave { leave(action) } else { action() }
+    /// In a sheet: push it here (Back returns to this page). On a tab: open it over this page.
+    private func open(_ albumID: UUID) {
+        if leave != nil { pushedAlbum = SheetAlbumRoute(id: albumID) } else { state.openedAlbumID = albumID }
     }
+
+    private func openArtist(_ name: String) {
+        if leave != nil { pushedArtist = SheetArtistRoute(name: name) } else { state.openedArtist = name }
+    }
+
 
     private func play(_ album: Album, title: String?) {
         guard let title else { state.play(album, on: player); return }
@@ -593,6 +610,58 @@ struct CreditPeopleSearchSection: View {
 
 /// Push a person's credit profile onto the current NavigationStack.
 struct CreditPersonRoute: Hashable, Identifiable { let key: String; var id: String { key } }
+
+#if os(iOS)
+struct SheetAlbumRoute: Hashable, Identifiable { let id: UUID }
+struct SheetArtistRoute: Hashable, Identifiable { let name: String; var id: String { name } }
+
+/// A library album page pushed on the current NavigationStack — a sheet's own (credits, a person's
+/// page) or a tab's (over an artist page): its Back button and edge swipe pop back to the page it
+/// came from, instead of closing the sheet or skipping the page underneath.
+struct SheetAlbumPage: View {
+    let id: UUID
+    @EnvironmentObject private var state: AppState
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.creditLeave) private var inSheet
+
+    var body: some View {
+        if let album = state.album(id: id) {
+            if inSheet != nil { page(album) } else { page(album).albumPageChrome() }   // full-bleed on a tab
+        } else {
+            ContentUnavailableView("Album Unavailable", systemImage: "square.stack")
+        }
+    }
+
+    private func page(_ album: Album) -> some View {
+        AlbumDetailView(album: album)
+                .environment(\.albumBack) { dismiss() }
+                .toolbarVisibility(.hidden, for: .navigationBar)
+                .navigationBarBackButtonHidden(true)
+                .gesture(SwipeBack(began: { _ in }, changed: { _ in }, ended: { t, v in
+                    if v.width > 500 || t.width > 120 { dismiss() }
+                }))
+    }
+}
+
+extension View {
+    /// Push album / artist pages onto the enclosing (sheet) NavigationStack.
+    func sheetPushes(album: Binding<SheetAlbumRoute?>, artist: Binding<SheetArtistRoute?>) -> some View {
+        navigationDestination(item: album) { SheetAlbumPage(id: $0.id) }
+            .navigationDestination(item: artist) { ArtistDetailView(artist: $0.name, sourceURL: nil) }
+    }
+}
+#endif
+
+private struct AlbumBackKey: EnvironmentKey {
+    static var defaultValue: (() -> Void)? { nil }
+}
+extension EnvironmentValues {
+    /// Set where an album page is pushed on a sheet's stack: its Back pops to the previous page.
+    var albumBack: (() -> Void)? {
+        get { self[AlbumBackKey.self] }
+        set { self[AlbumBackKey.self] = newValue }
+    }
+}
 
 private struct CreditLeaveKey: EnvironmentKey {
     static var defaultValue: ((@escaping () -> Void) -> Void)? { nil }
