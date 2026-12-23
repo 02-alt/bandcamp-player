@@ -11,7 +11,7 @@ struct NowPlayingView: View {
 /// Now Playing's one effects surface, opened from the effects icon under the cover (or the cover's
 /// touch-and-hold menu): a calm card per effect on a Liquid Glass sheet. Each card has its switch
 /// in the header, presets or rooms as pills, and ruler sliders for the amounts. The last row holds
-/// Bypass (hold to hear the song dry) and Mix. Every control acts live.
+/// Compare (hold to hear the song dry) and Mix. Every control acts live.
 struct EffectsSheet: View {
     @EnvironmentObject var player: PlayerEngine
     @EnvironmentObject var state: AppState
@@ -34,7 +34,7 @@ struct EffectsSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: Space.s3) {
-                    // Holding Bypass dims the cards: the settings are only set aside, not changed.
+                    // Holding Compare dims the cards: the settings are only set aside, not changed.
                     Group {
                         slowedCard
                         roomCard
@@ -150,11 +150,11 @@ struct EffectsSheet: View {
         }
     }
 
-    /// Bypass + Mix: hold Bypass to hear the song as it is; Mix scales the wet effects together.
+    /// Compare + Mix: hold Compare to hear the song as it is; Mix scales the wet effects together.
     private var bypassCard: some View {
         FXCard {
             HStack(spacing: 0) {
-                BypassButton(active: player.fxBypass) { player.fxBypass = $0 }
+                CompareButton(active: player.fxBypass) { player.fxBypass = $0 }
                     .padding(.leading, Space.s4)
                 RulerSlider(title: "Mix", showsLabel: false, value: $player.fxMix, range: 0...1, detent: 0,
                             ticks: 21, majorEvery: 5, accessibilityStep: 0.05,
@@ -243,6 +243,8 @@ struct EffectsSheet: View {
                     Button("Download") { state.download(album) }
                     Button("Cancel", role: .cancel) {}
                 }
+            } else if album?.isDownloaded == true {
+                fxNote("Album downloaded. Pitch and reverb start with the next song.", icon: "checkmark.circle")
             } else {
                 fxNote("Pitch and reverb work on downloaded albums.", icon: "arrow.down.circle")
             }
@@ -398,12 +400,12 @@ private struct FXPills: View {
 }
 
 /// Hold to hear the song without effects; let go and they're back. VoiceOver toggles it instead.
-private struct BypassButton: View {
+private struct CompareButton: View {
     let active: Bool
     let set: (Bool) -> Void
     @Environment(\.palette) private var p
     var body: some View {
-        Text("BYPASS")
+        Text("COMPARE")
             .font(.caption.weight(.semibold).monospaced()).kerning(0.6)
             .foregroundStyle(active ? p.accentInk : p.muted)
             .padding(.horizontal, Space.s3)
@@ -418,9 +420,9 @@ private struct BypassButton: View {
             }
             .animation(.easeOut(duration: 0.12), value: active)
             .accessibilityElement()
-            .accessibilityLabel("Bypass")
+            .accessibilityLabel("Compare")
             .accessibilityValue(active ? "On, effects off" : "Off")
-            .accessibilityHint("Hold, or double-tap to toggle, to hear the song without effects")
+            .accessibilityHint("Hear the song without effects. Hold, or double-tap to toggle.")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { set(!active) }
     }
@@ -432,7 +434,7 @@ private struct BypassButton: View {
 /// Ticks under the finger on the detent. VoiceOver: adjustable, swipe up/down by `accessibilityStep`.
 private struct RulerSlider: View {
     let title: String
-    /// Off when something else names the row (the Bypass button beside Mix); VoiceOver still reads it.
+    /// Off when something else names the row (the Compare button beside Mix); VoiceOver still reads it.
     var showsLabel = true
     @Binding var value: Double
     let range: ClosedRange<Double>

@@ -576,6 +576,7 @@ final class AppState: ObservableObject {
     @Published var downloadProgress: [UUID: DownloadProgress] = [:]
     /// An album's download size from Bandcamp's download page (`size_mb`). Absent = unknown.
     @Published var downloadSizes: [UUID: Int64] = [:]
+    private var progressPublishes = 0
     /// Called when an album finishes downloading, so the player can move a playing stream onto
     /// the new local files (wired to `PlayerEngine.adoptLocalFiles`).
     var onAlbumDownloaded: ((UUID, [URL]) -> Void)?
@@ -2824,6 +2825,7 @@ final class AppState: ObservableObject {
                     // Publish in ~0.5 % steps (or every 256 KB when the total is unknown).
                     let step = t > 0 ? Double(t) * 0.005 : 262_144
                     if old == nil || old?.received == 0 || abs(Double(got - (old?.received ?? 0))) >= step || (t > 0 && got >= t) {
+                        self.progressPublishes += 1
                         self.downloadProgress[id] = DownloadProgress(received: got, total: t)
                     }
                 }
@@ -2834,6 +2836,8 @@ final class AppState: ObservableObject {
                 albums[idx].format = "FLAC (offline)"
             }
             downloads[album.id] = .done
+            NSLog("Cabin download: done, \(progressPublishes) progress updates shown")
+            progressPublishes = 0
             persist()
             onAlbumDownloaded?(album.id, files)
         } catch {
