@@ -110,6 +110,20 @@ struct RootView_iOS: View {
             case "dark": state.scheme = .dark
             default: break
             }
+            // Test hook: YOIN_SCHEME_FLIP=<seconds> toggles Light/Dark once while running, to check
+            // every surface follows a live switch (YOIN_PALETTE_STALE=1 reproduces the old bug).
+            if ProcessInfo.processInfo.environment["YOIN_PALETTE_STALE"] != nil { Palette.followsLiveScheme = false }
+            if let s = ProcessInfo.processInfo.environment["YOIN_SCHEME_FLIP"].flatMap(Double.init) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + s) { state.toggleScheme() }
+                // …then YOIN_FLIP_THEN=library|close shows what was off screen during the switch.
+                DispatchQueue.main.asyncAfter(deadline: .now() + s + 2) {
+                    switch ProcessInfo.processInfo.environment["YOIN_FLIP_THEN"] {
+                    case "library": tab = .library
+                    case "close": peopleShown = false
+                    default: break
+                    }
+                }
+            }
             // Test hook: SIMCTL_CHILD_YOIN_TAB=search jumps to a tab for screenshots.
             switch ProcessInfo.processInfo.environment["YOIN_TAB"] {
             case "search": tab = .search

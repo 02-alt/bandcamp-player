@@ -68,7 +68,7 @@ extension Font {
 /// inverted: dark is glass over a near-black page; white is a soft grey wall lit from above, with
 /// white objects raised off it by shadow (no outlines) and one black button.
 public struct Palette: Sendable {
-    public let scheme: ColorScheme
+    public var scheme: ColorScheme
     /// System "Increase contrast": full-strength text, one muted tier, and visible hairlines.
     public var highContrast: Bool = false
     /// Optional per-context ink overrides. A bespoke album skin (teal/ocean wash, a bright sky)
@@ -134,13 +134,31 @@ public struct Palette: Sendable {
     public func shadow(_ opacity: Double) -> Color { .black.opacity(scheme == .dark ? opacity : opacity * 0.62) }
 }
 
+extension Palette {
+    /// QA only (`YOIN_PALETTE_STALE=1`): turn off the live-scheme read to reproduce the old bug.
+    nonisolated(unsafe) public static var followsLiveScheme = true
+}
+
 private struct PaletteKey: EnvironmentKey {
     static let defaultValue = Palette(scheme: .dark)
 }
 
 extension EnvironmentValues {
+    /// The injected palette, but its light/dark scheme and contrast always come from the LIVE
+    /// environment (`colorScheme` / `colorSchemeContrast`), never from the value captured where it
+    /// was injected. UIKit-hosted surfaces (toolbar items, the tab bar's bottom accessory, sheet and
+    /// full-screen-cover content) don't reliably receive a re-injected custom value when the app
+    /// switches appearance, but they DO get the trait-driven `colorScheme` — so reading through it
+    /// makes every control follow the Light/Dark toggle immediately. Per-context ink overrides
+    /// (album skins) are kept as injected.
     public var palette: Palette {
-        get { self[PaletteKey.self] }
+        get {
+            var p = self[PaletteKey.self]
+            guard Palette.followsLiveScheme else { return p }
+            p.scheme = colorScheme
+            p.highContrast = colorSchemeContrast == .increased
+            return p
+        }
         set { self[PaletteKey.self] = newValue }
     }
 }
