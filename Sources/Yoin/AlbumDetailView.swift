@@ -44,6 +44,7 @@ struct AlbumDetailView: View {
     #if os(iOS)
     /// On a tab's overlay: this page came out of a library cover (see `AlbumMorph`).
     @Environment(\.albumOverlay) private var inOverlay
+    @Environment(\.albumBack) private var albumBack
     #endif
     @State private var extras: BandcampClient.Extras?
     @State private var showArtist = false
@@ -233,7 +234,7 @@ struct AlbumDetailView: View {
         HStack {
             Button {
                 // Opened from a library cover: the cover flies home into it.
-                if inOverlay { state.albumMorph.close() } else { state.openedAlbumID = nil }
+                if let albumBack { albumBack() } else if inOverlay { state.albumMorph.close() } else { state.openedAlbumID = nil }
             } label: {
                 Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(controlInk)
@@ -432,7 +433,7 @@ struct AlbumDetailView: View {
     /// the short left column), and the favourite + overflow menu.
     private var landscapeHeader: some View {
         HStack(spacing: Space.s4) {
-            Button { if inOverlay { state.albumMorph.close() } else { state.openedAlbumID = nil } } label: {
+            Button { if let albumBack { albumBack() } else if inOverlay { state.albumMorph.close() } else { state.openedAlbumID = nil } } label: {
                 Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(controlInk)
                     .frame(width: Self.topControl, height: Self.topControl)

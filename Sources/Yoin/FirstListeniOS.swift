@@ -236,6 +236,8 @@ struct FirstListenView: View {
         .onChange(of: heroPage, initial: true) { _, page in
             if page == 2 { Task { await loadLyrics() } }
         }
+        // QA hook: YOIN_NP_PERSON=1 opens the Info page (it then opens a credited person).
+        .onAppear { if ProcessInfo.processInfo.environment["YOIN_NP_PERSON"] != nil { heroPage = 0 } }
     }
 
     private var infoPanel: some View {

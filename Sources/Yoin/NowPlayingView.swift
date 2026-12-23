@@ -474,7 +474,7 @@ struct NowPlayingInfoPanel: View {
     @Environment(\.palette) private var p
 
     enum Tab: String, CaseIterable { case artist = "Artist", album = "Album", credits = "Credits" }
-    @State private var tab: Tab = .artist
+    @State private var tab: Tab = ProcessInfo.processInfo.environment["YOIN_NP_PERSON"] != nil ? .credits : .artist
     @Namespace private var segNS
 
     @State private var bio: ArtistBio?
@@ -723,6 +723,12 @@ struct NowPlayingInfoPanel: View {
             credits = c
         }
         creditsLoading = false
+        // QA hook (YOIN_NP_PERSON): open the first credited person who has a page.
+        if ProcessInfo.processInfo.environment["YOIN_NP_PERSON"] != nil, personSheet == nil,
+           let person = (credits ?? []).flatMap({ CreditNames.splitList($0.names) })
+               .lazy.compactMap({ CreditIndex.shared.profile(for: $0) }).first {
+            personSheet = CreditPersonRoute(key: person.key)
+        }
     }
 }
 

@@ -22,6 +22,9 @@ struct ArtistDetailView: View {
     @State private var discography: [Album] = []
     @State private var discoLoading = false
     @State private var route: ExternalRoute?
+    @State private var pushedAlbum: SheetAlbumRoute?
+    @State private var pushedArtist: SheetArtistRoute?
+    @Environment(\.creditLeave) private var creditLeave
 
     @Environment(\.pageMargin) private var pageMargin
 
@@ -80,6 +83,7 @@ struct ArtistDetailView: View {
         .navigationDestination(item: $route) { r in
             ExternalAlbumDetailView(album: r.album, note: "On Bandcamp").environment(\.palette, p)
         }
+        .sheetPushes(album: $pushedAlbum, artist: $pushedArtist)
         .task(id: artist) { await load() }
     }
 
@@ -199,6 +203,8 @@ struct ArtistDetailView: View {
     }
 
     private func openOwned(_ album: Album) {
+        // Inside a sheet's stack (credits, a person's page): push it here so Back returns.
+        if creditLeave != nil { pushedAlbum = SheetAlbumRoute(id: album.id); return }
         // Library album: pop this page first, then open the album — it pushes on the tab's stack,
         // or (opened from an album page) that page switches to it. Doing both at once raced the pop.
         dismiss()
