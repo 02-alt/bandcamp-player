@@ -184,18 +184,102 @@ final class PlayerEngine: ObservableObject {
         return saved.count == EQ.bands.count ? saved : EQ.flat.gains
     }
 
-    /// The band gains actually in effect for the current preset.
+    /// The band gains actually in effect: the playing album's kept EQ if it has one, else the
+    /// global preset.
     var eqGains: [Float] {
-        switch eqPresetName {
+        if let a = albumEQ { return a.preset == "Album" ? a.gains : gains(forPreset: a.preset) }
+        return gains(forPreset: eqPresetName)
+    }
+
+    private func gains(forPreset name: String) -> [Float] {
+        switch name {
         case "Auto":   return EQ.auto(forGenre: currentGenre?() ?? "").gains
         case "Custom": return eqCustomGains
-        default:       return EQ.preset(named: eqPresetName).gains
+        default:       return EQ.preset(named: name).gains
         }
     }
 
+    // MARK: Per-album EQ ("Keep for this album")
+
+    /// The playing album's kept EQ, loaded when one of its songs starts. nil = the global preset.
+    @Published private(set) var albumEQ: AlbumEQ?
+    private var albumEQKey: String?
+    private var albumEQs: [String: AlbumEQ] = {
+        guard let d = UserDefaults.standard.data(forKey: "cabin.eqAlbums"),
+              let m = try? JSONDecoder().decode([String: AlbumEQ].self, from: d) else { return [:] }
+        return m
+    }()
+    private var currentAlbumKey: String? { current?.albumID?.uuidString }
+
+    /// The preset in effect right now: the album's ("Album" = its own curve) or the global one.
+    var eqActivePreset: String { albumEQ?.preset ?? eqPresetName }
+
+    /// Pick a preset. With an album EQ kept, the album remembers it; otherwise it's the global one.
+    /// "Album" keeps the current curve as this album's own. `enable` turns the EQ on (the Groove
+    /// ring does; Settings has its own switch).
+    func selectEQPreset(_ name: String, enable: Bool = false) {
+        if enable, !eqEnabled { eqEnabled = true }
+        if name == "Album" {
+            if albumEQ == nil { keepEQForAlbum(true) }
+            if let a = albumEQ, a.preset != "Album" { storeAlbumEQ(AlbumEQ(preset: "Album", gains: eqGains)) }
+        } else if albumEQ != nil {
+            storeAlbumEQ(AlbumEQ(preset: name, gains: albumEQ?.gains ?? eqGains))
+        } else if eqPresetName != name {
+            eqPresetName = name
+        }
+    }
+
+    /// "Keep for this album": on saves the current curve for the playing album (restored whenever
+    /// it plays); off forgets it and the album goes back to the global preset.
+    func keepEQForAlbum(_ on: Bool) {
+        guard let key = currentAlbumKey else { return }
+        if on {
+            let a = AlbumEQ(preset: eqActivePreset == "Custom" ? "Album" : eqActivePreset, gains: eqGains)
+            albumEQKey = key
+            if !eqEnabled { eqEnabled = true }
+            storeAlbumEQ(a)
+        } else {
+            albumEQs[key] = nil
+            persistAlbumEQs()
+            albumEQ = nil
+            refreshDSP()
+        }
+    }
+
+    private func storeAlbumEQ(_ a: AlbumEQ) {
+        guard let key = albumEQKey ?? currentAlbumKey else { return }
+        albumEQKey = key
+        albumEQ = a
+        albumEQs[key] = a
+        persistAlbumEQs()
+        refreshDSP()
+    }
+
+    private func persistAlbumEQs() {
+        if let d = try? JSONEncoder().encode(albumEQs) { UserDefaults.standard.set(d, forKey: "cabin.eqAlbums") }
+    }
+
+    /// A song is starting: load its album's kept EQ (or drop the last album's). No DSP refresh —
+    /// the caller builds the tap right after, reading `eqGains`.
+    private func syncAlbumEQ() {
+        let key = currentAlbumKey
+        albumEQKey = key
+        let next = key.flatMap { albumEQs[$0] }
+        if next != albumEQ { albumEQ = next }
+    }
+
     /// Drag a single band — switches to "Custom" (seeded from the current curve), enables the
-    /// EQ, and updates the sound live without re-cueing.
+    /// EQ, and updates the sound live without re-cueing. With an album EQ kept, the album's own
+    /// curve is edited instead.
     func setEQBand(_ index: Int, _ db: Float) {
+        guard EQ.bands.indices.contains(index) else { return }
+        if var a = albumEQ {
+            if a.preset != "Album" { a = AlbumEQ(preset: "Album", gains: eqGains) }
+            a.gains[index] = max(-12, min(12, db))
+            if !eqEnabled { eqEnabled = true }
+            storeAlbumEQ(a)
+            return
+        }
         if eqPresetName != "Custom" { eqCustomGains = eqGains }
         guard eqCustomGains.indices.contains(index) else { return }
         eqCustomGains[index] = max(-12, min(12, db))
@@ -494,6 +578,7 @@ final class PlayerEngine: ObservableObject {
 
         guard let track = current else { return }
         activeTrack = track
+        syncAlbumEQ()
         cappedCurrent = false
         currentTime = 0
         duration = 0

@@ -11,6 +11,12 @@ struct EQPreset: Equatable, Identifiable, Sendable {
     var isFlat: Bool { gains.allSatisfy { abs($0) < 0.01 } }
 }
 
+/// One album's remembered EQ ("Keep for this album"): a preset name, or "Album" for its own curve.
+struct AlbumEQ: Codable, Equatable, Sendable {
+    var preset: String
+    var gains: [Float]
+}
+
 /// EQ presets + the ISO band centres. Values are conservative starting points drawn from the
 /// common genre-EQ guides (rock = V-curve, loudness = bass+treble, etc.).
 enum EQ {

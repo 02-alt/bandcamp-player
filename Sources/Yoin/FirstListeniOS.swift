@@ -195,7 +195,7 @@ struct FirstListenView: View {
         .onChange(of: player.currentTime) { _, t in detectFinish(at: t) }
         .previewWallHost(state, active: true)   // this is the top screen while it's up
         .sheet(isPresented: $fxShown, onDismiss: { fxDetent = .medium }) {
-            EffectsSheet()
+            EffectsSheet(detent: $fxDetent)
                 .environment(\.palette, p)
                 .presentationDetents([.medium, .large], selection: $fxDetent)
                 .presentationDragIndicator(.visible)
