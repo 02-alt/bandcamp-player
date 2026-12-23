@@ -21,6 +21,8 @@ struct RootView_iOS: View {
     /// The Search tab's query (your own library only).
     @State private var query = ""
     @State private var wishlistQuery = ""
+    /// QA hook (YOIN_WISH_OPEN=<title substring>|1): push a wishlist album page for screenshots.
+    @State private var qaWishAlbum: Album?
     /// Whether each tab's search field is active. Opening a result deactivates it (the query
     /// stays): an active search keeps its bar's height reserved, which pushed pages that hide the
     /// navigation bar (album pages) showed as a big empty band at the top.
@@ -670,7 +672,18 @@ struct RootView_iOS: View {
         .scrollIndicators(.hidden)
         .refreshable { await state.syncWishlist(force: true) }
         .cabinPage()
+        .navigationDestination(isPresented: Binding(get: { qaWishAlbum != nil }, set: { if !$0 { qaWishAlbum = nil } })) {
+            if let a = qaWishAlbum { ExternalAlbumDetailView(album: a, note: "In your wishlist").environment(\.palette, pal) }
+        }
+        .task(id: state.wishlist.count) {
+            guard let q = ProcessInfo.processInfo.environment["YOIN_WISH_OPEN"], qaWishAlbum == nil,
+                  !state.wishlist.isEmpty, !Self.qaWishOpened else { return }
+            Self.qaWishOpened = true
+            try? await Task.sleep(for: .seconds(1))
+            qaWishAlbum = state.wishlist.first { $0.title.lowercased().contains(q.lowercased()) } ?? state.wishlist.first
+        }
     }
+    nonisolated(unsafe) private static var qaWishOpened = false
 
     private var pal: Palette { Palette(scheme: state.scheme, highContrast: contrast == .increased) }
 
@@ -1367,24 +1380,40 @@ struct ExternalAlbumDetailView: View {
         .frame(maxWidth: .infinity)
     }
 
+    /// Play + Buy: two equal capsules, same height, real inner padding, one gap. The Buy label
+    /// shortens to "Buy" (bag icon kept) before it would ever touch the edge.
     private var buyRow: some View {
         HStack(spacing: Space.s3) {
             Button { if tracks.isEmpty { state.play(album, on: player) } else { player.play(tracks) } } label: {
-                Label("Play", systemImage: "play.fill")
-                    .font(.system(size: 16, weight: .bold)).foregroundStyle(p.text)
-                    .frame(maxWidth: .infinity).padding(.vertical, 12)
+                pairLabel { Label("Play", systemImage: "play.fill") }
+                    .foregroundStyle(p.text)
                     .background(Capsule().fill(p.glassFill))
                     .overlay(Capsule().strokeBorder(p.edgeSoft, lineWidth: 1))
             }.buttonStyle(.plain)
             if let url = buyURL {
                 Button { openURL(url) } label: {
-                    Label("Buy on Bandcamp", systemImage: "bag.fill")
-                        .font(.system(size: 16, weight: .bold)).foregroundStyle(p.accentInk)
-                        .frame(maxWidth: .infinity).padding(.vertical, 12)
-                        .background(Capsule().fill(p.accent))
-                }.buttonStyle(.plain)
+                    pairLabel {
+                        ViewThatFits(in: .horizontal) {
+                            Label("Buy on Bandcamp", systemImage: "bag.fill")
+                            Label("Buy", systemImage: "bag.fill")
+                        }
+                    }
+                    .foregroundStyle(p.accentInk)
+                    .background(Capsule().fill(p.accent))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Buy on Bandcamp")
             }
         }
+    }
+
+    private func pairLabel<L: View>(@ViewBuilder _ label: () -> L) -> some View {
+        label()
+            .font(.system(size: 16, weight: .bold))
+            .lineLimit(1).minimumScaleFactor(0.8)
+            .padding(.horizontal, Space.s4)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .contentShape(Capsule())
     }
 
     @ViewBuilder private var trackSection: some View {

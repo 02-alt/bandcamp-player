@@ -640,6 +640,7 @@ struct AlbumDetailView: View {
                 .lineLimit(1).minimumScaleFactor(0.8)
         }
         .foregroundStyle(AlbumTheme.isLightSkin(live) ? controlInk : (AlbumTheme.playInk(for: live) ?? p.accentInk))
+        .padding(.horizontal, Space.s4)   // a long label ("Play 3 available") never meets the edge
         .frame(maxWidth: .infinity)
         .padding(.vertical, 15)
         .modifier(PlayBackground(glass: AlbumTheme.isLightSkin(live),
