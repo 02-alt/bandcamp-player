@@ -214,7 +214,7 @@ struct Track: Identifiable, Sendable, Codable {
     let id = UUID()
     let title: String
     let artist: String
-    let streamURL: URL
+    var streamURL: URL
     var artworkURL: URL? = nil
     var artworkData: Data? = nil
     /// The album this track was resolved from — lets history & Now Playing attribute a
@@ -669,14 +669,16 @@ final class NetworkMonitor: @unchecked Sendable {
     private let monitor = NWPathMonitor()
     private let queue = DispatchQueue(label: "app.yoin.network-monitor")
     private var started = false
-    var onChange: ((Bool) -> Void)?
+    /// (online, on cellular) — cellular = the path runs over a cellular interface (not Wi-Fi).
+    var onChange: ((Bool, Bool) -> Void)?
 
     func start() {
         guard !started else { return }
         started = true
         monitor.pathUpdateHandler = { [weak self] path in
             let online = path.status == .satisfied
-            DispatchQueue.main.async { self?.onChange?(online) }
+            let cellular = online && path.usesInterfaceType(.cellular) && !path.usesInterfaceType(.wifi)
+            DispatchQueue.main.async { self?.onChange?(online, cellular) }
         }
         monitor.start(queue: queue)
     }
@@ -728,4 +730,18 @@ struct LibraryIssue: Identifiable, Equatable {
     let reason: String
     let canRedownload: Bool
     var kind: Kind = .noSource
+}
+
+
+/// Byte progress for an async `URLSession.download(for:delegate:)`: observes the task's progress.
+final class DownloadProgressDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let onProgress: @Sendable (Int64, Int64) -> Void
+    private var observation: NSKeyValueObservation?
+    init(_ onProgress: @escaping @Sendable (Int64, Int64) -> Void) { self.onProgress = onProgress }
+
+    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+        observation = task.progress.observe(\.completedUnitCount) { [onProgress] _, _ in
+            onProgress(task.countOfBytesReceived, task.countOfBytesExpectedToReceive)
+        }
+    }
 }

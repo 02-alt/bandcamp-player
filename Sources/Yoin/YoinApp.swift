@@ -116,6 +116,8 @@ struct YoinApp: App {
                 .onAppear {
                     // System Now Playing panel + remote controls (lock screen / Control Center).
                     NowPlayingCenter.shared.configure(player: player, state: state)
+                    // A finished download moves a playing stream of that album onto its files.
+                    state.onAlbumDownloaded = { [weak player] id, files in player?.adoptLocalFiles(albumID: id, files: files) }
                     // Log every finished track to listening history for the recap.
                     player.trackFinished = { [weak state] track, elapsed, duration in
                         state?.recordPlay(track, elapsed: elapsed, duration: duration)
@@ -569,6 +571,14 @@ final class AppState: ObservableObject {
     // Downloads
     enum DownloadState: Equatable { case downloading, done, failed(String) }
     @Published var downloads: [UUID: DownloadState] = [:]
+    /// Bytes received / expected for a running album download (URLSession task progress).
+    struct DownloadProgress: Equatable { var received: Int64; var total: Int64 }
+    @Published var downloadProgress: [UUID: DownloadProgress] = [:]
+    /// An album's download size from Bandcamp's download page (`size_mb`). Absent = unknown.
+    @Published var downloadSizes: [UUID: Int64] = [:]
+    /// Called when an album finishes downloading, so the player can move a playing stream onto
+    /// the new local files (wired to `PlayerEngine.adoptLocalFiles`).
+    var onAlbumDownloaded: ((UUID, [URL]) -> Void)?
 
     // Multi-select (for bulk delete from the grid)
     @Published var selecting = false
@@ -2013,12 +2023,15 @@ final class AppState: ObservableObject {
     // MARK: - Network reachability (Offline pill)
 
     @Published var isOnline = true
+    /// On a cellular connection (asks before a big download).
+    @Published var isCellular = false
     let networkMonitor = NetworkMonitor()
 
     func startNetworkMonitoring() {
-        networkMonitor.onChange = { [weak self] online in
+        networkMonitor.onChange = { [weak self] online, cellular in
             guard let self else { return }
             if self.isOnline != online { self.isOnline = online }
+            if self.isCellular != cellular { self.isCellular = cellular }
         }
         networkMonitor.start()
     }
@@ -2769,6 +2782,14 @@ final class AppState: ObservableObject {
 
     // MARK: - Bandcamp download (lossless, offline)
 
+    /// Look up an album's download size on its Bandcamp download page (once), for "Download · 412 MB".
+    func fetchDownloadSize(_ album: Album) async {
+        guard downloadSizes[album.id] == nil, isOnline, let identity, let page = album.bandcampDownloadURL else { return }
+        if let bytes = try? await BandcampClient(identity: identity).downloadSize(pageURL: page) {
+            downloadSizes[album.id] = bytes
+        }
+    }
+
     func download(_ album: Album) {
         Task { await downloadOne(album) }
     }
@@ -2786,9 +2807,25 @@ final class AppState: ObservableObject {
         guard let identity, let page = album.bandcampDownloadURL,
               downloads[album.id] != .downloading else { return }
         downloads[album.id] = .downloading
+        let id = album.id
+        downloadProgress[id] = DownloadProgress(received: 0, total: downloadSizes[id] ?? 0)
+        defer { downloadProgress[id] = nil }
         do {
             let files = try await Self.performDownload(identity: identity, pageURL: page,
-                                                       artist: album.artist, title: album.title)
+                                                       artist: album.artist, title: album.title,
+                                                       size: { [weak self] bytes in
+                Task { @MainActor in if self?.downloadSizes[id] == nil { self?.downloadSizes[id] = bytes } }
+            }, progress: { [weak self] got, total in
+                Task { @MainActor in
+                    guard let self, self.downloads[id] == .downloading else { return }
+                    let t = total > 0 ? total : (self.downloadSizes[id] ?? 0)
+                    let old = self.downloadProgress[id]
+                    // ~0.5 % steps: smooth bar, no flood of view updates.
+                    if old == nil || t == 0 || abs(Double(got - (old?.received ?? 0))) > Double(t) * 0.005 || got >= t {
+                        self.downloadProgress[id] = DownloadProgress(received: got, total: t)
+                    }
+                }
+            })
             guard !files.isEmpty else { throw BandcampError.decode }
             if let idx = albums.firstIndex(where: { $0.id == album.id }) {
                 albums[idx].localTracks = files
@@ -2796,6 +2833,7 @@ final class AppState: ObservableObject {
             }
             downloads[album.id] = .done
             persist()
+            onAlbumDownloaded?(album.id, files)
         } catch {
             NSLog("Bandcamp download failed: \(logSafe(error))")
             downloads[album.id] = .failed(error.localizedDescription)
@@ -2811,11 +2849,17 @@ final class AppState: ObservableObject {
     /// tail — unzipping hundreds of MB, moving and listing files — on the main thread, freezing
     /// the UI for seconds per album. Off-main it only hops back for the state update.
     nonisolated private static func performDownload(identity: String, pageURL: String,
-                                        artist: String, title: String) async throws -> [URL] {
+                                        artist: String, title: String,
+                                        size: (@Sendable (Int64) -> Void)? = nil,
+                                        progress: (@Sendable (Int64, Int64) -> Void)? = nil) async throws -> [URL] {
         let client = BandcampClient(identity: identity)
-        let (fileURL, _) = try await client.resolveDownloadURL(pageURL: pageURL)
+        let resolved = try await client.resolveDownloadURL(pageURL: pageURL)
+        let fileURL = resolved.url
+        if let bytes = resolved.bytes { size?(bytes) }
 
-        let (tmp, resp) = try await BandcampClient.session.download(for: client.authorizedRequest(fileURL))
+        let delegate = progress.map { DownloadProgressDelegate($0) }
+        let (tmp, resp) = try await BandcampClient.session.download(for: client.authorizedRequest(fileURL),
+                                                                    delegate: delegate)
         if let http = resp as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw BandcampError.badResponse(http.statusCode)
         }
