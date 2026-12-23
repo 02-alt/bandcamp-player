@@ -429,8 +429,11 @@ extension View {
     /// top square of the frame (a grid cell's cover, above its title).
     func albumMorphSource(_ id: UUID?, scope: AlbumMorph.Scope, morph: AlbumMorph, corner: CGFloat, sleeve: Bool = false,
                           shadowOpacity: Double, radius: CGFloat, y: CGFloat, square: Bool = false) -> some View {
-        onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { r in
-            guard let id else { return }
+        // Keyed on the id too: the Ring's centre marker never moves, only the album it stands for
+        // changes as the wheel turns — keyed on the frame alone, only the first album ever reported.
+        onGeometryChange(for: MorphSourceKey.self) { MorphSourceKey(id: id, rect: $0.frame(in: .global)) } action: { k in
+            guard let id = k.id else { return }
+            let r = k.rect
             let rect = square ? CGRect(x: r.minX, y: r.minY, width: r.width, height: r.width) : r
             morph.reportSource(id, .init(rect: rect, corner: corner, sleeve: sleeve, shadowOpacity: shadowOpacity,
                                          shadowRadius: radius, shadowY: y), scope: scope)
@@ -732,4 +735,10 @@ final class FramePacer: NSObject {
         print("FLIGHTPACE \(label): \(gaps.count) frames, median \(String(format: "%.1f", frame)) ms, dropped \(dropped), worst \(String(format: "%.1f", gaps.max() ?? 0)) ms")
     }
 }
+
+private struct MorphSourceKey: Equatable {
+    let id: UUID?
+    let rect: CGRect
+}
+
 #endif

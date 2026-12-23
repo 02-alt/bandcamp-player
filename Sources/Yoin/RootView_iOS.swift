@@ -194,6 +194,13 @@ struct RootView_iOS: View {
                     state.openedAlbumID = (match ?? state.albums.first)?.id
                 }
             }
+            // QA hook: CABIN_FRONT=<n> moves the crate (Ring or Stack) to album n first, so a flight
+            // starts from a cover that wasn't the one shown at launch.
+            if let n = ProcessInfo.processInfo.environment["CABIN_FRONT"].flatMap(Int.init) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                    state.front = min(max(0, n), max(0, state.visibleAlbums.count - 1))
+                }
+            }
             if let d = ProcessInfo.processInfo.environment["CABIN_FLIGHT_OPEN"] {
                 // Fly the crate's front cover into its page, as a tap would (CABIN_FLIGHT_OPEN=<s>
                 // delay, default 4 s). Pair with CABIN_FLIGHT_FREEZE=0.5 for a mid-morph still.
