@@ -152,6 +152,13 @@ struct CabinApp: App {
                     // Screenshot/QA hook: CABIN_NP=1 starts the first album (or CABIN_ALBUM=<title>) and
                     // opens Now Playing; CABIN_NP=art opens Art mode instead, CABIN_NP=bar leaves it docked.
                     let env = ProcessInfo.processInfo.environment
+                    // CABIN_FLIP=<seconds>: flip Light/Dark once after that delay, without saving the
+                    // choice — to check every control follows a live appearance switch.
+                    if let d = env["CABIN_FLIP"].flatMap(Double.init) {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + d) {
+                            withAnimation(.easeInOut(duration: 0.25)) { state.scheme = state.scheme == .dark ? .light : .dark }
+                        }
+                    }
                     // CABIN_TINT=<title>: that album is "now playing", without sound, to check the cover colours.
                     if let t = env["CABIN_TINT"]?.lowercased(), let a = state.albums.first(where: { $0.title.lowercased().contains(t) }) { state.nowPlayingAlbumID = a.id }
                     if let np = env["CABIN_NP"],
@@ -692,12 +699,24 @@ final class AppState: ObservableObject {
         didSet {
             UserDefaults.standard.set(appearanceMode.rawValue, forKey: "cabin.appearance")
             withAnimation(.easeInOut(duration: 0.25)) { resolveScheme() }
+            applyAppAppearance()   // Light ⇄ Auto can leave `scheme` unchanged
         }
     }
     /// The concrete scheme in effect (what `Palette` is built from) — `appearanceMode` resolved
     /// against the system setting.
     @Published var scheme: ColorScheme = AppState.resolvedScheme(
-        AppearanceMode(rawValue: UserDefaults.standard.string(forKey: "cabin.appearance") ?? "") ?? .dark)
+        AppearanceMode(rawValue: UserDefaults.standard.string(forKey: "cabin.appearance") ?? "") ?? .dark) {
+        didSet { applyAppAppearance() }
+    }
+    /// The app-wide AppKit appearance, kept in step with `scheme`. `.preferredColorScheme` only
+    /// reaches the main window; everything in its own window — the menu-bar dropdown, the mini
+    /// player, context menus, popovers, alerts — resolved against macOS's setting instead, so
+    /// choosing Light on a Dark Mac drew Light-palette ink on dark glass there. Auto hands it back
+    /// to macOS (nil), which then also follows Auto at sunset by itself.
+    func applyAppAppearance() {
+        NSApplication.shared.appearance = appearanceMode == .system
+            ? nil : NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+    }
     private static func resolvedScheme(_ mode: AppearanceMode) -> ColorScheme {
         switch mode {
         case .light: return .light
@@ -924,6 +943,7 @@ final class AppState: ObservableObject {
     init() {
         BandcampStream.identity = identity   // didSet doesn't fire for the initial value
         observeSystemAppearance()
+        applyAppAppearance()
         // Demo: force the fresh-install state (no library, not connected) without touching real data.
         if ProcessInfo.processInfo.environment["CABIN_DEMO_EMPTY"] == "1" {
             identity = nil
