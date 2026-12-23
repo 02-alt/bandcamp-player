@@ -187,10 +187,10 @@ struct EffectsSheet: View {
                 let got = prog?.received ?? 0, total = prog?.total ?? 0
                 // Preparing (fetching the download link) → bytes (percent when the size is known,
                 // MB with a moving bar when it isn't) → finishing (unpacking the files).
-                let phase = got == 0 ? "Preparing…" : (total > 0 && got >= total ? "Finishing…" : "Downloading the album")
+                let phase = got == 0 ? "Preparing…" : (total > 0 && got >= total ? "Finishing…" : "Downloading…")
                 VStack(alignment: .leading, spacing: Space.s2) {
                     HStack {
-                        Text(phase).font(.subheadline.weight(.semibold)).foregroundStyle(p.text)
+                        Text(phase).font(.subheadline.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
                             .contentTransition(.opacity)
                         Spacer()
                         if got > 0 {
