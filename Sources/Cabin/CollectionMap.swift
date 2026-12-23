@@ -809,7 +809,8 @@ struct CollectionMapView: View {
     }
 
     private func open(_ album: Album) {
-        state.openedAlbumID = album.id
+        // Back reopens the map.
+        state.detail.push(.album(album.id), id: state.reopeningEntry(album.id), origin: state.currentOrigin())
         state.screen = .crate       // leave Settings so the album detail is visible
         close()
     }
