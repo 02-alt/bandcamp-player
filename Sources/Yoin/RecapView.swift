@@ -1586,9 +1586,10 @@ private struct RecapCover: View {
             .overlay {
                 if let image = preloaded ?? image {
                     Image(platformImage: image).resizable().scaledToFill()
-                        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
                 }
             }
+            // Clip the square, not the image: a filled non-square cover overflows its overlay.
+            .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: corner, style: .continuous)
                 .strokeBorder(palette.edgeSoft, lineWidth: 1))
             // Shadows render offscreen per view — only worth it on the big covers.

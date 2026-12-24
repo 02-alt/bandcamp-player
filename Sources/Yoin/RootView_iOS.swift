@@ -1390,8 +1390,10 @@ struct ExternalAlbumDetailView: View {
 
     private var header: some View {
         VStack(spacing: Space.s4) {
+            // Square first, then capped: the other way round, the cap narrowed a square proposal
+            // to 280 wide but kept its full height, so the cover came out a tall rectangle.
             AlbumArt(album: album, corner: Radius.card)
-                .frame(maxWidth: 280).aspectRatio(1, contentMode: .fit)
+                .aspectRatio(1, contentMode: .fit).frame(maxWidth: 280)
                 .heroShadow()
                 .overlay(alignment: .bottomTrailing) {
                     if !owners.isEmpty { OwnersMacaron(friends: owners, size: 40).padding(Space.s3) }
@@ -1448,28 +1450,49 @@ struct ExternalAlbumDetailView: View {
             .contentShape(Capsule())
     }
 
-    @ViewBuilder private var trackSection: some View {
-        if loadingTracks {
-            HStack { Spacer(); ProgressView(); Spacer() }.padding(.vertical, Space.s4)
-        } else if !tracks.isEmpty {
-            VStack(spacing: 0) {
-                ForEach(Array(tracks.enumerated()), id: \.element.id) { i, t in
-                    Button { player.play(tracks, startAt: i) } label: {
-                        HStack(spacing: Space.s3) {
-                            Text("\(i + 1)").font(.system(size: 13, design: .monospaced))
-                                .foregroundStyle(p.muted2).frame(width: 22, alignment: .trailing)
-                            Text(t.title).font(.system(size: 15)).foregroundStyle(p.muted).lineLimit(1)
-                            Spacer(minLength: 0)
-                            Image(systemName: "play.circle").font(.system(size: 18)).foregroundStyle(p.muted2)
+    /// The owned album page's tracklist (`AlbumTrackRow`): same rows, type, playing bars and
+    /// menus — minus the library-only actions (like, playlists, radio, credits) for a preview.
+    private var trackSection: some View {
+        VStack(alignment: .leading, spacing: Space.s3) {
+            SectionTitle("Tracks")
+            if loadingTracks {
+                OrbLoadingRow(text: "Loading tracks…", size: 64)
+            } else if tracks.isEmpty {
+                Text("Couldn't load tracks for this album.")
+                    .font(.system(size: 13)).foregroundStyle(p.muted)
+                    .frame(maxWidth: .infinity, minHeight: 120)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(tracks.enumerated()), id: \.element.id) { i, t in
+                        AlbumTrackRow(number: i + 1, track: t, playing: isPlaying(t),
+                                      isPlaying: player.isPlaying, duration: t.duration, p: p,
+                                      shareURL: buyURL, menuItems: { trackMenuItems(i, t) }) {
+                            player.play(tracks, startAt: i)
                         }
-                        .padding(.vertical, 10).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                    if i < tracks.count - 1 { Divider().overlay(p.edgeSoft) }
+                    }
                 }
             }
-            .padding(.horizontal, Space.s4)
-            .cardSurface()
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .animation(.easeOut(duration: 0.22), value: loadingTracks)
+    }
+
+    /// The player is on this song: the same track, or the same song of this page's album
+    /// (a re-resolve mints new track ids).
+    private func isPlaying(_ t: Track) -> Bool {
+        guard let c = player.current else { return false }
+        if c.id == t.id { return true }
+        guard let src = c.previewSourceURL, src == album.bandcampItemURL else { return false }
+        if let a = c.trackIndex, let b = t.trackIndex { return a == b }
+        return c.title == t.title
+    }
+
+    private func trackMenuItems(_ i: Int, _ t: Track) -> [AppMenuItem] {
+        [
+            AppMenuItem(title: "Play", systemImage: "play.fill") { player.play(tracks, startAt: i) },
+            AppMenuItem(title: "Play next", systemImage: "text.insert") { player.playNext([t]) },
+            AppMenuItem(title: "Add to queue", systemImage: "text.append") { player.addToQueue([t]) },
+        ]
     }
 
     @ViewBuilder private var infoSection: some View {
