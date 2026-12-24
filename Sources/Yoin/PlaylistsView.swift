@@ -1,5 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import CabinCore
 #if os(iOS)
 import PhotosUI
 #endif
@@ -393,6 +394,7 @@ struct PlaylistsView: View {
                                  albums: pl.albumRefs.prefix(fit).map(spineAlbum),
                                  count: pl.albumRefs.count,
                                  liked: pl.id == AppState.likedAlbumsID,
+                                 backdrop: state.setBackdrop(of: pl),
                                  side: side, spine: spine)
                 }
             }
@@ -628,6 +630,8 @@ private struct PlaylistDetail: View {
     @State private var renameDraft = ""
     @State private var coverPhotoItem: PhotosPickerItem?
     @State private var addAlbumsShown = false
+    /// A set's Edit Cover sheet (background + photo). QA hook: YOIN_SET_COVER=1 opens it.
+    @State private var setCoverShown = false
 
     /// The record currently spinning, if it belongs to this set — drives the header takeover.
     private var nowSpinning: SetAlbum? {
@@ -694,7 +698,7 @@ private struct PlaylistDetail: View {
                         Button { renameDraft = playlist.name; renameShown = true } label: {
                             Label("Rename", systemImage: "pencil")
                         }
-                        Button { pickCover() } label: { Label("Change cover…", systemImage: "photo") }
+                        Button { editCover() } label: { Label("Change cover…", systemImage: "photo") }
                         if playlist.coverImageData != nil {
                             Button { state.setPlaylistCover(playlist.id, data: nil) } label: {
                                 Label("Remove custom cover", systemImage: "photo.badge.arrow.down")
@@ -732,6 +736,21 @@ private struct PlaylistDetail: View {
             })
             .environment(\.palette, p)
         }
+        .sheet(isPresented: $setCoverShown) {
+            SetCoverSheet(playlistID: playlist.id, onChoosePhoto: {
+                // Let the sheet go down before the photo picker comes up.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { pickingCover = true }
+            })
+            .environmentObject(state)
+            .environment(\.palette, p)
+        }
+        .task {
+            guard ProcessInfo.processInfo.environment["YOIN_SET_COVER"] != nil, playlist.kind == .set,
+                  !Self.setCoverHookFired else { return }
+            Self.setCoverHookFired = true
+            try? await Task.sleep(for: .milliseconds(700))
+            setCoverShown = true
+        }
         // Pick playlist covers from the Photos library (not the Files app).
         .photosPicker(isPresented: $pickingCover, selection: $coverPhotoItem, matching: .images, photoLibrary: .shared())
         .onChange(of: coverPhotoItem) { _, item in
@@ -759,7 +778,7 @@ private struct PlaylistDetail: View {
                         }
                 } else {
                     PlaylistMosaic(tracks: playlist.coverTracks, side: 200, custom: playlist.coverImageData)
-                        .onTapGesture { pickCover() }
+                        .onTapGesture { editCover() }
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("Playlist cover")
                         .accessibilityHint("Choose a photo for the cover")
@@ -860,6 +879,15 @@ private struct PlaylistDetail: View {
     #endif
 
     private func pickCover() { pickingCover = true }
+
+    #if os(iOS)
+    nonisolated(unsafe) private static var setCoverHookFired = false
+    /// A set's cover opens Edit Cover (background swatches + photo); a playlist's goes straight to
+    /// the photo picker.
+    private func editCover() {
+        if playlist.kind == .set { setCoverShown = true } else { pickCover() }
+    }
+    #endif
 
     /// Play this record, dispatching to the set or playlist queue builder.
     /// Play this record, dispatching to the set or playlist queue builder. `shuffled` starts at a
@@ -1625,10 +1653,13 @@ struct SetSpineCard: View {
     /// All the records in the set.
     let count: Int
     var liked = false
+    /// The sky behind the name (Edit Cover › Background).
+    var backdrop: SetBackdrop = .standard
     let side: CGFloat
     let spine: CGFloat
     @Environment(\.palette) private var p
-    @State private var tint: Color?
+    /// The pile's spine colours, for the Auto backdrop.
+    @State private var tones: [SetBackdrop.RGB] = []
 
     private static let gap: CGFloat = 0.5
 
@@ -1663,13 +1694,9 @@ struct SetSpineCard: View {
         // Too little room for the name: spread it between the spines so the pile reaches the top.
         let gap = Self.gap + (named ? 0 : max(0, room) / CGFloat(rows))
         ZStack(alignment: .bottom) {
-            p.glassFill
+            // The sky, down to the top of the pile (the horizon): the records are its ground.
+            SetBackdropView(backdrop: backdrop, horizon: max(0, room) / side, tones: tones)
             if named {
-                // The leftover room: the top record's colour fading up, and the set's name.
-                LinearGradient(colors: [(tint ?? .clear).opacity(0.38), .clear], startPoint: .bottom, endPoint: .top)
-                    .frame(height: room)
-                    .frame(maxHeight: .infinity, alignment: .top)
-                    .animation(.easeOut(duration: 0.25), value: tint)
                 label(room: room)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
@@ -1681,17 +1708,22 @@ struct SetSpineCard: View {
                 }
                 if count == 0 {
                     spineShape
-                        .strokeBorder(p.muted2.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                        .strokeBorder(.white.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
                         .frame(width: side, height: spine)
                 }
             }
         }
         .frame(width: side, height: side)
         .clipShape(RoundedRectangle(cornerRadius: CoverGrid.corner, style: .continuous))
-        .task(id: pile.last?.id) {
-            guard let top = pile.last else { tint = nil; return }
-            if let cached = SleeveTone.cached(top) { tint = cached.color; return }
-            tint = await SleeveTone.top(of: top)?.color
+        .task(id: backdrop == .auto ? pile.map(\.id) : []) {
+            guard backdrop == .auto else { return }
+            var out: [SetBackdrop.RGB] = []
+            for album in pile {
+                let tone: SleeveTone.Tone?
+                if let cached = SleeveTone.cached(album) { tone = cached } else { tone = await SleeveTone.top(of: album) }
+                if let c = tone?.color { out.append(SetBackdrop.RGB(color: c)) }
+            }
+            tones = out
         }
     }
 
@@ -1700,7 +1732,8 @@ struct SetSpineCard: View {
             // A big set's last strip of room: the name alone, on one line, centred in it.
             Text(name.uppercased())
                 .font(.system(size: min(side * 0.16, room * 0.62), weight: .heavy).width(.condensed))
-                .foregroundStyle(p.text.opacity(0.88))
+                .foregroundStyle(.white.opacity(0.94))
+                .shadow(color: .black.opacity(0.22), radius: 6, y: 1)
                 .lineLimit(1).minimumScaleFactor(0.6)
                 .padding(.horizontal, side * 0.08)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1714,13 +1747,14 @@ struct SetSpineCard: View {
         VStack(alignment: .leading, spacing: side * 0.02) {
             Text(name.uppercased())
                 .font(.system(size: min(side * 0.16, room * 0.3), weight: .heavy).width(.condensed))
-                .foregroundStyle(p.text.opacity(0.88))
+                .foregroundStyle(.white.opacity(0.94))
+                .shadow(color: .black.opacity(0.22), radius: 6, y: 1)
                 .lineLimit(2).minimumScaleFactor(0.6)
                 .lineSpacing(-2)
             Text(count == 0 ? (liked ? "Heart an album to add it" : "+ Add albums")
                             : (count == 1 ? "1 album" : "\(count) albums"))
                 .font(.system(size: side * 0.065))
-                .foregroundStyle(p.muted)
+                .foregroundStyle(.white.opacity(0.75))
                 .lineLimit(1)
         }
         .padding(side * 0.08)
@@ -1732,11 +1766,230 @@ struct SetSpineCard: View {
     private func moreLine(_ n: Int) -> some View {
         Text("+\(n) more")
             .font(.system(size: 8, weight: .bold).width(.condensed))
-            .foregroundStyle(p.muted)
+            .foregroundStyle(.white.opacity(0.75))
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 6)
             .frame(width: side, height: max(spine, Self.moreHeight))
-            .background(spineShape.fill(p.text.opacity(0.1)))
+            .background(spineShape.fill(.white.opacity(0.1)))
+    }
+}
+#endif
+
+#if os(iOS)
+// MARK: - Set card backgrounds (Edit Cover › Background)
+
+extension SetBackdrop.RGB {
+    var swiftUI: Color { Color(.sRGB, red: r, green: g, blue: b, opacity: 1) }
+    init(color: Color) {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        UIColor(color).getRed(&r, green: &g, blue: &b, alpha: &a)
+        self.init(Double(r), Double(g), Double(b))
+    }
+}
+
+/// Draws a `SetBackdrop` (CabinCore): the sky from the top of the card down to `horizon` (a share of
+/// the height, where the pile starts), the ground below it, its lights, and a light film grain.
+/// Auto blends the set's own spine colours (`tones`).
+struct SetBackdropView: View {
+    let backdrop: SetBackdrop
+    let horizon: CGFloat
+    var tones: [SetBackdrop.RGB] = []
+
+    var body: some View {
+        GeometryReader { g in
+            let w = g.size.width, h = g.size.height
+            let hz = min(1, max(0.08, horizon))
+            ZStack(alignment: .topLeading) {
+                if backdrop == .auto {
+                    autoSky(w: w, h: h)
+                } else {
+                    LinearGradient(stops: backdrop.sky.map { .init(color: $0.color.swiftUI, location: $0.at * hz) }
+                                   + [.init(color: backdrop.ground.swiftUI, location: min(1, hz + 0.001))],
+                                   startPoint: .top, endPoint: .bottom)
+                }
+                ForEach(Array(backdrop.glows.enumerated()), id: \.offset) { _, light in
+                    EllipticalGradient(colors: [light.color.swiftUI.opacity(light.opacity), .clear])
+                        .frame(width: w * light.width, height: h * light.height)
+                        .position(x: w * light.x, y: h * (hz - light.dy))
+                }
+                FilmGrain().opacity(backdrop.grain).blendMode(.overlay)
+            }
+            .frame(width: w, height: h)
+            .clipped()
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    /// Three soft lights in the set's most colourful spine tones, over a dark base.
+    private func autoSky(w: CGFloat, h: CGFloat) -> some View {
+        let c = SetBackdrop.autoPalette(tones).map(\.swiftUI)
+        return ZStack {
+            LinearGradient(colors: [SetBackdrop.RGB(26, 26, 32).swiftUI, backdrop.ground.swiftUI],
+                           startPoint: .top, endPoint: .bottom)
+            EllipticalGradient(colors: [c[0], .clear]).frame(width: w * 1.6, height: h * 1.3).position(x: w * 0.12, y: h * 0.08)
+            EllipticalGradient(colors: [c[1], .clear]).frame(width: w * 1.4, height: h * 1.2).position(x: w * 0.95, y: h * 0.32)
+            EllipticalGradient(colors: [c[2], .clear]).frame(width: w * 1.6, height: h * 1.0).position(x: w * 0.5, y: h * 0.88)
+        }
+    }
+}
+
+/// A light, static film grain (one tiled noise texture, made once).
+struct FilmGrain: View {
+    nonisolated(unsafe) private static let tile: CGImage? = {
+        let n = 128
+        var px = [UInt8](repeating: 0, count: n * n * 4)
+        for i in 0..<(n * n) {
+            let v = UInt8.random(in: 0...255)
+            px[i * 4] = v; px[i * 4 + 1] = v; px[i * 4 + 2] = v; px[i * 4 + 3] = 255
+        }
+        return px.withUnsafeMutableBytes { buf in
+            CGContext(data: buf.baseAddress, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
+                      space: CGColorSpaceCreateDeviceRGB(),
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage()
+        }
+    }()
+
+    var body: some View {
+        if let t = Self.tile {
+            Image(decorative: t, scale: 2).resizable(resizingMode: .tile)
+        }
+    }
+}
+
+/// Edit Cover for a set: a live preview of the card, the Background swatches (Dusk by default),
+/// then Choose Photo… / Remove Photo. A photo replaces the spines, as before. Picking a background
+/// saves it for the set at once; Done closes.
+struct SetCoverSheet: View {
+    let playlistID: UUID
+    /// Close the sheet and open the photo picker (the page's existing crop flow).
+    let onChoosePhoto: () -> Void
+    @EnvironmentObject var state: AppState
+    @Environment(\.palette) private var p
+    @Environment(\.dismiss) private var dismiss
+    @State private var tones: [SetBackdrop.RGB] = []
+
+    private var playlist: Playlist? {
+        playlistID == AppState.likedAlbumsID ? state.likedAlbumsSet : state.playlists.first { $0.id == playlistID }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let pl = playlist {
+                    Section {
+                        preview(pl)
+                            .frame(maxWidth: .infinity)
+                            .listRowBackground(Color.clear)
+                    }
+                    Section {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 16) {
+                            ForEach(SetBackdrop.allCases) { swatch($0, pl) }
+                        }
+                        .padding(.vertical, 8)
+                    } header: {
+                        Text("Background")
+                    } footer: {
+                        if pl.coverImageData != nil {
+                            Text("Your photo shows instead. Remove it to use a background.")
+                        } else {
+                            Text("Auto mixes the colours of the set’s own records.")
+                        }
+                    }
+                    if pl.id != AppState.likedAlbumsID {
+                        Section {
+                            Button { dismiss(); onChoosePhoto() } label: {
+                                Label("Choose Photo…", systemImage: "photo")
+                            }
+                            if pl.coverImageData != nil {
+                                Button(role: .destructive) {
+                                    withAnimation { state.setPlaylistCover(pl.id, data: nil) }
+                                } label: {
+                                    Label("Remove Photo", systemImage: "trash")
+                                }
+                            }
+                        } footer: {
+                            Text("A photo replaces the spines.")
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Edit Cover")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done", systemImage: "checkmark", role: .confirm) { dismiss() }
+                }
+            }
+        }
+        .tint(p.accent)
+        .task(id: playlist?.albumRefs.map(\.id) ?? []) {
+            guard let pl = playlist else { return }
+            var out: [SetBackdrop.RGB] = []
+            for ref in pl.albumRefs.prefix(13) {
+                let a = album(ref)
+                let tone: SleeveTone.Tone?
+                if let cached = SleeveTone.cached(a) { tone = cached } else { tone = await SleeveTone.top(of: a) }
+                if let c = tone?.color { out.append(SetBackdrop.RGB(color: c)) }
+            }
+            tones = out
+        }
+    }
+
+    private func preview(_ pl: Playlist) -> some View {
+        let side: CGFloat = 210
+        let spine = StackDeck.boardShare * side
+        return Group {
+            if let custom = pl.coverImageData {
+                PlaylistMosaic(tracks: [], side: side, custom: custom)
+            } else {
+                SetSpineCard(name: pl.name,
+                             albums: pl.albumRefs.prefix(SetSpineCard.lines(side: side, spine: spine)).map(album),
+                             count: pl.albumRefs.count,
+                             liked: pl.id == AppState.likedAlbumsID,
+                             backdrop: state.setBackdrop(of: pl),
+                             side: side, spine: spine)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: CoverGrid.corner, style: .continuous))
+        .shadow(color: .black.opacity(0.35), radius: 16, y: 8)
+        .padding(.vertical, Space.s2)
+        .animation(.easeInOut(duration: 0.25), value: state.setBackdrop(of: pl))
+    }
+
+    private func swatch(_ b: SetBackdrop, _ pl: Playlist) -> some View {
+        let on = state.setBackdrop(of: pl) == b
+        return Button {
+            Haptics.selection()
+            state.setSetBackdrop(pl.id, b)
+        } label: {
+            VStack(spacing: 6) {
+                SetBackdropView(backdrop: b, horizon: 0.78, tones: tones)
+                    .frame(width: 54, height: 54)
+                    .clipShape(Circle())
+                    .overlay(Circle().strokeBorder(.white.opacity(0.14), lineWidth: 1))
+                    .padding(4)
+                    .overlay(Circle().strokeBorder(p.text, lineWidth: 2).opacity(on ? 1 : 0))
+                Text(b.name)
+                    .font(.caption.weight(on ? .semibold : .regular))
+                    .foregroundStyle(on ? p.text : p.muted)
+                    .lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(b.name)
+        .accessibilityAddTraits(on ? [.isSelected] : [])
+    }
+
+    /// A set's record as a library album (the live one, or rebuilt from what the set stored).
+    private func album(_ ref: SetAlbum) -> Album {
+        if let live = state.album(id: ref.id) { return live }
+        var a = Album(title: ref.title, artist: ref.artist, year: "", format: "", lossless: false, g0: ref.g0, g1: ref.g1)
+        a.id = ref.id
+        a.artworkURL = ref.artworkURL
+        a.artworkData = ref.artworkData
+        return a
     }
 }
 #endif

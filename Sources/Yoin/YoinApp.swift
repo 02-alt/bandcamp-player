@@ -1,4 +1,5 @@
 import SwiftUI
+import CabinCore
 
 #if canImport(AppKit)
 import AppKit
@@ -1150,6 +1151,27 @@ final class AppState: ObservableObject {
         guard let i = playlists.firstIndex(where: { $0.id == id }) else { return }
         playlists[i].coverImageData = data
         persistPlaylists()
+    }
+
+    /// A set's card background (Edit Cover › Background). The virtual Liked Albums set keeps its
+    /// choice in the defaults, as it has no stored record.
+    func setSetBackdrop(_ id: UUID, _ backdrop: SetBackdrop) {
+        if id == AppState.likedAlbumsID {
+            UserDefaults.standard.set(backdrop.rawValue, forKey: "cabin.likedAlbumsBackground")
+            objectWillChange.send()
+            return
+        }
+        guard let i = playlists.firstIndex(where: { $0.id == id }) else { return }
+        playlists[i].setBackground = backdrop == .standard ? nil : backdrop.rawValue
+        persistPlaylists()
+    }
+
+    /// The background a set's card shows.
+    func setBackdrop(of pl: Playlist) -> SetBackdrop {
+        if pl.id == AppState.likedAlbumsID {
+            return SetBackdrop.resolve(UserDefaults.standard.string(forKey: "cabin.likedAlbumsBackground"))
+        }
+        return SetBackdrop.resolve(playlists.first { $0.id == pl.id }?.setBackground ?? pl.setBackground)
     }
 
     /// Add every track of an album to a playlist (resolving titles/order).

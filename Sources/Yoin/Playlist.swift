@@ -48,6 +48,9 @@ struct Playlist: Identifiable, Codable, Equatable {
     var createdAt: Date = Date()
     /// A user-chosen cover image (PNG), overriding the auto-generated cover mosaic.
     var coverImageData: Data?
+    /// A set's card background (`SetBackdrop` raw value, in CabinCore); nil = the standard Dusk.
+    /// Optional so existing records decode unchanged; the Mac saves the same field.
+    var setBackground: String?
     /// When set, this is a smart playlist whose tracks are recomputed from a rule (read-only).
     /// Optional so existing on-disk records decode unchanged.
     var smart: SmartRule?
