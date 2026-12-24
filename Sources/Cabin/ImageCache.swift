@@ -5,7 +5,7 @@ import CabinCore
 extension URL {
     /// Rewrite a Bandcamp CDN cover URL to a different size code. Covers are stored/synced at
     /// `_16` (700×700) for the grid; `_10` is 1200×1200 and `_0` the original — those are what the
-    /// fullscreen hero, art mode and the tap-to-zoom lightbox should show instead of an upscaled
+    /// fullscreen hero and the tap-to-zoom lightbox should show instead of an upscaled
     /// thumbnail. Non-Bandcamp URLs (and anything not matching the `_NN.jpg` suffix) pass through
     /// unchanged, so embedded/local artwork is never touched.
     func bcImageSize(_ code: Int) -> URL {

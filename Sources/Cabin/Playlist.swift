@@ -45,6 +45,8 @@ struct Playlist: Identifiable, Codable, Equatable {
     var createdAt: Date = Date()
     /// A user-chosen cover image (PNG), overriding the auto-generated cover mosaic.
     var coverImageData: Data?
+    /// A set's card background (`SetBackdrop` raw value, CabinCore); nil = Dusk. Same key as the iPhone's.
+    var setBackground: String? = nil
     /// When set, this is an auto-generated ("smart") playlist: its `tracks` are recomputed
     /// from listening history and are not hand-editable. `nil` = an ordinary playlist.
     var smart: SmartRule?
@@ -66,6 +68,7 @@ struct Playlist: Identifiable, Codable, Equatable {
         albumRefs = try c.decodeIfPresent([SetAlbum].self, forKey: .albumRefs) ?? []
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
         coverImageData = try c.decodeIfPresent(Data.self, forKey: .coverImageData)
+        setBackground = try c.decodeIfPresent(String.self, forKey: .setBackground)
         // A recipe that no longer exists (By Tempo) leaves an ordinary playlist with the tracks it had.
         smart = (try? c.decodeIfPresent(SmartRule.self, forKey: .smart)) ?? nil
     }

@@ -160,6 +160,8 @@ struct StackDeck: View {
     static let corner: CGFloat = 3
     static let faceShape = UnevenRoundedRectangle(bottomLeadingRadius: corner, bottomTrailingRadius: corner, style: .continuous)
     static let spineShape = UnevenRoundedRectangle(topLeadingRadius: corner, topTrailingRadius: corner, style: .continuous)
+    /// Spine thickness as a share of the sleeve's width.
+    static var boardShare: CGFloat { CGFloat(board) }
 
     /// Spine height : sleeve width.
     static var spineRatio: CGFloat { CGFloat(board) }
@@ -478,6 +480,9 @@ private final class StackPointer {
 /// with the artist and album printed along it, like the spines in a record crate.
 struct SleeveSpine: View {
     let album: Album
+    /// The radius of the spine's back corners: the crate's 3 pt by default; smaller copies of the
+    /// spine (a Set card's) pass one in proportion to their thickness.
+    var corner: CGFloat = StackDeck.corner
     @State private var sampled: SleeveTone.Tone?
 
     var body: some View {
@@ -507,7 +512,7 @@ struct SleeveSpine: View {
                 .padding(.horizontal, h * 0.6)
             }
         }
-        .clipShape(StackDeck.spineShape)
+        .clipShape(UnevenRoundedRectangle(topLeadingRadius: corner, topTrailingRadius: corner, style: .continuous))
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         // The cover decodes alongside the spine; pick its colour up as soon as it's in.

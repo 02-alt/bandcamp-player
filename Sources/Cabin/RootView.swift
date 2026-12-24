@@ -67,7 +67,7 @@ struct RootView: View {
     /// subtree below for the few views that read pixels.
     @ObservedObject var windowMetrics: WindowMetrics
     @State private var dropTargeted = false
-    /// The library's size, frozen while a full-window screen (Now Playing, Art mode, First Listen)
+    /// The library's size, frozen while a full-window screen (Now Playing, First Listen)
     /// covers it — so resizing the window doesn't re-lay-out the hidden library every step (it
     /// doubled the per-step resize cost). Unfrozen (one relayout) when it's uncovered again.
     @State private var frozenPanelSize: CGSize?
@@ -77,7 +77,7 @@ struct RootView: View {
     private final class SizeBox { var size: CGSize = .zero }
 
     private var panelCovered: Bool {
-        player.expanded || player.artMode || state.firstListenAlbum != nil
+        player.expanded || state.firstListenAlbum != nil
     }
 
     /// Keeps a SwiftUI-managed window toolbar present at all times (for the tall ~52pt title strip —
@@ -101,7 +101,7 @@ struct RootView: View {
         }
     }
 
-    /// Now Playing, Art mode, First Listen, the unbox reveal or the map covers the whole window.
+    /// Now Playing, First Listen, the unbox reveal or the map covers the whole window.
     private var fullScreenOverlay: Bool { state.fullScreenOverlay(player) }
     private var detailOpen: Bool {
         state.anyDetailOpen
@@ -112,7 +112,7 @@ struct RootView: View {
     }
     private var escClosesOverlay: Bool {
         (state.firstListenAlbum != nil || state.showNewAlbumReveal || player.expanded)
-            && !player.artMode && !state.paletteOpen && state.playlistDraft == nil
+            && !state.paletteOpen && state.playlistDraft == nil
             && state.receiptMonth == nil && !state.queueOpen && !state.friendsOpen
             && !state.mapOpen && !state.radioQueueOpen
             && (state.coverActivity?.hidden ?? true)   // the activity overlay owns Esc while up
@@ -127,10 +127,11 @@ struct RootView: View {
         }
     }
 
-    /// Back closes the page on top of the detail stack.
+    /// Back closes the page on top of the detail stack — and reopens what it was opened from
+    /// (Now Playing, search, Up Next…), so you land where you clicked.
     private func closeTopDetail() {
         guard detailOpen else { state.closePlaylistPage(); return }   // a page over the Playlists hub
-        withAnimation(.easeInOut(duration: 0.2)) { state.detail.pop() }
+        withAnimation(.easeInOut(duration: 0.2)) { state.goBack(player: player) }
     }
 
     var body: some View {
@@ -149,7 +150,7 @@ struct RootView: View {
         // reduces to a single row first — see PlayerBar — then disappears here.)
         let tinyWindow = state.screen == .crate && state.windowHeight < 380
         ZStack {
-            // The shared ambient (same as Now Playing and Art mode). Flat on the recap.
+            // The shared ambient (same as Now Playing). Flat on the recap.
             AmbientBackground(album: state.nowPlayingAlbum, palette: p, themed: !onRecap)
 
             ZStack {
@@ -189,12 +190,19 @@ struct RootView: View {
                     .environment(\.palette, p)
             }
             .sheet(isPresented: $state.showSlowedReverbPanel) {
-                SlowedReverbPanel { state.showSlowedReverbPanel = false }
+                SlowedReverbPanel(page: $state.fxPanelPage) { state.showSlowedReverbPanel = false }
                     .environmentObject(player)
+                    .environmentObject(state)
                     .environment(\.palette, p)
             }
-            // Right-click ▸ Slowed + Reverb ▸ Customise… (works from every Now Playing surface).
+            // Right-click ▸ Slowed + Reverb ▸ Customise… / Equalizer ▸ Edit Equalizer… (works from
+            // every Now Playing surface).
             .onReceive(NotificationCenter.default.publisher(for: .openSlowedReverbFX)) { _ in
+                state.fxPanelPage = .slowed
+                state.showSlowedReverbPanel = true
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .openEqualizerFX)) { _ in
+                state.fxPanelPage = .equalizer
                 state.showSlowedReverbPanel = true
             }
             .onChange(of: panelCovered) { _, covered in
@@ -266,15 +274,6 @@ struct RootView: View {
                     .environment(\.palette, p)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                     .zIndex(110)
-            }
-
-            // Fullscreen art mode — a full takeover, so it sits above everything, including the
-            // standalone First Listen (zIndex 510) and the unbox reveal, both of which can open it.
-            if player.artMode {
-                ArtModeView()
-                    .environment(\.palette, p)
-                    .transition(.opacity)
-                    .zIndex(520)
             }
 
 
@@ -464,9 +463,9 @@ struct ToolbarSearchField: View {
 }
 
 extension AppState {
-    /// Now Playing, Art mode, First Listen, the unbox reveal or the map covers the whole window.
+    /// Now Playing, First Listen, the unbox reveal or the map covers the whole window.
     func fullScreenOverlay(_ player: PlayerEngine) -> Bool {
-        player.expanded || player.artMode || firstListenAlbum != nil
+        player.expanded || firstListenAlbum != nil
             || showNewAlbumReveal || mapOpen || isInitialLoading || (radioQueueOpen && radioActive)
     }
 

@@ -18,8 +18,8 @@ struct WishlistView: View {
     @State private var shown = 20
 
     var body: some View {
+        // No page title: the toolbar's tab switch already says Wishlist.
         VStack(spacing: Space.s4) {
-            header
             if BandcampFriday.isToday() { bandcampFridayBanner }
             content
         }
@@ -47,17 +47,17 @@ struct WishlistView: View {
         .accessibilityLabel("It's Bandcamp Friday. Buy today and the artist keeps about 100 percent.")
     }
 
-    /// Page title like Playlists'. Refresh lives in View ▸ Refresh Wishlist (⌘R), not on the page.
-    private var header: some View {
-        PageTitle(text: "Wishlist") {
-            if case .loaded = state.wishlistLoad, !state.wishlist.isEmpty {
-                Text("\(state.wishlist.count) albums").font(.uiTitle3).foregroundStyle(p.muted2)
-            }
-        } trailing: {
-            // Loading feedback that survives a refresh: the full-screen loader only shows on the
-            // very first (empty) load, so without this a refresh over an existing list showed nothing.
-            if case .loading = state.wishlistLoad, !state.wishlist.isEmpty { OrbLoader(size: 16) }
+    /// The count, small and quiet above the grid (the page has no title). Refresh lives in
+    /// View ▸ Refresh Wishlist (⌘R); a refresh over an existing list shows its loader here, since
+    /// the full-screen loader only shows on the very first (empty) load.
+    private var countLine: some View {
+        HStack(spacing: Space.s2) {
+            Text(state.wishlist.count == 1 ? "1 album" : "\(state.wishlist.count) albums")
+                .font(.uiSubheadline.weight(.medium)).foregroundStyle(p.muted)
+            if case .loading = state.wishlistLoad { OrbLoader(size: 12) }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder private var content: some View {
@@ -100,12 +100,14 @@ struct WishlistView: View {
 
     private var grid: some View {
         ScrollView {
+            countLine
+                .padding(.top, Space.s4)
+                .padding(.bottom, Space.s3)
             LazyVGrid(columns: layout.columns, alignment: .leading, spacing: layout.spacing) {
                 ForEach(state.wishlist.prefix(shown)) { album in
                     WishlistCard(album: album)
                 }
             }
-            .padding(.top, Space.s2)
 
             if state.wishlist.count > shown {
                 Button {
@@ -125,6 +127,7 @@ struct WishlistView: View {
         .runsUnderPlayer()
         .scrollIndicators(.never)
         .pageBleed()
+        .dissolveTop()   // under the toolbar, like Playlists
         .measureWidth { gridWidth = $0 }
         // A refresh (or first load) resets paging back to the first page.
         .onChange(of: state.wishlist.count) { _, _ in shown = pageSize }

@@ -28,6 +28,8 @@ struct AlbumDetailView: View {
     @State private var editCreditsShown = false    // editable credits panel (right-click ▸ Manage)
     @State private var editShown = false
     @State private var trackRef: TrackRef?
+    /// The credits sheet a credited name was clicked in — reopened when Back returns here.
+    @State private var sheetToReopen: (credits: Bool, edit: Bool, track: TrackRef?)? = nil
     @State private var coverZoomed = false
     @Environment(\.isTopDetail) private var isTopDetail
     @Environment(\.accessibilityReduceMotion) private var zoomReduceMotion
@@ -177,7 +179,17 @@ struct AlbumDetailView: View {
         }
         // A credited name was clicked inside a credits sheet: close the sheets so the profile shows.
         .onChange(of: state.openedCreditPerson) { _, key in
-            if key != nil { creditsShown = false; editCreditsShown = false; trackRef = nil }
+            guard key != nil, creditsShown || editCreditsShown || trackRef != nil else { return }
+            sheetToReopen = (creditsShown, editCreditsShown, trackRef)
+            creditsShown = false; editCreditsShown = false; trackRef = nil
+        }
+        // Back to this page: reopen that sheet, so you're where you clicked the name.
+        .onChange(of: isTopDetail) { _, top in
+            guard top, let s = sheetToReopen else { return }
+            sheetToReopen = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                creditsShown = s.credits; editCreditsShown = s.edit; trackRef = s.track
+            }
         }
         .sheet(isPresented: $editCreditsShown) {
             CreditsSheet(albumID: album.id, readOnly: false)
