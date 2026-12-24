@@ -18,6 +18,24 @@ final class PlaybackClock: ObservableObject {
     @Published var duration: Double = 0
 }
 
+/// The effect amounts a slider sets many times a second (speed, pitch, reverb, mix, room amount,
+/// crackle level, the EQ curve). Split out of `PlayerEngine` like `PlaybackClock`: a drag tick
+/// used to republish the engine and redraw every screen that observes it (root, Now Playing, the
+/// album page, the crate). Now only the views that SHOW an amount observe this
+/// (`@EnvironmentObject var fx: FXLevels`). Write through `PlayerEngine` (its setters push the
+/// sound and save the value), never here directly.
+@MainActor
+final class FXLevels: ObservableObject {
+    @Published var speed: Double = 1.0
+    @Published var pitch: Double = UserDefaults.standard.double(forKey: djPitchKey)
+    @Published var reverbMix: Double = UserDefaults.standard.double(forKey: djReverbKey)
+    @Published var fxMix: Double = 1
+    @Published var roomAmount: Double = 1
+    @Published var crackleLevel: Double = 0.5
+    @Published var eqCustomGains: [Float] = []
+    @Published var albumEQ: AlbumEQ?
+}
+
 @MainActor
 final class PlayerEngine: ObservableObject {
     @Published var queue: [Track] = []
@@ -54,23 +72,32 @@ final class PlayerEngine: ObservableObject {
             switchEngineForDJChange()
         }
     }
+    /// The slider-driven amounts live on `fx` (see `FXLevels`); these proxy to it, so call sites and
+    /// `$player.speed` bindings keep working while a drag only redraws the views that show them.
+    let fx = FXLevels()
     /// Playback speed multiplier (1.0 = normal). Only meaningful in DJ mode.
-    @Published var speed: Double = 1.0 { didSet { applyRate() } }
+    var speed: Double {
+        get { fx.speed }
+        set { fx.speed = newValue; applyRate() }
+    }
     /// Extra pitch shift in semitones on top of the speed-coupled drop (0 = none). Applies to
     /// the varispeed engine only (downloaded files); AVPlayer streams get the speed drop alone.
-    @Published var pitch: Double = UserDefaults.standard.double(forKey: djPitchKey) {
-        didSet { UserDefaults.standard.set(pitch, forKey: djPitchKey); vari.pitchSemitones = livePitch }
+    var pitch: Double {
+        get { fx.pitch }
+        set { fx.pitch = newValue; persistSoon(newValue, forKey: djPitchKey); vari.pitchSemitones = livePitch }
     }
     /// Reverb wet/dry mix, 0 (dry) … 100 (fully wet). Varispeed engine only.
-    @Published var reverbMix: Double = UserDefaults.standard.double(forKey: djReverbKey) {
-        didSet { UserDefaults.standard.set(reverbMix, forKey: djReverbKey); vari.reverbMix = liveReverb }
+    var reverbMix: Double {
+        get { fx.reverbMix }
+        set { fx.reverbMix = newValue; persistSoon(newValue, forKey: djReverbKey); vari.reverbMix = liveReverb }
     }
 
     // MARK: Mix + Bypass (the Effects sheet's last row)
     /// How much of the effects' wet signal you hear, 0 … 1: scales the reverb, the room amount and
     /// the crackle level together (speed and pitch aren't a blend, so they stay). Persisted.
-    @Published var fxMix: Double = PlayerEngine.loadFXMix() {
-        didSet { UserDefaults.standard.set(min(1, max(0, fxMix)), forKey: "cabin.fxMix"); applyLiveFX() }
+    var fxMix: Double {
+        get { fx.fxMix }
+        set { fx.fxMix = newValue; persistSoon(min(1, max(0, newValue)), forKey: "cabin.fxMix"); applyLiveFX() }
     }
     private static func loadFXMix() -> Double {
         UserDefaults.standard.object(forKey: "cabin.fxMix") == nil
@@ -109,7 +136,10 @@ final class PlayerEngine: ObservableObject {
         didSet { UserDefaults.standard.set(eqPresetName, forKey: "yoin.eqPreset"); refreshDSP() }
     }
     /// The user's hand-tuned band gains (dB), used when the preset is "Custom".
-    @Published var eqCustomGains: [Float] = PlayerEngine.loadCustomGains()
+    var eqCustomGains: [Float] {
+        get { fx.eqCustomGains }
+        set { fx.eqCustomGains = newValue }
+    }
     /// Supplies the now-playing album's genre for the "Auto" EQ preset.
     var currentGenre: (@MainActor () -> String?)?
 
@@ -123,10 +153,12 @@ final class PlayerEngine: ObservableObject {
         didSet { UserDefaults.standard.set(roomPresetName, forKey: "yoin.roomPreset"); refreshDSP() }
     }
     /// Effect strength for the room DSP, 0 (barely there) … 1 (full). Applied as a wet/dry mix.
-    @Published var roomAmount: Double = PlayerEngine.loadRoomAmount() {
-        didSet {
+    var roomAmount: Double {
+        get { fx.roomAmount }
+        set {
+            fx.roomAmount = newValue
             let v = min(1, max(0, roomAmount))
-            UserDefaults.standard.set(v, forKey: "yoin.roomAmount")
+            persistSoon(v, forKey: "yoin.roomAmount")
             let m = roomMix
             activeEQs.removeAll { $0.eq == nil }
             for box in activeEQs { box.eq?.setAmount(m) }
@@ -147,10 +179,12 @@ final class PlayerEngine: ObservableObject {
         didSet { UserDefaults.standard.set(vinylCrackle, forKey: "vinylCrackle"); applyCrackle() }
     }
     /// How loud the surface noise sits under the music, 0 … 1 (0.5 = the Mac's fixed level).
-    @Published var crackleLevel: Double = PlayerEngine.loadCrackleLevel() {
-        didSet {
+    var crackleLevel: Double {
+        get { fx.crackleLevel }
+        set {
+            fx.crackleLevel = newValue
             let v = min(1, max(0, crackleLevel))
-            UserDefaults.standard.set(v, forKey: "cabin.crackleLevel")
+            persistSoon(v, forKey: "cabin.crackleLevel")
             activeEQs.removeAll { $0.eq == nil }
             let c = liveCrackleLevel
             for box in activeEQs { box.eq?.setCrackleLevel(c) }
@@ -225,7 +259,10 @@ final class PlayerEngine: ObservableObject {
     // MARK: Per-album EQ ("Keep for this album")
 
     /// The playing album's kept EQ, loaded when one of its songs starts. nil = the global preset.
-    @Published private(set) var albumEQ: AlbumEQ?
+    private(set) var albumEQ: AlbumEQ? {
+        get { fx.albumEQ }
+        set { fx.albumEQ = newValue }
+    }
     private var albumEQKey: String?
     private var albumEQs: [String: AlbumEQ] = {
         guard let d = UserDefaults.standard.data(forKey: "cabin.eqAlbums"),
@@ -279,7 +316,7 @@ final class PlayerEngine: ObservableObject {
     }
 
     private func persistAlbumEQs() {
-        if let d = try? JSONEncoder().encode(albumEQs) { UserDefaults.standard.set(d, forKey: "cabin.eqAlbums") }
+        if let d = try? JSONEncoder().encode(albumEQs) { persistSoon(d, forKey: "cabin.eqAlbums") }
     }
 
     /// A song is starting: load its album's kept EQ (or drop the last album's). No DSP refresh —
@@ -312,7 +349,7 @@ final class PlayerEngine: ObservableObject {
             return
         }
         eqCustomGains = g
-        UserDefaults.standard.set(g.map { String($0) }.joined(separator: ","), forKey: "yoin.eqCustom")
+        persistSoon(g.map { String($0) }.joined(separator: ","), forKey: "yoin.eqCustom")
         if eqPresetName != "Custom" { eqPresetName = "Custom" } else { refreshDSP() }
     }
 
@@ -435,9 +472,41 @@ final class PlayerEngine: ObservableObject {
     }
 
     init() {
+        fx.fxMix = Self.loadFXMix()
+        fx.roomAmount = Self.loadRoomAmount()
+        fx.crackleLevel = Self.loadCrackleLevel()
+        fx.eqCustomGains = Self.loadCustomGains()
         #if os(iOS)
         observeAudioSession()
+        // Save a drag's last value before the app can be suspended or killed.
+        NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.flushDefaults() }
+        }
         #endif
+    }
+
+    // MARK: Saving slider values
+
+    private var pendingDefaults: [String: Any] = [:]
+    private var flushTask: Task<Void, Never>?
+
+    /// A slider drag sets its value many times a second: save the last one once the hand rests
+    /// (and when the app leaves the foreground), not a UserDefaults write per tick.
+    private func persistSoon(_ value: Any, forKey key: String) {
+        pendingDefaults[key] = value
+        flushTask?.cancel()
+        flushTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            self?.flushDefaults()
+        }
+    }
+
+    func flushDefaults() {
+        flushTask?.cancel(); flushTask = nil
+        for (key, value) in pendingDefaults { UserDefaults.standard.set(value, forKey: key) }
+        pendingDefaults.removeAll()
     }
 
     func toggle() {
@@ -681,8 +750,9 @@ final class PlayerEngine: ObservableObject {
         player = p
 
         let interval = CMTime(seconds: 0.2, preferredTimescale: 600)
+        // Delivered on the main queue: run inline rather than scheduling a Task per tick.
         timeObserver = p.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
-            Task { @MainActor in
+            MainActor.assumeIsolated {
                 guard let self, !self.djActive else { return }
                 self.currentTime = time.seconds.isFinite ? time.seconds : 0
                 // Preview cap: stop at the limit and hand off to the buy wall (once per track).
@@ -801,8 +871,9 @@ final class PlayerEngine: ObservableObject {
 
     private func startPositionTimer() {
         stopPositionTimer()
+        // Scheduled on the main run loop: run inline rather than scheduling a Task per tick.
         positionTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
-            Task { @MainActor in
+            MainActor.assumeIsolated {
                 guard let self, self.djActive, self.isPlaying else { return }
                 self.currentTime = min(self.duration, self.vari.currentSeconds)
             }

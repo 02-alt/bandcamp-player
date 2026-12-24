@@ -430,8 +430,8 @@ struct SettingsView: View {
 
             // Playback
             Section {
-                NavigationLink { equalizerScreen } label: { Label("Equalizer", systemImage: "slider.horizontal.3") }
-                NavigationLink { djScreen } label: { Label("Slowed + Reverb", systemImage: "dial.medium") }
+                NavigationLink { FXObserving { equalizerScreen } } label: { Label("Equalizer", systemImage: "slider.horizontal.3") }
+                NavigationLink { FXObserving { djScreen } } label: { Label("Slowed + Reverb", systemImage: "dial.medium") }
                 // Light mode is off pending its redesign: Dark is the only theme, so no screen.
                 if AppState.lightModeEnabled {
                     NavigationLink { appearanceScreen } label: { Label("Appearance", systemImage: "paintbrush") }
@@ -1072,5 +1072,15 @@ struct SettingsHeader: View {
     var body: some View {
         Text(title).font(.footnote).foregroundStyle(p.muted).textCase(.uppercase)
     }
+}
+#endif
+
+#if os(iOS)
+/// Redraws `content` when an effect amount changes (`FXLevels`), so the Equalizer and Slowed +
+/// Reverb pages follow their sliders without the whole Settings form observing every drag tick.
+private struct FXObserving<Content: View>: View {
+    @EnvironmentObject private var fx: FXLevels
+    @ViewBuilder let content: () -> Content
+    var body: some View { content() }
 }
 #endif

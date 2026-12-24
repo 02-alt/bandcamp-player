@@ -48,6 +48,7 @@ struct YoinApp: App {
                 .environmentObject(state)
                 .environmentObject(player)
                 .environmentObject(player.clock)
+                .environmentObject(player.fx)
                 .environmentObject(updater)
                 .preferredColorScheme(state.scheme)
                 .frame(minWidth: 720, idealWidth: 1180, minHeight: 540, idealHeight: 760)
@@ -113,6 +114,7 @@ struct YoinApp: App {
                 .environmentObject(state)
                 .environmentObject(player)
                 .environmentObject(player.clock)
+                .environmentObject(player.fx)
                 .preferredColorScheme(state.scheme)
                 .onAppear {
                     // System Now Playing panel + remote controls (lock screen / Control Center).
