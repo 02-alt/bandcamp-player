@@ -34,8 +34,8 @@ struct PlayerBar: View {
                 }.buttonStyle(.soft)
                 Button { openNowPlayingAlbum() } label: {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(title).font(.system(size: 13, weight: .bold)).lineLimit(1)
-                        Text(artist).font(.system(size: 12)).foregroundStyle(p.muted).lineLimit(1)
+                        Text(title).scaledFont(13, weight: .bold).lineLimit(1)
+                        Text(artist).scaledFont(12).foregroundStyle(p.muted).lineLimit(1)
                     }
                     .contentShape(Rectangle())
                 }
@@ -47,11 +47,11 @@ struct PlayerBar: View {
             VStack(spacing: Space.s2) {
                 HStack(spacing: Space.s5) {
                     Button { player.prev() } label: {
-                        Image(systemName: "backward.fill").font(.system(size: 15))
+                        Image(systemName: "backward.fill").scaledFont(15)
                             .foregroundStyle(player.current == nil ? p.muted2 : p.muted)
                     }.buttonStyle(.soft).disabled(player.current == nil)
                     Button { playOrToggle() } label: {
-                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 13))
+                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").scaledFont(13)
                             .foregroundStyle(p.accentInk)
                             .contentTransition(.symbolEffect(.replace))
                             .symbolEffect(.bounce, value: player.isPlaying)
@@ -59,7 +59,7 @@ struct PlayerBar: View {
                             .background(Circle().fill(p.accent))
                     }.buttonStyle(.soft)
                     Button { player.next() } label: {
-                        Image(systemName: "forward.fill").font(.system(size: 15))
+                        Image(systemName: "forward.fill").scaledFont(15)
                             .foregroundStyle(player.hasNext ? p.muted : p.muted2)
                     }.buttonStyle(.soft).disabled(!player.hasNext)
                 }
@@ -70,7 +70,7 @@ struct PlayerBar: View {
             HStack(spacing: Space.s4) {
                 Button { state.toggleFavourite(activeAlbum.id) } label: {
                     Image(systemName: activeAlbum.isFavourite ? "heart.fill" : "heart")
-                        .font(.system(size: 14))
+                        .scaledFont(14)
                         .foregroundStyle(activeAlbum.isFavourite ? p.text : p.muted)
                         .contentTransition(.symbolEffect(.replace))
                         .symbolEffect(.bounce, value: activeAlbum.isFavourite)
@@ -81,18 +81,18 @@ struct PlayerBar: View {
                 Button {
                     withAnimation(.easeInOut(duration: 0.2)) { state.queueOpen.toggle() }
                 } label: {
-                    Image(systemName: "list.bullet").font(.system(size: 13))
+                    Image(systemName: "list.bullet").scaledFont(13)
                         .foregroundStyle(state.queueOpen ? p.text : p.muted)
                 }.buttonStyle(.soft).help("Up Next")
 
                 #if os(macOS)
                 Button { MiniPlayerController.shared.toggle() } label: {
-                    Image(systemName: "pip").font(.system(size: 13))
+                    Image(systemName: "pip").scaledFont(13)
                         .foregroundStyle(p.muted)
                 }.buttonStyle(.soft).help("Mini player")
 
                 Button { NSApp.keyWindow?.toggleFullScreen(nil) } label: {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 13))
+                    Image(systemName: "arrow.up.left.and.arrow.down.right").scaledFont(13)
                         .foregroundStyle(p.muted)
                 }.buttonStyle(.soft)
                 #endif
@@ -120,7 +120,7 @@ struct PlayerBar: View {
 
     private func ctrl(_ system: String, size: CGFloat) -> some View {
         Button {} label: {
-            Image(systemName: system).font(.system(size: size)).foregroundStyle(p.muted)
+            Image(systemName: system).scaledFont(size).foregroundStyle(p.muted)
         }.buttonStyle(.plain)
     }
 }
@@ -188,7 +188,7 @@ private struct VolumeControl: View {
             Button {
                 player.volume = player.volume > 0 ? 0 : 0.8
             } label: {
-                Image(systemName: icon).font(.system(size: 13)).foregroundStyle(p.muted)
+                Image(systemName: icon).scaledFont(13).foregroundStyle(p.muted)
                     .contentTransition(.symbolEffect(.replace))
                     .frame(width: 18, alignment: .leading)
             }.buttonStyle(.soft)
@@ -218,7 +218,7 @@ private struct WaveformView: View {
     var body: some View {
         HStack(alignment: .center, spacing: Space.s3) {
             Text(timeString(player.currentTime))
-                .font(.system(size: 11, design: .monospaced)).foregroundStyle(p.muted)
+                .scaledFont(11, design: .monospaced).foregroundStyle(p.muted)
                 .frame(width: 34)
             GeometryReader { geo in
                 // Fit the bar count to the available width so bars never collapse to nothing.
@@ -244,7 +244,7 @@ private struct WaveformView: View {
             .frame(minWidth: 120, maxWidth: 340)
             .frame(height: 26)
             Text(player.current != nil ? timeString(player.duration) : "2:26")
-                .font(.system(size: 11, design: .monospaced)).foregroundStyle(p.muted)
+                .scaledFont(11, design: .monospaced).foregroundStyle(p.muted)
                 .frame(width: 34)
         }
     }

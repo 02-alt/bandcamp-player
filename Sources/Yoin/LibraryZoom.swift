@@ -162,7 +162,7 @@ struct CratePullIndicator: View {
                     ProgressView().controlSize(.small).tint(p.text)
                 } else {
                     Image(systemName: pointsUp ? "arrow.up" : "arrow.down")
-                        .font(.system(size: 13, weight: .bold))
+                        .scaledFont(13, weight: .bold)
                         .foregroundStyle(p.text)
                         .rotationEffect(.degrees(pull.armed ? 180 : 0))
                         .animation(.spring(response: 0.3, dampingFraction: 1), value: pull.armed)
@@ -239,11 +239,11 @@ struct CratePlayButton: View {
                     ProgressView().controlSize(.small).tint(p.accentInk)
                 } else {
                     Image(systemName: pausing ? "pause.fill" : "play.fill")
-                        .font(.system(size: compact ? 12 : 13, weight: .bold))
+                        .scaledFont(compact ? 12 : 13, weight: .bold)
                         .contentTransition(.symbolEffect(.replace))
                 }
                 Text(loading ? "Loading…" : pausing ? "Pause" : "Play")
-                    .font(.system(size: compact ? 14 : 15, weight: .bold))
+                    .scaledFont(compact ? 14 : 15, weight: .bold)
                     .contentTransition(.interpolate)
             }
             .foregroundStyle(p.accentInk)

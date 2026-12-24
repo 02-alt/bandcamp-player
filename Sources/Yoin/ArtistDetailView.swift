@@ -14,7 +14,6 @@ struct ArtistDetailView: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
 
     @State private var bio: ArtistBio?
@@ -22,6 +21,9 @@ struct ArtistDetailView: View {
     @State private var discography: [Album] = []
     @State private var discoLoading = false
     @State private var route: ExternalRoute?
+    @State private var pushedAlbum: SheetAlbumRoute?
+    @State private var pushedArtist: SheetArtistRoute?
+    @Environment(\.creditLeave) private var creditLeave
 
     @Environment(\.pageMargin) private var pageMargin
 
@@ -62,7 +64,7 @@ struct ArtistDetailView: View {
                 header
                 if let loc = location {
                     Label(loc, systemImage: "mappin.and.ellipse")
-                        .font(.system(size: 14)).foregroundStyle(p.muted)
+                        .scaledFont(14).foregroundStyle(p.muted)
                 }
                 bioSection
                 if !albums.isEmpty { albumsSection(albums, title: "In your library", owned: true) }
@@ -80,6 +82,7 @@ struct ArtistDetailView: View {
         .navigationDestination(item: $route) { r in
             ExternalAlbumDetailView(album: r.album, note: "On Bandcamp").environment(\.palette, p)
         }
+        .sheetPushes(album: $pushedAlbum, artist: $pushedArtist)
         .task(id: artist) { await load() }
     }
 
@@ -112,11 +115,11 @@ struct ArtistDetailView: View {
             if !albums.isEmpty {
                 HStack(spacing: Space.s3) {
                     Text("\(albums.count) album\(albums.count == 1 ? "" : "s") in your library")
-                        .font(.system(size: 13)).foregroundStyle(p.muted)
+                        .scaledFont(13).foregroundStyle(p.muted)
                     Button { if let first = albums.first { state.play(first, on: player) } } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: "play.fill").font(.system(size: 12, weight: .bold))
-                            Text("Play").font(.system(size: 14, weight: .bold))
+                            Image(systemName: "play.fill").scaledFont(12, weight: .bold)
+                            Text("Play").scaledFont(14, weight: .bold)
                         }
                         .foregroundStyle(p.accentInk)
                         .padding(.vertical, 8).padding(.horizontal, Space.s4)
@@ -126,10 +129,10 @@ struct ArtistDetailView: View {
             } else if let url = buyURL {
                 // Nothing owned — nudge toward supporting them on Bandcamp.
                 VStack(alignment: .leading, spacing: Space.s3) {
-                    Text("Not in your library yet").font(.system(size: 13)).foregroundStyle(p.muted)
+                    Text("Not in your library yet").scaledFont(13).foregroundStyle(p.muted)
                     Button { openURL(url) } label: {
                         Label("Buy on Bandcamp", systemImage: "bag.fill")
-                            .font(.system(size: 14, weight: .bold)).foregroundStyle(p.accentInk)
+                            .scaledFont(14, weight: .bold).foregroundStyle(p.accentInk)
                             .padding(.vertical, 8).padding(.horizontal, Space.s4)
                             .background(Capsule().fill(p.accent))
                     }.buttonStyle(.soft)
@@ -152,7 +155,7 @@ struct ArtistDetailView: View {
 
     private var heroPlaceholder: some View {
         Circle().fill(p.glassFill)
-            .overlay(Image(systemName: "music.mic").font(.system(size: 40)).foregroundStyle(p.muted2))
+            .overlay(Image(systemName: "music.mic").scaledFont(40).foregroundStyle(p.muted2))
     }
 
     // MARK: Bio
@@ -164,9 +167,9 @@ struct ArtistDetailView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if let src = bio.sourceURL, let url = URL(string: src) {
                     Link("Read more on \(bio.sourceName)", destination: url)
-                        .font(.system(size: 13)).foregroundStyle(p.accent)
+                        .scaledFont(13).foregroundStyle(p.accent)
                 } else {
-                    Text("Source: \(bio.sourceName)").font(.system(size: 12)).foregroundStyle(p.muted2)
+                    Text("Source: \(bio.sourceName)").scaledFont(12).foregroundStyle(p.muted2)
                 }
             }
         } else if bioLoading {
@@ -198,11 +201,10 @@ struct ArtistDetailView: View {
         }
     }
 
+    /// Library album: push it on top of this page (in a sheet or on a tab), so Back comes straight
+    /// back here — the artist page is never closed under it.
     private func openOwned(_ album: Album) {
-        // Library album: pop this page first, then open the album — it pushes on the tab's stack,
-        // or (opened from an album page) that page switches to it. Doing both at once raced the pop.
-        dismiss()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { state.openedAlbumID = album.id }
+        pushedAlbum = SheetAlbumRoute(id: album.id)
     }
 }
 

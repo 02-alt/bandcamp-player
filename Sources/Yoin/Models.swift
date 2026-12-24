@@ -214,7 +214,7 @@ struct Track: Identifiable, Sendable, Codable {
     let id = UUID()
     let title: String
     let artist: String
-    let streamURL: URL
+    var streamURL: URL
     var artworkURL: URL? = nil
     var artworkData: Data? = nil
     /// The album this track was resolved from — lets history & Now Playing attribute a
@@ -669,14 +669,16 @@ final class NetworkMonitor: @unchecked Sendable {
     private let monitor = NWPathMonitor()
     private let queue = DispatchQueue(label: "app.yoin.network-monitor")
     private var started = false
-    var onChange: ((Bool) -> Void)?
+    /// (online, on cellular) — cellular = the path runs over a cellular interface (not Wi-Fi).
+    var onChange: ((Bool, Bool) -> Void)?
 
     func start() {
         guard !started else { return }
         started = true
         monitor.pathUpdateHandler = { [weak self] path in
             let online = path.status == .satisfied
-            DispatchQueue.main.async { self?.onChange?(online) }
+            let cellular = online && path.usesInterfaceType(.cellular) && !path.usesInterfaceType(.wifi)
+            DispatchQueue.main.async { self?.onChange?(online, cellular) }
         }
         monitor.start(queue: queue)
     }
@@ -728,4 +730,54 @@ struct LibraryIssue: Identifiable, Equatable {
     let reason: String
     let canRedownload: Bool
     var kind: Kind = .noSource
+}
+
+
+/// A file download with real byte progress: a delegate-based download task on its own session
+/// (same configuration as `BandcampClient.session`, same cookie-stripping redirect guard), so
+/// `didWriteData` reports every chunk. `total` is -1 when the server sends no Content-Length.
+final class ProgressDownload: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    private let onProgress: @Sendable (Int64, Int64) -> Void
+    private let redirectGuard = BandcampRedirectGuard()
+    private var continuation: CheckedContinuation<(URL, URLResponse), Error>?
+    private var kept: URL?
+    private var logged = false
+
+    private init(_ onProgress: @escaping @Sendable (Int64, Int64) -> Void) { self.onProgress = onProgress }
+
+    static func run(_ request: URLRequest, progress: @escaping @Sendable (Int64, Int64) -> Void) async throws -> (URL, URLResponse) {
+        let d = ProgressDownload(progress)
+        let session = URLSession(configuration: BandcampClient.session.configuration, delegate: d, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { c in
+                d.continuation = c
+                session.downloadTask(with: request).resume()
+            }
+        } onCancel: { session.invalidateAndCancel() }
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
+                    totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        if !logged { logged = true; NSLog("Cabin download: first bytes, expected total \(totalBytesExpectedToWrite)") }
+        onProgress(totalBytesWritten, totalBytesExpectedToWrite)
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        // The system deletes `location` when this returns: keep it.
+        let keep = FileManager.default.temporaryDirectory.appendingPathComponent("cabin-dl-\(UUID().uuidString)")
+        if (try? FileManager.default.moveItem(at: location, to: keep)) != nil { kept = keep }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let error { continuation?.resume(throwing: error) }
+        else if let kept, let resp = task.response { continuation?.resume(returning: (kept, resp)) }
+        else { continuation?.resume(throwing: URLError(.cannotCreateFile)) }
+        continuation = nil
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest) async -> URLRequest? {
+        await redirectGuard.urlSession(session, task: task, willPerformHTTPRedirection: response, newRequest: request)
+    }
 }

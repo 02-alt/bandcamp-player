@@ -20,7 +20,7 @@ struct ProfileDetailView: View {
                     avatar(size: 112)
                     PhotosPicker(selection: $photoItem, matching: .images, photoLibrary: .shared()) {
                         Text("Edit Photo")
-                            .font(.system(size: 15, weight: .semibold))
+                            .scaledFont(15, weight: .semibold)
                             .foregroundStyle(p.text)
                             .padding(.vertical, 8).padding(.horizontal, Space.s5)
                             .background(Capsule().fill(p.glassFill))
@@ -30,7 +30,7 @@ struct ProfileDetailView: View {
                         Button("Remove Photo", role: .destructive) {
                             state.profile.avatar = nil; state.saveProfile()
                         }
-                        .font(.system(size: 13))
+                        .scaledFont(13)
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -106,7 +106,7 @@ struct ProfileDetailView: View {
                 Image(platformImage: img).resizable().scaledToFill().clipShape(Circle())
             } else {
                 Image(systemName: "person.fill")
-                    .font(.system(size: size * 0.4)).foregroundStyle(p.muted2)
+                    .scaledFont(size * 0.4).foregroundStyle(p.muted2)
             }
             Circle().strokeBorder(p.edgeSoft, lineWidth: 1)
         }

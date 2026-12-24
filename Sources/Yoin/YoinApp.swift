@@ -1,4 +1,5 @@
 import SwiftUI
+import CabinCore
 
 #if canImport(AppKit)
 import AppKit
@@ -47,6 +48,7 @@ struct YoinApp: App {
                 .environmentObject(state)
                 .environmentObject(player)
                 .environmentObject(player.clock)
+                .environmentObject(player.fx)
                 .environmentObject(updater)
                 .preferredColorScheme(state.scheme)
                 .frame(minWidth: 720, idealWidth: 1180, minHeight: 540, idealHeight: 760)
@@ -112,10 +114,13 @@ struct YoinApp: App {
                 .environmentObject(state)
                 .environmentObject(player)
                 .environmentObject(player.clock)
+                .environmentObject(player.fx)
                 .preferredColorScheme(state.scheme)
                 .onAppear {
                     // System Now Playing panel + remote controls (lock screen / Control Center).
                     NowPlayingCenter.shared.configure(player: player, state: state)
+                    // A finished download moves a playing stream of that album onto its files.
+                    state.onAlbumDownloaded = { [weak player] id, files in player?.adoptLocalFiles(albumID: id, files: files) }
                     // Log every finished track to listening history for the recap.
                     player.trackFinished = { [weak state] track, elapsed, duration in
                         state?.recordPlay(track, elapsed: elapsed, duration: duration)
@@ -424,7 +429,14 @@ final class AppState: ObservableObject {
     @Published var renamingPlaylistID: UUID?
     /// Whether the "Up Next" queue panel is open.
     @Published var queueOpen = false
-    @Published var scheme: ColorScheme = .dark
+    /// Light ("white") mode is switched off until its redesign: the app always runs dark, and
+    /// the Appearance setting is hidden. The light palette is all still there — flip this to bring
+    /// it back (Settings' Appearance rows and `toggleScheme` follow it).
+    static let lightModeEnabled = false
+    @Published var scheme: ColorScheme = .dark {
+        // Whatever asks for light (a QA hook, a stale caller) gets dark while it's off.
+        didSet { if !Self.lightModeEnabled, scheme != .dark { scheme = .dark } }
+    }
     // Start empty; the saved library loads in init() and Bandcamp sync fills it.
     // (Album.sample is demo data only — seeding it left fake "Imported" albums behind.)
     @Published var albums: [Album] = [] { didSet { rebuildAlbumIndexes() } }
@@ -449,6 +461,7 @@ final class AppState: ObservableObject {
     }
 
     private func rebuildVisible() {
+        sortedLibraryCache = nil
         let filtered: [Album]
         switch filter {
         case .all:        filtered = albums
@@ -459,6 +472,16 @@ final class AppState: ObservableObject {
         case .imported:   filtered = albums.filter { $0.source == .local }
         }
         visibleAlbums = sortedForDisplay(filtered)
+    }
+
+    /// The whole library in the display sort, for the Search grid: sorted once per change of the
+    /// albums or the sort (`rebuildVisible` clears it), not on every redraw.
+    private var sortedLibraryCache: [Album]?
+    var sortedLibrary: [Album] {
+        if let cached = sortedLibraryCache { return cached }
+        let sorted = sortedForDisplay(albums)
+        sortedLibraryCache = sorted
+        return sorted
     }
 
     func sortedForDisplay(_ list: [Album]) -> [Album] {
@@ -569,6 +592,18 @@ final class AppState: ObservableObject {
     // Downloads
     enum DownloadState: Equatable { case downloading, done, failed(String) }
     @Published var downloads: [UUID: DownloadState] = [:]
+    /// Bytes received / expected for a running album download (URLSession task progress).
+    struct DownloadProgress: Equatable { var received: Int64; var total: Int64 }
+    /// Live byte progress lives in its own small observable (see `DownloadProgressStore`): it ticks
+    /// many times a second, and on AppState every tick re-rendered every view observing the app.
+    let downloadProgressStore = DownloadProgressStore()
+    var downloadProgress: [UUID: DownloadProgress] { downloadProgressStore.progress }
+    /// An album's download size from Bandcamp's download page (`size_mb`). Absent = unknown.
+    @Published var downloadSizes: [UUID: Int64] = [:]
+    private var progressPublishes = 0
+    /// Called when an album finishes downloading, so the player can move a playing stream onto
+    /// the new local files (wired to `PlayerEngine.adoptLocalFiles`).
+    var onAlbumDownloaded: ((UUID, [URL]) -> Void)?
 
     // Multi-select (for bulk delete from the grid)
     @Published var selecting = false
@@ -1141,6 +1176,27 @@ final class AppState: ObservableObject {
         persistPlaylists()
     }
 
+    /// A set's card background (Edit Cover › Background). The virtual Liked Albums set keeps its
+    /// choice in the defaults, as it has no stored record.
+    func setSetBackdrop(_ id: UUID, _ backdrop: SetBackdrop) {
+        if id == AppState.likedAlbumsID {
+            UserDefaults.standard.set(backdrop.rawValue, forKey: "cabin.likedAlbumsBackground")
+            objectWillChange.send()
+            return
+        }
+        guard let i = playlists.firstIndex(where: { $0.id == id }) else { return }
+        playlists[i].setBackground = backdrop == .standard ? nil : backdrop.rawValue
+        persistPlaylists()
+    }
+
+    /// The background a set's card shows.
+    func setBackdrop(of pl: Playlist) -> SetBackdrop {
+        if pl.id == AppState.likedAlbumsID {
+            return SetBackdrop.resolve(UserDefaults.standard.string(forKey: "cabin.likedAlbumsBackground"))
+        }
+        return SetBackdrop.resolve(playlists.first { $0.id == pl.id }?.setBackground ?? pl.setBackground)
+    }
+
     /// Add every track of an album to a playlist (resolving titles/order).
     func addAlbum(_ album: Album, toPlaylist id: UUID) {
         Task {
@@ -1434,6 +1490,7 @@ final class AppState: ObservableObject {
     }
 
     func toggleScheme() {
+        guard Self.lightModeEnabled else { return }
         withAnimation(.easeInOut(duration: 0.25)) {
             scheme = (scheme == .dark) ? .light : .dark
         }
@@ -1986,12 +2043,17 @@ final class AppState: ObservableObject {
             var out: [Album] = []
             var seen = Set<String>()
             var token: String? = nil
+            // Keep each item's id across a refresh (matched by its Bandcamp page): a page that's open
+            // (the cover morph's overlay looks its album up by id) must not lose it when the list lands.
+            var previousIDs: [String: UUID] = [:]
+            for a in wishlist { if let u = a.bandcampItemURL { previousIDs[u] = a.id } }
             for _ in 0..<10 {   // cap the pull so a huge wishlist doesn't page forever
                 let page = try await client.wishlistPage(fanID: fanID, olderThan: token)
                 for bc in page.items {
                     let key = bc.itemURL ?? "id:\(bc.id)"
                     if seen.insert(key).inserted {
                         var a = friendAlbum(from: bc)
+                        if let u = a.bandcampItemURL, let id = previousIDs[u] { a.id = id }
                         a.format = "Wishlist"
                         out.append(a)
                     }
@@ -2013,12 +2075,15 @@ final class AppState: ObservableObject {
     // MARK: - Network reachability (Offline pill)
 
     @Published var isOnline = true
+    /// On a cellular connection (asks before a big download).
+    @Published var isCellular = false
     let networkMonitor = NetworkMonitor()
 
     func startNetworkMonitoring() {
-        networkMonitor.onChange = { [weak self] online in
+        networkMonitor.onChange = { [weak self] online, cellular in
             guard let self else { return }
             if self.isOnline != online { self.isOnline = online }
+            if self.isCellular != cellular { self.isCellular = cellular }
         }
         networkMonitor.start()
     }
@@ -2769,6 +2834,14 @@ final class AppState: ObservableObject {
 
     // MARK: - Bandcamp download (lossless, offline)
 
+    /// Look up an album's download size on its Bandcamp download page (once), for "Download · 412 MB".
+    func fetchDownloadSize(_ album: Album) async {
+        guard downloadSizes[album.id] == nil, isOnline, let identity, let page = album.bandcampDownloadURL else { return }
+        if let bytes = try? await BandcampClient(identity: identity).downloadSize(pageURL: page) {
+            downloadSizes[album.id] = bytes
+        }
+    }
+
     func download(_ album: Album) {
         Task { await downloadOne(album) }
     }
@@ -2786,16 +2859,41 @@ final class AppState: ObservableObject {
         guard let identity, let page = album.bandcampDownloadURL,
               downloads[album.id] != .downloading else { return }
         downloads[album.id] = .downloading
+        let id = album.id
+        let store = downloadProgressStore
+        store.set(id, DownloadProgress(received: 0, total: downloadSizes[id] ?? 0))
+        defer { store.set(id, nil) }
         do {
             let files = try await Self.performDownload(identity: identity, pageURL: page,
-                                                       artist: album.artist, title: album.title)
+                                                       artist: album.artist, title: album.title,
+                                                       size: { [weak self] bytes in
+                Task { @MainActor in if self?.downloadSizes[id] == nil { self?.downloadSizes[id] = bytes } }
+            }, progress: { [weak self] got, total in
+                Task { @MainActor in
+                    guard let self, self.downloads[id] == .downloading else { return }
+                    // No Content-Length: fall back to the size Bandcamp listed; neither → 0 (unknown).
+                    let t = total > 0 ? total : (self.downloadSizes[id] ?? 0)
+                    let old = store.progress[id]
+                    // Publish in ~0.5 % steps (or every 256 KB when the total is unknown), at most
+                    // ~10 times a second; the first bytes and the last always show.
+                    let step = t > 0 ? Double(t) * 0.005 : 262_144
+                    let first = old == nil || old?.received == 0, last = t > 0 && got >= t
+                    if first || last || (abs(Double(got - (old?.received ?? 0))) >= step && store.mayPublish(id)) {
+                        self.progressPublishes += 1
+                        store.set(id, DownloadProgress(received: got, total: t))
+                    }
+                }
+            })
             guard !files.isEmpty else { throw BandcampError.decode }
             if let idx = albums.firstIndex(where: { $0.id == album.id }) {
                 albums[idx].localTracks = files
                 albums[idx].format = "FLAC (offline)"
             }
             downloads[album.id] = .done
+            NSLog("Cabin download: done, \(progressPublishes) progress updates shown")
+            progressPublishes = 0
             persist()
+            onAlbumDownloaded?(album.id, files)
         } catch {
             NSLog("Bandcamp download failed: \(logSafe(error))")
             downloads[album.id] = .failed(error.localizedDescription)
@@ -2811,11 +2909,18 @@ final class AppState: ObservableObject {
     /// tail — unzipping hundreds of MB, moving and listing files — on the main thread, freezing
     /// the UI for seconds per album. Off-main it only hops back for the state update.
     nonisolated private static func performDownload(identity: String, pageURL: String,
-                                        artist: String, title: String) async throws -> [URL] {
+                                        artist: String, title: String,
+                                        size: (@Sendable (Int64) -> Void)? = nil,
+                                        progress: (@Sendable (Int64, Int64) -> Void)? = nil) async throws -> [URL] {
         let client = BandcampClient(identity: identity)
-        let (fileURL, _) = try await client.resolveDownloadURL(pageURL: pageURL)
+        let resolved = try await client.resolveDownloadURL(pageURL: pageURL)
+        let fileURL = resolved.url
+        if let bytes = resolved.bytes { size?(bytes) }
 
-        let (tmp, resp) = try await BandcampClient.session.download(for: client.authorizedRequest(fileURL))
+        let (tmp, resp) = try await ProgressDownload.run(client.authorizedRequest(fileURL)) { got, total in
+            progress?(got, total)
+        }
+        defer { try? FileManager.default.removeItem(at: tmp) }
         if let http = resp as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw BandcampError.badResponse(http.statusCode)
         }
@@ -3167,4 +3272,23 @@ final class AlbumRoute: ObservableObject {
     @Published var id: UUID?
     /// The open album is on a tab's overlay (it came out of a cover, see `AlbumMorph`): not pushed.
     @Published var overlay = false
+}
+
+/// Live byte progress of running album downloads (album page, Effects "Hear it now"). Only the
+/// progress UI observes it, so its frequent updates don't re-render the rest of the app.
+@MainActor
+final class DownloadProgressStore: ObservableObject {
+    @Published private(set) var progress: [UUID: AppState.DownloadProgress] = [:]
+    private var lastPublish: [UUID: CFTimeInterval] = [:]
+    /// At most ~10 updates a second per download.
+    private static let minInterval: CFTimeInterval = 0.1
+
+    func set(_ id: UUID, _ value: AppState.DownloadProgress?) {
+        progress[id] = value
+        if value == nil { lastPublish[id] = nil } else { lastPublish[id] = CACurrentMediaTime() }
+    }
+
+    func mayPublish(_ id: UUID) -> Bool {
+        CACurrentMediaTime() - (lastPublish[id] ?? 0) >= Self.minInterval
+    }
 }

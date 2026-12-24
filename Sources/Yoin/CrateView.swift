@@ -30,7 +30,7 @@ struct CrateView: View {
         let albums = state.visibleAlbums
         return ZStack {
             if albums.isEmpty {
-                Text("Nothing here yet").font(.system(size: 15)).foregroundStyle(p.muted)
+                Text("Nothing here yet").scaledFont(15).foregroundStyle(p.muted)
             }
             ForEach(Array(albums.enumerated()), id: \.element.id) { index, album in
                 let d = depth(of: index, count: albums.count)

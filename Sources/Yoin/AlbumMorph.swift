@@ -22,8 +22,9 @@ import CabinUI
 // Timings from surface-morph: D = clamp(240, 160 + 7√d, 520) ms by distance, critically damped
 // open, home in 0.7 D; the page text comes up late (from 60% of the progress), staggered.
 //
-// Pages opened from anywhere else (Playlists, Wishlist, Now Playing, an off-centre crate cover)
-// keep the plain push; so does everything under Reduce Motion.
+// The Wishlist grid morphs the same way into its (not-owned) album page, `ExternalAlbumDetailView`.
+// Pages opened from anywhere else (Playlists, Now Playing, an off-centre crate cover) keep the plain
+// push; so does everything under Reduce Motion.
 //
 // QA hooks (no synthetic input): CABIN_FLIGHT_OPEN=<s> opens the crate's front album; then
 // CABIN_FLIGHT_BACK=<s> goes back, CABIN_FLIGHT_SWIPE=<s> swipes back (a scripted finger track),
@@ -44,7 +45,13 @@ final class AlbumMorph {
 
     /// The screen a cover sits on; each has its own overlay. Tabs stay alive offscreen, so the same
     /// album can be on the crate and in the Search grid at once.
-    enum Scope: Hashable { case library, search }
+    enum Scope: Hashable { case library, search, wishlist }
+
+    /// The album a page on `scope` shows: the Wishlist's are Bandcamp albums you don't own (not in
+    /// the library), the others the library's.
+    static func album(_ id: UUID, scope: Scope, state: AppState) -> Album? {
+        scope == .wishlist ? state.wishlist.first { $0.id == id } : state.album(id: id)
+    }
 
     struct Page: Equatable {
         var id: UUID
@@ -162,7 +169,7 @@ final class AlbumMorph {
             }
             drop()
         }
-        guard !UIAccessibility.isReduceMotionEnabled, let src = sources[scope]?[id], state.album(id: id) != nil,
+        guard !UIAccessibility.isReduceMotionEnabled, let src = sources[scope]?[id], Self.album(id, scope: scope, state: state) != nil,
               let window = Self.window, window.bounds.intersects(src.rect) else { return false }
         self.state = state
         generation += 1
@@ -176,8 +183,11 @@ final class AlbumMorph {
         pageCover = nil
         openedAt = CACurrentMediaTime()
         FramePacer.shared.start("open")
-        state.albumRoute.overlay = true
-        state.openedAlbumID = id
+        // A wishlist page isn't a library album: it stays off the shared album route.
+        if scope != .wishlist {
+            state.albumRoute.overlay = true
+            state.openedAlbumID = id
+        }
         // The page never laid its cover out (an odd layout): show it without the move.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
             guard let self, self.generation == gen, self.page != nil, !self.ready else { return }
@@ -200,7 +210,7 @@ final class AlbumMorph {
     /// The open album changed some other way: a "More from" album, the artist page's albums, an
     /// artist opened from Now Playing (which closes the page), a deleted album.
     func routeChanged(to id: UUID?) {
-        guard let p = page, id != p.id else { return }
+        guard let p = page, p.scope != .wishlist, id != p.id else { return }
         if let id {
             // The page switches to it; there's no cover in the library to fly home into.
             page?.id = id
@@ -217,11 +227,12 @@ final class AlbumMorph {
         stopLink()
         FramePacer.shared.stop()
         dragFrom = nil
+        let wasWishlist = page?.scope == .wishlist
         page = nil
         ready = false
         t = 0
         velocity = 0
-        state?.albumRoute.overlay = false
+        if !wasWishlist { state?.albumRoute.overlay = false }
     }
 
     /// Waits while a cover is moving: work that would stall it goes after.
@@ -355,10 +366,12 @@ final class AlbumMorph {
 
     /// Home: the library's own cover takes over (same frame), and the overlay goes.
     private func finish() {
+        let wasWishlist = page?.scope == .wishlist
         page = nil
         ready = false
         t = 0
         pageCover = nil
+        guard !wasWishlist else { return }
         state?.albumRoute.overlay = false
         if state?.openedAlbumID != nil { state?.openedAlbumID = nil }
     }
@@ -398,7 +411,21 @@ struct AlbumOverlay: View {
 
     var body: some View {
         let morph = state.albumMorph
-        if let page = morph.page, page.scope == scope, let album = state.album(id: page.id) {
+        if scope == .wishlist {
+            if let page = morph.page, page.scope == .wishlist,
+               let album = AlbumMorph.album(page.id, scope: .wishlist, state: state) {
+                NavigationStack {
+                    ExternalAlbumDetailView(album: album)
+                        .environment(\.albumOverlay, true)
+                        .albumPageChrome()
+                        .gesture(SwipeBack(began: { morph.dragBegan($0) }, changed: { morph.dragChanged($0) },
+                                           ended: { morph.dragEnded($0, velocity: $1) }, cancelled: { morph.dragCancelled() }))
+                        .containerBackground(.clear, for: .navigation)
+                }
+                .allowsHitTesting(morph.interactive)
+                .onAppear { morph.heal() }
+            }
+        } else if let page = morph.page, page.scope == scope, let album = state.album(id: page.id) {
             NavigationStack {
                 AlbumDetailView(album: album)
                     .environment(\.albumOverlay, true)
@@ -429,8 +456,11 @@ extension View {
     /// top square of the frame (a grid cell's cover, above its title).
     func albumMorphSource(_ id: UUID?, scope: AlbumMorph.Scope, morph: AlbumMorph, corner: CGFloat, sleeve: Bool = false,
                           shadowOpacity: Double, radius: CGFloat, y: CGFloat, square: Bool = false) -> some View {
-        onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { r in
-            guard let id else { return }
+        // Keyed on the id too: the Ring's centre marker never moves, only the album it stands for
+        // changes as the wheel turns — keyed on the frame alone, only the first album ever reported.
+        onGeometryChange(for: MorphSourceKey.self) { MorphSourceKey(id: id, rect: $0.frame(in: .global)) } action: { k in
+            guard let id = k.id else { return }
+            let r = k.rect
             let rect = square ? CGRect(x: r.minX, y: r.minY, width: r.width, height: r.width) : r
             morph.reportSource(id, .init(rect: rect, corner: corner, sleeve: sleeve, shadowOpacity: shadowOpacity,
                                          shadowRadius: radius, shadowY: y), scope: scope)
@@ -490,6 +520,8 @@ struct AlbumPageCover: View {
     /// Stack mode: the crate's sleeve, so the cover that left the crate is the same object here.
     let sleeve: Bool
     let morph: AlbumMorph
+    /// The cover's corner at rest on the page (the wishlist page's cover is rounder).
+    var corner: CGFloat = AlbumMorph.pageCorner
     @Environment(\.albumOverlay) private var overlay
     @Environment(\.palette) private var p
 
@@ -503,7 +535,7 @@ struct AlbumPageCover: View {
     }
 
     private var motion: Motion {
-        var m = Motion(shadow: AlbumMorph.pageShadow(p), flat: sleeve ? 0 : 1)
+        var m = Motion(corner: corner, shadow: AlbumMorph.pageShadow(p), flat: sleeve ? 0 : 1)
         guard overlay, let page = morph.page, page.id == album.id else { return m }
         let u = morph.t
         // Waiting for the page's layout: the library's own cover still shows.
@@ -520,7 +552,7 @@ struct AlbumPageCover: View {
         m.dx = l(src.rect.minX, home.minX) - home.minX
         m.dy = l(src.rect.minY, home.minY) - home.minY
         // The scale shrinks corner and shadow too: set them so they're right on screen.
-        m.corner = l(src.corner, AlbumMorph.pageCorner) / m.scale
+        m.corner = l(src.corner, corner) / m.scale
         let to = m.shadow
         m.shadow = (Double(l(CGFloat(src.shadowOpacity), CGFloat(to.opacity))),
                     l(src.shadowRadius, to.radius) / m.scale, l(src.shadowY, to.y) / m.scale)
@@ -732,4 +764,10 @@ final class FramePacer: NSObject {
         print("FLIGHTPACE \(label): \(gaps.count) frames, median \(String(format: "%.1f", frame)) ms, dropped \(dropped), worst \(String(format: "%.1f", gaps.max() ?? 0)) ms")
     }
 }
+
+private struct MorphSourceKey: Equatable {
+    let id: UUID?
+    let rect: CGRect
+}
+
 #endif

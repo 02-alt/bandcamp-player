@@ -11,9 +11,20 @@ struct NowPlayingView: View {
 /// Now Playing's one effects surface, opened from the effects icon under the cover (or the cover's
 /// touch-and-hold menu): a calm card per effect on a Liquid Glass sheet. Each card has its switch
 /// in the header, presets or rooms as pills, and ruler sliders for the amounts. The last row holds
-/// Bypass (hold to hear the song dry) and Mix. Every control acts live.
+/// Compare (hold to hear the song dry) and Mix. Every control acts live.
 struct EffectsSheet: View {
     @EnvironmentObject var player: PlayerEngine
+    /// The slider amounts: observed here so a drag redraws this sheet, not every screen (`FXLevels`).
+    @EnvironmentObject private var fx: FXLevels
+    @EnvironmentObject var state: AppState
+    /// The sheet's detent, so the Equalizer page can open the sheet to full height.
+    var detent: Binding<PresentationDetent>? = nil
+    @State private var cellularAsk = false
+    /// The Equalizer page is pushed. QA hook: YOIN_FX_EQ=1 opens it with the sheet.
+    @State private var eqOpen = ProcessInfo.processInfo.environment["YOIN_FX_EQ"] != nil
+    /// The playing song is a local file: pitch + reverb (the varispeed engine) can run on it.
+    private var fileBacked: Bool { player.current?.streamURL.isFileURL ?? true }
+    private var fxAlbum: Album? { state.album(id: player.current?.albumID) }
     @Environment(\.palette) private var p
     @Environment(\.dismiss) private var dismiss
 
@@ -29,16 +40,17 @@ struct EffectsSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: Space.s3) {
-                    // Holding Bypass dims the cards: the settings are only set aside, not changed.
+                    // Holding Compare dims the cards: the settings are only set aside, not changed.
                     Group {
                         slowedCard
                         roomCard
                         crackleCard
+                        eqRow
                     }
                     .opacity(player.fxBypass ? 0.45 : 1)
                     .animation(.easeOut(duration: 0.12), value: player.fxBypass)
                     bypassCard
-                    Text("Pitch and reverb work on downloaded songs; speed works on streams too. Mix sets how much reverb, room and crackle you hear.")
+                    Text("Speed, Room and Vinyl Crackle work on streams; pitch and reverb need the album on this iPhone. Mix sets how much reverb, room and crackle you hear.")
                         .font(.footnote).foregroundStyle(p.muted2)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, Space.s2)
@@ -47,6 +59,9 @@ struct EffectsSheet: View {
                 .padding(.bottom, Space.s5)
             }
             .scrollIndicators(.hidden)
+            .navigationDestination(isPresented: $eqOpen) {
+                EQCurvePage(detent: detent, close: { dismiss() })
+            }
             .navigationTitle("Effects")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -83,16 +98,26 @@ struct EffectsSheet: View {
                             majorEvery: 5, accessibilityStep: 0.05,
                             readout: { String(format: "%.2f×", $0) },
                             spoken: { String(format: "%.2f times", $0) })
+            }
+            .disabled(!player.djMode)
+            // Outside the Slowed switch's dimming: you can fetch the album before turning it on.
+            if !fileBacked {
+                FXDivider()
+                needsAlbumRow
+            }
+            Group {
                 FXDivider()
                 RulerSlider(title: "Pitch", value: $player.pitch, range: -12...12, step: 1, detent: 0, ticks: 25,
                             majorEvery: 6, accessibilityStep: 1,
                             readout: { $0 == 0 ? "0 st" : String(format: "%+.0f st", $0) },
                             spoken: { $0 == 0 ? "No shift" : String(format: "%+.0f semitones", $0) })
+                    .disabled(!fileBacked)
                 FXDivider()
                 RulerSlider(title: "Reverb", value: $player.reverbMix, range: 0...100, step: 1, detent: 0, ticks: 21,
                             majorEvery: 5, accessibilityStep: 5,
                             readout: { String(format: "%.0f %%", $0) },
                             spoken: { String(format: "%.0f percent", $0) })
+                    .disabled(!fileBacked)
             }
             .disabled(!player.djMode)
         }
@@ -135,11 +160,32 @@ struct EffectsSheet: View {
         }
     }
 
-    /// Bypass + Mix: hold Bypass to hear the song as it is; Mix scales the wet effects together.
+    /// "Equalizer · <preset> ›": opens the Equalizer page.
+    private var eqRow: some View {
+        FXCard {
+            Button { eqOpen = true } label: {
+                HStack(spacing: Space.s2) {
+                    Text("Equalizer").font(.headline).foregroundStyle(p.text)
+                    Spacer(minLength: Space.s2)
+                    Text(player.eqEnabled ? EQCurvePage.label(player.eqActivePreset, genre: fxAlbum?.genre) : "Off")
+                        .font(.subheadline).foregroundStyle(p.muted).lineLimit(1)
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold)).foregroundStyle(p.muted2)
+                }
+                .padding(.horizontal, Space.s4)
+                .frame(minHeight: 52)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens the equalizer")
+        }
+    }
+
+    /// Compare + Mix: hold Compare to hear the song as it is; Mix scales the wet effects together.
     private var bypassCard: some View {
         FXCard {
             HStack(spacing: 0) {
-                BypassButton(active: player.fxBypass) { player.fxBypass = $0 }
+                CompareButton(active: player.fxBypass) { player.fxBypass = $0 }
                     .padding(.leading, Space.s4)
                 RulerSlider(title: "Mix", showsLabel: false, value: $player.fxMix, range: 0...1, detent: 0,
                             ticks: 21, majorEvery: 5, accessibilityStep: 0.05,
@@ -149,6 +195,90 @@ struct EffectsSheet: View {
             }
             .disabled(!anythingOn)
         }
+    }
+
+    // MARK: Pitch + reverb need the album
+
+    /// The one row that says why Pitch and Reverb are off on a stream, and fixes it: download the
+    /// album (real byte progress), then playback moves onto the file and they come on.
+    @ViewBuilder private var needsAlbumRow: some View {
+        let album = fxAlbum
+        // QA hook: YOIN_FX_ROW=notowned|offline|downloading|failed|cellular forces a state (screenshots).
+        let qa = ProcessInfo.processInfo.environment["YOIN_FX_ROW"]
+        let owned = qa == "notowned" ? false : album.map { state.ownsAlbum($0) && player.current?.isPreview != true } ?? false
+        let dl: AppState.DownloadState? = qa == "downloading" ? .downloading : qa == "failed" ? .failed("qa")
+            : album.flatMap { state.downloads[$0.id] }
+        let online = qa == "offline" ? false : state.isOnline
+        Group {
+            if !owned {
+                fxNote("Pitch and reverb work on albums you own.", icon: "lock")
+            } else if let album, dl == .downloading {
+                // Its own view observing only the progress store, so the byte ticks redraw this row
+                // and nothing else.
+                FXDownloadProgressRow(store: state.downloadProgressStore, albumID: album.id,
+                                      qa: qa == "downloading")
+            } else if !online {
+                fxNote("You're offline. Download when you're back online.", icon: "wifi.slash")
+            } else if let album, album.canDownload || qa != nil {
+                let failed: Bool = { if case .failed = dl { return true }; return false }()
+                HStack(spacing: Space.s3) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(failed ? "Couldn't download" : "Pitch and reverb need the album")
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(p.text)
+                        if !failed, let bytes = state.downloadSizes[album.id] {
+                            Text(Self.mb(bytes)).font(.footnote).foregroundStyle(p.muted)
+                        }
+                    }
+                    Spacer(minLength: Space.s2)
+                    Button(failed ? "Retry" : "Download") { startDownload(album) }
+                        .buttonStyle(.glass)
+                        .controlSize(.small)
+                        .fontWeight(.semibold)
+                }
+                .padding(.horizontal, Space.s4).padding(.vertical, Space.s3)
+                .task(id: album.id) {
+                    await state.fetchDownloadSize(album)
+                    if qa == "cellular" { try? await Task.sleep(for: .seconds(1)); cellularAsk = true }
+                    // QA hook: YOIN_FX_DOWNLOAD=1 presses Download once (the real flow, no forcing).
+                    if ProcessInfo.processInfo.environment["YOIN_FX_DOWNLOAD"] != nil, !Self.qaDownloadPressed {
+                        Self.qaDownloadPressed = true
+                        try? await Task.sleep(for: .seconds(1.5))
+                        startDownload(album)
+                    }
+                }
+                .confirmationDialog(cellularTitle(album), isPresented: $cellularAsk, titleVisibility: .visible) {
+                    Button("Download") { state.download(album) }
+                    Button("Cancel", role: .cancel) {}
+                }
+            } else if album?.isDownloaded == true {
+                fxNote("Album downloaded. Pitch and reverb start with the next song.", icon: "checkmark.circle")
+            } else {
+                fxNote("Pitch and reverb work on downloaded albums.", icon: "arrow.down.circle")
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: dl)
+    }
+
+    private func fxNote(_ text: String, icon: String) -> some View {
+        Label(text, systemImage: icon)
+            .font(.footnote).foregroundStyle(p.muted)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Space.s4).padding(.vertical, Space.s3)
+    }
+
+    private func startDownload(_ album: Album) {
+        if state.isCellular { cellularAsk = true } else { state.download(album) }
+    }
+
+    private func cellularTitle(_ album: Album) -> String {
+        if let bytes = state.downloadSizes[album.id] { return "Download \(Self.mb(bytes)) on cellular?" }
+        return "Download this album on cellular?"
+    }
+
+    nonisolated(unsafe) private static var qaDownloadPressed = false
+
+    static func mb(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
     // MARK: Actions
@@ -178,12 +308,38 @@ struct EffectsSheet: View {
 
 // MARK: - Effects sheet pieces
 
+/// A thin bar with a segment sliding back and forth: work is happening, amount unknown.
+private struct IndeterminateBar: View {
+    @Environment(\.palette) private var p
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var moving = false
+    var body: some View {
+        GeometryReader { g in
+            Capsule().fill(p.text.opacity(0.15))
+                .overlay(alignment: .leading) {
+                    Capsule().fill(p.text)
+                        .frame(width: g.size.width * 0.3)
+                        .offset(x: reduceMotion ? g.size.width * 0.35 : (moving ? g.size.width * 0.7 : 0))
+                        .opacity(reduceMotion ? (moving ? 1 : 0.35) : 1)
+                }
+                .clipShape(Capsule())
+        }
+        .frame(height: 4)
+        .onAppear {
+            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { moving = true }
+        }
+        .accessibilityLabel("In progress")
+    }
+}
+
 /// A calm rounded card (Cabin's card surface: white on the light wall, a faint glass tint in dark).
+/// Card insets follow the guidelines' card padding (s4 = 16 pt): the card adds s1 above and below,
+/// and every first / last row brings its own s3, so top and bottom match; rows inset s4 at the sides.
 private struct FXCard<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
         VStack(spacing: 0) { content }
-            .padding(.bottom, Space.s1)
+            .padding(.vertical, Space.s1)
             .cardSurface(22)
     }
 }
@@ -191,15 +347,24 @@ private struct FXCard<Content: View>: View {
 /// The card's title with its on/off switch.
 private struct FXHeader: View {
     let title: String
+    var subtitle: String? = nil
     @Binding var isOn: Bool
     @Environment(\.palette) private var p
     var body: some View {
         Toggle(isOn: $isOn) {
-            Text(title).font(.headline).foregroundStyle(p.text)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.headline).foregroundStyle(p.text)
+                if let subtitle {
+                    Text(subtitle).font(.footnote).foregroundStyle(p.muted).lineLimit(1)
+                        .contentTransition(.interpolate)
+                }
+            }
         }
         // Monochrome like the rest of Cabin; in dark a mid grey so the white knob still reads.
         .tint(p.scheme == .dark ? Color(white: 0.58) : p.accent)
         .padding(.horizontal, Space.s4)
+        // A title + subtitle header used to fill its 52 pt row and touch the card's top edge.
+        .padding(.vertical, Space.s3)
         .frame(minHeight: 52)
     }
 }
@@ -253,12 +418,12 @@ private struct FXPills: View {
 }
 
 /// Hold to hear the song without effects; let go and they're back. VoiceOver toggles it instead.
-private struct BypassButton: View {
+private struct CompareButton: View {
     let active: Bool
     let set: (Bool) -> Void
     @Environment(\.palette) private var p
     var body: some View {
-        Text("BYPASS")
+        Text("COMPARE")
             .font(.caption.weight(.semibold).monospaced()).kerning(0.6)
             .foregroundStyle(active ? p.accentInk : p.muted)
             .padding(.horizontal, Space.s3)
@@ -273,9 +438,9 @@ private struct BypassButton: View {
             }
             .animation(.easeOut(duration: 0.12), value: active)
             .accessibilityElement()
-            .accessibilityLabel("Bypass")
+            .accessibilityLabel("Compare")
             .accessibilityValue(active ? "On, effects off" : "Off")
-            .accessibilityHint("Hold, or double-tap to toggle, to hear the song without effects")
+            .accessibilityHint("Hear the song without effects. Hold, or double-tap to toggle.")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { set(!active) }
     }
@@ -287,7 +452,7 @@ private struct BypassButton: View {
 /// Ticks under the finger on the detent. VoiceOver: adjustable, swipe up/down by `accessibilityStep`.
 private struct RulerSlider: View {
     let title: String
-    /// Off when something else names the row (the Bypass button beside Mix); VoiceOver still reads it.
+    /// Off when something else names the row (the Compare button beside Mix); VoiceOver still reads it.
     var showsLabel = true
     @Binding var value: Double
     let range: ClosedRange<Double>
@@ -474,7 +639,7 @@ struct NowPlayingInfoPanel: View {
     @Environment(\.palette) private var p
 
     enum Tab: String, CaseIterable { case artist = "Artist", album = "Album", credits = "Credits" }
-    @State private var tab: Tab = .artist
+    @State private var tab: Tab = ProcessInfo.processInfo.environment["YOIN_NP_PERSON"] != nil ? .credits : .artist
     @Namespace private var segNS
 
     @State private var bio: ArtistBio?
@@ -547,7 +712,7 @@ struct NowPlayingInfoPanel: View {
             ForEach(Tab.allCases, id: \.self) { t in
                 let on = tab == t
                 Button { withAnimation(Motion.glide) { tab = t } } label: {
-                    Text(t.rawValue.uppercased()).font(.system(size: 11, weight: .bold)).kerning(0.6)
+                    Text(t.rawValue.uppercased()).scaledFont(11, weight: .bold).kerning(0.6)
                         .lineLimit(1).fixedSize()
                         .foregroundStyle(on ? p.text : p.muted)
                         .padding(.vertical, 6).padding(.horizontal, 12)
@@ -570,18 +735,18 @@ struct NowPlayingInfoPanel: View {
     // MARK: Artist (Wikipedia bio)
 
     @ViewBuilder private var artistBody: some View {
-        Text(artist.uppercased()).font(.system(size: 12, weight: .bold)).kerning(1)
+        Text(artist.uppercased()).scaledFont(12, weight: .bold).kerning(1)
             .foregroundStyle(p.muted2)
         if let bio {
-            Text(bio.text).font(.system(size: 13)).foregroundStyle(p.text)
+            Text(bio.text).scaledFont(13).foregroundStyle(p.text)
                 .fixedSize(horizontal: false, vertical: true)
             if let urlStr = bio.sourceURL, let url = URL(string: urlStr) {
                 Link(destination: url) {
-                    Text("via \(bio.sourceName)").font(.system(size: 11, weight: .semibold))
+                    Text("via \(bio.sourceName)").scaledFont(11, weight: .semibold)
                         .foregroundStyle(p.muted).underline()
                 }.padding(.top, 2)
             } else {
-                Text("via \(bio.sourceName)").font(.system(size: 11)).foregroundStyle(p.muted2)
+                Text("via \(bio.sourceName)").scaledFont(11).foregroundStyle(p.muted2)
             }
         } else if bioLoading {
             OrbLoadingRow(text: "Finding artist…", size: 44)
@@ -593,20 +758,20 @@ struct NowPlayingInfoPanel: View {
     // MARK: Album (details + tracklist)
 
     @ViewBuilder private var albumBody: some View {
-        Text(album.title).font(.system(size: 15, weight: .bold)).foregroundStyle(p.text)
+        Text(album.title).scaledFont(15, weight: .bold).foregroundStyle(p.text)
             .fixedSize(horizontal: false, vertical: true)
         let meta = [album.year, album.label, album.genre]
             .compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · ")
         if !meta.isEmpty {
-            Text(meta).font(.system(size: 12)).foregroundStyle(p.muted)
+            Text(meta).scaledFont(12).foregroundStyle(p.muted)
         }
         // The album's presentation text — Bandcamp notes, else the artist's Wikipedia/Genius blurb.
         if let about, !about.isEmpty {
-            Text(about).font(.system(size: 13)).foregroundStyle(p.text.opacity(0.9))
+            Text(about).scaledFont(13).foregroundStyle(p.text.opacity(0.9))
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 2)
             if let src = aboutSource {
-                Text("via \(src)").font(.system(size: 11)).foregroundStyle(p.muted2)
+                Text("via \(src)").scaledFont(11).foregroundStyle(p.muted2)
             }
         } else if aboutLoading {
             OrbLoadingRow(text: "Finding album notes…", size: 44)
@@ -617,13 +782,13 @@ struct NowPlayingInfoPanel: View {
                 let playing = i == player.index
                 Button { player.jump(to: i) } label: {
                     HStack(spacing: Space.s3) {
-                        Text("\(i + 1)").font(.system(size: 11, design: .monospaced))
+                        Text("\(i + 1)").scaledFont(11, design: .monospaced)
                             .foregroundStyle(p.muted2).frame(width: 18, alignment: .trailing)
-                        Text(tr.title).font(.system(size: 13, weight: playing ? .semibold : .regular))
+                        Text(tr.title).scaledFont(13, weight: playing ? .semibold : .regular)
                             .foregroundStyle(playing ? p.text : p.muted).lineLimit(1)
                         Spacer(minLength: 0)
                         if playing {
-                            Image(systemName: "waveform").font(.system(size: 11)).foregroundStyle(p.accent)
+                            Image(systemName: "waveform").scaledFont(11).foregroundStyle(p.accent)
                         }
                     }
                     .contentShape(Rectangle())
@@ -636,17 +801,17 @@ struct NowPlayingInfoPanel: View {
     // MARK: Credits (current song, Genius)
 
     @ViewBuilder private var creditsBody: some View {
-        Text(title.uppercased()).font(.system(size: 12, weight: .bold)).kerning(1)
+        Text(title.uppercased()).scaledFont(12, weight: .bold).kerning(1)
             .foregroundStyle(p.muted2).lineLimit(2)
         if let credits, !credits.isEmpty {
             ForEach(Array(credits.enumerated()), id: \.offset) { _, c in
                 HStack(alignment: .top, spacing: Space.s4) {
-                    Text(c.role).font(.system(size: 12)).foregroundStyle(p.muted2)
+                    Text(c.role).scaledFont(12).foregroundStyle(p.muted2)
                     Spacer(minLength: Space.s3)
                     VStack(alignment: .trailing, spacing: 2) {
                         ForEach(Array(CreditNames.splitList(c.names).enumerated()), id: \.offset) { _, n in
                             // No NavigationStack in the panel: a credited name opens its page in a sheet.
-                            CreditName(name: n, font: .system(size: 13, weight: .medium)) { personSheet = $0 }
+                            CreditName(name: n, font: .footnote.weight(.medium)) { personSheet = $0 }
                         }
                     }
                 }
@@ -660,8 +825,8 @@ struct NowPlayingInfoPanel: View {
 
     private func emptyNote(icon: String, text: String) -> some View {
         VStack(alignment: .leading, spacing: Space.s2) {
-            Image(systemName: icon).font(.system(size: 22)).foregroundStyle(p.muted2)
-            Text(text).font(.system(size: 13, weight: .medium)).foregroundStyle(p.muted)
+            Image(systemName: icon).scaledFont(22).foregroundStyle(p.muted2)
+            Text(text).scaledFont(13, weight: .medium).foregroundStyle(p.muted)
         }.padding(.top, Space.s3)
     }
 
@@ -723,6 +888,582 @@ struct NowPlayingInfoPanel: View {
             credits = c
         }
         creditsLoading = false
+        // QA hook (YOIN_NP_PERSON): open the first credited person who has a page.
+        if ProcessInfo.processInfo.environment["YOIN_NP_PERSON"] != nil, personSheet == nil,
+           let person = (credits ?? []).flatMap({ CreditNames.splitList($0.names) })
+               .lazy.compactMap({ CreditIndex.shared.profile(for: $0) }).first {
+            personSheet = CreditPersonRoute(key: person.key)
+        }
     }
 }
 
+
+// MARK: - Equalizer: one curve + a preset library
+
+/// The Effects sheet's Equalizer page: the 10-band EQ as one thin curve on a dot grid, low on the
+/// left to high on the right. Tap a point to see what it does, hold it to hear that part of the
+/// sound on its own, drag it up or down to change it, double-tap to put it back. The switch at the
+/// top compares with the original. Below: keep this EQ for the album, then the presets as a list
+/// (by genre, or classic sounds), each with its own little curve. Same engine + state as
+/// Settings › Equalizer, and every change is live.
+private struct EQCurvePage: View {
+    var detent: Binding<PresentationDetent>?
+    let close: () -> Void
+    @EnvironmentObject var player: PlayerEngine
+    /// The curve's gains and the album EQ (see `FXLevels`).
+    @EnvironmentObject private var fx: FXLevels
+    @EnvironmentObject var state: AppState
+    @Environment(\.palette) private var p
+    @State private var dragging: Int?
+    @State private var peek: Int?
+    @State private var listening = false
+    @State private var tab: Tab = .genre
+
+    enum Tab: Hashable { case genre, classic }
+
+    private var album: Album? { state.album(id: player.current?.albumID) }
+    private var autoStyle: EQPreset? { album?.genre.flatMap(EQ.style(forGenre:)) }
+
+    /// What a preset is called on screen: "Auto · Folk" names the style the album's tags matched.
+    static func label(_ preset: String, genre: String?) -> String {
+        guard preset == "Auto" else { return preset }
+        guard let style = genre.flatMap(EQ.style(forGenre:)) else { return "Auto" }
+        return "Auto · \(style.name)"
+    }
+
+    /// The curve in play, in words, for the info row when no point is selected.
+    private var currentName: String {
+        guard player.eqEnabled else { return "Off" }
+        switch player.eqActivePreset {
+        case "Album":  return "This album’s curve"
+        case "Custom": return "Your curve"
+        case let name: return Self.label(name, genre: album?.genre)
+        }
+    }
+
+    private var currentNote: String {
+        guard player.eqEnabled else { return "Playing the original sound" }
+        switch player.eqActivePreset {
+        case "Album", "Custom": return "Tap a point to see what it does"
+        case "Auto": return autoStyle?.note ?? "No genre matched this album’s tags"
+        case let name: return EQ.preset(named: name).note
+        }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: Space.s3) {
+                FXCard {
+                    FXHeader(title: "Equalizer",
+                             subtitle: player.eqEnabled ? "On · turn off to hear the original" : "Off · the original sound",
+                             isOn: Binding(get: { player.eqEnabled }, set: {
+                                 player.eqEnabled = $0
+                                 Haptics.selection()
+                             }))
+                    EQCurveEditor(gains: player.eqGains, enabled: player.eqEnabled,
+                                  dragging: $dragging, peek: $peek, listening: $listening,
+                                  onChange: { band, db in player.setEQBand(band, db) },
+                                  onAudition: { player.eqAudition = $0 })
+                        // Ten frequency labels share the width: past this size they collide.
+                        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                        .frame(height: 200)
+                        .padding(.horizontal, Space.s3)
+                    infoRow
+                        .padding(.horizontal, Space.s4)
+                        .padding(.top, Space.s2)
+                        .padding(.bottom, Space.s3)
+                }
+                FXCard {
+                    Toggle(isOn: Binding(get: { player.albumEQ != nil }, set: {
+                        player.keepEQForAlbum($0)
+                        Haptics.selection()
+                    })) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Keep for this album").font(.headline).foregroundStyle(p.text)
+                            if let album {
+                                Text(album.title).font(.footnote).foregroundStyle(p.muted).lineLimit(1)
+                            }
+                        }
+                    }
+                    .tint(p.scheme == .dark ? Color(white: 0.58) : p.accent)
+                    .padding(.horizontal, Space.s4)
+                    .padding(.vertical, Space.s3)
+                    .frame(minHeight: 56)
+                    .disabled(player.current?.albumID == nil)
+                }
+                FXCard {
+                    Picker("Presets", selection: $tab) {
+                        Text("By genre").tag(Tab.genre)
+                        Text("Classic sounds").tag(Tab.classic)
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, Space.s4)
+                    .padding(.vertical, Space.s3)
+                    if tab == .genre {
+                        presetRow("Auto", gains: (autoStyle ?? EQ.flat).gains,
+                                  note: autoStyle.map { "From the album’s tags · \($0.name)" } ?? "No tag matched · stays flat",
+                                  shown: Self.label("Auto", genre: album?.genre))
+                        ForEach(EQ.styles) { presetRow($0.name, gains: $0.gains, note: $0.note) }
+                    } else {
+                        ForEach(EQ.classics + EQ.presets.dropFirst()) { presetRow($0.name, gains: $0.gains, note: $0.note) }
+                    }
+                }
+                Button("Back to Flat") {
+                    withAnimation(.spring(duration: 0.45, bounce: 0.2)) { player.selectEQPreset("Flat") }
+                    Haptics.selection()
+                }
+                .font(.subheadline)
+                .foregroundStyle(p.muted)
+                .buttonStyle(.soft(hover: 1.0, press: Press.small, brighten: 0))
+                .disabled(player.eqActivePreset == "Flat")
+                .opacity(player.eqActivePreset == "Flat" ? 0.4 : 1)
+                Text("Tap a point to see what it does. Hold it to hear just that part of the sound. Drag it up for more, down for less; double-tap to put it back. Turn the switch off and on to compare with the original. Auto picks a genre from the album’s tags.")
+                    .font(.footnote).foregroundStyle(p.muted2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Space.s2)
+            }
+            .padding(.horizontal, Space.s4)
+            .padding(.bottom, Space.s5)
+        }
+        .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize)
+        // A held point owns the touch: no scrolling, and the sheet can't be pulled down or resized.
+        .scrollDisabled(dragging != nil)
+        .interactiveDismissDisabled(dragging != nil)
+        .navigationTitle("Equalizer")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Done", systemImage: "checkmark", role: .confirm) { close() }
+            }
+        }
+        .onAppear {
+            if detent?.wrappedValue != .large { detent?.wrappedValue = .large }
+            player.eqPageOpen = true
+            // Open on the tab holding the preset in play.
+            let active = player.eqActivePreset
+            if (EQ.classics + EQ.presets.dropFirst()).contains(where: { $0.name == active }) { tab = .classic }
+        }
+        .onDisappear { player.eqPageOpen = false }   // also drops any audition
+    }
+
+    /// Under the curve, like a row of fields: the selected band's name · frequency · level and what
+    /// it does — or, with no point selected, the curve in play and where it comes from.
+    private var infoRow: some View {
+        let band = dragging ?? peek
+        return VStack(alignment: .leading, spacing: Space.s1) {
+            HStack(spacing: 0) {
+                if let i = band, player.eqGains.indices.contains(i) {
+                    Text(EQBandInfo.names[i])
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(p.text)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    fieldDivider
+                    Text(EQCurveEditor.hzLong(EQ.bands[i]))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.leading, Space.s3)
+                    fieldDivider
+                    Text(EQCurveEditor.db(player.eqGains[i]))
+                        .contentTransition(.numericText())
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                } else {
+                    Text(currentName)
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(p.text)
+                        .contentTransition(.interpolate)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .font(.subheadline.monospacedDigit())
+            .foregroundStyle(p.muted)
+            .lineLimit(1)
+            .padding(.horizontal, Space.s3)
+            .frame(height: 44)
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(p.text.opacity(0.14), lineWidth: 1))
+            Text(band.map { listening ? "Listening to just this part…" : EQBandInfo.hints[$0] } ?? currentNote)
+                .font(.footnote).foregroundStyle(p.muted2)
+                .lineLimit(1)
+                .padding(.horizontal, Space.s1)
+        }
+        .animation(.easeOut(duration: 0.15), value: band)
+        .animation(.easeOut(duration: 0.15), value: listening)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var fieldDivider: some View {
+        Rectangle().fill(p.text.opacity(0.14)).frame(width: 1, height: 44)
+    }
+
+    /// One preset in the list: its little curve, its name, one plain line; a tick when it's playing.
+    private func presetRow(_ name: String, gains: [Float], note: String, shown: String? = nil) -> some View {
+        let on = player.eqEnabled && player.eqActivePreset == name
+        return Button {
+            withAnimation(.spring(duration: 0.45, bounce: 0.2)) { player.selectEQPreset(name, enable: true) }
+            Haptics.selection()
+        } label: {
+            HStack(spacing: Space.s3) {
+                MiniCurve(gains: gains)
+                    .stroke(p.text.opacity(on ? 1 : 0.6), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+                    .padding(.horizontal, 5).padding(.vertical, 6)
+                    .frame(width: 52, height: 34)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(p.text.opacity(0.05)))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(shown ?? name).font(.body.weight(on ? .semibold : .regular)).foregroundStyle(p.text)
+                    Text(note).font(.footnote).foregroundStyle(p.muted)
+                }
+                .lineLimit(1)
+                Spacer(minLength: Space.s2)
+                Image(systemName: "checkmark")
+                    .font(.body.weight(.semibold)).foregroundStyle(p.text)
+                    .opacity(on ? 1 : 0)
+            }
+            .padding(.horizontal, Space.s4)
+            .frame(minHeight: 56)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(RowPressStyle())
+        .accessibilityAddTraits(on ? [.isSelected] : [])
+        .accessibilityHint(note)
+    }
+}
+
+/// The bands in plain words, for the info row under the curve.
+private enum EQBandInfo {
+    static let names = ["Sub", "Bass", "Punch", "Warmth", "Body", "Voices", "Presence", "Clarity", "Sparkle", "Air"]
+    static let hints = ["rumble you feel", "thump & kick", "bass guitar body", "fullness", "boxy, wooden",
+                        "vocals & snare", "bite & attack", "edge", "cymbals & s-sounds", "shimmer & space"]
+}
+
+/// A preset's shape in a small box (±9 dB to the edges, so gentle presets still show), for the list rows.
+private struct MiniCurve: Shape {
+    let gains: [Float]
+    func path(in r: CGRect) -> Path {
+        guard gains.count > 1 else { return Path() }
+        let pts = gains.indices.map { i in
+            CGPoint(x: r.minX + CGFloat(i) * r.width / CGFloat(gains.count - 1),
+                    y: r.midY - CGFloat(max(-9, min(9, gains[i]))) / 9 * r.height / 2)
+        }
+        var path = Path()
+        path.move(to: pts[0])
+        for i in 0..<(pts.count - 1) {
+            let cx = (pts[i].x + pts[i + 1].x) / 2
+            path.addCurve(to: pts[i + 1], control1: CGPoint(x: cx, y: pts[i].y), control2: CGPoint(x: cx, y: pts[i + 1].y))
+        }
+        return path
+    }
+}
+
+/// The curve itself: a thin line on a dot grid, 0 dB across the middle, ±12 dB to the edges, the
+/// 10 bands spread low → high as small square points. A drag anywhere picks the nearest band's
+/// column (so each point's touch target is its whole column) and moves it relative to where it
+/// began. Double-tap a point to reset it.
+private struct EQCurveEditor: View {
+    let gains: [Float]
+    let enabled: Bool
+    @Binding var dragging: Int?
+    /// A quick tap's band, shown for a moment in the info row without changing anything.
+    @Binding var peek: Int?
+    /// The held band is being heard on its own.
+    @Binding var listening: Bool
+    let onChange: (Int, Float) -> Void
+    /// Press a point to hear its band (lifted for a moment); nil when it ends or becomes a drag.
+    let onAudition: (Int?) -> Void
+
+    @Environment(\.palette) private var p
+    @State private var dragStart: (band: Int, gain: Float, y: CGFloat)?
+    /// The finger has moved: this touch is an edit.
+    @State private var moved = false
+    @State private var holdTask: Task<Void, Never>?
+    @State private var peekTask: Task<Void, Never>?
+
+    nonisolated private static let range: Float = 12
+    nonisolated private static let n = 10
+
+    static func hz(_ f: Double) -> String { f >= 1000 ? "\(Int(f / 1000))k" : "\(Int(f))" }
+    static func hzLong(_ f: Double) -> String { f >= 1000 ? "\(Int(f / 1000)) kHz" : "\(Int(f)) Hz" }
+    static func db(_ g: Float) -> String { abs(g) < 0.05 ? "0 dB" : String(format: "%+.1f dB", g) }
+
+    /// Where things sit in a plot of `size`.
+    struct Geo {
+        let size: CGSize
+        static let inset: CGFloat = 20, top: CGFloat = 12, bottom: CGFloat = 24
+        var plotH: CGFloat { size.height - Self.top - Self.bottom }
+        var mid: CGFloat { Self.top + plotH / 2 }
+        var perDB: CGFloat { plotH / 2 / CGFloat(EQCurveEditor.range) }
+        func x(_ i: Int) -> CGFloat { Self.inset + CGFloat(i) * (size.width - 2 * Self.inset) / CGFloat(EQCurveEditor.n - 1) }
+        func y(_ g: Float) -> CGFloat { mid - CGFloat(max(-EQCurveEditor.range, min(EQCurveEditor.range, g))) * perDB }
+    }
+
+    var body: some View {
+        GeometryReader { g in
+            let geo = Geo(size: g.size)
+            let shown = dragging ?? peek
+            ZStack(alignment: .topLeading) {
+                dotGrid(geo)
+                Rectangle().fill(p.text.opacity(0.2)).frame(height: 1).offset(y: geo.mid)
+                if listening, let i = dragging {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(p.text.opacity(0.07))
+                        .frame(width: 34, height: geo.plotH + 12)
+                        .position(x: geo.x(i), y: geo.mid)
+                        .transition(.opacity)
+                }
+                CurveShape(gains: AnimatableVector(gains.map(Double.init)), geo: geo)
+                    .stroke(p.text.opacity(enabled ? 1 : 0.35),
+                            style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+                if listening, let i = dragging, gains.indices.contains(i) {
+                    BandRipple(color: p.text).position(x: geo.x(i), y: geo.y(gains[i]))
+                }
+                ForEach(0..<Self.n, id: \.self) { i in
+                    let gi = gains.indices.contains(i) ? gains[i] : 0
+                    handle(i, gain: gi, held: shown == i).position(x: geo.x(i), y: geo.y(gi))
+                    Text(Self.hz(EQ.bands[i]))
+                        .scaledFont(11, weight: shown == i ? .bold : .medium, design: .monospaced)
+                        .foregroundStyle(shown == i ? p.text : p.muted2)
+                        .position(x: geo.x(i), y: g.size.height - 8)
+                        .accessibilityHidden(true)
+                }
+            }
+            .animation(.easeOut(duration: 0.15), value: dragging)
+            .animation(.easeOut(duration: 0.2), value: peek)
+            .animation(.easeOut(duration: 0.15), value: listening)
+            .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
+            .contentShape(Rectangle())
+            .gesture(drag(geo))
+            .simultaneousGesture(SpatialTapGesture(count: 2).onEnded { v in reset(at: v.location, geo: geo) })
+        }
+        .task {
+            // QA hook: YOIN_EQ_AUDITION=<band> presses that point for 10 s (screenshots), then lets go.
+            guard let b = ProcessInfo.processInfo.environment["YOIN_EQ_AUDITION"].flatMap(Int.init),
+                  (0..<Self.n).contains(b), !Self.qaAuditioned else { return }
+            Self.qaAuditioned = true
+            dragging = b; listening = true; onAudition(b)
+            try? await Task.sleep(for: .seconds(10))
+            if listening { onAudition(nil) }
+            listening = false; dragging = nil
+        }
+    }
+
+    nonisolated(unsafe) private static var qaAuditioned = false
+
+    /// Faint dots every few points across the plot, eight rows from +12 to −12 dB.
+    private func dotGrid(_ geo: Geo) -> some View {
+        Canvas { ctx, size in
+            let rows = 8, step: CGFloat = 15
+            let color = p.text.opacity(0.16)
+            for r in 0...rows {
+                let y = Geo.top + CGFloat(r) * geo.plotH / CGFloat(rows)
+                var x = Geo.inset - 4
+                while x <= size.width - Geo.inset + 4 {
+                    ctx.fill(Path(ellipseIn: CGRect(x: x - 0.9, y: y - 0.9, width: 1.8, height: 1.8)), with: .color(color))
+                    x += step
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func handle(_ i: Int, gain: Float, held: Bool) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .fill(p.text.opacity(held ? 0.12 : 0)).frame(width: 30, height: 30)
+            Rectangle().fill(p.text).frame(width: held ? 11 : 7, height: held ? 11 : 7)
+        }
+        .frame(width: 44, height: 44)
+        .animation(.spring(duration: 0.25, bounce: 0.35), value: held)
+        .accessibilityElement()
+        .accessibilityLabel("\(EQBandInfo.names[i]), \(Self.hzLong(EQ.bands[i])), \(EQBandInfo.hints[i])")
+        .accessibilityValue(Self.db(gain))
+        .accessibilityAdjustableAction { dir in
+            switch dir {
+            case .increment: onChange(i, min(Self.range, gain + 1))
+            case .decrement: onChange(i, max(-Self.range, gain - 1))
+            @unknown default: break
+            }
+        }
+        .accessibilityAction(named: "Reset to 0 dB") { onChange(i, 0) }
+    }
+
+    /// The band whose column is nearest to `x`.
+    private func band(atX x: CGFloat, geo: Geo) -> Int {
+        (0..<Self.n).min { abs(geo.x($0) - x) < abs(geo.x($1) - x) } ?? 0
+    }
+
+    /// Double-tap near a point: back to 0 dB, with a springy pop.
+    private func reset(at loc: CGPoint, geo: Geo) {
+        let i = band(atX: loc.x, geo: geo)
+        guard gains.indices.contains(i), gains[i] != 0, abs(loc.y - geo.y(gains[i])) < 44 else { return }
+        withAnimation(.spring(duration: 0.4, bounce: 0.45)) { onChange(i, 0) }
+        Haptics.threshold()
+    }
+
+    /// One touch, three meanings: a quick tap shows the point in the info row; holding still (past
+    /// `holdDelay`) plays its band on its own; moving it up or down edits it (and ends any listening).
+    private func drag(_ geo: Geo) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { v in
+                if dragStart == nil {
+                    let b = band(atX: v.startLocation.x, geo: geo)
+                    dragStart = (b, gains.indices.contains(b) ? gains[b] : 0, v.startLocation.y)
+                    dragging = b
+                    moved = false
+                    peekTask?.cancel()
+                    peek = nil
+                    Haptics.selection()
+                    holdTask?.cancel()
+                    holdTask = Task { @MainActor in
+                        try? await Task.sleep(for: Self.holdDelay)
+                        guard !Task.isCancelled, dragStart?.band == b, !moved else { return }
+                        listening = true
+                        onAudition(b)       // hold = hear this band
+                        Haptics.threshold()
+                    }
+                }
+                guard var s = dragStart else { return }
+                if !moved {
+                    // Still a tap or a hold until it moves: then it's an edit, measured from here.
+                    guard abs(v.location.y - s.y) > 6 else { return }
+                    moved = true
+                    holdTask?.cancel()
+                    if listening { listening = false; onAudition(nil) }
+                    s.y = v.location.y
+                    dragStart = s
+                }
+                var g = s.gain + Float((s.y - v.location.y) / geo.perDB)
+                g = max(-Self.range, min(Self.range, (g * 2).rounded() / 2))   // half-dB steps
+                if abs(g) < 0.75 { g = 0 }                                      // a detent at 0 dB
+                let old = gains.indices.contains(s.band) ? gains[s.band] : 0
+                guard g != old else { return }
+                if (g == 0) != (old == 0) || abs(g) == Self.range { Haptics.threshold() }
+                onChange(s.band, g)
+            }
+            .onEnded { _ in
+                holdTask?.cancel()
+                let shownAfter = dragStart?.band
+                if listening { onAudition(nil) }
+                listening = false
+                moved = false
+                dragStart = nil
+                dragging = nil
+                if let b = shownAfter { showPeek(b) }   // the info row stays on it for a moment
+            }
+    }
+
+    private static let holdDelay: Duration = .milliseconds(280)
+
+    /// Keep the touched point in the info row for a moment.
+    private func showPeek(_ b: Int) {
+        peek = b
+        peekTask?.cancel()
+        peekTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2.5))
+            if !Task.isCancelled { peek = nil }
+        }
+    }
+}
+
+/// Squares spreading from a pressed point while its band plays on its own. One still square with
+/// Reduce Motion.
+private struct BandRipple: View {
+    let color: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body: some View {
+        TimelineView(.animation(paused: reduceMotion)) { ctx in
+            let t = ctx.date.timeIntervalSinceReferenceDate
+            ZStack {
+                ForEach(0..<(reduceMotion ? 1 : 3), id: \.self) { k in
+                    let ph = reduceMotion ? 0.5 : (t / 1.3 + Double(k) / 3).truncatingRemainder(dividingBy: 1)
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .stroke(color.opacity(0.45 * (1 - ph)), lineWidth: 1)
+                        .frame(width: 18 + 60 * ph, height: 18 + 60 * ph)
+                }
+            }
+        }
+        .frame(width: 80, height: 80)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The curve through the 10 points (flat tangents at each point, so it never overshoots a band).
+/// Its gains animate, so a preset morphs the curve.
+private struct CurveShape: Shape {
+    var gains: AnimatableVector
+    let geo: EQCurveEditor.Geo
+    var animatableData: AnimatableVector {
+        get { gains }
+        set { gains = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let n = gains.values.count
+        guard n > 1 else { return Path() }
+        let pts = (0..<n).map { CGPoint(x: geo.x($0), y: geo.y(Float(gains.values[$0]))) }
+        var path = Path()
+        path.move(to: pts[0])
+        for i in 0..<(n - 1) {
+            let cx = (pts[i].x + pts[i + 1].x) / 2
+            path.addCurve(to: pts[i + 1], control1: CGPoint(x: cx, y: pts[i].y), control2: CGPoint(x: cx, y: pts[i + 1].y))
+        }
+        return path
+    }
+}
+
+/// A list of numbers SwiftUI can interpolate (the curve's gains).
+private struct AnimatableVector: VectorArithmetic {
+    var values: [Double]
+    init(_ values: [Double]) { self.values = values }
+
+    static var zero: AnimatableVector { AnimatableVector([]) }
+    static func + (l: AnimatableVector, r: AnimatableVector) -> AnimatableVector { combine(l, r, +) }
+    static func - (l: AnimatableVector, r: AnimatableVector) -> AnimatableVector { combine(l, r, -) }
+    mutating func scale(by rhs: Double) { values = values.map { $0 * rhs } }
+    var magnitudeSquared: Double { values.reduce(0) { $0 + $1 * $1 } }
+
+    private static func combine(_ l: AnimatableVector, _ r: AnimatableVector,
+                                _ op: (Double, Double) -> Double) -> AnimatableVector {
+        let n = max(l.values.count, r.values.count)
+        return AnimatableVector((0..<n).map { i in
+            op(i < l.values.count ? l.values[i] : 0, i < r.values.count ? r.values[i] : 0)
+        })
+    }
+}
+
+/// The Effects sheet's "Downloading…" row: reads only the download-progress store, so its frequent
+/// byte updates redraw this row and nothing else.
+private struct FXDownloadProgressRow: View {
+    @ObservedObject var store: DownloadProgressStore
+    let albumID: UUID
+    /// QA (YOIN_FX_ROW=downloading): a fixed mid-download state for screenshots.
+    var qa = false
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        let prog = qa ? AppState.DownloadProgress(received: 173_000_000, total: 412_000_000) : store.progress[albumID]
+        let got = prog?.received ?? 0, total = prog?.total ?? 0
+        // Preparing (fetching the download link) → bytes (percent when the size is known,
+        // MB with a moving bar when it isn't) → finishing (unpacking the files).
+        let phase = got == 0 ? "Preparing…" : (total > 0 && got >= total ? "Finishing…" : "Downloading…")
+        VStack(alignment: .leading, spacing: Space.s2) {
+            HStack {
+                Text(phase).font(.subheadline.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
+                    .contentTransition(.opacity)
+                Spacer()
+                if got > 0 {
+                    Text(total > 0 ? "\(Int(min(1, Double(got) / Double(total)) * 100)) % · \(EffectsSheet.mb(got)) of \(EffectsSheet.mb(total))"
+                                   : EffectsSheet.mb(got))
+                        .font(.footnote.monospacedDigit()).foregroundStyle(p.muted)
+                        .contentTransition(.numericText())
+                }
+            }
+            if got > 0, total > 0, got < total {
+                ProgressView(value: min(1, Double(got) / Double(total)))
+                    .tint(p.text)
+                    .animation(.linear(duration: 0.2), value: got)
+            } else {
+                IndeterminateBar()
+            }
+        }
+        .padding(.horizontal, Space.s4).padding(.vertical, Space.s3)
+        .accessibilityElement(children: .combine)
+    }
+}
