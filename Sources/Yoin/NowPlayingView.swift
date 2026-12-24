@@ -333,11 +333,13 @@ private struct IndeterminateBar: View {
 }
 
 /// A calm rounded card (Cabin's card surface: white on the light wall, a faint glass tint in dark).
+/// Card insets follow the guidelines' card padding (s4 = 16 pt): the card adds s1 above and below,
+/// and every first / last row brings its own s3, so top and bottom match; rows inset s4 at the sides.
 private struct FXCard<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
         VStack(spacing: 0) { content }
-            .padding(.bottom, Space.s1)
+            .padding(.vertical, Space.s1)
             .cardSurface(22)
     }
 }
@@ -361,6 +363,8 @@ private struct FXHeader: View {
         // Monochrome like the rest of Cabin; in dark a mid grey so the white knob still reads.
         .tint(p.scheme == .dark ? Color(white: 0.58) : p.accent)
         .padding(.horizontal, Space.s4)
+        // A title + subtitle header used to fill its 52 pt row and touch the card's top edge.
+        .padding(.vertical, Space.s3)
         .frame(minHeight: 52)
     }
 }
@@ -983,6 +987,7 @@ private struct EQCurvePage: View {
                     }
                     .tint(p.scheme == .dark ? Color(white: 0.58) : p.accent)
                     .padding(.horizontal, Space.s4)
+                    .padding(.vertical, Space.s3)
                     .frame(minHeight: 56)
                     .disabled(player.current?.albumID == nil)
                 }

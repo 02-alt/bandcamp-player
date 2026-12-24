@@ -373,12 +373,12 @@ struct FirstListenView: View {
 
     @ViewBuilder private var coverArt: some View {
         if albumMatchesTrack {
-            AlbumArt(album: album, corner: 0)
+            AlbumArt(album: album, corner: 0, eager: true)
         } else if let t = current, let d = t.artworkData,
                   let img = ArtworkCache.image(for: t.albumID ?? t.id, data: d) {
             Image(platformImage: img).resizable().scaledToFill()
         } else if let url = current?.artworkURL {
-            CachedRemoteImage(url: url) { Rectangle().fill(album.cover) }
+            CachedRemoteImage(url: url, eager: true) { Rectangle().fill(album.cover) }
         } else {
             Rectangle().fill(album.cover)
         }
