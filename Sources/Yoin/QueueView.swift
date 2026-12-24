@@ -358,12 +358,12 @@ func trackCoverView(_ track: Track?, side: CGFloat, corner: CGFloat, p: Palette)
         .overlay {
             if let data = track?.artworkData, let img = ArtworkCache.image(data: data, maxPixel: 200) {
                 Image(platformImage: img).resizable().scaledToFill()
-                    .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
             } else if let url = track?.artworkURL {
                 CachedRemoteImage(url: url) { Color.clear }
-                    .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
             }
         }
+        // Clip the square, not the image: a filled non-square cover overflows its overlay.
+        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
 }
 
 extension QueueView {

@@ -776,65 +776,11 @@ struct AlbumDetailView: View {
             || (player.current != nil && player.index == i)
         let playing = isCurrentAlbum && isCurrentTrack
         #if os(iOS)
-        return HStack(spacing: 0) {
-            Button { state.nowPlayingAlbumID = album.id; player.play(tracks, startAt: i) } label: {
-                HStack(spacing: Space.s4) {
-                    ZStack {
-                        if playing && player.isPlaying {
-                            NowPlayingBars(color: p.accent)
-                        } else if playing {
-                            Image(systemName: "pause.fill").font(.system(size: 12)).foregroundStyle(p.accent)
-                        } else {
-                            Text("\(number ?? i + 1)").font(.system(size: 15)).foregroundStyle(p.muted2)
-                        }
-                    }.frame(width: 24)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(track.title).font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(playing ? p.accent : p.text).lineLimit(1)
-                        Text(track.artist).font(.system(size: 14))
-                            .foregroundStyle(p.muted).lineLimit(1)
-                    }
-                    Spacer(minLength: Space.s2)
-                    if let d = duration(of: track) {
-                        Text(Self.mmss(d))
-                            .font(.system(size: 14).monospacedDigit())
-                            .foregroundStyle(playing ? p.accent : p.muted2)
-                            .accessibilityLabel(Self.spokenLength(d))
-                    }
-                }
-                .padding(.vertical, Space.s3)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(RowPressStyle())
-            // The bars/accent colour that mark the playing song aren't spoken — say it.
-            .accessibilityValue(playing ? (player.isPlaying ? "Now playing" : "Paused") : "")
-            Menu {
-                ForEach(trackMenuItems(i, track)) { item in
-                    if item.isDivider {
-                        Divider()
-                    } else if let kids = item.children {
-                        Menu {
-                            ForEach(kids) { k in
-                                Button(action: k.action) { Label(k.title, systemImage: k.systemImage) }
-                            }
-                        } label: { Label(item.title, systemImage: item.systemImage) }
-                    } else {
-                        Button(action: item.action) { Label(item.title, systemImage: item.systemImage) }
-                    }
-                }
-                if let url = shareURL {
-                    Divider()
-                    ShareLink(item: url, subject: Text(track.title),
-                              message: Text("\(track.title) — \(track.artist)")) {
-                        Label("Share", systemImage: "square.and.arrow.up")
-                    }
-                }
-            } label: {
-                Image(systemName: "ellipsis").font(.system(size: 17)).foregroundStyle(p.muted)
-                    .frame(width: 40, height: 44).contentShape(Rectangle())
-            }
+        return AlbumTrackRow(number: number ?? i + 1, track: track, playing: playing,
+                             isPlaying: player.isPlaying, duration: duration(of: track), p: p,
+                             shareURL: shareURL, menuItems: { trackMenuItems(i, track) }) {
+            state.nowPlayingAlbumID = album.id; player.play(tracks, startAt: i)
         }
-        .nativeContextMenu { trackMenuItems(i, track) }
         #else
         return Button {
             state.nowPlayingAlbumID = album.id
@@ -1573,3 +1519,83 @@ struct NowPlayingBars: View {
         }
     }
 }
+
+#if os(iOS)
+/// One row of an album's tracklist on iOS: number (or the playing bars), title + artist, length,
+/// and a ••• menu (also the long-press menu). Shared by the owned album page and the page for an
+/// album you don't own (wishlist, a friend's, an artist's), so both tracklists are the same.
+struct AlbumTrackRow: View {
+    let number: Int
+    let track: Track
+    /// This row is the song the player is on.
+    let playing: Bool
+    let isPlaying: Bool
+    let duration: TimeInterval?
+    let p: Palette
+    var shareURL: URL? = nil
+    let menuItems: () -> [AppMenuItem]
+    let play: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button(action: play) {
+                HStack(spacing: Space.s4) {
+                    ZStack {
+                        if playing && isPlaying {
+                            NowPlayingBars(color: p.accent)
+                        } else if playing {
+                            Image(systemName: "pause.fill").font(.system(size: 12)).foregroundStyle(p.accent)
+                        } else {
+                            Text("\(number)").font(.system(size: 15)).foregroundStyle(p.muted2)
+                        }
+                    }.frame(width: 24)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(track.title).font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(playing ? p.accent : p.text).lineLimit(1)
+                        Text(track.artist).font(.system(size: 14))
+                            .foregroundStyle(p.muted).lineLimit(1)
+                    }
+                    Spacer(minLength: Space.s2)
+                    if let d = duration {
+                        Text(AlbumDetailView.mmss(d))
+                            .font(.system(size: 14).monospacedDigit())
+                            .foregroundStyle(playing ? p.accent : p.muted2)
+                            .accessibilityLabel(AlbumDetailView.spokenLength(d))
+                    }
+                }
+                .padding(.vertical, Space.s3)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(RowPressStyle())
+            // The bars/accent colour that mark the playing song aren't spoken — say it.
+            .accessibilityValue(playing ? (isPlaying ? "Now playing" : "Paused") : "")
+            Menu {
+                ForEach(menuItems()) { item in
+                    if item.isDivider {
+                        Divider()
+                    } else if let kids = item.children {
+                        Menu {
+                            ForEach(kids) { k in
+                                Button(action: k.action) { Label(k.title, systemImage: k.systemImage) }
+                            }
+                        } label: { Label(item.title, systemImage: item.systemImage) }
+                    } else {
+                        Button(action: item.action) { Label(item.title, systemImage: item.systemImage) }
+                    }
+                }
+                if let url = shareURL {
+                    Divider()
+                    ShareLink(item: url, subject: Text(track.title),
+                              message: Text("\(track.title) — \(track.artist)")) {
+                        Label("Share", systemImage: "square.and.arrow.up")
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis").font(.system(size: 17)).foregroundStyle(p.muted)
+                    .frame(width: 40, height: 44).contentShape(Rectangle())
+            }
+        }
+        .nativeContextMenu { menuItems() }
+    }
+}
+#endif
