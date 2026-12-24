@@ -13,9 +13,6 @@ struct PlaylistsView: View {
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
     @Environment(\.pageMargin) private var pageMargin
-    #if os(iOS)
-    @Environment(\.horizontalSizeClass) private var hSize
-    #endif
     @Namespace private var albumNS
 
     private var selected: Playlist? {
@@ -169,9 +166,9 @@ struct PlaylistsView: View {
                         railHeader("Sets").id("sets")
                         // Liked Albums (every hearted album) leads the row, then your own sets.
                         LazyVGrid(columns: gridCols, alignment: .leading, spacing: Space.s5) {
-                            // Spines as thick as the Library crate's on this screen (its sleeve is
-                            // 0.8 of the width on a phone, 0.5 on iPad; the spine is a board of that).
-                            let spine = StackDeck.boardShare * geo.size.width * (hSize == .regular ? 0.5 : 0.8)
+                            // A card's spines are the crate's shrunk to the card: the same board
+                            // share of its width as a crate sleeve's spine is of the sleeve's.
+                            let spine = StackDeck.boardShare * cell
                             setCard(state.likedAlbumsSet, side: cell, spine: spine)
                             ForEach(sets) { setCard($0, side: cell, spine: spine) }
                             if sets.isEmpty { newSetCard(side: cell) }
@@ -1613,8 +1610,9 @@ struct RadioView: View {
 #endif
 
 #if os(iOS)
-/// A Set's card in Playlists: its records as the Library crate's spines (`SleeveSpine`, at the
-/// crate's thickness), lying one above the other from the bottom of the card like a pile of records.
+/// A Set's card in Playlists: its records as the Library crate's spines (`SleeveSpine`, in the
+/// crate's proportion: as thick, against the card's width, as a crate spine is against its sleeve),
+/// lying one above the other from the bottom of the card like a pile of records.
 /// Every spine runs the card's full width, edge to edge. When they don't all fit, the top line says
 /// how many more. Room left above the pile carries the set's name in big condensed type, on a soft
 /// tint of the top record's spine colour; less than a line and a half of room is shared out between
@@ -1633,6 +1631,10 @@ struct SetSpineCard: View {
     @State private var tint: Color?
 
     private static let gap: CGFloat = 0.5
+    /// The shortest strip that still carries the set's name; less is shared out between the spines.
+    private static let nameMinimum: CGFloat = 10
+    /// Height of the "+N more" line.
+    private static let moreHeight: CGFloat = 13
 
     /// How many spines fit in a card.
     static func lines(side: CGFloat, spine: CGFloat) -> Int {
@@ -1642,11 +1644,15 @@ struct SetSpineCard: View {
     var body: some View {
         let fit = Self.lines(side: side, spine: spine)
         let overflow = count > fit
-        let pile = Array(albums.prefix(overflow ? fit - 1 : fit))
+        // The "+N more" line is set in type you can read, so it's taller than a spine.
+        let more = max(spine, Self.moreHeight)
+        let shown = overflow ? max(0, Int((side - more) / (spine + Self.gap))) : min(count, fit)
+        let pile = Array(albums.prefix(shown))
         let rows = max(1, pile.count + (overflow ? 1 : 0))
-        let used = CGFloat(rows) * (spine + Self.gap)
+        let used = CGFloat(pile.count) * (spine + Self.gap) + (overflow ? more + Self.gap : 0)
+                 + (count == 0 ? spine + Self.gap : 0)
         let room = side - used
-        let named = room >= spine * 1.5
+        let named = room >= Self.nameMinimum
         // Too little room for the name: spread it between the spines so the pile reaches the top.
         let gap = Self.gap + (named ? 0 : max(0, room) / CGFloat(rows))
         ZStack(alignment: .bottom) {
@@ -1718,11 +1724,11 @@ struct SetSpineCard: View {
     /// The top line when the set is bigger than the card: how many records aren't showing.
     private func moreLine(_ n: Int) -> some View {
         Text("+\(n) more")
-            .font(.system(size: spine * 0.52, weight: .bold).width(.condensed))
+            .font(.system(size: 8, weight: .bold).width(.condensed))
             .foregroundStyle(p.muted)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, spine * 0.6)
-            .frame(width: side, height: spine)
+            .padding(.horizontal, 6)
+            .frame(width: side, height: max(spine, Self.moreHeight))
             .background(StackDeck.spineShape.fill(p.text.opacity(0.1)))
     }
 }
