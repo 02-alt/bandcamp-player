@@ -103,8 +103,9 @@ struct FilmGrain: View {
 
 // MARK: - Edit Cover sheet
 
-/// Edit Cover for a set, the macOS 26 way: a live preview of the card, the Background swatches
-/// (Dusk by default) and the photo row in a grouped form, Done as a prominent glass capsule.
+/// Edit Cover for a set, the macOS 26 way: a live preview of the card on top, then a grouped form
+/// with the Background swatches (Dusk by default) and the photo row, Done as a large prominent
+/// glass capsule.
 /// Picking a background saves it at once. Choose Photo… runs the Mac's own flow (open panel, then
 /// the square crop sheet); a photo replaces the spines, as before.
 struct SetCoverSheet: View {
@@ -115,7 +116,9 @@ struct SetCoverSheet: View {
     @State private var tones: [SetBackdrop.RGB] = []
     @State private var crop: CropImage?
     /// The sheet's height, set from the window's on appear so it always fits.
-    @State private var height: CGFloat = 600
+    @State private var height: CGFloat = 610
+    /// An image is being dragged over the photo well.
+    @State private var dropTargeted = false
 
     private struct CropImage: Identifiable { let id = UUID(); let image: NSImage }
 
@@ -130,15 +133,18 @@ struct SetCoverSheet: View {
                 .padding(.top, 18)
 
             if let pl = playlist {
+                // The live preview sits above the form, not in it, so it never scrolls or crops.
+                preview(pl)
+                    .padding(.top, 14)
+                    .padding(.bottom, 4)
+
                 Form {
                     Section {
-                        preview(pl).frame(maxWidth: .infinity)
-                    }
-                    Section {
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4), spacing: 14) {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: SetBackdrop.allCases.count),
+                                  spacing: 10) {
                             ForEach(SetBackdrop.allCases) { swatch($0, pl) }
                         }
-                        .padding(.vertical, 6)
+                        .padding(.vertical, 4)
                     } header: {
                         Text("Background")
                     } footer: {
@@ -147,31 +153,17 @@ struct SetCoverSheet: View {
                             .foregroundStyle(.secondary)
                     }
                     if pl.id != AppState.likedAlbumsID {
-                        Section {
-                            LabeledContent {
-                                HStack(spacing: 8) {
-                                    if pl.coverImageData != nil {
-                                        Button("Remove Photo", role: .destructive) {
-                                            withAnimation(.easeInOut(duration: 0.25)) { state.setPlaylistCover(pl.id, data: nil) }
-                                        }
-                                    }
-                                    Button("Choose Photo…") { pickImageFile { crop = CropImage(image: $0) } }
-                                }
-                            } label: {
-                                Text("Photo")
-                            }
-                        } footer: {
-                            Text("A photo replaces the spines.").foregroundStyle(.secondary)
-                        }
+                        Section("Photo") { photoRow(pl) }
                     }
                 }
                 .formStyle(.grouped)
                 .scrollContentBackground(.hidden)
+                .defaultScrollAnchor(.top)
             }
 
             HStack {
                 Spacer()
-                Button("Done") { dismiss() }
+                Button { dismiss() } label: { Text("Done").frame(minWidth: 56) }
                     .modifier(SheetButton(prominent: true))
                     .keyboardShortcut(.defaultAction)
             }
@@ -179,10 +171,10 @@ struct SetCoverSheet: View {
             .padding(.top, 4)
             .padding(.bottom, 18)
         }
-        .frame(width: 440, height: height)
+        .frame(width: 520, height: height)
         .onAppear {
             let window = NSApp.mainWindow?.frame.height ?? 800
-            height = min(640, max(460, window - 100))
+            height = min(Self.idealHeight(liked: playlistID == AppState.likedAlbumsID), max(440, window - 80))
         }
         // Native control shapes and materials, in Cabin's monochrome (never system blue).
         .tint(p.text)
@@ -201,8 +193,68 @@ struct SetCoverSheet: View {
         }
     }
 
+    /// Tall enough for everything without scrolling (title, preview, backgrounds, photo, Done).
+    private static func idealHeight(liked: Bool) -> CGFloat { liked ? 500 : 610 }
+
+    /// The photo row as in System Settings / Contacts on macOS 26: a small square photo well (the
+    /// photo, or a dashed placeholder you can drop an image file on), a caption, and Liquid Glass
+    /// capsules — Choose… always, Remove only when there's a photo.
+    private func photoRow(_ pl: Playlist) -> some View {
+        let has = pl.coverImageData != nil
+        return HStack(spacing: 12) {
+            Button { choosePhoto() } label: { photoWell(pl) }
+                .buttonStyle(.plain)
+                .help("Choose a photo, or drop an image here")
+                .accessibilityLabel(has ? "Set photo" : "Add a photo")
+                .dropDestination(for: URL.self) { urls, _ in
+                    guard let url = urls.first, let img = NSImage(contentsOf: url) else { return false }
+                    crop = CropImage(image: img)
+                    return true
+                } isTargeted: { dropTargeted = $0 }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(has ? "Custom photo" : "No photo")
+                Text(has ? "It replaces the spines on the card." : "Drop an image here or choose one.")
+                    .font(.uiCaption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            if has {
+                Button("Remove", role: .destructive) {
+                    withAnimation(.easeInOut(duration: 0.25)) { state.setPlaylistCover(pl.id, data: nil) }
+                }
+                .modifier(GlassCapsule())
+            }
+            Button("Choose…") { choosePhoto() }
+                .modifier(GlassCapsule())
+        }
+        .padding(.vertical, 2)
+        .animation(.easeInOut(duration: 0.2), value: has)
+    }
+
+    private func photoWell(_ pl: Playlist) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        return ZStack {
+            if let data = pl.coverImageData, let img = NSImage(data: data) {
+                Image(nsImage: img).resizable().scaledToFill()
+            } else {
+                shape.fill(p.text.opacity(dropTargeted ? 0.14 : 0.05))
+                shape.strokeBorder(p.text.opacity(dropTargeted ? 0.7 : 0.28),
+                                   style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                Image(systemName: "photo.badge.plus")
+                    .font(.system(size: 17))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: 48, height: 48)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(p.text.opacity(dropTargeted ? 0.7 : 0), lineWidth: 2))
+        .contentShape(shape)
+    }
+
+    private func choosePhoto() { pickImageFile { crop = CropImage(image: $0) } }
+
     private func preview(_ pl: Playlist) -> some View {
-        let side: CGFloat = 168
+        let side: CGFloat = 150
         let spine = StackDeck.boardShare * side
         let backdrop = state.setBackdrop(of: pl)
         return Group {
@@ -218,8 +270,7 @@ struct SetCoverSheet: View {
                              side: side, spine: spine)
             }
         }
-        .shadow(color: .black.opacity(0.3), radius: 14, y: 7)
-        .padding(.vertical, 6)
+        .shadow(color: .black.opacity(0.3), radius: 12, y: 6)
         .animation(.easeInOut(duration: 0.25), value: backdrop)
     }
 
@@ -230,7 +281,7 @@ struct SetCoverSheet: View {
         } label: {
             VStack(spacing: 6) {
                 SetBackdropView(backdrop: b, horizon: 0.78, tones: tones)
-                    .frame(width: 44, height: 44)
+                    .frame(width: 40, height: 40)
                     .clipShape(Circle())
                     .overlay(Circle().strokeBorder(.white.opacity(0.14), lineWidth: 1))
                     .padding(3)
@@ -256,5 +307,17 @@ struct SetCoverSheet: View {
         a.artworkURL = ref.artworkURL
         a.artworkData = ref.artworkData
         return a
+    }
+}
+
+/// A small Liquid Glass capsule push button (macOS 26), clear glass with the system label colour;
+/// a bordered capsule on older systems.
+private struct GlassCapsule: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content.buttonStyle(.glass).buttonBorderShape(.capsule).tint(nil)
+        } else {
+            content.buttonStyle(.bordered).buttonBorderShape(.capsule)
+        }
     }
 }
