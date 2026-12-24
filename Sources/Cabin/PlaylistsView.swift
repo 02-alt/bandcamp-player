@@ -12,8 +12,6 @@ struct PlaylistsView: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
-    /// Global frame of the "+" button, so the create menu anchors under it.
-    @State private var plusFrame: CGRect = .zero
     /// The set whose Edit Cover sheet is open from its card's menu.
     @State private var setCover: SetCoverTarget?
 
@@ -81,16 +79,6 @@ struct PlaylistsView: View {
         let mix = cell * 2 + gap   // a mix card spans two of them
         let grid = [GridItem(.adaptive(minimum: cell, maximum: cell), spacing: gap, alignment: .topLeading)]
         return VStack(alignment: .leading, spacing: 0) {
-            // Pinned: the title and "+" stay put while the sections scroll under them.
-            PageTitle(text: "Playlists") { } trailing: {
-                Button {
-                    state.showMenu(createMenuItems(), at: CGPoint(x: plusFrame.minX, y: plusFrame.maxY + 4))
-                } label: {
-                    Image(systemName: "plus").font(.system(size: 14)).frame(width: 22, height: 22)
-                }
-                .glassIconButton(side: 40).tip("New playlist, set or mix")
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { plusFrame = $0 }
-            }
         ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: Space.s7) {
@@ -146,7 +134,7 @@ struct PlaylistsView: View {
         .scrollIndicators(.never)
         .pageBleed()
         .measureWidth { homeWidth = $0 }
-        .dissolveTop()   // under the pinned title
+        .dissolveTop()   // under the toolbar
         .task {
             // QA hook: CABIN_PLAYLISTS_SCROLL=sets scrolls the hub to the Sets row (as on iPhone).
             guard ProcessInfo.processInfo.environment["CABIN_PLAYLISTS_SCROLL"] == "sets" else { return }
@@ -452,55 +440,6 @@ struct PlaylistsView: View {
         return items
     }
 
-    // MARK: New menu (playlist / set / smart mixes)
-
-    private func createMenuItems() -> [AppMenuItem] {
-        var items: [AppMenuItem] = [
-            AppMenuItem(title: "New Playlist", systemImage: "music.note.list") {
-                let pl = state.createPlaylist()
-                state.selectedPlaylistID = pl.id
-                state.renamingPlaylistID = pl.id
-            },
-            AppMenuItem(title: "New Set", systemImage: "square.stack.3d.up") {
-                let s = state.createSet()
-                state.selectedPlaylistID = s.id
-                state.renamingPlaylistID = s.id
-            },
-            .divider(),
-        ]
-        let (months, years) = periodMenuItems()
-        var month = AppMenuItem(title: "Best of Month…", systemImage: "trophy") {}
-        month.submenu = months
-        items.append(month)
-        var year = AppMenuItem(title: "Best of Year…", systemImage: "trophy.fill") {}
-        year.submenu = years
-        items.append(year)
-        return items
-    }
-
-    /// Every month / year you've actually listened in (most recent first), plus the current
-    /// period so the menu is never empty on a fresh library.
-    private func periodMenuItems() -> (months: [AppMenuItem], years: [AppMenuItem]) {
-        let cal = Calendar.current
-        var monthKeys = Set<Int>()   // year * 100 + month
-        var yearKeys = Set<Int>()
-        for e in HistoryStore.load() where e.isRealListen {
-            let c = cal.dateComponents([.year, .month], from: e.date)
-            if let y = c.year, let m = c.month { monthKeys.insert(y * 100 + m); yearKeys.insert(y) }
-        }
-        let nowC = cal.dateComponents([.year, .month], from: Date())
-        if let y = nowC.year, let m = nowC.month { monthKeys.insert(y * 100 + m); yearKeys.insert(y) }
-        let months = monthKeys.sorted(by: >).map { key -> AppMenuItem in
-            let y = key / 100, m = key % 100
-            return AppMenuItem(title: "\(SmartRule.monthName(m)) \(y)", systemImage: "calendar") {
-                state.createSmartPlaylist(.bestOf(year: y, month: m))
-            }
-        }
-        let years = yearKeys.sorted(by: >).map { y in
-            AppMenuItem(title: "\(y)", systemImage: "calendar") { state.createSmartPlaylist(.bestOf(year: y, month: nil)) }
-        }
-        return (months, years)
-    }
 }
 
 /// A page over the Playlists hub sits like an album page: no tab header, content starting just
