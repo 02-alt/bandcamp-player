@@ -593,6 +593,9 @@ struct StackCrate: View {
 /// and album printed along it, like the spines in a record crate.
 struct SleeveSpine: View {
     let album: Album
+    /// The radius of the spine's back corners: the crate's 3 pt by default; smaller copies of the
+    /// spine (a Set card's) pass one in proportion to their thickness.
+    var corner: CGFloat = StackDeck.corner
     @State private var sampled: SleeveTone.Tone?
 
     var body: some View {
@@ -621,7 +624,7 @@ struct SleeveSpine: View {
         }
         // The far (back) edge carries the sleeve's rounded corners; the fold, where it meets the
         // face's square top edge, stays square — one continuous board.
-        .clipShape(StackDeck.spineShape)
+        .clipShape(UnevenRoundedRectangle(topLeadingRadius: corner, topTrailingRadius: corner, style: .continuous))
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .task(id: album.id) {
