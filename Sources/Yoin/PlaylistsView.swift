@@ -381,16 +381,23 @@ struct PlaylistsView: View {
         .frame(width: side, alignment: .leading)
     }
 
-    /// A set as its records' spines piled up from the bottom of the card (`SetSpineCard`).
+    /// A set's card: the cover you chose for it, like a playlist's, or by default its records'
+    /// spines piled up from the bottom of the card (`SetSpineCard`).
     private func setCard(_ pl: Playlist, side: CGFloat, spine: CGFloat) -> some View {
         let fit = SetSpineCard.lines(side: side, spine: spine)
         return VStack(alignment: .leading, spacing: Space.s2) {
             Button { state.selectedPlaylistID = pl.id } label: {
-                SetSpineCard(name: pl.name,
-                             albums: pl.albumRefs.prefix(fit).map(spineAlbum),
-                             count: pl.albumRefs.count,
-                             liked: pl.id == AppState.likedAlbumsID,
-                             side: side, spine: spine)
+                if let custom = pl.coverImageData {
+                    PlaylistMosaic(tracks: [], side: side, custom: custom)
+                        .clipShape(RoundedRectangle(cornerRadius: CoverGrid.corner, style: .continuous))
+                        .shadow(color: .black.opacity(0.3), radius: 10, y: 6)
+                } else {
+                    SetSpineCard(name: pl.name,
+                                 albums: pl.albumRefs.prefix(fit).map(spineAlbum),
+                                 count: pl.albumRefs.count,
+                                 liked: pl.id == AppState.likedAlbumsID,
+                                 side: side, spine: spine)
+                }
             }
             .buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0))
             .accessibilityLabel("\(pl.name), \(pl.itemCountLabel)")
