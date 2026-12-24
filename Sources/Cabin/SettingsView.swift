@@ -507,7 +507,7 @@ struct SettingsView: View {
                     if tab == .about {
                 // About
                 card("About", icon: "info.circle") {
-                    row("Cabin") {
+                    row(WhatsNew.productTitle) {
                         HStack(spacing: Space.s3) {
                             Text("v\(appVersion) · macOS").font(.uiCallout).foregroundStyle(p.muted)
                             #if !APPSTORE
