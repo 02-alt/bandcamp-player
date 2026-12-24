@@ -421,8 +421,10 @@ struct SettingsView: View {
                           systemImage: shareCopied ? "checkmark" : "square.and.arrow.up")
                         .contentTransition(.symbolEffect(.replace))
                 }
-                Toggle("Include my name when sharing", isOn: $shareWithName)
-            } header: { Text("You") } footer: {
+                Toggle(isOn: $shareWithName) {
+                    Label("Include my name when sharing", systemImage: "person.text.rectangle").settingsTile()
+                }
+            } header: { SettingsHeader("You") } footer: {
                 Text("Share copies a private link — your listening data rides inside the URL, so nothing is uploaded.")
             }
 
@@ -434,7 +436,7 @@ struct SettingsView: View {
                 if AppState.lightModeEnabled {
                     NavigationLink { appearanceScreen } label: { Label("Appearance", systemImage: "paintbrush") }
                 }
-            } header: { Text("Playback") }
+            } header: { SettingsHeader("Playback") }
 
             // Library
             Section {
@@ -442,7 +444,7 @@ struct SettingsView: View {
                     LabeledContent {
                         Text(state.isConnected ? "Connected" : "Not connected").foregroundStyle(p.muted)
                     } label: {
-                        Label("Bandcamp", systemImage: "link")
+                        Label("Bandcamp", systemImage: "link").settingsTile()
                     }
                 }
                 Button { importingMusic = true } label: { Label("Import music", systemImage: "square.and.arrow.down") }
@@ -452,7 +454,7 @@ struct SettingsView: View {
                     LabeledContent {
                         if cloudPendingCount > 0 { Text("\(cloudPendingCount)").foregroundStyle(p.muted) }
                     } label: {
-                        Label("Songs from your Mac", systemImage: "icloud.and.arrow.down")
+                        Label("Songs from your Mac", systemImage: "icloud.and.arrow.down").settingsTile()
                     }
                 }
                 NavigationLink { LazyView { downloadsScreen } } label: { Label("Downloads", systemImage: "arrow.down.circle") }
@@ -461,12 +463,12 @@ struct SettingsView: View {
                 NavigationLink { LazyView { tripPrepScreen } } label: { Label("Prep for trip", systemImage: "airplane") }
                 NavigationLink { LazyView { libraryHealthScreen } } label: { Label("Library health", systemImage: "stethoscope") }
                 NavigationLink { metadataScreen } label: { Label("Metadata", systemImage: "text.badge.plus") }
-            } header: { Text("Library") } footer: {
+            } header: { SettingsHeader("Library") } footer: {
                 if !state.isOnline { Text("You're offline — streaming is paused; downloaded music still plays.") }
             }
 
             Section {
-                Toggle(isOn: $statsSync) { Label("Share stats & profile", systemImage: "icloud") }
+                Toggle(isOn: $statsSync) { Label("Share stats & profile", systemImage: "icloud").settingsTile() }
                     .onChange(of: statsSync) { _, on in if on { state.syncStats() } }
             } footer: {
                 Text("Your listening history, name and photo stay in step with Cabin on your Macs through your private iCloud — so recaps, play counts and stats include every device. Songs aren't included.")
@@ -477,7 +479,7 @@ struct SettingsView: View {
                 NavigationLink { aboutScreen } label: { Label("About", systemImage: "info.circle") }
             }
         }
-        .cabinPage()
+        .settingsForm()
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.large)
         .tint(p.accent)
@@ -501,7 +503,7 @@ struct SettingsView: View {
                 .pickerStyle(.segmented)
             }
         }
-        .cabinPage()
+        .settingsForm()
         .navigationTitle("Appearance")
         .navigationBarTitleDisplayMode(.inline)
         .tint(p.accent)
@@ -536,7 +538,7 @@ struct SettingsView: View {
                 Text("A 10-band graphic EQ. “Auto” picks a curve from the album’s genre; drag any band for a custom sound.")
             }
         }
-        .cabinPage()
+        .settingsForm()
         .navigationTitle("Equalizer")
         .navigationBarTitleDisplayMode(.inline)
         .tint(p.accent)
@@ -550,12 +552,12 @@ struct SettingsView: View {
                 Text("Slow tracks down (or speed them up) with the pitch bending like a turntable, then deepen the pitch further and wrap it in reverb for that dreamy chopped-and-screwed sound. Pitch & reverb apply to downloaded tracks.")
             }
             if player.djMode {
-                Section("Speed") {
+                Section {
                     HStack {
                         Text("Speed")
                         Spacer()
                         Text(String(format: "%.2f×", player.speed))
-                            .font(.system(size: 13, design: .monospaced)).foregroundStyle(p.muted)
+                            .monospacedDigit().foregroundStyle(p.muted)
                     }
                     Slider(value: $player.speed, in: 0.5...1.5, step: 0.01)
                         .accessibilityLabel("Playback speed")
@@ -567,29 +569,29 @@ struct SettingsView: View {
                     }
                     .buttonStyle(.bordered).controlSize(.small)
                     .frame(maxWidth: .infinity, alignment: .center)
-                }
+                } header: { SettingsHeader("Speed") }
                 Section {
                     HStack {
                         Text("Extra pitch")
                         Spacer()
                         Text(player.pitch == 0 ? "0 st" : String(format: "%+.0f st", player.pitch))
-                            .font(.system(size: 13, design: .monospaced)).foregroundStyle(p.muted)
+                            .monospacedDigit().foregroundStyle(p.muted)
                     }
                     Slider(value: $player.pitch, in: -12...12, step: 1)
                         .accessibilityLabel("Extra pitch, semitones")
                 } footer: {
                     Text("An independent pitch shift on top of the speed drop — go lower for a deeper, more “screwed” timbre without changing the tempo.")
                 }
-                Section("Reverb") {
+                Section {
                     HStack {
                         Text("Mix")
                         Spacer()
                         Text(String(format: "%.0f%%", player.reverbMix))
-                            .font(.system(size: 13, design: .monospaced)).foregroundStyle(p.muted)
+                            .monospacedDigit().foregroundStyle(p.muted)
                     }
                     Slider(value: $player.reverbMix, in: 0...100, step: 1)
                         .accessibilityLabel("Reverb wet/dry mix")
-                }
+                } header: { SettingsHeader("Reverb") }
                 Section {
                     Button("Slowed + reverb") {
                         player.speed = 0.80; player.pitch = 0; player.reverbMix = 40
@@ -600,7 +602,7 @@ struct SettingsView: View {
                 }
             }
         }
-        .cabinPage()
+        .settingsForm()
         .navigationTitle("Slowed + Reverb")
         .navigationBarTitleDisplayMode(.inline)
         .tint(p.accent)
@@ -641,7 +643,7 @@ struct SettingsView: View {
                 }
             }
         }
-        .cabinPage()
+        .settingsForm()
         .navigationTitle("Bandcamp")
         .navigationBarTitleDisplayMode(.inline)
         .tint(p.accent)
@@ -672,11 +674,11 @@ struct SettingsView: View {
             }
             Section {
                 Toggle("Fetch credits on cellular", isOn: $creditsOnCellular)
-            } header: { Text("Credit profiles") } footer: {
+            } header: { SettingsHeader("Credit profiles") } footer: {
                 Text("Cabin slowly gathers who played on, produced and wrote your music, so tapping a credited name shows everything they did in your library. It only works while Cabin is open and not in Low Power Mode — and on Wi-Fi unless this is on.")
             }
         }
-        .cabinPage()
+        .settingsForm()
         .navigationTitle("Metadata")
         .navigationBarTitleDisplayMode(.inline)
         .tint(p.accent)
@@ -691,7 +693,7 @@ struct SettingsView: View {
                 Text("\(downloadedCount) downloaded · \(downloadableCount) remaining. Highest quality available, saved to Files. Streaming is 128 kbps.")
             }
         }
-        .cabinPage()
+        .settingsForm()
         .navigationTitle("Downloads")
         .navigationBarTitleDisplayMode(.inline)
         .tint(p.accent)
@@ -724,7 +726,7 @@ struct SettingsView: View {
                 Text("\(state.offlineAlbums.count) album\(state.offlineAlbums.count == 1 ? "" : "s") already offline.")
             }
         }
-        .cabinPage()
+        .settingsForm()
         .navigationTitle("Prep for trip")
         .navigationBarTitleDisplayMode(.inline)
         .tint(p.accent)
@@ -748,8 +750,8 @@ struct SettingsView: View {
                                 Image(systemName: issue.kind == .missingFile ? "externaldrive.badge.xmark" : "exclamationmark.triangle")
                                     .foregroundStyle(.orange)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(issue.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
-                                    Text("\(issue.artist) · \(issue.reason)").font(.system(size: 12)).foregroundStyle(p.muted).lineLimit(2)
+                                    Text(issue.title).font(.body.weight(.semibold)).lineLimit(1)
+                                    Text("\(issue.artist) · \(issue.reason)").font(.subheadline).foregroundStyle(p.muted).lineLimit(2)
                                 }
                                 Spacer(minLength: 0)
                                 if issue.canRedownload {
@@ -759,11 +761,11 @@ struct SettingsView: View {
                                 }
                             }
                         }
-                    } header: { Text("\(issues.count) issue\(issues.count == 1 ? "" : "s")") }
+                    } header: { SettingsHeader("\(issues.count) issue\(issues.count == 1 ? "" : "s")") }
                 }
             }
         }
-        .cabinPage()
+        .settingsForm()
         .navigationTitle("Library health")
         .navigationBarTitleDisplayMode(.inline)
         .tint(p.accent)
@@ -798,7 +800,7 @@ struct SettingsView: View {
                     Label("Buy me a coffee", systemImage: "cup.and.saucer.fill")
                 }
             } header: {
-                Text("Support")
+                SettingsHeader("Support")
             } footer: {
                 Text("Cabin is made by one person. If it earns a spot in your rotation, a coffee keeps it going 💛")
             }
@@ -813,12 +815,12 @@ struct SettingsView: View {
                     Label("Contact", systemImage: "envelope.fill")
                 }
             } header: {
-                Text("Contact")
+                SettingsHeader("Contact")
             } footer: {
                 Text("Questions, bugs, or just to say hi? Drop me a line — it opens a pre-addressed email.")
             }
         }
-        .cabinPage()
+        .settingsForm()
         .navigationTitle("About")
         .navigationBarTitleDisplayMode(.inline)
         .tint(p.accent)
@@ -1006,3 +1008,71 @@ struct SettingsView: View {
         }.buttonStyle(.soft)
     }
 }
+
+#if os(iOS)
+// MARK: - iOS Settings look
+
+extension View {
+    /// Settings and its pages: the system grouped Form on Cabin's background, each row's symbol in
+    /// a grey tile (the iOS Settings pattern, monochrome), and switches that read when on.
+    func settingsForm() -> some View {
+        labelStyle(SettingsTileLabelStyle())
+            .toggleStyle(SettingsSwitchStyle())
+            .cabinPage()
+    }
+
+    /// For a Label inside a Toggle or LabeledContent, which restyle their labels themselves.
+    func settingsTile() -> some View { labelStyle(SettingsTileLabelStyle()) }
+}
+
+/// A row's SF Symbol in a small rounded-square tile, like the system Settings app, in Cabin's
+/// greys instead of colours. The tile and glyph scale with Dynamic Type; the row separator starts
+/// at the title, as in Settings.
+struct SettingsTileLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View { SettingsTileLabel(configuration: configuration) }
+}
+
+private struct SettingsTileLabel: View {
+    let configuration: LabelStyleConfiguration
+    @Environment(\.palette) private var p
+    @ScaledMetric(relativeTo: .body) private var side: CGFloat = 29
+
+    var body: some View {
+        HStack(spacing: 14) {
+            configuration.icon
+                .font(.system(size: side * 0.55, weight: .medium))
+                .foregroundStyle(p.text)
+                .frame(width: side, height: side)
+                .background(RoundedRectangle(cornerRadius: side * 0.26, style: .continuous)
+                    .fill(p.text.opacity(0.16)))
+                .accessibilityHidden(true)
+            configuration.title
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+        }
+    }
+}
+
+/// The system switch with a mid-grey "on" track: Cabin's white accent made the white knob vanish
+/// into it. Still monochrome, and on reads at a glance.
+struct SettingsSwitchStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View { SettingsSwitch(configuration: configuration) }
+}
+
+private struct SettingsSwitch: View {
+    let configuration: ToggleStyleConfiguration
+    @Environment(\.palette) private var p
+    var body: some View {
+        Toggle(configuration).toggleStyle(.switch).tint(p.text.opacity(0.55))
+    }
+}
+
+/// A standard grouped-list section header: footnote, secondary, all caps.
+struct SettingsHeader: View {
+    let title: String
+    init(_ title: String) { self.title = title }
+    @Environment(\.palette) private var p
+    var body: some View {
+        Text(title).font(.footnote).foregroundStyle(p.muted).textCase(.uppercase)
+    }
+}
+#endif
