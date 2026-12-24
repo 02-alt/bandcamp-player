@@ -12,46 +12,50 @@ enum FXPanelPage: Hashable { case slowed, equalizer }
 /// First Listen) via the right-click menu's "Customise…" and "Edit Equalizer…" rows.
 struct SlowedReverbPanel: View {
     @EnvironmentObject var player: PlayerEngine
+    @Environment(\.palette) private var p
     @Binding var page: FXPanelPage
     let onClose: () -> Void
     /// The sheet's height, set from the window's on appear so it always fits.
     @State private var height: CGFloat = 600
 
     var body: some View {
+        // macOS 26 sheet: the view switch on top, the form, the actions as large glass capsules at
+        // the bottom right. The bars sit outside the scrolling form, so nothing scrolls under them.
         VStack(spacing: 0) {
-            Picker("Effect", selection: $page) {
-                Text("Slowed + Reverb").tag(FXPanelPage.slowed)
-                Text("Equalizer").tag(FXPanelPage.equalizer)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-            .padding(.top, 20)
-            .padding(.bottom, 4)
+            GlassSegmented(options: [FXPanelPage.slowed, .equalizer], selection: $page,
+                           label: { $0 == .slowed ? "Slowed + Reverb" : "Equalizer" })
+                .padding(.top, 16)
+                .padding(.bottom, 2)
+                .frame(maxWidth: .infinity)
 
-            switch page {
-            case .slowed: slowedPage
-            case .equalizer: EqualizerPage()
+            Group {
+                switch page {
+                case .slowed: slowedPage
+                case .equalizer: EqualizerPage()
+                }
             }
+            .frame(maxHeight: .infinity)
 
-            Divider()
-            HStack {
+            HStack(spacing: 10) {
                 if page == .equalizer {
                     Button("Back to Flat") {
                         withAnimation(.spring(duration: 0.45, bounce: 0.2)) { player.selectEQPreset("Flat") }
                     }
+                    .modifier(SheetButton(prominent: false))
                     .disabled(player.eqActivePreset == "Flat")
                 }
                 Spacer()
                 Button("Done") { onClose() }
+                    .modifier(SheetButton(prominent: true))
                     .keyboardShortcut(.defaultAction)
             }
-            .controlSize(.regular)
-            .padding(20)
+            .padding(.horizontal, 20)
+            .padding(.top, 4)
+            .padding(.bottom, 18)
         }
         .frame(width: 480, height: height)
-        // System controls in system colours: the app's monochrome tint stops at this sheet.
-        .tint(nil)
+        // Native control shapes and materials, in Cabin's monochrome (the app's tint, never system blue).
+        .tint(p.text)
         .onAppear {
             let window = NSApp.mainWindow?.frame.height ?? 800
             height = min(660, max(480, window - 100))
@@ -99,6 +103,35 @@ struct SlowedReverbPanel: View {
             }
         } label: {
             Text(label)
+        }
+    }
+}
+
+/// A sheet's action button the macOS 26 way: a large Liquid Glass capsule, the primary one
+/// prominent — filled with Cabin's monochrome tint, the other clear glass. Bordered
+/// capsules on older systems.
+struct SheetButton: ViewModifier {
+    let prominent: Bool
+    @Environment(\.palette) private var p
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            if prominent {
+                // Dark: a white capsule needs black ink (the system would put white on it).
+                // Light: black capsule, the system's own label colour (also right when inactive).
+                if p.scheme == .dark {
+                    content.buttonStyle(.glassProminent).controlSize(.large).tint(p.text).foregroundStyle(.black)
+                } else {
+                    content.buttonStyle(.glassProminent).controlSize(.large).tint(p.text)
+                }
+            } else {
+                // Clear glass, not tinted by the sheet's monochrome tint.
+                content.buttonStyle(.glass).controlSize(.large).tint(nil)
+            }
+        } else if prominent {
+            content.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)
+                .tint(p.text).foregroundStyle(p.scheme == .dark ? Color.black : Color.white)
+        } else {
+            content.buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
         }
     }
 }
