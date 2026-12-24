@@ -106,7 +106,7 @@ if [ "$APPSTORE" = "1" ]; then
 fi
 # Version. The DMG keeps its date-style version; the App Store only accepts 1–3 plain integers
 # (and it must match the version being prepared in App Store Connect), so it gets MAS_VERSION.
-SHORT_VERSION="1.12.26.15"
+SHORT_VERSION="1.12.26.16"
 [ "$APPSTORE" = "1" ] && SHORT_VERSION="${MAS_VERSION:-1.0}"
 ICON_NAME_KEY=""
 if [ "$ICON_HAS_COMPOSER" = "1" ]; then
@@ -127,7 +127,7 @@ $ICON_NAME_KEY
     <!-- System controls (alerts, open panels, focus rings) take Cabin's grey, not system blue. -->
     <key>NSAccentColorName</key>       <string>AccentColor</string>
     <key>CFBundleShortVersionString</key> <string>$SHORT_VERSION</string>
-    <key>CFBundleVersion</key>         <string>69</string>
+    <key>CFBundleVersion</key>         <string>70</string>
     <key>LSMinimumSystemVersion</key>  <string>14.0</string>
     <key>NSHighResolutionCapable</key> <true/>
     <key>LSApplicationCategoryType</key> <string>public.app-category.music</string>

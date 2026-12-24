@@ -38,15 +38,21 @@ enum WhatsNew {
     /// The highlights of the latest update. Keep it short — three or four rows, each detail a
     /// sentence that fits on two lines (Apple's What's New sheets never run longer).
     static let items: [Feature] = [
-        Feature(symbol: "arrow.counterclockwise",
-                title: "Pick Up Where You Left Off",
-                detail: "Press Play after opening Cabin and it carries on with the same song, at the same moment."),
-        Feature(symbol: "capsule",
-                title: "A Quieter Player",
-                detail: "Until something plays, the player shows the Cabin mark, and its buttons light up softly as you point at them."),
-        Feature(symbol: "checkmark.circle",
-                title: "Small Fixes",
-                detail: "Settings and your recap scroll on under the player."),
+        Feature(symbol: "slider.vertical.3",
+                title: "A Real Equalizer",
+                detail: "In Effects or the right-click menu: pick a preset, or hold a band to hear just that part."),
+        Feature(symbol: "square.stack.3d.up",
+                title: "Sets Look Like Record Piles",
+                detail: "Sets show their records\u{2019} spines under a sky, and Edit Cover takes a photo you drop in."),
+        Feature(symbol: "arrow.uturn.backward",
+                title: "Back Takes You Back",
+                detail: "Open a page from Now Playing, search or Up Next, and Back returns you right where you were."),
+        Feature(symbol: "sparkles",
+                title: "A Cleaner Look",
+                detail: "No big page titles, a quiet grey C in the player, and grey instead of blue in alerts."),
+        Feature(symbol: "moon",
+                title: "Dark, for Now",
+                detail: "Cabin stays dark while its light mode is redesigned, and Art mode has been retired."),
     ]
 
     /// True when these notes haven't been seen on this build yet — and advances the marker so
