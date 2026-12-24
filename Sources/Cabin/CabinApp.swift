@@ -2609,6 +2609,27 @@ final class AppState: ObservableObject {
         persistPlaylists()
     }
 
+    /// Save a set's card background (Edit Cover › Background). The default (Dusk) is stored as nil.
+    /// Liked Albums is virtual, so its choice lives in the defaults (the iPhone uses the same key).
+    func setSetBackdrop(_ id: UUID, _ backdrop: SetBackdrop) {
+        if id == Self.likedAlbumsID {
+            UserDefaults.standard.set(backdrop.rawValue, forKey: "cabin.likedAlbumsBackground")
+            objectWillChange.send()
+            return
+        }
+        guard let i = playlists.firstIndex(where: { $0.id == id }) else { return }
+        playlists[i].setBackground = backdrop == .standard ? nil : backdrop.rawValue
+        persistPlaylists()
+    }
+
+    /// The background a set's card shows.
+    func setBackdrop(of pl: Playlist) -> SetBackdrop {
+        if pl.id == Self.likedAlbumsID {
+            return SetBackdrop.resolve(UserDefaults.standard.string(forKey: "cabin.likedAlbumsBackground"))
+        }
+        return SetBackdrop.resolve(playlists.first { $0.id == pl.id }?.setBackground ?? pl.setBackground)
+    }
+
     // MARK: Smart playlists
 
     /// Create (or re-select, if it already exists) an auto-generated playlist for a rule,
