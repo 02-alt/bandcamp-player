@@ -663,10 +663,10 @@ enum Spectrum {
         return w
     }()
 
-    /// `count` bars from 30 Hz to 16 kHz, tilted +3 dB/octave so music's natural slope reads level.
-    /// Raw magnitudes: the caller normalises them.
-    static func bars(_ samples: [Float], sampleRate: Double, count: Int) -> [Float] {
-        guard samples.count == size, let setup, count > 0, sampleRate > 0 else { return [] }
+    /// One level per EQ band (an octave around each centre), tilted +3 dB/octave so music's natural
+    /// slope reads level. Raw magnitudes: the caller turns them into bar heights.
+    static func bands(_ samples: [Float], sampleRate: Double, centers: [Double]) -> [Float] {
+        guard samples.count == size, let setup, sampleRate > 0 else { return [] }
         var windowed = [Float](repeating: 0, count: size)
         vDSP_vmul(samples, 1, window, 1, &windowed, 1, vDSP_Length(size))
         let half = size / 2
@@ -685,15 +685,11 @@ enum Spectrum {
             }
         }
         let binHz = sampleRate / Double(size)
-        let lo = log2(30.0), hi = log2(16_000.0)
-        return (0..<count).map { b in
-            let f0 = pow(2, lo + (hi - lo) * Double(b) / Double(count))
-            let f1 = pow(2, lo + (hi - lo) * Double(b + 1) / Double(count))
-            let i0 = max(1, Int(f0 / binHz)), i1 = min(half - 1, max(i0, Int(f1 / binHz)))
+        return centers.map { f in
+            let i0 = max(1, Int(f / 2.squareRoot() / binHz)), i1 = min(half - 1, max(i0, Int(f * 2.squareRoot() / binHz)))
             var sum: Float = 0
             for i in i0...i1 { sum += mags[i] }
-            let mean = sum / Float(i1 - i0 + 1)
-            return sqrtf(mean) * Float(sqrt((f0 + f1) / 2 / 100))
+            return sqrtf(sum / Float(i1 - i0 + 1)) * Float(sqrt(f / 100))
         }
     }
 }

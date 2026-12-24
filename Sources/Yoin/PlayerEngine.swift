@@ -318,13 +318,13 @@ final class PlayerEngine: ObservableObject {
         if eqPresetName != "Custom" { eqPresetName = "Custom" } else { refreshDSP() }
     }
 
-    /// The playing track's spectrum as `count` raw bars, from the EQ tap's latest output. nil when no
+    /// The playing track's level in each EQ band (raw), from the EQ tap's latest output. nil when no
     /// tap runs (EQ and effects off, or the varispeed engine is playing).
-    func spectrum(count: Int) -> [Float]? {
+    func bandLevels() -> [Float]? {
         guard !djActive, eqAttached, let eq = activeEQs.last?.eq else { return nil }
         let r = eq.recentSamples()
-        let bars = Spectrum.bars(r.samples, sampleRate: r.sampleRate, count: count)
-        return bars.isEmpty ? nil : bars
+        let levels = Spectrum.bands(r.samples, sampleRate: r.sampleRate, centers: EQ.bands)
+        return levels.isEmpty ? nil : levels
     }
 
     /// Result of trying to attach the EQ/room DSP to an item: no FX wanted, attached synchronously,
