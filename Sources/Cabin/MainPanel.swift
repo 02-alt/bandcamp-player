@@ -496,6 +496,25 @@ struct HeaderTrailing: View {
                                 : .scale(scale: 0.4, anchor: .trailing).combined(with: .opacity))
             }
             Menu {
+                // On Playlists the + makes records too (the tab has no + of its own).
+                if state.screen == .playlists {
+                    Button("New Playlist", systemImage: "music.note.list") { state.createPlaylistAndOpen(set: false) }
+                    Button("New Set", systemImage: "square.stack.3d.up") { state.createPlaylistAndOpen(set: true) }
+                    let periods = state.bestOfPeriods()
+                    Menu("Best of Month", systemImage: "trophy") {
+                        ForEach(periods.months.map { $0.year * 100 + $0.month }, id: \.self) { key in
+                            Button("\(SmartRule.monthName(key % 100)) \(key / 100)") {
+                                state.createSmartPlaylist(.bestOf(year: key / 100, month: key % 100))
+                            }
+                        }
+                    }
+                    Menu("Best of Year", systemImage: "trophy.fill") {
+                        ForEach(periods.years, id: \.self) { y in
+                            Button("\(y)") { state.createSmartPlaylist(.bestOf(year: y, month: nil)) }
+                        }
+                    }
+                    Divider()
+                }
                 Button("Import Files or Folder…", systemImage: "folder") { state.pickAndImport() }
                 Button("Import from Apple Music…", systemImage: "music.note") { state.importFromAppleMusic() }
                 Divider()
@@ -513,7 +532,8 @@ struct HeaderTrailing: View {
                 }
             } label: { HeaderIcon(system: "plus") }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-            .help("Add music").modifier(LinkCursor())
+            .help(state.screen == .playlists ? "New playlist, set or mix, or add music" : "Add music")
+            .modifier(LinkCursor())
             // Your photo: opens the drawer with your profile and the fans you follow.
             // (One geometry group: its "new music" dot can appear while the capsule is resizing, and
             // would otherwise slide in from where the photo used to be.)

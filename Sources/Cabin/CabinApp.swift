@@ -2609,6 +2609,28 @@ final class AppState: ObservableObject {
         persistPlaylists()
     }
 
+    /// Every month / year you've actually listened in (most recent first), plus the current period
+    /// so the "Best of" menus are never empty on a fresh library. Months are (year, month).
+    func bestOfPeriods() -> (months: [(year: Int, month: Int)], years: [Int]) {
+        let cal = Calendar.current
+        var monthKeys = Set<Int>()   // year * 100 + month
+        var yearKeys = Set<Int>()
+        for e in HistoryStore.load() where e.isRealListen {
+            let c = cal.dateComponents([.year, .month], from: e.date)
+            if let y = c.year, let m = c.month { monthKeys.insert(y * 100 + m); yearKeys.insert(y) }
+        }
+        let nowC = cal.dateComponents([.year, .month], from: Date())
+        if let y = nowC.year, let m = nowC.month { monthKeys.insert(y * 100 + m); yearKeys.insert(y) }
+        return (monthKeys.sorted(by: >).map { (year: $0 / 100, month: $0 % 100) }, yearKeys.sorted(by: >))
+    }
+
+    /// New playlist / set from the toolbar's + on the Playlists tab: opens it, name ready to type.
+    func createPlaylistAndOpen(set: Bool) {
+        let pl = set ? createSet() : createPlaylist()
+        selectedPlaylistID = pl.id
+        renamingPlaylistID = pl.id
+    }
+
     /// Save a set's card background (Edit Cover › Background). The default (Dusk) is stored as nil.
     /// Liked Albums is virtual, so its choice lives in the defaults (the iPhone uses the same key).
     func setSetBackdrop(_ id: UUID, _ backdrop: SetBackdrop) {
