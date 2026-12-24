@@ -16,8 +16,9 @@ import Combine
 /// While a First Listen session runs for the album on screen, skipping needs a long-press (the
 /// commit-to-it rule), a one-time intro explains that, and a closing card sums the record up.
 struct FirstListenView: View {
-    /// Shows the playhead — re-renders on position ticks (nothing else in the tree does).
-    @EnvironmentObject private var clock: PlaybackClock
+    // No `PlaybackClock` here: the playhead is read only by small children (`NowPlayingScrubber`,
+    // `SessionFinishWatcher`, the lyrics' line watcher), so position ticks don't rebuild the pages,
+    // the background or an open Effects sheet.
     /// The ceremony's album; nil = follow the player.
     private let fixedAlbum: Album?
     init(album: Album? = nil) { fixedAlbum = album }
@@ -54,8 +55,6 @@ struct FirstListenView: View {
     @State private var glintTrigger = 0
     @State private var glintHold = false            // test hook: freeze the glint mid-way
 
-    private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
-
     // MARK: What's on screen
 
     /// The album of the song that's actually playing. Prefer the track's own `albumID` (right even
@@ -88,12 +87,6 @@ struct FirstListenView: View {
     private var lyricsOnScreen: Bool { heroPage == 2 || landIndex == 1 }
 
     private func clock(_ s: Int) -> String { String(format: "%d:%02d", s / 60, s % 60) }
-    private func timeString(_ t: Double) -> String {
-        guard t.isFinite, t > 0 else { return "0:00" }
-        let s = Int(t)
-        return String(format: "%d:%02d", s / 60, s % 60)
-    }
-
     var body: some View {
         ZStack {
             GeometryReader { geo in
@@ -147,11 +140,20 @@ struct FirstListenView: View {
                 .gesture(dismissDrag)
             }
 
+            // A First Listen ends on its closing card when the last song runs out (plain Now Playing
+            // just plays on, so it watches nothing).
+            if isSession && !finished {
+                SessionFinishWatcher { t in detectFinish(at: t) }
+            }
             if finished { endCard.transition(.opacity) }
             if showIntro { introCard.transition(.opacity).zIndex(2).accessibilityAddTraits(.isModal) }
         }
         // The redesign's one ambient background, full-bleed so no bare strip shows at the edges.
-        .background { CabinBackground(album: fixedAlbum).clipped().ignoresSafeArea() }
+        // The Effects sheet at full height hides it: an animated album skin holds still meanwhile.
+        .background {
+            CabinBackground(album: fixedAlbum).clipped().ignoresSafeArea()
+                .environment(\.skinPaused, fxShown && fxDetent == .large)
+        }
         // VoiceOver "scrub" (two-finger Z) closes it, like any modal.
         .accessibilityAction(.escape) { dismiss() }
         .task {
@@ -188,14 +190,22 @@ struct FirstListenView: View {
             }
         }
         .task { await playFXNudge() }
-        .onReceive(ticker) { _ in if isSession && player.isPlaying && !finished { elapsed += 1 } }
+        // Session listening time, a second at a time (only while a First Listen runs).
+        .task(id: isSession) {
+            guard isSession else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { return }
+                if player.isPlaying && !finished { elapsed += 1 }
+            }
+        }
         .onChange(of: player.current?.id) { _, _ in
             if lyricsOnScreen { Task { await loadLyrics() } }   // new song: refresh what's open
         }
-        .onChange(of: player.currentTime) { _, t in detectFinish(at: t) }
         .previewWallHost(state, active: true)   // this is the top screen while it's up
         .sheet(isPresented: $fxShown, onDismiss: { fxDetent = .medium }) {
             EffectsSheet(detent: $fxDetent)
+                .environmentObject(player.fx)
                 .environment(\.palette, p)
                 .presentationDetents([.medium, .large], selection: $fxDetent)
                 .presentationDragIndicator(.visible)
@@ -453,32 +463,7 @@ struct FirstListenView: View {
             .overlay(Capsule().strokeBorder(p.edgeSoft, lineWidth: 1))
     }
 
-    private var scrubber: some View {
-        VStack(spacing: 6) {
-            GeometryReader { g in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(p.text.opacity(0.15)).frame(height: 4)
-                    Capsule().fill(p.text).frame(width: g.size.width * player.progress, height: 4)
-                    Circle().fill(p.text).frame(width: 12, height: 12)
-                        .offset(x: max(0, g.size.width * player.progress - 6))
-                }
-                .frame(maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0).onChanged { v in
-                    player.seek(fraction: v.location.x / max(1, g.size.width))
-                })
-            }
-            .frame(height: 16)
-            .accessibleSeekBar(player)
-            HStack {
-                Text(timeString(player.currentTime))
-                Spacer()
-                Text(timeString(player.duration))
-            }
-            .font(.system(size: 11, design: .monospaced)).foregroundStyle(p.muted)
-            .accessibilityHidden(true)
-        }
-    }
+    private var scrubber: some View { NowPlayingScrubber(p: p) }
 
     /// With nothing loaded (a fresh launch) a bare `toggle()` no-ops — start the album on screen.
     private func playOrToggle() {
@@ -912,6 +897,61 @@ struct FirstListenView: View {
 }
 
 enum SkipDir { case prev, next }
+
+/// The scrubber and its time labels: the only part of Now Playing that follows the playhead, so
+/// position ticks redraw this row and nothing else.
+private struct NowPlayingScrubber: View {
+    let p: Palette
+    @EnvironmentObject private var clock: PlaybackClock
+    @EnvironmentObject private var player: PlayerEngine
+
+    private func timeString(_ t: Double) -> String {
+        guard t.isFinite, t > 0 else { return "0:00" }
+        let s = Int(t)
+        return String(format: "%d:%02d", s / 60, s % 60)
+    }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(p.text.opacity(0.15)).frame(height: 4)
+                    Capsule().fill(p.text).frame(width: g.size.width * player.progress, height: 4)
+                    Circle().fill(p.text).frame(width: 12, height: 12)
+                        .offset(x: max(0, g.size.width * player.progress - 6))
+                }
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0).onChanged { v in
+                    player.seek(fraction: v.location.x / max(1, g.size.width))
+                })
+            }
+            .frame(height: 16)
+            .accessibleSeekBar(player)
+            HStack {
+                Text(timeString(clock.time))
+                Spacer()
+                Text(timeString(clock.duration))
+            }
+            .font(.system(size: 11, design: .monospaced)).foregroundStyle(p.muted)
+            .accessibilityHidden(true)
+        }
+    }
+}
+
+/// Follows the playhead for a running First Listen and reports each position, so the session can
+/// end on its closing card. Invisible; only it re-renders on position ticks.
+private struct SessionFinishWatcher: View {
+    @EnvironmentObject private var clock: PlaybackClock
+    let onTime: (Double) -> Void
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onChange(of: clock.time) { _, t in onTime(t) }
+    }
+}
 
 /// A skip control that must be held: while pressed it drives a shared progress (0→1 over ~0.5s)
 /// that a floating pill above the transport renders, plus a subtle ring on the button itself. Light

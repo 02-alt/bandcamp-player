@@ -14,6 +14,8 @@ struct NowPlayingView: View {
 /// Compare (hold to hear the song dry) and Mix. Every control acts live.
 struct EffectsSheet: View {
     @EnvironmentObject var player: PlayerEngine
+    /// The slider amounts: observed here so a drag redraws this sheet, not every screen (`FXLevels`).
+    @EnvironmentObject private var fx: FXLevels
     @EnvironmentObject var state: AppState
     /// The sheet's detent, so the Equalizer page can open the sheet to full height.
     var detent: Binding<PresentationDetent>? = nil
@@ -904,6 +906,8 @@ private struct EQCurvePage: View {
     var detent: Binding<PresentationDetent>?
     let close: () -> Void
     @EnvironmentObject var player: PlayerEngine
+    /// The curve's gains and the album EQ (see `FXLevels`).
+    @EnvironmentObject private var fx: FXLevels
     @EnvironmentObject var state: AppState
     @Environment(\.palette) private var p
     @State private var dragging: Int?

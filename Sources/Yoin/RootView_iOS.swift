@@ -49,7 +49,10 @@ struct RootView_iOS: View {
         // The presentation chain is split across small `coverLayer` helpers so the Swift
         // type-checker isn't asked to infer one enormous modifier chain (it times out past a
         // certain length — even a dozen chained covers/sheets can trip it).
-        coverLayerC(coverLayerB(coverLayerA(tabs(p), p), p), p)
+        // Under the full-screen Now Playing the tabs can't be seen: their animated album skins hold
+        // still (set on the tabs alone, so the covers presented below don't inherit it).
+        coverLayerC(coverLayerB(coverLayerA(
+            tabs(p).environment(\.skinPaused, player.expanded || state.firstListenAlbum != nil), p), p), p)
         .sheet(isPresented: $state.queueOpen) {
             QueueView().environment(\.palette, p)
         }
