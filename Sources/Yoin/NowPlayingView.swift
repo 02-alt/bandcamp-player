@@ -1014,8 +1014,7 @@ private struct EQCurvePage: View {
                     .padding(.vertical, Space.s3)
                     if tab == .genre {
                         presetRow("Auto", gains: (autoStyle ?? EQ.flat).gains,
-                                  note: autoStyle.map { "From this album’s tags · \($0.name)" }
-                                      ?? "From this album’s tags · none matched, stays flat",
+                                  note: autoStyle.map { "From the album’s tags · \($0.name)" } ?? "No tag matched · stays flat",
                                   shown: Self.label("Auto", genre: album?.genre))
                         ForEach(EQ.styles) { presetRow($0.name, gains: $0.gains, note: $0.note) }
                     } else {
@@ -1146,14 +1145,14 @@ private enum EQBandInfo {
                         "vocals & snare", "bite & attack", "edge", "cymbals & s-sounds", "shimmer & space"]
 }
 
-/// A preset's shape in a small box (±12 dB to the edges), for the list rows.
+/// A preset's shape in a small box (±9 dB to the edges, so gentle presets still show), for the list rows.
 private struct MiniCurve: Shape {
     let gains: [Float]
     func path(in r: CGRect) -> Path {
         guard gains.count > 1 else { return Path() }
         let pts = gains.indices.map { i in
             CGPoint(x: r.minX + CGFloat(i) * r.width / CGFloat(gains.count - 1),
-                    y: r.midY - CGFloat(max(-12, min(12, gains[i]))) / 12 * r.height / 2)
+                    y: r.midY - CGFloat(max(-9, min(9, gains[i]))) / 9 * r.height / 2)
         }
         var path = Path()
         path.move(to: pts[0])
