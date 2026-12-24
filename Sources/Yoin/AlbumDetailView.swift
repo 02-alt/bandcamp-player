@@ -266,7 +266,14 @@ struct AlbumDetailView: View {
                 VStack(spacing: Space.s5) {
                     // Three-quarters of the page's width, capped so an iPad (or a wide Split View)
                     // doesn't get a cover taller than the screen.
-                    if !coverZoomed { iosCover(size: min(max(pageWidth, 280) * 0.74, 460)) }
+                    let coverSize = min(max(pageWidth, 280) * 0.74, 460)
+                    if !coverZoomed {
+                        iosCover(size: coverSize)
+                    } else {
+                        // Hold the cover's place while it's enlarged, so the page doesn't reflow
+                        // under the lightbox and the cover lands back where it left.
+                        Color.clear.frame(width: coverSize, height: coverHeight(coverSize))
+                    }
                     // Come up around the cover as it arrives.
                     iosMeta.modifier(MorphReveal(id: live.id, order: 0, morph: state.albumMorph))
                     iosActions.modifier(MorphReveal(id: live.id, order: 0.5, morph: state.albumMorph))
@@ -475,7 +482,7 @@ struct AlbumDetailView: View {
             if !coverZoomed {
                 iosCover(size: coverSize)
             } else {
-                Color.clear.frame(width: coverSize, height: coverSize)   // reserve layout while zoomed
+                Color.clear.frame(width: coverSize, height: coverHeight(coverSize))   // reserve layout while zoomed
             }
             VStack(spacing: 4) {
                 Text(live.title).font(.system(size: 20, weight: .bold)).kerning(-0.3)
@@ -499,11 +506,16 @@ struct AlbumDetailView: View {
         .frame(width: colWidth)
     }
 
+    /// Stack mode: the page and its lightbox show the crate's sleeve (face, spine, fold).
+    private var showsSleeve: Bool { state.crateStyle == .stack }
+    /// The page cover's height for a width: a sleeve's face is a touch shorter than a square.
+    private func coverHeight(_ size: CGFloat) -> CGFloat { showsSleeve ? size * SleeveCover.aspect : size }
+
     /// Tappable album cover (shared by both iOS layouts) — drives the zoom lightbox.
     private func iosCover(size: CGFloat) -> some View {
         // Stack mode: the crate's own sleeve (face, spine, fold), so the cover that came out of the
         // crate is the same object here. On the overlay, this is the cover that morphs.
-        AlbumPageCover(album: live, size: size, sleeve: state.crateStyle == .stack, morph: state.albumMorph)
+        AlbumPageCover(album: live, size: size, sleeve: showsSleeve, morph: state.albumMorph)
             .matchedGeometryEffect(id: "albumCover", in: coverNS)
             .onTapGesture {
                 withAnimation(reduceMotion ? nil : Motion.zoom) { coverZoomed = true }
@@ -512,7 +524,15 @@ struct AlbumDetailView: View {
             .accessibilityLabel("Album cover, \(live.title)")
             .accessibilityHint("Shows the artwork full screen")
             .accessibilityAddTraits([.isButton, .isImage])
+            // QA hook (YOIN_COVER_ZOOM=1, once per launch): enlarge the cover, for screenshots.
+            .task {
+                guard ProcessInfo.processInfo.environment["YOIN_COVER_ZOOM"] != nil, !Self.qaZoomFired else { return }
+                Self.qaZoomFired = true
+                try? await Task.sleep(for: .seconds(1.5))
+                withAnimation(Motion.zoom) { coverZoomed = true }
+            }
     }
+    nonisolated(unsafe) private static var qaZoomFired = false
 
     /// Title, artist/year, and the "friends own this" line — centred.
     private var iosMeta: some View {
@@ -691,14 +711,40 @@ struct AlbumDetailView: View {
     }
     #endif
 
+    /// The lightbox's cover: in Stack mode the same sleeve as the page, scaled up (spine with
+    /// artist/title, shading, fold), so the zoom morphs one sleeve into a bigger one; elsewhere
+    /// the plain rounded cover.
+    @ViewBuilder private func enlargedCover(side: CGFloat) -> some View {
+        #if os(iOS)
+        if showsSleeve {
+            SleeveCover(album: live, image: ArtworkCache.loadedCover(live))
+                .frame(width: side, height: side * SleeveCover.aspect)
+        } else {
+            AlbumArt(album: live, corner: 28).frame(width: side, height: side)
+        }
+        #else
+        AlbumArt(album: live, corner: 28).frame(width: side, height: side)
+        #endif
+    }
+
+    private var sleeveZoom: Bool {
+        #if os(iOS)
+        showsSleeve
+        #else
+        false
+        #endif
+    }
+
     @ViewBuilder private var lightbox: some View {
         GeometryReader { geo in
-            let side = min(min(geo.size.width, geo.size.height) - 120, 640)
+            let plain = min(min(geo.size.width, geo.size.height) - 120, 640)
+            // The sleeve fills the width (less the page margins) so it reads as a real enlargement
+            // of the page's sleeve — the plain cover's inset made it smaller than the page on iPhone.
+            let side = sleeveZoom ? min(geo.size.width - 2 * Space.s5, geo.size.height - 200, 640) : plain
             ZStack {
                 Rectangle().fill(.black.opacity(0.82)).ignoresSafeArea()
                     .transition(.opacity)
-                AlbumArt(album: live, corner: 28)
-                    .frame(width: max(side, 200), height: max(side, 200))
+                enlargedCover(side: max(side, 200))
                     .matchedGeometryEffect(id: "albumCover", in: coverNS)
                     .shadow(color: .black.opacity(0.6), radius: 50, y: 24)
                     .modifier(LinkCursor())
