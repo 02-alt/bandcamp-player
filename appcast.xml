@@ -6,6 +6,29 @@
     <description>Yoin auto-update feed.</description>
     <language>en</language>
     <item>
+      <title>Cabin 1.12.26.16 — Yukon</title>
+      <pubDate>Thu, 24 Dec 2026 20:58:59 GMT</pubDate>
+      <sparkle:version>70</sparkle:version>
+      <sparkle:shortVersionString>1.12.26.16</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[
+        <h2>Cabin 1.12.26.16 &mdash; Yukon</h2>
+        <ul>
+          <li><b>A real equalizer</b> &mdash; in Effects or the right-click menu: pick a preset, or hold a band to hear just that part.</li>
+          <li><b>Sets look like record piles</b> &mdash; sets show their records&rsquo; spines under a sky, and Edit Cover takes a photo you drop in.</li>
+          <li><b>Back takes you back</b> &mdash; open a page from Now Playing, search or Up Next, and Back returns you right where you were.</li>
+          <li><b>A cleaner look</b> &mdash; no big page titles, a quiet grey C in the player, and grey instead of blue in alerts.</li>
+          <li><b>Dark, for now</b> &mdash; Cabin stays dark while its light mode is redesigned, and Art mode has been retired.</li>
+        </ul>
+      ]]></description>
+      <enclosure url="https://github.com/02-alt/bandcamp-player/releases/download/v1.12.26.16/Cabin.dmg"
+                 sparkle:version="70"
+                 sparkle:shortVersionString="1.12.26.16"
+                 length="15446550"
+                 type="application/octet-stream"
+                 sparkle:edSignature="CiGrECcezSI3K0bnJy3BXKC6d2c3Hv3b9RhwmWQEzuB555+UPURqhJB5mxX03aXlCsQH/4pUE+xD/5zW490RBQ==" />
+    </item>
+    <item>
       <title>Cabin 1.12.26.15 — Yukon</title>
       <pubDate>Tue, 22 Dec 2026 22:17:07 GMT</pubDate>
       <sparkle:version>69</sparkle:version>
