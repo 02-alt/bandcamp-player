@@ -40,7 +40,7 @@ enum WhatsNew {
     static let items: [Feature] = [
         Feature(symbol: "sparkles",
                 title: "A fresh new look",
-                detail: "Cabin on iPhone now matches the Mac: a true white mode, one clean page layout, three tabs plus Search, and Profile and Friends together in one sheet."),
+                detail: "Cabin on iPhone now matches the Mac: one clean page layout, three tabs plus Search, and Profile and Friends together in one sheet."),
         Feature(symbol: "square.stack.fill",
                 title: "Your library is a crate",
                 detail: "Flip through your records in Stack or Ring style, with titles that follow your finger. Pull down to sync with Bandcamp."),
