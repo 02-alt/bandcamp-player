@@ -172,7 +172,30 @@ final class PlayerEngine: ObservableObject {
     /// Anything to process at all? If not, the track plays without our tap.
     /// An enabled EQ keeps its tap even while flat: going Flat → a boost then just pushes new
     /// coefficients (no re-cue hiccup on the first drag), and the Equalizer page gets its spectrum.
-    private var dspActive: Bool { eqEnabled || roomActive || crackle != nil }
+    private var dspActive: Bool { eqEnabled || eqPageOpen || roomActive || crackle != nil }
+
+    // MARK: Hear it (Equalizer page): audition a band, compare with the original
+
+    /// The Equalizer page is up: keep the tap on so auditions, Original and the spectrum are
+    /// coefficient pushes, never a re-cue. Opening it with the EQ and every effect off attaches the
+    /// tap once; closing it leaves the tap until the next song (no re-cue on the way out either).
+    var eqPageOpen = false {
+        didSet {
+            guard eqPageOpen != oldValue else { return }
+            if eqPageOpen { refreshDSP() } else { eqAudition = nil; eqBypass = false }
+        }
+    }
+    /// While set, this band is lifted (+9 dB over the curve, at least +9) so you hear what it does.
+    var eqAudition: Int? { didSet { if eqAudition != oldValue { refreshDSP() } } }
+    /// While true, the EQ curve is set aside (the song as it is, other effects untouched).
+    var eqBypass = false { didSet { if eqBypass != oldValue { refreshDSP() } } }
+
+    /// The gains the tap actually plays: the curve, minus Original, plus an audition.
+    private var liveEQGains: [Float] {
+        var g = (eqActive && !eqBypass) ? eqGains : EQ.flat.gains
+        if let b = eqAudition, g.indices.contains(b) { g[b] = min(12, max(g[b] + 9, 9)) }
+        return g
+    }
     /// True when the EQ is on and actually shaping the sound (a non-flat curve).
     private var eqActive: Bool { eqEnabled && eqGains.contains { abs($0) > 0.01 } }
 
@@ -314,7 +337,7 @@ final class PlayerEngine: ObservableObject {
     /// ignored (this is why FX was silent — or stalled the item — on instant-start files).
     private func prepareDSP(for item: AVPlayerItem) -> DSPAttach {
         guard dspActive else { return .none }
-        let eq = AudioEQ(gains: eqActive ? eqGains : EQ.flat.gains,
+        let eq = AudioEQ(gains: liveEQGains,
                          room: roomActive ? currentRoom : Room.off, amount: roomMix)
         eq.setCrackle(crackle)
         eq.setCrackleLevel(liveCrackleLevel)
@@ -333,7 +356,7 @@ final class PlayerEngine: ObservableObject {
         applyDSPToVari()
         let want = dspActive
         if want == eqAttached {
-            let g = eqActive ? eqGains : EQ.flat.gains
+            let g = liveEQGains
             let r = roomActive ? currentRoom : Room.off
             let m = roomMix
             activeEQs.removeAll { $0.eq == nil }
@@ -351,7 +374,7 @@ final class PlayerEngine: ObservableObject {
     /// room effects, crackle and EQ keep working — stacked — once Slowed + Reverb takes over a track.
     private func applyDSPToVari() {
         guard let dsp = vari.dsp else { return }
-        dsp.set(gains: eqActive ? eqGains : EQ.flat.gains, room: roomActive ? currentRoom : Room.off)
+        dsp.set(gains: liveEQGains, room: roomActive ? currentRoom : Room.off)
         dsp.setAmount(roomMix)
         dsp.setCrackleLevel(liveCrackleLevel)
         vari.crackle = crackle
