@@ -821,8 +821,11 @@ final class AppState: ObservableObject {
     enum SyncState: Equatable { case idle, syncing, done(Int), failed(String) }
     @Published var showLogin = false
     @Published var showWhatsNew = false
-    /// The Slowed + Reverb sliders sheet (opened from the right-click "Customise…" row).
-    @Published var showSlowedReverbPanel = false
+    /// The Effects panel sheet (right-click "Customise…" / "Edit Equalizer…").
+    /// QA hook: CABIN_FX=eq opens the Effects panel on its Equalizer page at launch.
+    @Published var showSlowedReverbPanel = ProcessInfo.processInfo.environment["CABIN_FX"] != nil
+    /// The Effects panel's page (Slowed + Reverb or Equalizer).
+    @Published var fxPanelPage: FXPanelPage = ProcessInfo.processInfo.environment["CABIN_FX"] == "eq" ? .equalizer : .slowed
     /// The full-window "new album" reveal overlay.
     @Published var showNewAlbumReveal = false {
         didSet { if showNewAlbumReveal && !oldValue { firstListenAutoplayed = nil } }   // a fresh unbox may autoplay again

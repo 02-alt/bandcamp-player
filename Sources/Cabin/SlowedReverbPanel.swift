@@ -1,25 +1,49 @@
 import SwiftUI
 import CabinCore
 
-/// A small sheet with the Slowed + Reverb controls — speed, extra pitch, reverb — plus the two
-/// one-click presets. Hosted by RootView so it can be opened from any Now Playing surface
-/// (player bar, Now Playing, First Listen) via the right-click menu's "Customise…" row.
+/// Which page the Effects panel shows.
+enum FXPanelPage: Hashable { case slowed, equalizer }
+
+/// The Effects panel: a small sheet with two pages — Slowed + Reverb (speed, extra pitch, reverb,
+/// plus the two one-click presets) and the Equalizer (see `EqualizerPage`). Hosted by RootView so it
+/// can be opened from any Now Playing surface (player bar, Now Playing, First Listen) via the
+/// right-click menu's "Customise…" and "Edit Equalizer…" rows.
 struct SlowedReverbPanel: View {
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
+    @Binding var page: FXPanelPage
     let onClose: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s5) {
             HStack {
-                GroupTitle("Slowed + Reverb")
+                Picker("Effects", selection: $page.animation(.easeInOut(duration: 0.2))) {
+                    Text("Slowed + Reverb").tag(FXPanelPage.slowed)
+                    Text("Equalizer").tag(FXPanelPage.equalizer)
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
                 Spacer()
                 Button { onClose() } label: {
                     Image(systemName: "xmark").font(.uiSubheadline.weight(.bold)).foregroundStyle(p.muted)
                         .frame(width: 26, height: 26).background(Circle().fill(p.glassFill))
                 }.buttonStyle(.soft).keyboardShortcut(.cancelAction)
+                .accessibilityLabel("Close")
             }
 
+            switch page {
+            case .slowed: slowedPage
+            case .equalizer: EqualizerPage()
+            }
+        }
+        .padding(Space.s6)
+        .frame(width: 440)
+        .background(p.page)
+    }
+
+    /// Speed, extra pitch and reverb. Showing it turns the varispeed engine on, as opening the
+    /// panel always did.
+    private var slowedPage: some View {
+        VStack(alignment: .leading, spacing: Space.s5) {
             slider("Speed", value: String(format: "%.2f×", player.speed)) {
                 Slider(value: $player.speed, in: 0.5...1.5, step: 0.01)
             }
@@ -39,9 +63,6 @@ struct SlowedReverbPanel: View {
             Text("Pitch & reverb apply to downloaded tracks; speed also works on streams.")
                 .font(.uiCaption).foregroundStyle(p.muted2)
         }
-        .padding(Space.s6)
-        .frame(width: 340)
-        .background(p.page)
         .onAppear { if !player.djMode { player.djMode = true } }
     }
 

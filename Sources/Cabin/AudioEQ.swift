@@ -4,44 +4,7 @@ import os
 import SwiftUI
 import CabinCore
 
-/// A named 10-band graphic-EQ curve (gains in dB at ISO octave centres).
-struct EQPreset: Equatable, Identifiable, Sendable {
-    let name: String
-    let gains: [Float]
-    var id: String { name }
-    var isFlat: Bool { gains.allSatisfy { abs($0) < 0.01 } }
-}
-
-/// EQ presets + the ISO band centres. Values are conservative starting points drawn from the
-/// common genre-EQ guides (rock = V-curve, loudness = bass+treble, etc.).
-enum EQ {
-    static let bands: [Double] = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
-
-    static let flat = EQPreset(name: "Flat", gains: Array(repeating: 0, count: 10))
-    static let presets: [EQPreset] = [
-        flat,
-        EQPreset(name: "Bass Boost", gains: [6, 5, 4, 2, 0, 0, 0, 0, 0, 0]),
-        EQPreset(name: "Treble",     gains: [0, 0, 0, 0, 0, 0, 1, 2, 3, 4]),
-        EQPreset(name: "Vocal",      gains: [-2, -1, 0, 1, 3, 3, 2, 1, 0, -1]),
-        EQPreset(name: "Rock",       gains: [4, 3, 1, -1, -1, 0, 1, 2, 3, 3]),
-        EQPreset(name: "Pop",        gains: [2, 1, 0, 1, 2, 2, 1, 0, 1, 2]),
-        EQPreset(name: "Jazz",       gains: [3, 2, 1, 1, -1, -1, 0, 1, 2, 2]),
-        EQPreset(name: "Loudness",   gains: [5, 4, 2, 0, -1, -1, 0, 2, 4, 5]),
-    ]
-
-    static func preset(named name: String) -> EQPreset { presets.first { $0.name == name } ?? flat }
-
-    /// Pick a preset from an album's genre tag (the "Auto" mode).
-    static func auto(forGenre genre: String) -> EQPreset {
-        let g = genre.lowercased()
-        if g.contains("rock") || g.contains("metal") || g.contains("punk") { return preset(named: "Rock") }
-        if g.contains("jazz") || g.contains("blues") || g.contains("soul") { return preset(named: "Jazz") }
-        if g.contains("pop") { return preset(named: "Pop") }
-        if g.contains("hip") || g.contains("rap") || g.contains("bass") || g.contains("electronic") || g.contains("techno") || g.contains("house") { return preset(named: "Bass Boost") }
-        if g.contains("class") || g.contains("acoustic") || g.contains("folk") || g.contains("ambient") { return preset(named: "Vocal") }
-        return flat
-    }
-}
+// EQPreset, AlbumEQ and the EQ preset library live in CabinCore (Equalizer.swift), shared with iOS.
 
 /// A "room / vinyl" tone-shaping profile: a low-pass "muffle" + high-pass rolloff (like hearing
 /// music through a wall or a cheap speaker) plus a `tanh` tube-saturation drive. Applied on the
