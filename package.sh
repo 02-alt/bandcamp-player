@@ -6,6 +6,7 @@ cd "$(dirname "$0")"
 APP="Cabin"
 SRC_ICON="Sources/Cabin/Resources/AppIcon.png"
 ICON_COMPOSER="Icon/AppIcon.icon"   # Icon Composer bundle (Liquid Glass); takes precedence
+ACCENT_ASSETS="Icon/Accent.xcassets" # AccentColor: Cabin's neutral grey for system controls (alerts, panels)
 BUILD_CONFIG="${1:-release}"
 
 # Flavor: CABIN_APPSTORE=1 builds the Mac App Store variant (no Sparkle — see
@@ -30,9 +31,9 @@ mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources"
 ICON_HAS_COMPOSER=0
 if [ -d "$ICON_COMPOSER" ]; then
     echo "▶ Compiling Icon Composer icon (Liquid Glass)…"
-    xcrun actool "$PWD/$ICON_COMPOSER" \
+    xcrun actool "$PWD/$ICON_COMPOSER" "$PWD/$ACCENT_ASSETS" \
         --compile "$CONTENTS/Resources" \
-        --app-icon AppIcon \
+        --app-icon AppIcon --accent-color AccentColor \
         --output-partial-info-plist "$(mktemp -d)/icon-partial.plist" \
         --platform macosx --minimum-deployment-target 14.0 \
         --errors --warnings >/dev/null
@@ -46,6 +47,13 @@ else
         sips -z $((size*2)) $((size*2)) "$SRC_ICON" --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null
     done
     iconutil -c icns "$ICONSET" -o "$CONTENTS/Resources/AppIcon.icns"
+fi
+# The accent colour (AccentColor) rides in the same Assets.car; without the Icon Composer
+# bundle, compile the accent catalog on its own.
+if [ "$ICON_HAS_COMPOSER" = "0" ]; then
+    xcrun actool "$PWD/$ACCENT_ASSETS" --compile "$CONTENTS/Resources" --accent-color AccentColor \
+        --output-partial-info-plist "$(mktemp -d)/accent-partial.plist" \
+        --platform macosx --minimum-deployment-target 14.0 --errors --warnings >/dev/null
 fi
 
 # --- Copy the executable and its resource bundle ---
@@ -116,6 +124,8 @@ cat > "$CONTENTS/Info.plist" <<PLIST
     <key>CFBundleIconFile</key>        <string>AppIcon</string>
 $ICON_NAME_KEY
     <key>CFBundlePackageType</key>     <string>APPL</string>
+    <!-- System controls (alerts, open panels, focus rings) take Cabin's grey, not system blue. -->
+    <key>NSAccentColorName</key>       <string>AccentColor</string>
     <key>CFBundleShortVersionString</key> <string>$SHORT_VERSION</string>
     <key>CFBundleVersion</key>         <string>69</string>
     <key>LSMinimumSystemVersion</key>  <string>14.0</string>

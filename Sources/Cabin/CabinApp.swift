@@ -159,6 +159,23 @@ struct CabinApp: App {
                             withAnimation(.easeInOut(duration: 0.25)) { state.scheme = state.scheme == .dark ? .light : .dark }
                         }
                     }
+                    // CABIN_ALERT=1: a plain system alert as a sheet (default button + Cancel), to check
+                    // the accent AppKit gives system controls.
+                    if env["CABIN_ALERT"] == "1" {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                            if let c = NSColor.controlAccentColor.usingColorSpace(.sRGB) {
+                                FileHandle.standardError.write(String(format: "CABIN_ALERT accent sRGB %.3f %.3f %.3f\n",
+                                    c.redComponent, c.greenComponent, c.blueComponent).data(using: .utf8)!)
+                            }
+                            let alert = NSAlert()
+                            alert.messageText = "Sync Bandcamp now?"
+                            alert.informativeText = "Your library updates in the background."
+                            alert.addButton(withTitle: "Sync")
+                            alert.addButton(withTitle: "Cancel")
+                            NSApp.activate(ignoringOtherApps: true)   // an inactive window greys the default button
+                            if let w = NSApp.mainWindow ?? NSApp.windows.first { alert.beginSheetModal(for: w) }
+                        }
+                    }
                     // CABIN_TINT=<title>: that album is "now playing", without sound, to check the cover colours.
                     if let t = env["CABIN_TINT"]?.lowercased(), let a = state.albums.first(where: { $0.title.lowercased().contains(t) }) { state.nowPlayingAlbumID = a.id }
                     if let np = env["CABIN_NP"],
