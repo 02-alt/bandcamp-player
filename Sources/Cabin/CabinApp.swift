@@ -159,6 +159,7 @@ struct CabinApp: App {
                             withAnimation(.easeInOut(duration: 0.25)) { state.scheme = state.scheme == .dark ? .light : .dark }
                         }
                     }
+                    CabinMarkDump.runIfRequested()
                     // CABIN_TINT=<title>: that album is "now playing", without sound, to check the cover colours.
                     if let t = env["CABIN_TINT"]?.lowercased(), let a = state.albums.first(where: { $0.title.lowercased().contains(t) }) { state.nowPlayingAlbumID = a.id }
                     if let np = env["CABIN_NP"],

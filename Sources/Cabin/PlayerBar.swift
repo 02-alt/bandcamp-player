@@ -242,23 +242,44 @@ struct PlayerBar: View {
 /// circle and snapped to whole pixels so every groove stays crisp: at 2× a 2.5 pt pitch and
 /// 1.5 pt stroke (5 px / 3 px), at 1× a 2 px pitch and 1 px stroke on half-pixel radii. Nudged
 /// 1 pt right because the open C carries its weight on the left.
+/// QA hook: CABIN_MARKDUMP=<dir> writes the idle disc (40 pt well + mark) on the bar's dark glass
+/// tone at 1× and 2× (mark-1x.png, mark-2x.png), each scale drawing its own groove geometry.
+@MainActor enum CabinMarkDump {
+    static func runIfRequested() {
+        guard let dir = ProcessInfo.processInfo.environment["CABIN_MARKDUMP"] else { return }
+        let p = Palette(scheme: .dark)
+        for s in [1.0, 2.0] {
+            let view = ZStack {
+                Color(white: 0.16)
+                Circle().fill(p.text.opacity(0.06)).frame(width: 40, height: 40).overlay(CabinMark())
+            }
+            .frame(width: 56, height: 56)
+            .environment(\.palette, p)
+            .environment(\.displayScale, s)
+            let r = ImageRenderer(content: view)
+            r.scale = s
+            guard let cg = r.cgImage else { continue }
+            let rep = NSBitmapImageRep(cgImage: cg)
+            try? rep.representation(using: .png, properties: [:])?
+                .write(to: URL(fileURLWithPath: dir).appendingPathComponent("mark-\(Int(s))x.png"))
+        }
+    }
+}
+
 struct CabinMark: View {
     @Environment(\.displayScale) private var scale
+    @Environment(\.palette) private var p
 
-    /// The app icon's stripe fills (Icon/AppIcon.icon/icon.json), top to bottom.
-    static let stripes: [Color] = [
-        Color(.sRGB, red: 0.81569, green: 0.33333, blue: 0.18431),   // red
-        Color(.sRGB, red: 0.90980, green: 0.63922, blue: 0.22745),   // amber
-        Color(.sRGB, red: 0.48235, green: 0.65882, blue: 0.41569),   // green
-        Color(.sRGB, red: 0.23137, green: 0.54510, blue: 0.65882),   // teal
-        Color(.sRGB, red: 0.23137, green: 0.23137, blue: 0.56078),   // indigo
-    ]
+    /// Grooves, innermost first.
+    static let grooves = 5
 
+    /// The app icon's five grooves as a C, all in the bar's secondary-glyph grey (`p.muted`, like
+    /// the transport's other quiet glyphs) — one tone reads as a clean mark from across the room.
     var body: some View {
         ZStack {
-            ForEach(Self.stripes.indices, id: \.self) { i in
-                Groove(ring: Self.stripes.count - 1 - i, retina: scale >= 2)
-                    .stroke(Self.stripes[i], style: StrokeStyle(lineWidth: scale >= 2 ? 1.5 : 1, lineCap: .round))
+            ForEach(0..<Self.grooves, id: \.self) { ring in
+                Groove(ring: ring, retina: scale >= 2)
+                    .stroke(p.muted, style: StrokeStyle(lineWidth: scale >= 2 ? 1.5 : 1, lineCap: .round))
             }
         }
         .frame(width: 28, height: 28)
