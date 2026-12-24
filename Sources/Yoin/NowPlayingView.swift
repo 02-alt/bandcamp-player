@@ -367,11 +367,18 @@ private struct FXCard<Content: View>: View {
 /// The card's title with its on/off switch.
 private struct FXHeader: View {
     let title: String
+    var subtitle: String? = nil
     @Binding var isOn: Bool
     @Environment(\.palette) private var p
     var body: some View {
         Toggle(isOn: $isOn) {
-            Text(title).font(.headline).foregroundStyle(p.text)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.headline).foregroundStyle(p.text)
+                if let subtitle {
+                    Text(subtitle).font(.footnote).foregroundStyle(p.muted).lineLimit(1)
+                        .contentTransition(.interpolate)
+                }
+            }
         }
         // Monochrome like the rest of Cabin; in dark a mid grey so the white knob still reads.
         .tint(p.scheme == .dark ? Color(white: 0.58) : p.accent)
@@ -909,12 +916,14 @@ struct NowPlayingInfoPanel: View {
 }
 
 
-// MARK: - Equalizer: one curve
+// MARK: - Equalizer: one curve + a preset library
 
-/// The Effects sheet's Equalizer page: the 10-band EQ as one curve, low on the left to high on the
-/// right, over a faint live spectrum of the song. Drag a point up to boost, down to cut; double-tap
-/// it to reset. Below: keep this EQ for the album, and the presets (sound shapes, then styles of
-/// music). Same engine + state as Settings › Equalizer, and every change is live.
+/// The Effects sheet's Equalizer page: the 10-band EQ as one thin curve on a dot grid, low on the
+/// left to high on the right. Tap a point to see what it does, hold it to hear that part of the
+/// sound on its own, drag it up or down to change it, double-tap to put it back. The switch at the
+/// top compares with the original. Below: keep this EQ for the album, then the presets as a list
+/// (by genre, or classic sounds), each with its own little curve. Same engine + state as
+/// Settings › Equalizer, and every change is live.
 private struct EQCurvePage: View {
     var detent: Binding<PresentationDetent>?
     let close: () -> Void
@@ -922,12 +931,14 @@ private struct EQCurvePage: View {
     @EnvironmentObject var state: AppState
     @Environment(\.palette) private var p
     @State private var dragging: Int?
-    /// "Hold: Original" is down: the curve is set aside while held.
-    @State private var original = false
-    /// The last 🎲 roll's name, while its Keep / Again card is up.
-    @State private var rolled: String?
+    @State private var peek: Int?
+    @State private var listening = false
+    @State private var tab: Tab = .genre
+
+    enum Tab: Hashable { case genre, classic }
 
     private var album: Album? { state.album(id: player.current?.albumID) }
+    private var autoStyle: EQPreset? { album?.genre.flatMap(EQ.style(forGenre:)) }
 
     /// What a preset is called on screen: "Auto · Folk" names the style the album's tags matched.
     static func label(_ preset: String, genre: String?) -> String {
@@ -936,67 +947,45 @@ private struct EQCurvePage: View {
         return "Auto · \(style.name)"
     }
 
+    /// The curve in play, in words, for the info row when no point is selected.
+    private var currentName: String {
+        guard player.eqEnabled else { return "Off" }
+        switch player.eqActivePreset {
+        case "Album":  return "This album’s curve"
+        case "Custom": return "Your curve"
+        case let name: return Self.label(name, genre: album?.genre)
+        }
+    }
+
+    private var currentNote: String {
+        guard player.eqEnabled else { return "Playing the original sound" }
+        switch player.eqActivePreset {
+        case "Album", "Custom": return "Tap a point to see what it does"
+        case "Auto": return autoStyle?.note ?? "No genre matched this album’s tags"
+        case let name: return EQ.preset(named: name).note
+        }
+    }
+
     var body: some View {
         ScrollView {
             VStack(spacing: Space.s3) {
                 FXCard {
-                    FXHeader(title: "Equalizer", isOn: Binding(get: { player.eqEnabled }, set: {
-                        player.eqEnabled = $0
-                        Haptics.selection()
-                    }))
-                    EQCurveEditor(gains: player.eqGains, enabled: player.eqEnabled, bypassed: original,
-                                  playing: player.isPlaying,
-                                  levels: { player.bandLevels() }, dragging: $dragging,
+                    FXHeader(title: "Equalizer",
+                             subtitle: player.eqEnabled ? "On · turn off to hear the original" : "Off · the original sound",
+                             isOn: Binding(get: { player.eqEnabled }, set: {
+                                 player.eqEnabled = $0
+                                 Haptics.selection()
+                             }))
+                    EQCurveEditor(gains: player.eqGains, enabled: player.eqEnabled,
+                                  dragging: $dragging, peek: $peek, listening: $listening,
                                   onChange: { band, db in player.setEQBand(band, db) },
                                   onAudition: { player.eqAudition = $0 })
-                        .frame(height: 216)
+                        .frame(height: 200)
                         .padding(.horizontal, Space.s3)
-                    HStack(spacing: Space.s2) {
-                        HearOriginalButton(holding: original) { down in
-                            original = down
-                            player.eqBypass = down
-                        }
-                        Spacer(minLength: Space.s2)
-                        Text(original ? "Original" : player.eqEnabled ? EQCurveName.of(player.eqGains) : "Off")
-                            .font(.subheadline.weight(.semibold)).foregroundStyle(p.muted)
-                            .lineLimit(1)
-                            .contentTransition(.interpolate)
-                            .animation(.easeOut(duration: 0.2), value: EQCurveName.of(player.eqGains))
-                        Button { roll() } label: {
-                            Text("🎲").font(.system(size: 17))
-                                .frame(width: 34, height: 34)
-                                .glassEffect(.regular.interactive(), in: .circle)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Surprise me")
-                        .accessibilityHint("Rolls a random curve")
-                    }
-                    .padding(.horizontal, Space.s4)
-                    .padding(.vertical, Space.s2)
-                }
-                if let rolled {
-                    FXCard {
-                        HStack(spacing: Space.s2) {
-                            Text("🎲  Rolled “\(rolled)”")
-                                .font(.headline).foregroundStyle(p.text).lineLimit(1)
-                                .contentTransition(.interpolate)
-                            Spacer(minLength: Space.s2)
-                            Button("Keep") {
-                                withAnimation(.spring(duration: 0.35, bounce: 0.2)) { self.rolled = nil }
-                                Haptics.success()
-                            }
-                            .buttonStyle(.glassProminent)
-                            .tint(p.accent)
-                            .foregroundStyle(p.accentInk)
-                            Button("Again") { roll() }
-                                .buttonStyle(.glass)
-                        }
-                        .controlSize(.small)
-                        .fontWeight(.semibold)
+                    infoRow
                         .padding(.horizontal, Space.s4)
-                        .frame(minHeight: 56)
-                    }
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                        .padding(.top, Space.s2)
+                        .padding(.bottom, Space.s3)
                 }
                 FXCard {
                     Toggle(isOn: Binding(get: { player.albumEQ != nil }, set: {
@@ -1014,15 +1003,35 @@ private struct EQCurvePage: View {
                     .padding(.horizontal, Space.s4)
                     .frame(minHeight: 56)
                     .disabled(player.current?.albumID == nil)
-                    FXDivider()
-                    chipRow(soundNames).padding(.top, Space.s3)
-                    Text("STYLES")
-                        .font(.caption2.weight(.semibold)).kerning(0.8).foregroundStyle(p.muted2)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, Space.s4).padding(.top, Space.s3)
-                    chipRow(EQ.styles.map(\.name)).padding(.top, Space.s1).padding(.bottom, Space.s3)
                 }
-                Text("Tap a point to see what it is. Hold it to hear that part of the sound on its own. Drag it up for more, down for less; double-tap to put it back. Hold “Hear original” to hear the song without your changes. Auto picks a style from the album’s tags.")
+                FXCard {
+                    Picker("Presets", selection: $tab) {
+                        Text("By genre").tag(Tab.genre)
+                        Text("Classic sounds").tag(Tab.classic)
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, Space.s4)
+                    .padding(.vertical, Space.s3)
+                    if tab == .genre {
+                        presetRow("Auto", gains: (autoStyle ?? EQ.flat).gains,
+                                  note: autoStyle.map { "From this album’s tags · \($0.name)" }
+                                      ?? "From this album’s tags · none matched, stays flat",
+                                  shown: Self.label("Auto", genre: album?.genre))
+                        ForEach(EQ.styles) { presetRow($0.name, gains: $0.gains, note: $0.note) }
+                    } else {
+                        ForEach(EQ.classics + EQ.presets.dropFirst()) { presetRow($0.name, gains: $0.gains, note: $0.note) }
+                    }
+                }
+                Button("Back to Flat") {
+                    withAnimation(.spring(duration: 0.45, bounce: 0.2)) { player.selectEQPreset("Flat") }
+                    Haptics.selection()
+                }
+                .font(.subheadline)
+                .foregroundStyle(p.muted)
+                .buttonStyle(.soft(hover: 1.0, press: Press.small, brighten: 0))
+                .disabled(player.eqActivePreset == "Flat")
+                .opacity(player.eqActivePreset == "Flat" ? 0.4 : 1)
+                Text("Tap a point to see what it does. Hold it to hear just that part of the sound. Drag it up for more, down for less; double-tap to put it back. Turn the switch off and on to compare with the original. Auto picks a genre from the album’s tags.")
                     .font(.footnote).foregroundStyle(p.muted2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, Space.s2)
@@ -1034,7 +1043,7 @@ private struct EQCurvePage: View {
         .scrollBounceBehavior(.basedOnSize)
         // A held point owns the touch: no scrolling, and the sheet can't be pulled down or resized.
         .scrollDisabled(dragging != nil)
-        .interactiveDismissDisabled(dragging != nil || original)
+        .interactiveDismissDisabled(dragging != nil)
         .navigationTitle("Equalizer")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -1045,132 +1054,139 @@ private struct EQCurvePage: View {
         .onAppear {
             if detent?.wrappedValue != .large { detent?.wrappedValue = .large }
             player.eqPageOpen = true
+            // Open on the tab holding the preset in play.
+            let active = player.eqActivePreset
+            if (EQ.classics + EQ.presets.dropFirst()).contains(where: { $0.name == active }) { tab = .classic }
         }
-        .onDisappear {
-            original = false
-            player.eqPageOpen = false   // also drops any audition / Original
-        }
+        .onDisappear { player.eqPageOpen = false }   // also drops any audition
     }
 
-    /// First chip row: the album's own curve, Auto, Flat, (Custom while in use), the sound shapes.
-    private var soundNames: [String] {
-        var names = ["Album", "Auto", "Flat"]
-        if player.eqActivePreset == "Custom" { names.append("Custom") }
-        return names + EQ.presets.dropFirst().map(\.name)
-    }
-
-    /// 🎲: a random but musical curve — a smooth line through random low / mid / high levels, with
-    /// a little wiggle, never past ±8 dB.
-    private func roll() {
-        let low = Float.random(in: -4...7), mid = Float.random(in: -5...4), high = Float.random(in: -4...7)
-        let g: [Float] = (0..<EQ.bands.count).map { i in
-            let t = Float(i) / Float(EQ.bands.count - 1)
-            let base = t < 0.5 ? low + (mid - low) * (t / 0.5) : mid + (high - mid) * ((t - 0.5) / 0.5)
-            return max(-8, min(8, ((base + Float.random(in: -1.5...1.5)) * 2).rounded() / 2))
-        }
-        withAnimation(.spring(duration: 0.55, bounce: 0.3)) {
-            player.setEQGains(g)
-            rolled = EQCurveName.of(g)
-        }
-        Haptics.like()
-    }
-
-    private func chipRow(_ names: [String]) -> some View {
-        let active = player.eqEnabled ? player.eqActivePreset : nil
-        return ScrollViewReader { proxy in
-            ScrollView(.horizontal) {
-                HStack(spacing: Space.s2) {
-                    ForEach(names, id: \.self) { name in
-                        let on = name == active
-                        Button {
-                            withAnimation(.spring(duration: 0.45, bounce: 0.25)) {
-                                player.selectEQPreset(name, enable: true)
-                            }
-                            Haptics.selection()
-                        } label: {
-                            Text(Self.label(name, genre: album?.genre))
-                                .font(.subheadline.weight(on ? .semibold : .medium))
-                                .foregroundStyle(on ? p.text : p.muted)
-                                .lineLimit(1)
-                                .padding(.horizontal, Space.s3)
-                                .frame(minHeight: 38)
-                                .background {
-                                    Capsule().fill(on ? (p.scheme == .dark ? Color.white.opacity(0.16) : .white)
-                                                      : p.text.opacity(0.05))
-                                        .shadow(color: .black.opacity(on && p.scheme != .dark ? 0.1 : 0), radius: 3, y: 1)
-                                }
-                                .contentShape(Capsule())
-                        }
-                        .buttonStyle(.soft(hover: 1.0, press: Press.small, brighten: 0))
-                        .accessibilityAddTraits(on ? [.isSelected] : [])
-                        .accessibilityHint(name == "Album" ? "Keeps this curve for the album" : "")
-                        .id(name)
-                    }
+    /// Under the curve, like a row of fields: the selected band's name · frequency · level and what
+    /// it does — or, with no point selected, the curve in play and where it comes from.
+    private var infoRow: some View {
+        let band = dragging ?? peek
+        return VStack(alignment: .leading, spacing: Space.s1) {
+            HStack(spacing: 0) {
+                if let i = band, player.eqGains.indices.contains(i) {
+                    Text(EQBandInfo.names[i])
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(p.text)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    fieldDivider
+                    Text(EQCurveEditor.hzLong(EQ.bands[i]))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.leading, Space.s3)
+                    fieldDivider
+                    Text(EQCurveEditor.db(player.eqGains[i]))
+                        .contentTransition(.numericText())
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                } else {
+                    Text(currentName)
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(p.text)
+                        .contentTransition(.interpolate)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(.horizontal, Space.s3)
-                .animation(.easeOut(duration: 0.15), value: active)
             }
-            .scrollIndicators(.hidden)
-            .onAppear { if let active, names.contains(active) { proxy.scrollTo(active, anchor: .center) } }
+            .font(.subheadline.monospacedDigit())
+            .foregroundStyle(p.muted)
+            .lineLimit(1)
+            .padding(.horizontal, Space.s3)
+            .frame(height: 44)
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(p.text.opacity(0.14), lineWidth: 1))
+            Text(band.map { listening ? "Listening to just this part…" : EQBandInfo.hints[$0] } ?? currentNote)
+                .font(.footnote).foregroundStyle(p.muted2)
+                .lineLimit(1)
+                .padding(.horizontal, Space.s1)
         }
+        .animation(.easeOut(duration: 0.15), value: band)
+        .animation(.easeOut(duration: 0.15), value: listening)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var fieldDivider: some View {
+        Rectangle().fill(p.text.opacity(0.14)).frame(width: 1, height: 44)
+    }
+
+    /// One preset in the list: its little curve, its name, one plain line; a tick when it's playing.
+    private func presetRow(_ name: String, gains: [Float], note: String, shown: String? = nil) -> some View {
+        let on = player.eqEnabled && player.eqActivePreset == name
+        return Button {
+            withAnimation(.spring(duration: 0.45, bounce: 0.2)) { player.selectEQPreset(name, enable: true) }
+            Haptics.selection()
+        } label: {
+            HStack(spacing: Space.s3) {
+                MiniCurve(gains: gains)
+                    .stroke(p.text.opacity(on ? 1 : 0.6), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+                    .padding(.horizontal, 5).padding(.vertical, 6)
+                    .frame(width: 52, height: 34)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(p.text.opacity(0.05)))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(shown ?? name).font(.body.weight(on ? .semibold : .regular)).foregroundStyle(p.text)
+                    Text(note).font(.footnote).foregroundStyle(p.muted)
+                }
+                .lineLimit(1)
+                Spacer(minLength: Space.s2)
+                Image(systemName: "checkmark")
+                    .font(.body.weight(.semibold)).foregroundStyle(p.text)
+                    .opacity(on ? 1 : 0)
+            }
+            .padding(.horizontal, Space.s4)
+            .frame(minHeight: 56)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(RowPressStyle())
+        .accessibilityAddTraits(on ? [.isSelected] : [])
+        .accessibilityHint(note)
     }
 }
 
-/// The bands in plain words, for the tag shown while a point is held.
+/// The bands in plain words, for the info row under the curve.
 private enum EQBandInfo {
     static let names = ["Sub", "Bass", "Punch", "Warmth", "Body", "Voices", "Presence", "Clarity", "Sparkle", "Air"]
     static let hints = ["rumble you feel", "thump & kick", "bass guitar body", "fullness", "boxy, wooden",
                         "vocals & snare", "bite & attack", "edge", "cymbals & s-sounds", "shimmer & space"]
 }
 
-/// One word for the shape of a curve: "Warm", "Bright", "Scooped"…
-enum EQCurveName {
-    static func of(_ g: [Float]) -> String {
-        guard g.count == 10 else { return "Custom" }
-        if g.allSatisfy({ abs($0) < 0.5 }) { return "Flat" }
-        let avg: (ArraySlice<Float>) -> Float = { $0.reduce(0, +) / Float($0.count) }
-        let low = avg(g[0...2]), mid = avg(g[3...6]), high = avg(g[7...9])
-        if low > 1.5, high > 1.5, mid < min(low, high) - 1.5 { return "Scooped" }
-        if mid > 1.5, mid > low + 1, mid > high + 1 { return low < -1 && high < -1 ? "Radio" : "Forward" }
-        if low > 1.5, high > 1.5 { return "Loud" }
-        if low > 1.5, low > high + 1 { return low > 5 ? "Deep" : "Warm" }
-        if high > 1.5, high > low + 1 { return high > 5 ? "Crisp" : "Bright" }
-        if mid < -1.5, mid < low - 1, mid < high - 1 { return "Hollow" }
-        if low < -1.5 { return "Thin" }
-        if high < -1.5 { return "Dark" }
-        return "Gentle"
+/// A preset's shape in a small box (±12 dB to the edges), for the list rows.
+private struct MiniCurve: Shape {
+    let gains: [Float]
+    func path(in r: CGRect) -> Path {
+        guard gains.count > 1 else { return Path() }
+        let pts = gains.indices.map { i in
+            CGPoint(x: r.minX + CGFloat(i) * r.width / CGFloat(gains.count - 1),
+                    y: r.midY - CGFloat(max(-12, min(12, gains[i]))) / 12 * r.height / 2)
+        }
+        var path = Path()
+        path.move(to: pts[0])
+        for i in 0..<(pts.count - 1) {
+            let cx = (pts[i].x + pts[i + 1].x) / 2
+            path.addCurve(to: pts[i + 1], control1: CGPoint(x: cx, y: pts[i].y), control2: CGPoint(x: cx, y: pts[i + 1].y))
+        }
+        return path
     }
 }
 
-/// The curve itself: 0 dB across the middle, ±12 dB to the edges, the 10 bands spread low → high.
-/// A drag anywhere picks the nearest band's column (so each handle's touch target is its whole
-/// column) and moves it relative to where it began. Double-tap a point to reset it. Behind it, the
-/// song's spectrum as faint bars (after the EQ, so a boost shows).
+/// The curve itself: a thin line on a dot grid, 0 dB across the middle, ±12 dB to the edges, the
+/// 10 bands spread low → high as small square points. A drag anywhere picks the nearest band's
+/// column (so each point's touch target is its whole column) and moves it relative to where it
+/// began. Double-tap a point to reset it.
 private struct EQCurveEditor: View {
     let gains: [Float]
     let enabled: Bool
-    /// "Hold: Original" is down: the curve is drawn dashed (it isn't playing).
-    let bypassed: Bool
-    let playing: Bool
-    /// The song's level in each band (raw), nil when nothing measures it.
-    let levels: () -> [Float]?
     @Binding var dragging: Int?
+    /// A quick tap's band, shown for a moment in the info row without changing anything.
+    @Binding var peek: Int?
+    /// The held band is being heard on its own.
+    @Binding var listening: Bool
     let onChange: (Int, Float) -> Void
     /// Press a point to hear its band (lifted for a moment); nil when it ends or becomes a drag.
     let onAudition: (Int?) -> Void
 
     @Environment(\.palette) private var p
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dragStart: (band: Int, gain: Float, y: CGFloat)?
-    /// Held without moving past the hold delay: its band is being auditioned, not edited.
-    @State private var auditioning = false
     /// The finger has moved: this touch is an edit.
     @State private var moved = false
     @State private var holdTask: Task<Void, Never>?
-    /// A quick tap's bubble, shown for a moment without changing anything.
-    @State private var peek: Int?
     @State private var peekTask: Task<Void, Never>?
-    @State private var meter = BandMeter()
 
     nonisolated private static let range: Float = 12
     nonisolated private static let n = 10
@@ -1182,7 +1198,7 @@ private struct EQCurveEditor: View {
     /// Where things sit in a plot of `size`.
     struct Geo {
         let size: CGSize
-        static let inset: CGFloat = 20, top: CGFloat = 14, bottom: CGFloat = 24
+        static let inset: CGFloat = 20, top: CGFloat = 12, bottom: CGFloat = 24
         var plotH: CGFloat { size.height - Self.top - Self.bottom }
         var mid: CGFloat { Self.top + plotH / 2 }
         var perDB: CGFloat { plotH / 2 / CGFloat(EQCurveEditor.range) }
@@ -1190,72 +1206,39 @@ private struct EQCurveEditor: View {
         func y(_ g: Float) -> CGFloat { mid - CGFloat(max(-EQCurveEditor.range, min(EQCurveEditor.range, g))) * perDB }
     }
 
-    /// Turns raw band levels into bar heights 0…1 on a 30 dB window under the recent peak, smoothed
-    /// between frames (quick rise, slower fall). A plain object: updating it re-renders nothing.
-    final class BandMeter {
-        var values = [Float](repeating: 0, count: EQCurveEditor.n)
-        var top: Float = -60
-        func step(_ raw: [Float]?, smooth: Bool) -> [Float] {
-            guard let raw, raw.count == values.count else {
-                for i in values.indices { values[i] *= smooth ? 0.85 : 0 }
-                return values
-            }
-            let db = raw.map { 20 * log10f(max($0, 1e-7)) }
-            if let m = db.max() { top = max(m, top - 0.12) }
-            for i in values.indices {
-                let t = max(0, min(1, (db[i] - (top - 30)) / 30))
-                values[i] = smooth ? values[i] + (t - values[i]) * (t > values[i] ? 0.6 : 0.18) : t
-            }
-            return values
-        }
-    }
-
     var body: some View {
         GeometryReader { g in
             let geo = Geo(size: g.size)
-            let radii = AnimatableVector(gains.map(Double.init))
+            let shown = dragging ?? peek
             ZStack(alignment: .topLeading) {
-                spectrumBars(geo)
-                // Grid: ±6 / ±12 faint, 0 dB a little stronger.
-                ForEach([-12, -6, 6, 12], id: \.self) { d in
-                    Rectangle().fill(p.text.opacity(0.05)).frame(height: 1)
-                        .offset(y: geo.y(Float(d)))
-                }
-                Rectangle().fill(p.text.opacity(0.16)).frame(height: 1).offset(y: geo.mid)
-                if auditioning, let i = dragging {
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .fill(p.text.opacity(0.08))
-                        .frame(width: 40, height: geo.plotH + 16)
+                dotGrid(geo)
+                Rectangle().fill(p.text.opacity(0.2)).frame(height: 1).offset(y: geo.mid)
+                if listening, let i = dragging {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(p.text.opacity(0.07))
+                        .frame(width: 34, height: geo.plotH + 12)
                         .position(x: geo.x(i), y: geo.mid)
                         .transition(.opacity)
                 }
-                CurveShape(gains: radii, geo: geo, closed: true).fill(p.text.opacity(bypassed ? 0 : 0.07))
-                CurveShape(gains: radii, geo: geo, closed: false)
-                    .stroke(p.text.opacity(bypassed ? 0.5 : enabled ? 1 : 0.4),
-                            style: StrokeStyle(lineWidth: bypassed ? 2 : 2.5, lineCap: .round, lineJoin: .round,
-                                               dash: bypassed ? [5, 5] : []))
-                if auditioning, let i = dragging, gains.indices.contains(i) {
+                CurveShape(gains: AnimatableVector(gains.map(Double.init)), geo: geo)
+                    .stroke(p.text.opacity(enabled ? 1 : 0.35),
+                            style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+                if listening, let i = dragging, gains.indices.contains(i) {
                     BandRipple(color: p.text).position(x: geo.x(i), y: geo.y(gains[i]))
                 }
                 ForEach(0..<Self.n, id: \.self) { i in
                     let gi = gains.indices.contains(i) ? gains[i] : 0
-                    handle(i, gain: gi).position(x: geo.x(i), y: geo.y(gi))
+                    handle(i, gain: gi, held: shown == i).position(x: geo.x(i), y: geo.y(gi))
                     Text(Self.hz(EQ.bands[i]))
-                        .font(.system(size: 10, weight: (dragging ?? peek) == i ? .bold : .medium, design: .monospaced))
-                        .foregroundStyle((dragging ?? peek) == i ? p.text : p.muted2)
-                        .opacity((dragging ?? peek) == nil || (dragging ?? peek) == i ? 1 : 0.3)
+                        .font(.system(size: 10, weight: shown == i ? .bold : .medium, design: .monospaced))
+                        .foregroundStyle(shown == i ? p.text : p.muted2)
                         .position(x: geo.x(i), y: g.size.height - 8)
                         .accessibilityHidden(true)
-                }
-                if let i = dragging ?? peek, gains.indices.contains(i) {
-                    tag(i, gain: gains[i], geo: geo, listening: auditioning)
-                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
                 }
             }
             .animation(.easeOut(duration: 0.15), value: dragging)
             .animation(.easeOut(duration: 0.2), value: peek)
-            .animation(.easeOut(duration: 0.15), value: auditioning)
-            .animation(.easeOut(duration: 0.15), value: bypassed)
+            .animation(.easeOut(duration: 0.15), value: listening)
             .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
             .contentShape(Rectangle())
             .gesture(drag(geo))
@@ -1266,38 +1249,26 @@ private struct EQCurveEditor: View {
             guard let b = ProcessInfo.processInfo.environment["YOIN_EQ_AUDITION"].flatMap(Int.init),
                   (0..<Self.n).contains(b), !Self.qaAuditioned else { return }
             Self.qaAuditioned = true
-            dragging = b; auditioning = true; onAudition(b)
+            dragging = b; listening = true; onAudition(b)
             try? await Task.sleep(for: .seconds(10))
-            if auditioning { onAudition(nil) }
-            auditioning = false; dragging = nil
+            if listening { onAudition(nil) }
+            listening = false; dragging = nil
         }
     }
 
     nonisolated(unsafe) private static var qaAuditioned = false
 
-    /// The song's level in each band, as a soft bar behind each point that moves with the music:
-    /// readable, but quieter than the curve. Live while the song plays and the EQ tap runs (after
-    /// the EQ, so a boost shows); empty otherwise. Reduce Motion: a few unsmoothed updates a second.
-    private func spectrumBars(_ geo: Geo) -> some View {
-        TimelineView(.animation(minimumInterval: reduceMotion ? 0.25 : 1 / 30, paused: !playing)) { _ in
-            let v = meter.step(playing ? levels() : nil, smooth: !reduceMotion)
-            Canvas { ctx, _ in
-                let w = (geo.x(1) - geo.x(0)) * 0.56
-                let base = Geo.top + geo.plotH
-                for (i, h) in v.enumerated() where h > 0.01 {
-                    let bh = max(w * 0.5, CGFloat(h) * geo.plotH)
-                    let r = CGRect(x: geo.x(i) - w / 2, y: base - bh, width: w, height: bh)
-                    ctx.fill(Path(roundedRect: r, cornerRadius: w * 0.35),
-                             with: .linearGradient(Gradient(colors: [p.text.opacity(0.22), p.text.opacity(0.08)]),
-                                                   startPoint: CGPoint(x: 0, y: r.minY), endPoint: CGPoint(x: 0, y: base)))
-                }
-            }
-            .overlay(alignment: .topTrailing) {
-                // QA hook: YOIN_EQ_DEBUG=1 shows whether levels arrive (device check of the meter).
-                if ProcessInfo.processInfo.environment["YOIN_EQ_DEBUG"] != nil {
-                    let l = levels()
-                    Text(l == nil ? "no tap" : String(format: "tap · peak %.0f dB", meter.top))
-                        .font(.caption2.monospaced()).foregroundStyle(p.muted2)
+    /// Faint dots every few points across the plot, eight rows from +12 to −12 dB.
+    private func dotGrid(_ geo: Geo) -> some View {
+        Canvas { ctx, size in
+            let rows = 8, step: CGFloat = 15
+            let color = p.text.opacity(0.16)
+            for r in 0...rows {
+                let y = Geo.top + CGFloat(r) * geo.plotH / CGFloat(rows)
+                var x = Geo.inset - 4
+                while x <= size.width - Geo.inset + 4 {
+                    ctx.fill(Path(ellipseIn: CGRect(x: x - 0.9, y: y - 0.9, width: 1.8, height: 1.8)), with: .color(color))
+                    x += step
                 }
             }
         }
@@ -1305,41 +1276,14 @@ private struct EQCurveEditor: View {
         .accessibilityHidden(true)
     }
 
-    /// The held band in plain words, floating just above its point (a finger comes from below).
-    /// While it's only pressed (`listening`), it says you're hearing that band.
-    private func tag(_ i: Int, gain: Float, geo: Geo, listening: Bool) -> some View {
-        let w: CGFloat = 196, h: CGFloat = 52
-        let x = min(max(geo.x(i), w / 2), geo.size.width - w / 2)
-        let y = geo.y(gain) - 30 - h / 2
-        return VStack(alignment: .leading, spacing: 2) {
-            Text(listening ? "\(EQBandInfo.names[i]) · listening…"
-                           : "\(EQBandInfo.names[i]) · \(Self.hzLong(EQ.bands[i])) · \(Self.db(gain))")
-                .font(.subheadline.weight(.bold).monospacedDigit())
-                .contentTransition(.numericText())
-            Text(EQBandInfo.hints[i]).font(.caption)
-                .foregroundStyle(p.accentInk.opacity(0.7))
-        }
-        .foregroundStyle(p.accentInk)
-        .lineLimit(1)
-        .padding(.horizontal, Space.s3)
-        .frame(width: w, height: h, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(p.accent))
-        .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
-        .position(x: x, y: y)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-
-    private func handle(_ i: Int, gain: Float) -> some View {
-        let held = (dragging ?? peek) == i
-        return ZStack {
-            Circle().fill(p.text.opacity(held ? 0.16 : 0)).frame(width: 40, height: 40)
-            Circle().fill(p.text).frame(width: held ? 16 : 13, height: held ? 16 : 13)
-                .overlay(Circle().fill(p.page).frame(width: 4, height: 4))
-                .shadow(color: .black.opacity(0.3), radius: 3, y: 1)
+    private func handle(_ i: Int, gain: Float, held: Bool) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .fill(p.text.opacity(held ? 0.12 : 0)).frame(width: 30, height: 30)
+            Rectangle().fill(p.text).frame(width: held ? 11 : 7, height: held ? 11 : 7)
         }
         .frame(width: 44, height: 44)
-        .animation(.spring(duration: 0.25, bounce: 0.4), value: held)
+        .animation(.spring(duration: 0.25, bounce: 0.35), value: held)
         .accessibilityElement()
         .accessibilityLabel("\(EQBandInfo.names[i]), \(Self.hzLong(EQ.bands[i])), \(EQBandInfo.hints[i])")
         .accessibilityValue(Self.db(gain))
@@ -1366,8 +1310,8 @@ private struct EQCurveEditor: View {
         Haptics.threshold()
     }
 
-    /// One touch, three meanings: a quick tap shows the point's bubble; holding still (past
-    /// `holdDelay`) auditions its band; moving it up or down edits it (and ends any audition).
+    /// One touch, three meanings: a quick tap shows the point in the info row; holding still (past
+    /// `holdDelay`) plays its band on its own; moving it up or down edits it (and ends any listening).
     private func drag(_ geo: Geo) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { v in
@@ -1383,7 +1327,7 @@ private struct EQCurveEditor: View {
                     holdTask = Task { @MainActor in
                         try? await Task.sleep(for: Self.holdDelay)
                         guard !Task.isCancelled, dragStart?.band == b, !moved else { return }
-                        auditioning = true
+                        listening = true
                         onAudition(b)       // hold = hear this band
                         Haptics.threshold()
                     }
@@ -1394,7 +1338,7 @@ private struct EQCurveEditor: View {
                     guard abs(v.location.y - s.y) > 6 else { return }
                     moved = true
                     holdTask?.cancel()
-                    if auditioning { auditioning = false; onAudition(nil) }
+                    if listening { listening = false; onAudition(nil) }
                     s.y = v.location.y
                     dragStart = s
                 }
@@ -1408,19 +1352,19 @@ private struct EQCurveEditor: View {
             }
             .onEnded { _ in
                 holdTask?.cancel()
-                let tapped = !moved && !auditioning ? dragStart?.band : nil
-                if auditioning { onAudition(nil) }
-                auditioning = false
+                let shownAfter = dragStart?.band
+                if listening { onAudition(nil) }
+                listening = false
                 moved = false
                 dragStart = nil
                 dragging = nil
-                if let b = tapped { showPeek(b) }
+                if let b = shownAfter { showPeek(b) }   // the info row stays on it for a moment
             }
     }
 
     private static let holdDelay: Duration = .milliseconds(280)
 
-    /// Keep a tapped point's bubble up for a moment.
+    /// Keep the touched point in the info row for a moment.
     private func showPeek(_ b: Int) {
         peek = b
         peekTask?.cancel()
@@ -1431,7 +1375,8 @@ private struct EQCurveEditor: View {
     }
 }
 
-/// Rings spreading from a pressed point while its band is auditioned. One still ring with Reduce Motion.
+/// Squares spreading from a pressed point while its band plays on its own. One still square with
+/// Reduce Motion.
 private struct BandRipple: View {
     let color: Color
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1441,57 +1386,23 @@ private struct BandRipple: View {
             ZStack {
                 ForEach(0..<(reduceMotion ? 1 : 3), id: \.self) { k in
                     let ph = reduceMotion ? 0.5 : (t / 1.3 + Double(k) / 3).truncatingRemainder(dividingBy: 1)
-                    Circle()
-                        .stroke(color.opacity(0.5 * (1 - ph)), lineWidth: 1.5)
-                        .frame(width: 26 + 84 * ph, height: 26 + 84 * ph)
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .stroke(color.opacity(0.45 * (1 - ph)), lineWidth: 1)
+                        .frame(width: 18 + 60 * ph, height: 18 + 60 * ph)
                 }
             }
         }
-        .frame(width: 110, height: 110)
+        .frame(width: 80, height: 80)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 }
 
-/// "Hold to hear original": a glass capsule; while it's held the song plays without your curve
-/// (it fills in and says so); let go and your curve is back. VoiceOver toggles it instead.
-private struct HearOriginalButton: View {
-    let holding: Bool
-    let set: (Bool) -> Void
-    @Environment(\.palette) private var p
-    var body: some View {
-        Label(holding ? "Hearing original" : "Hold to hear original", systemImage: holding ? "ear.fill" : "ear")
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(holding ? p.accentInk : p.text)
-            .lineLimit(1)
-            .contentTransition(.interpolate)
-            .padding(.horizontal, Space.s4)
-            .frame(minHeight: 40)
-            .background { if holding { Capsule().fill(p.accent) } }
-            .glassEffect(.regular.interactive(), in: .capsule)
-            .scaleEffect(holding ? Press.small : 1)
-            .contentShape(Capsule())
-            .onLongPressGesture(minimumDuration: .infinity, maximumDistance: 60) {
-            } onPressingChanged: { down in
-                if down { Haptics.threshold() }
-                set(down)
-            }
-            .animation(.spring(duration: 0.2, bounce: 0.3), value: holding)
-            .accessibilityElement()
-            .accessibilityLabel("Hear original")
-            .accessibilityValue(holding ? "Playing the song without your changes" : "Playing your changes")
-            .accessibilityHint("Hold to hear the song without your changes, or double-tap to toggle.")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { set(!holding) }
-    }
-}
-
-/// The curve through the 10 points (flat tangents at each point, so it never overshoots a band);
-/// `closed` also runs back along 0 dB for the fill. Its gains animate, so a preset morphs the curve.
+/// The curve through the 10 points (flat tangents at each point, so it never overshoots a band).
+/// Its gains animate, so a preset morphs the curve.
 private struct CurveShape: Shape {
     var gains: AnimatableVector
     let geo: EQCurveEditor.Geo
-    let closed: Bool
     var animatableData: AnimatableVector {
         get { gains }
         set { gains = newValue }
@@ -1506,11 +1417,6 @@ private struct CurveShape: Shape {
         for i in 0..<(n - 1) {
             let cx = (pts[i].x + pts[i + 1].x) / 2
             path.addCurve(to: pts[i + 1], control1: CGPoint(x: cx, y: pts[i].y), control2: CGPoint(x: cx, y: pts[i + 1].y))
-        }
-        if closed {
-            path.addLine(to: CGPoint(x: pts[n - 1].x, y: geo.mid))
-            path.addLine(to: CGPoint(x: pts[0].x, y: geo.mid))
-            path.closeSubpath()
         }
         return path
     }

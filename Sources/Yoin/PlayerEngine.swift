@@ -171,28 +171,26 @@ final class PlayerEngine: ObservableObject {
     }
     /// Anything to process at all? If not, the track plays without our tap.
     /// An enabled EQ keeps its tap even while flat: going Flat → a boost then just pushes new
-    /// coefficients (no re-cue hiccup on the first drag), and the Equalizer page gets its spectrum.
+    /// coefficients (no re-cue hiccup on the first drag).
     private var dspActive: Bool { eqEnabled || eqPageOpen || roomActive || crackle != nil }
 
-    // MARK: Hear it (Equalizer page): audition a band, compare with the original
+    // MARK: Hear it (Equalizer page): audition a band
 
-    /// The Equalizer page is up: keep the tap on so auditions, Original and the spectrum are
-    /// coefficient pushes, never a re-cue. Opening it with the EQ and every effect off attaches the
+    /// The Equalizer page is up: keep the tap on so auditions and the on/off switch (compare with
+    /// the original) are coefficient pushes, never a re-cue. Opening it with the EQ and every effect off attaches the
     /// tap once; closing it leaves the tap until the next song (no re-cue on the way out either).
     var eqPageOpen = false {
         didSet {
             guard eqPageOpen != oldValue else { return }
-            if eqPageOpen { refreshDSP() } else { eqAudition = nil; eqBypass = false }
+            if eqPageOpen { refreshDSP() } else { eqAudition = nil }
         }
     }
     /// While set, this band is lifted (+9 dB over the curve, at least +9) so you hear what it does.
     var eqAudition: Int? { didSet { if eqAudition != oldValue { refreshDSP() } } }
-    /// While true, the EQ curve is set aside (the song as it is, other effects untouched).
-    var eqBypass = false { didSet { if eqBypass != oldValue { refreshDSP() } } }
 
-    /// The gains the tap actually plays: the curve, minus Original, plus an audition.
+    /// The gains the tap actually plays: the curve (flat when off), plus an audition.
     private var liveEQGains: [Float] {
-        var g = (eqActive && !eqBypass) ? eqGains : EQ.flat.gains
+        var g = eqActive ? eqGains : EQ.flat.gains
         if let b = eqAudition, g.indices.contains(b) { g[b] = min(12, max(g[b] + 9, 9)) }
         return g
     }
@@ -303,7 +301,7 @@ final class PlayerEngine: ObservableObject {
         setEQGains(g)
     }
 
-    /// Set the whole curve at once (the Equalizer page's dice): one DSP refresh, not ten. Goes to the
+    /// Set the whole curve at once: one DSP refresh, not ten. Goes to the
     /// album's own curve when it keeps one, else to the global "Custom".
     func setEQGains(_ gains: [Float]) {
         guard gains.count == EQ.bands.count else { return }
@@ -316,15 +314,6 @@ final class PlayerEngine: ObservableObject {
         eqCustomGains = g
         UserDefaults.standard.set(g.map { String($0) }.joined(separator: ","), forKey: "yoin.eqCustom")
         if eqPresetName != "Custom" { eqPresetName = "Custom" } else { refreshDSP() }
-    }
-
-    /// The playing track's level in each EQ band (raw), from the EQ tap's latest output. nil when no
-    /// tap runs (EQ and effects off, or the varispeed engine is playing).
-    func bandLevels() -> [Float]? {
-        guard !djActive, eqAttached, let eq = activeEQs.last?.eq else { return nil }
-        let r = eq.recentSamples()
-        let levels = Spectrum.bands(r.samples, sampleRate: r.sampleRate, centers: EQ.bands)
-        return levels.isEmpty ? nil : levels
     }
 
     /// Result of trying to attach the EQ/room DSP to an item: no FX wanted, attached synchronously,

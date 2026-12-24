@@ -507,7 +507,11 @@ struct SettingsView: View {
                 Picker("Preset", selection: Binding(get: { player.eqActivePreset },
                                                     set: { player.selectEQPreset($0) })) {
                     Text("Auto").tag("Auto")
-                    ForEach(EQ.all) { Text($0.name).tag($0.name) }
+                    Text("Flat").tag("Flat")
+                    Section("By genre") { ForEach(EQ.styles) { Text($0.name).tag($0.name) } }
+                    Section("Classic sounds") {
+                        ForEach(EQ.classics + EQ.presets.dropFirst()) { Text($0.name).tag($0.name) }
+                    }
                     if player.albumEQ != nil { Text("Album").tag("Album") } else { Text("Custom").tag("Custom") }
                 }
                 if player.albumEQ != nil {

@@ -7,6 +7,8 @@ import SwiftUI
 struct EQPreset: Equatable, Identifiable, Sendable {
     let name: String
     let gains: [Float]
+    /// One plain line under the name on the Equalizer page: where it comes from, what it does.
+    var note: String = ""
     var id: String { name }
     var isFlat: Bool { gains.allSatisfy { abs($0) < 0.01 } }
 }
@@ -23,30 +25,66 @@ enum EQ {
     static let bands: [Double] = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
 
     static let flat = EQPreset(name: "Flat", gains: Array(repeating: 0, count: 10))
-    /// Sound shapes.
+    /// Simple sound shapes (kept for Settings and saved choices; listed last under Classic sounds).
     static let presets: [EQPreset] = [
         flat,
-        EQPreset(name: "Bass Boost", gains: [6, 5, 4, 2, 0, 0, 0, 0, 0, 0]),
-        EQPreset(name: "Treble",     gains: [0, 0, 0, 0, 0, 0, 1, 2, 3, 4]),
-        EQPreset(name: "Vocal",      gains: [-2, -1, 0, 1, 3, 3, 2, 1, 0, -1]),
-        EQPreset(name: "Loudness",   gains: [5, 4, 2, 0, -1, -1, 0, 2, 4, 5]),
+        EQPreset(name: "Bass Boost", gains: [6, 5, 4, 2, 0, 0, 0, 0, 0, 0],       note: "Simple shape · more low end"),
+        EQPreset(name: "Treble",     gains: [0, 0, 0, 0, 0, 0, 1, 2, 3, 4],       note: "Simple shape · more top end"),
+        EQPreset(name: "Vocal",      gains: [-2, -1, 0, 1, 3, 3, 2, 1, 0, -1],    note: "Simple shape · voices forward"),
+        EQPreset(name: "Loudness",   gains: [5, 4, 2, 0, -1, -1, 0, 2, 4, 5],     note: "Simple shape · fuller at low volume"),
     ]
     /// Styles of music (also what "Auto" picks from an album's Bandcamp tags).
     /// Bands: 32 · 64 · 125 · 250 · 500 · 1k · 2k · 4k · 8k · 16k Hz.
     static let styles: [EQPreset] = [
-        EQPreset(name: "Rock",       gains: [4, 3, 1, -1, -1, 0, 1, 2, 3, 3]),      // V: kick + guitars' bite
-        EQPreset(name: "Pop",        gains: [2, 1, 0, 1, 2, 2, 1, 0, 1, 2]),        // vocals forward, a little sheen
-        EQPreset(name: "Hip-Hop",    gains: [6, 5, 3, 1, -1, -1, 1, 1, 2, 2]),      // sub + kick, clear voice
-        EQPreset(name: "Electronic", gains: [5, 4, 2, 0, -2, 0, 1, 2, 4, 4]),       // deep low end, crisp top
-        EQPreset(name: "Jazz",       gains: [3, 2, 1, 1, -1, -1, 0, 1, 2, 2]),      // warm bass, airy cymbals
-        EQPreset(name: "Classical",  gains: [2, 1, 0, 0, -1, -1, 0, 1, 2, 3]),      // gentle smile, hall air
-        EQPreset(name: "Folk",       gains: [1, 2, 2, 1, 0, 0, 2, 3, 2, 1]),        // body + string detail
-        EQPreset(name: "Metal",      gains: [5, 4, 2, -1, -3, -1, 2, 4, 4, 3]),     // scooped mids, chug + edge
-        EQPreset(name: "R&B",        gains: [3, 5, 3, 1, -1, 0, 1, 1, 2, 1]),       // round bass, smooth voice
-        EQPreset(name: "Lo-fi",      gains: [2, 3, 3, 2, 1, 0, -2, -4, -6, -8]),    // warm and dusty, no highs
-        EQPreset(name: "Spoken",     gains: [-6, -4, -2, 0, 2, 3, 3, 2, 0, -2]),    // podcasts: voice, no rumble
+        EQPreset(name: "Rock", gains: [4, 3, 1, -1, -1, 0, 1, 2, 3, 3], note: "Kick and guitar bite"),
+        EQPreset(name: "Pop", gains: [2, 1, 0, 1, 2, 2, 1, 0, 1, 2], note: "Voices forward, a little sheen"),
+        EQPreset(name: "Hip-Hop", gains: [6, 5, 3, 1, -1, -1, 1, 1, 2, 2], note: "Sub and kick, clear voice"),
+        EQPreset(name: "Electronic", gains: [5, 4, 2, 0, -2, 0, 1, 2, 4, 4], note: "Deep low end, crisp top"),
+        EQPreset(name: "Jazz", gains: [3, 2, 1, 1, -1, -1, 0, 1, 2, 2], note: "Warm bass, airy cymbals"),
+        EQPreset(name: "Classical", gains: [2, 1, 0, 0, -1, -1, 0, 1, 2, 3], note: "Gentle lift at both ends"),
+        EQPreset(name: "Folk", gains: [1, 2, 2, 1, 0, 0, 2, 3, 2, 1], note: "Body and string detail"),
+        EQPreset(name: "Metal", gains: [5, 4, 2, -1, -3, -1, 2, 4, 4, 3], note: "Scooped mids, chug and edge"),
+        EQPreset(name: "R&B", gains: [3, 5, 3, 1, -1, 0, 1, 1, 2, 1], note: "Round bass, smooth voice"),
+        EQPreset(name: "Lo-fi", gains: [2, 3, 3, 2, 1, 0, -2, -4, -6, -8], note: "Warm and dusty, soft highs"),
+        EQPreset(name: "Spoken", gains: [-6, -4, -2, 0, 2, 3, 3, 2, 0, -2], note: "Podcasts and talk: voice, no rumble"),
     ]
-    static let all: [EQPreset] = presets + styles
+    /// Classic sounds: well-known curves people already know, from players and headphones.
+    static let classics: [EQPreset] = [
+        // Winamp 2's built-in presets, exact (as carried over in Audacious:
+        // https://gist.github.com/kra3/9781800). Same 10 centres as ours; Winamp's "0" is +0.375.
+        EQPreset(name: "Large Hall",  gains: [6.375, 6.375, 3.75, 3.75, 0.375, -3, -3, -3, 0.375, 0.375],
+                 note: "Winamp classic · big and roomy"),
+        EQPreset(name: "Club",        gains: [0.375, 0.375, 2.25, 3.75, 3.75, 3.75, 2.25, 0.375, 0.375, 0.375],
+                 note: "Winamp classic · mids up front"),
+        EQPreset(name: "Live",        gains: [-3, 0.375, 2.625, 3.375, 3.75, 3.75, 2.625, 1.875, 1.875, 1.5],
+                 note: "Winamp classic · like being in the room"),
+        EQPreset(name: "Party",       gains: [4.5, 4.5, 0.375, 0.375, 0.375, 0.375, 0.375, 0.375, 4.5, 4.5],
+                 note: "Winamp classic · loud lows and highs"),
+        EQPreset(name: "Dance",       gains: [6, 4.5, 1.5, 0, 0, -3.75, -4.5, -4.5, 0, 0],
+                 note: "Winamp classic · big low end"),
+        EQPreset(name: "Soft Rock",   gains: [2.625, 2.625, 1.5, -0.375, -2.625, -3.375, -2.25, -0.375, 1.875, 5.625],
+                 note: "Winamp classic · gentle, open top"),
+        EQPreset(name: "Full Bass & Treble", gains: [4.5, 3.75, 0.375, -4.5, -3, 1.125, 5.25, 6.75, 7.5, 7.5],
+                 note: "Winamp classic · both ends up"),
+        EQPreset(name: "Headphones",  gains: [3, 6.75, 3.375, -2.25, -1.5, 1.125, 3, 6, 7.875, 9],
+                 note: "Winamp classic · for laptops and earbuds"),
+        // Nothing Headphone (1) Pro's genre EQs, made with Metropolis Studios
+        // (https://nothing.community/d/63307). Nothing doesn't publish the values: these curves are
+        // our APPROXIMATIONS of each profile's described character, not Nothing's exact settings.
+        EQPreset(name: "Neo-Jazz",       gains: [3, 2, 1, 0, -1, 0, 1, 2, 2, 1.5],
+                 note: "After Nothing × Metropolis · warm, airy"),
+        EQPreset(name: "British Rock",   gains: [4, 3, 1, -1, -1.5, 0, 2, 3, 2.5, 2],
+                 note: "After Nothing × Metropolis · punchy guitars"),
+        EQPreset(name: "Bass Music",     gains: [7, 6, 3, 0, -1, -1, 0, 1, 1, 1],
+                 note: "After Nothing × Metropolis · deep sub"),
+        EQPreset(name: "Grime & UK Rap", gains: [6, 5, 2, -1, -1, 1, 3, 2, 1, 0],
+                 note: "After Nothing × Metropolis · sub and clear bars"),
+        // The Harman over-ear target (Olive & Welti's listener research): a ~+6 dB bass shelf below
+        // ~100 Hz, flat mids, a gentle treble roll-off. An approximation of its shape on our bands.
+        EQPreset(name: "Harman",      gains: [5, 5, 4, 1.5, 0, 0, 0, 0, -1, -2],
+                 note: "Harman research · the curve most listeners prefer"),
+    ]
+    static let all: [EQPreset] = presets + styles + classics
 
     static func preset(named name: String) -> EQPreset { all.first { $0.name == name } ?? flat }
 
@@ -163,16 +201,6 @@ final class AudioEQ: @unchecked Sendable {
     /// bar. `wetMix` is the render-thread snapshot; `scratch` holds the per-channel dry copy used
     /// only when the effect is dialled below full (allocated in prepare, never on the audio thread).
     private var wetMix: Float = 1
-    /// The last `Spectrum.size` output samples of the first channel (after the effects), for the
-    /// Equalizer page's live spectrum. Preallocated; the render thread copies into it under `lock`.
-    private var recent = [Float](repeating: 0, count: Spectrum.size)
-    /// A copy of the latest samples and their sample rate (main thread, for the spectrum).
-    func recentSamples() -> (samples: [Float], sampleRate: Double) {
-        os_unfair_lock_lock(lock)
-        let r = (recent, sampleRate)
-        os_unfair_lock_unlock(lock)
-        return r
-    }
     private var scratch: [[Float]] = []
     private var maxFrames: Int = 4096
 
@@ -405,8 +433,6 @@ final class AudioEQ: @unchecked Sendable {
         // Handles both non-interleaved (one buffer per channel) and interleaved (one buffer,
         // mNumberChannels > 1) float32 layouts.
         var channelIndex = 0
-        var tapped: UnsafeMutablePointer<Float>?
-        var tappedStride = 1
         for buffer in abl {
             let ch = Int(buffer.mNumberChannels)
             guard let data = buffer.mData else { continue }
@@ -444,22 +470,8 @@ final class AudioEQ: @unchecked Sendable {
                         vDSP_vsma(s.baseAddress!, 1, &dry, base, stride, base, stride, n)
                     }
                 }
-                if channelIndex == 0 { tapped = base; tappedStride = ch }
                 channelIndex += 1
             }
-        }
-        // Keep the block's last samples for the spectrum (no allocation: copies into `recent`).
-        if let tapped {
-            let m = min(count, Spectrum.size)
-            os_unfair_lock_lock(lock)
-            recent.withUnsafeMutableBufferPointer { r in
-                if m < Spectrum.size {   // short block: slide the old samples down first
-                    memmove(r.baseAddress!, r.baseAddress! + m, (Spectrum.size - m) * MemoryLayout<Float>.size)
-                }
-                cblas_scopy(Int32(m), tapped + (count - m) * tappedStride, Int32(tappedStride),
-                            r.baseAddress! + (Spectrum.size - m), 1)
-            }
-            os_unfair_lock_unlock(lock)
         }
     }
 
@@ -650,46 +662,3 @@ final class RoomEffectAU: AUAudioUnit {
 
 private func fourCC(_ s: String) -> OSType { s.utf8.reduce(0) { ($0 << 8) | OSType($1) } }
 
-// MARK: - Spectrum (the Equalizer page's faint live bars)
-
-/// A small FFT over the EQ tap's latest output samples, folded into log-spaced bars.
-enum Spectrum {
-    static let size = 2048
-    private static let log2n: vDSP_Length = 11
-    nonisolated(unsafe) private static let setup = vDSP_create_fftsetup(log2n, FFTRadix(kFFTRadix2))
-    private static let window: [Float] = {
-        var w = [Float](repeating: 0, count: size)
-        vDSP_hann_window(&w, vDSP_Length(size), Int32(vDSP_HANN_NORM))
-        return w
-    }()
-
-    /// One level per EQ band (an octave around each centre), tilted +3 dB/octave so music's natural
-    /// slope reads level. Raw magnitudes: the caller turns them into bar heights.
-    static func bands(_ samples: [Float], sampleRate: Double, centers: [Double]) -> [Float] {
-        guard samples.count == size, let setup, sampleRate > 0 else { return [] }
-        var windowed = [Float](repeating: 0, count: size)
-        vDSP_vmul(samples, 1, window, 1, &windowed, 1, vDSP_Length(size))
-        let half = size / 2
-        var re = [Float](repeating: 0, count: half), im = [Float](repeating: 0, count: half)
-        var mags = [Float](repeating: 0, count: half)
-        re.withUnsafeMutableBufferPointer { rp in
-            im.withUnsafeMutableBufferPointer { ip in
-                var split = DSPSplitComplex(realp: rp.baseAddress!, imagp: ip.baseAddress!)
-                windowed.withUnsafeBufferPointer { wp in
-                    wp.baseAddress!.withMemoryRebound(to: DSPComplex.self, capacity: half) {
-                        vDSP_ctoz($0, 2, &split, 1, vDSP_Length(half))
-                    }
-                }
-                vDSP_fft_zrip(setup, &split, 1, log2n, FFTDirection(FFT_FORWARD))
-                vDSP_zvmags(&split, 1, &mags, 1, vDSP_Length(half))
-            }
-        }
-        let binHz = sampleRate / Double(size)
-        return centers.map { f in
-            let i0 = max(1, Int(f / 2.squareRoot() / binHz)), i1 = min(half - 1, max(i0, Int(f * 2.squareRoot() / binHz)))
-            var sum: Float = 0
-            for i in i0...i1 { sum += mags[i] }
-            return sqrtf(sum / Float(i1 - i0 + 1)) * Float(sqrt(f / 100))
-        }
-    }
-}
