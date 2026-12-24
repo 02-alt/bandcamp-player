@@ -275,7 +275,7 @@ struct CollectionMapView: View {
     private func countCircle(_ count: Int, on: Bool, places: Int) -> some View {
         let d = min(66, 30 + CGFloat(count) * 3)
         return Text("\(count)")
-            .font(.system(size: 13, weight: .bold)).foregroundStyle(p.accentInk)
+            .scaledFont(13, weight: .bold).foregroundStyle(p.accentInk)
             .frame(width: d, height: d)
             .background(Circle().fill(p.accent))
             .overlay(Circle().strokeBorder(.white.opacity(0.9), lineWidth: on ? 3 : 1.5))
@@ -336,18 +336,18 @@ struct CollectionMapView: View {
         VStack(spacing: Space.s2) {
             HStack(spacing: Space.s3) {
                 Button { dismiss() } label: {
-                    Image(systemName: "chevron.left").font(.system(size: 16, weight: .semibold))
+                    Image(systemName: "chevron.left").scaledFont(16, weight: .semibold)
                         .foregroundStyle(p.text).frame(width: 36, height: 36)
                 }
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Collection map").font(.system(size: 16, weight: .bold)).foregroundStyle(p.text)
-                    Text(subtitle).font(.system(size: 12)).foregroundStyle(p.muted).lineLimit(1)
+                    Text("Collection map").scaledFont(16, weight: .bold).foregroundStyle(p.text)
+                    Text(subtitle).scaledFont(12).foregroundStyle(p.muted).lineLimit(1)
                 }
                 Spacer(minLength: 0)
                 if resolving { ProgressView().controlSize(.small).tint(p.muted) }
                 // Deploy the full album list (tap a row to fly there).
                 Button { browseShown = true } label: {
-                    Image(systemName: "list.bullet").font(.system(size: 16, weight: .semibold))
+                    Image(systemName: "list.bullet").scaledFont(16, weight: .semibold)
                         .foregroundStyle(p.text).frame(width: 36, height: 36)
                 }
                 .disabled(places.isEmpty)
@@ -428,7 +428,7 @@ struct CollectionMapView: View {
     @ViewBuilder private var browseSheet: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(source == .friends ? "Friends’ places" : "All albums")
-                .font(.system(size: 20, weight: .bold)).foregroundStyle(p.text)
+                .scaledFont(20, weight: .bold).foregroundStyle(p.text)
                 .padding(.horizontal, Space.s5).padding(.top, Space.s5).padding(.bottom, Space.s3)
             List {
                 if source == .friends { friendGroupedBrowse } else { flatBrowse }
@@ -468,15 +468,15 @@ struct CollectionMapView: View {
                     if !items.reachedEnd {
                         Button { Task { await state.loadMoreFriend(friend, wishlist: false) } } label: {
                             HStack { Spacer()
-                                if items.loading { ProgressView() } else { Text("Load more").font(.system(size: 14, weight: .semibold)) }
+                                if items.loading { ProgressView() } else { Text("Load more").scaledFont(14, weight: .semibold) }
                                 Spacer() }
                         }.disabled(items.loading).listRowBackground(Color.clear)
                     }
                 } header: {
                     HStack(spacing: Space.s2) {
                         Avatar(friend: friend, size: 22)
-                        Text(friend.name).font(.system(size: 13, weight: .bold)).foregroundStyle(p.text)
-                        Text("\(items.albums.count)").font(.system(size: 12)).foregroundStyle(p.muted2)
+                        Text(friend.name).scaledFont(13, weight: .bold).foregroundStyle(p.text)
+                        Text("\(items.albums.count)").scaledFont(12).foregroundStyle(p.muted2)
                     }
                 }
             }
@@ -487,12 +487,12 @@ struct CollectionMapView: View {
         HStack(spacing: Space.s3) {
             AlbumArt(album: album, corner: 8).frame(width: 44, height: 44)
             VStack(alignment: .leading, spacing: 2) {
-                Text(album.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(p.text).lineLimit(1)
-                Text(place?.name ?? album.artist).font(.system(size: 12)).foregroundStyle(p.muted).lineLimit(1)
+                Text(album.title).scaledFont(14, weight: .semibold).foregroundStyle(p.text).lineLimit(1)
+                Text(place?.name ?? album.artist).scaledFont(12).foregroundStyle(p.muted).lineLimit(1)
             }
             Spacer(minLength: 0)
             if place != nil {
-                Image(systemName: "location.fill").font(.system(size: 11)).foregroundStyle(p.muted2)
+                Image(systemName: "location.fill").scaledFont(11).foregroundStyle(p.muted2)
             }
         }
         .padding(.vertical, 2).contentShape(Rectangle())

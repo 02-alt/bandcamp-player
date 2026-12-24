@@ -25,7 +25,7 @@ struct LyricsPanel: View {
                 VStack(alignment: .leading, spacing: 24) {
                     ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { i, line in
                         Text(line.text.isEmpty ? "• • •" : line.text)
-                            .font(.system(size: fontSize, weight: .bold))
+                            .scaledFont(fontSize, weight: .bold)
                             .kerning(-0.4)
                             .foregroundStyle(p.text)
                             // Tidal look: one cream colour throughout, the current line full-bright,

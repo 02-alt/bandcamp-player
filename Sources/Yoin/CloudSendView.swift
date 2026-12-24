@@ -15,7 +15,7 @@ struct CloudSendView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("Send to iPhone").font(.system(size: 16, weight: .bold)).foregroundStyle(p.text)
+                Text("Send to iPhone").scaledFont(16, weight: .bold).foregroundStyle(p.text)
                 Spacer()
                 if !unsent.isEmpty {
                     Button("Send all (\(unsent.count))") { state.cloudSendAll() }
@@ -28,10 +28,10 @@ struct CloudSendView: View {
 
             if albums.isEmpty {
                 VStack(spacing: 8) {
-                    Image(systemName: "square.and.arrow.up").font(.system(size: 34)).foregroundStyle(p.muted2)
-                    Text("No imported songs yet").font(.system(size: 14, weight: .medium)).foregroundStyle(p.muted)
+                    Image(systemName: "square.and.arrow.up").scaledFont(34).foregroundStyle(p.muted2)
+                    Text("No imported songs yet").scaledFont(14, weight: .medium).foregroundStyle(p.muted)
                     Text("Import music from your Mac or Apple Music, then choose it here.")
-                        .font(.system(size: 12)).foregroundStyle(p.muted2).multilineTextAlignment(.center)
+                        .scaledFont(12).foregroundStyle(p.muted2).multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity).padding()
             } else {
@@ -47,7 +47,7 @@ struct CloudSendView: View {
 
             Divider().overlay(p.edgeSoft)
             Text("Songs you send use your iCloud storage. Once the iPhone downloads a song it's removed from iCloud automatically.")
-                .font(.system(size: 11)).foregroundStyle(p.muted2)
+                .scaledFont(11).foregroundStyle(p.muted2)
                 .padding(Space.s4)
         }
         .frame(minWidth: 460, idealWidth: 500, minHeight: 460, idealHeight: 560)
@@ -59,9 +59,9 @@ struct CloudSendView: View {
         HStack(spacing: 12) {
             cover(album)
             VStack(alignment: .leading, spacing: 2) {
-                Text(album.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(p.text).lineLimit(1)
-                Text(album.artist).font(.system(size: 12)).foregroundStyle(p.muted).lineLimit(1)
-                Text(subtitle(album)).font(.system(size: 11)).foregroundStyle(p.muted2)
+                Text(album.title).scaledFont(14, weight: .semibold).foregroundStyle(p.text).lineLimit(1)
+                Text(album.artist).scaledFont(12).foregroundStyle(p.muted).lineLimit(1)
+                Text(subtitle(album)).scaledFont(11).foregroundStyle(p.muted2)
             }
             Spacer(minLength: 8)
             if state.cloudUploadingIDs.contains(album.id) {

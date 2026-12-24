@@ -236,7 +236,7 @@ struct AlbumDetailView: View {
                 // Opened from a library cover: the cover flies home into it.
                 if let albumBack { albumBack() } else if inOverlay { state.albumMorph.close() } else { state.openedAlbumID = nil }
             } label: {
-                Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
+                Image(systemName: "chevron.left").scaledFont(17, weight: .semibold)
                     .foregroundStyle(controlInk)
                     .frame(width: Self.topControl, height: Self.topControl)
                     .modifier(SkinControlChip(glass: themedControls, glassFill: p.glassFill, edgeSoft: p.edgeSoft, tint: controlGlassTint, top: true))
@@ -249,8 +249,8 @@ struct AlbumDetailView: View {
         HStack {
             Button { state.openedAlbumID = nil } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold))
-                    Text("Back").font(.system(size: 13, weight: .semibold))
+                    Image(systemName: "chevron.left").scaledFont(13, weight: .semibold)
+                    Text("Back").scaledFont(13, weight: .semibold)
                 }.foregroundStyle(p.muted)
             }.buttonStyle(.soft)
             Spacer()
@@ -299,14 +299,14 @@ struct AlbumDetailView: View {
 
                     VStack(alignment: .leading, spacing: Space.s3) {
                         Text(live.source == .bandcamp ? "BANDCAMP ALBUM" : "IN YOUR LIBRARY")
-                            .font(.system(size: 11)).kerning(1).foregroundStyle(p.muted2)
+                            .scaledFont(11).kerning(1).foregroundStyle(p.muted2)
                         ShimmerTitle(active: AlbumTheme.titleShimmer(for: live) != nil, colors: AlbumTheme.titleShimmer(for: live) ?? []) {
-                            Text(live.title).font(.system(size: 34, weight: .bold)).kerning(-0.6)
+                            Text(live.title).scaledFont(34, weight: .bold).kerning(-0.6)
                                 .foregroundStyle(AlbumTheme.titleStyle(for: live) ?? AnyShapeStyle(p.text))
                                 .lineLimit(2).truncationMode(.tail)
                         }
                         Text(live.year.isEmpty ? live.artist : "\(live.artist) · \(live.year)")
-                            .font(.system(size: 15)).foregroundStyle(p.muted)
+                            .scaledFont(15).foregroundStyle(p.muted)
 
                         HStack(spacing: Space.s2) {
                             if live.lossless { Pill(text: live.isDownloaded ? "FLAC · OFFLINE" : "LOSSLESS", filled: true) }
@@ -316,8 +316,8 @@ struct AlbumDetailView: View {
                         HStack(spacing: Space.s3) {
                             Button { state.play(live, on: player) } label: {
                                 HStack(spacing: Space.s2) {
-                                    Image(systemName: "play.fill").font(.system(size: 12))
-                                    Text("Play").font(.system(size: 13, weight: .bold))
+                                    Image(systemName: "play.fill").scaledFont(12)
+                                    Text("Play").scaledFont(13, weight: .bold)
                                 }
                                 .foregroundStyle(AlbumTheme.playInk(for: live) ?? p.accentInk)
                                 .padding(.vertical, 11).padding(.horizontal, Space.s5)
@@ -331,8 +331,8 @@ struct AlbumDetailView: View {
 
                             Button { creditsShown = true } label: {
                                 HStack(spacing: Space.s2) {
-                                    Image(systemName: "person.2.fill").font(.system(size: 12))
-                                    Text("Credits").font(.system(size: 13, weight: .semibold))
+                                    Image(systemName: "person.2.fill").scaledFont(12)
+                                    Text("Credits").scaledFont(13, weight: .semibold)
                                 }
                                 .foregroundStyle(p.text)
                                 .padding(.vertical, 11).padding(.horizontal, Space.s4)
@@ -441,7 +441,7 @@ struct AlbumDetailView: View {
     private var landscapeHeader: some View {
         HStack(spacing: Space.s4) {
             Button { if let albumBack { albumBack() } else if inOverlay { state.albumMorph.close() } else { state.openedAlbumID = nil } } label: {
-                Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
+                Image(systemName: "chevron.left").scaledFont(17, weight: .semibold)
                     .foregroundStyle(controlInk)
                     .frame(width: Self.topControl, height: Self.topControl)
                     .modifier(SkinControlChip(glass: themedControls, glassFill: p.glassFill, edgeSoft: p.edgeSoft, tint: controlGlassTint, top: true))
@@ -457,11 +457,11 @@ struct AlbumDetailView: View {
                         ProgressView().controlSize(.small).tint(AlbumTheme.playInk(for: live) ?? p.accentInk)
                     } else {
                         Image(systemName: isPlayerAlbum && player.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 14, weight: .bold))
+                            .scaledFont(14, weight: .bold)
                             .contentTransition(.symbolEffect(.replace))
                     }
                     Text(playLoading ? "Loading…" : isPlayerAlbum && player.isPlaying ? "Pause" : "Play")
-                        .font(.system(size: 16, weight: .bold))
+                        .scaledFont(16, weight: .bold)
                 }
                 .foregroundStyle(AlbumTheme.playInk(for: live) ?? p.accentInk)
                 .padding(.vertical, 12).padding(.horizontal, Space.s6)
@@ -485,18 +485,18 @@ struct AlbumDetailView: View {
                 Color.clear.frame(width: coverSize, height: coverHeight(coverSize))   // reserve layout while zoomed
             }
             VStack(spacing: 4) {
-                Text(live.title).font(.system(size: 20, weight: .bold)).kerning(-0.3)
+                Text(live.title).scaledFont(20, weight: .bold).kerning(-0.3)
                     .lineLimit(2).multilineTextAlignment(.center).foregroundStyle(p.text)
                 Button { showArtist = true } label: {
                     Text(live.year.isEmpty ? live.artist : "\(live.artist) · \(live.year)")
-                        .font(.system(size: 14, weight: .medium)).foregroundStyle(p.muted)
+                        .scaledFont(14, weight: .medium).foregroundStyle(p.muted)
                 }.buttonStyle(.plain)
                 let owners = state.owners(of: live)
                 if !owners.isEmpty {
                     HStack(spacing: Space.s2) {
                         OwnersMacaron(friends: owners, size: 20)
                         Text("\(owners.count) friend\(owners.count == 1 ? "" : "s") own this")
-                            .font(.system(size: 11)).foregroundStyle(p.muted2)
+                            .scaledFont(11).foregroundStyle(p.muted2)
                     }
                     .padding(.top, 2)
                 }
@@ -552,7 +552,7 @@ struct AlbumDetailView: View {
                 HStack(spacing: Space.s2) {
                     OwnersMacaron(friends: owners, size: 22)
                     Text("\(owners.count) friend\(owners.count == 1 ? "" : "s") you follow own this")
-                        .font(.system(size: 12)).foregroundStyle(p.muted2)
+                        .scaledFont(12).foregroundStyle(p.muted2)
                 }
                 .padding(.top, 2)
             }
@@ -573,8 +573,8 @@ struct AlbumDetailView: View {
 
     private func ribbon(_ icon: String, _ text: String, tint: Color) -> some View {
         HStack(spacing: 5) {
-            Image(systemName: icon).font(.system(size: 11, weight: .semibold))
-            Text(text).font(.system(size: 12, weight: .semibold))
+            Image(systemName: icon).scaledFont(11, weight: .semibold)
+            Text(text).scaledFont(12, weight: .semibold)
         }
         .foregroundStyle(tint)
         .padding(.vertical, 5).padding(.horizontal, 10)
@@ -653,11 +653,11 @@ struct AlbumDetailView: View {
                     .tint(AlbumTheme.isLightSkin(live) ? controlInk : (AlbumTheme.playInk(for: live) ?? p.accentInk))
             } else {
                 Image(systemName: isPlayerAlbum && player.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 15, weight: .bold))
+                    .scaledFont(15, weight: .bold)
                     .contentTransition(.symbolEffect(.replace))
             }
             Text(title)
-                .font(.system(size: 17, weight: .bold))
+                .scaledFont(17, weight: .bold)
                 .lineLimit(1).minimumScaleFactor(0.8)
         }
         .foregroundStyle(AlbumTheme.isLightSkin(live) ? controlInk : (AlbumTheme.playInk(for: live) ?? p.accentInk))
@@ -674,7 +674,7 @@ struct AlbumDetailView: View {
         VStack(spacing: Space.s5) {
             // A small eyebrow, not an icon — a big play glyph up here read as a tappable button.
             VStack(spacing: 6) {
-                Text("TIP").font(.system(size: 12, weight: .bold)).kerning(1.5)
+                Text("TIP").scaledFont(12, weight: .bold).kerning(1.5)
                     .foregroundStyle(basePalette.muted)
                 Text("Two ways to press Play").font(.title2.bold())
                     .foregroundStyle(basePalette.text)
@@ -703,7 +703,7 @@ struct AlbumDetailView: View {
     private func firstListenTipRow(_ symbol: String, _ text: LocalizedStringKey) -> some View {
         HStack(spacing: Space.s3) {
             Image(systemName: symbol)
-                .font(.system(size: 20, weight: .semibold))
+                .scaledFont(20, weight: .semibold)
                 .frame(width: 32)
             Text(text).font(.body)
         }
@@ -837,12 +837,12 @@ struct AlbumDetailView: View {
                     if playing && player.isPlaying {
                         NowPlayingBars(color: p.accent)
                     } else if playing {
-                        Image(systemName: "pause.fill").font(.system(size: 11)).foregroundStyle(p.accent)
+                        Image(systemName: "pause.fill").scaledFont(11).foregroundStyle(p.accent)
                     } else {
-                        Text("\(i + 1)").font(.system(size: 13, design: .monospaced)).foregroundStyle(p.muted2)
+                        Text("\(i + 1)").scaledFont(13, design: .monospaced).foregroundStyle(p.muted2)
                     }
                 }.frame(width: 26)
-                Text(track.title).font(.system(size: 14, weight: playing ? .semibold : .regular))
+                Text(track.title).scaledFont(14, weight: playing ? .semibold : .regular)
                     .foregroundStyle(playing ? p.accent : p.text.opacity(0.85)).lineLimit(1)
                 Spacer()
             }
@@ -873,14 +873,14 @@ struct AlbumDetailView: View {
                 Spacer()
                 #if os(macOS)
                 Text("Right-click a track for its credits")
-                    .font(.system(size: 11)).foregroundStyle(p.muted2)
+                    .scaledFont(11).foregroundStyle(p.muted2)
                 #endif
             }
             if loading {
                 OrbLoadingRow(text: "Loading tracks…", size: 64)
             } else if tracks.isEmpty {
                 Text("Couldn't load tracks for this album.")
-                    .font(.system(size: 13)).foregroundStyle(p.muted)
+                    .scaledFont(13).foregroundStyle(p.muted)
                     .frame(maxWidth: .infinity, minHeight: 120)
             } else if let pre = live.preorder, pre.releasedCount == tracks.count {
                 preorderTrackList(pre)
@@ -907,7 +907,7 @@ struct AlbumDetailView: View {
             OrbLoadingRow(text: "Loading tracks…", size: 64)
         } else if tracks.isEmpty {
             Text("Couldn't load tracks for this album.")
-                .font(.system(size: 13)).foregroundStyle(p.muted)
+                .scaledFont(13).foregroundStyle(p.muted)
                 .frame(maxWidth: .infinity, minHeight: 120)
         } else if let pre = live.preorder, pre.releasedCount == tracks.count {
             preorderTrackList(pre)
@@ -923,9 +923,9 @@ struct AlbumDetailView: View {
     /// a coming album, not a broken 3-track one.
     private func preorderBanner(_ pre: Preorder) -> some View {
         HStack(spacing: 6) {
-            Image(systemName: "clock.fill").font(.system(size: 11, weight: .bold))
-            Text("Pre-order · Out \(pre.shortDate)").font(.system(size: 12, weight: .bold))
-            Text("· \(pre.releasedCount) of \(pre.tracks.count) out").font(.system(size: 12, weight: .medium))
+            Image(systemName: "clock.fill").scaledFont(11, weight: .bold)
+            Text("Pre-order · Out \(pre.shortDate)").scaledFont(12, weight: .bold)
+            Text("· \(pre.releasedCount) of \(pre.tracks.count) out").scaledFont(12, weight: .medium)
                 .foregroundStyle(controlInk.opacity(0.7))
         }
         .foregroundStyle(controlInk)
@@ -956,7 +956,7 @@ struct AlbumDetailView: View {
             if waiting > 0 {
                 Label("\(waiting) more track\(waiting == 1 ? "" : "s") arrive\(waiting == 1 ? "s" : "") \(pre.countdown) (\(pre.shortDate)).",
                       systemImage: "calendar")
-                    .font(.system(size: 13)).foregroundStyle(p.muted2)
+                    .scaledFont(13).foregroundStyle(p.muted2)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, Space.s3)
             }
@@ -967,13 +967,13 @@ struct AlbumDetailView: View {
     /// tappable, with a clock and the release date where the ••• menu would be.
     private func unreleasedRow(number: Int, title: String, date: String) -> some View {
         HStack(spacing: Space.s4) {
-            Text("\(number)").font(.system(size: 15)).foregroundStyle(p.muted2.opacity(0.6))
+            Text("\(number)").scaledFont(15).foregroundStyle(p.muted2.opacity(0.6))
                 .frame(width: 24)
-            Text(title).font(.system(size: 17, weight: .semibold))
+            Text(title).scaledFont(17, weight: .semibold)
                 .foregroundStyle(p.text.opacity(0.6)).lineLimit(1)
             Spacer(minLength: Space.s2)
             Label(date, systemImage: "clock")
-                .font(.system(size: 12, weight: .semibold)).foregroundStyle(p.muted2)
+                .scaledFont(12, weight: .semibold).foregroundStyle(p.muted2)
                 .labelStyle(.titleAndIcon)
         }
         .frame(minHeight: 44)
@@ -1027,7 +1027,7 @@ struct AlbumDetailView: View {
                     state.deleteAlbums([live.id]); state.openedAlbumID = nil
                 } label: { Label("Remove from library", systemImage: "trash") }
             } label: {
-                Image(systemName: "ellipsis").font(.system(size: 17, weight: .semibold))
+                Image(systemName: "ellipsis").scaledFont(17, weight: .semibold)
                     .foregroundStyle(controlInk)
                     .frame(width: Self.topControl, height: Self.topControl)
                     .contentShape(Rectangle())
@@ -1074,7 +1074,7 @@ struct AlbumDetailView: View {
 
     /// "Downloaded" — same footprint as the round buttons, but inert.
     private func doneBadge(size: CGFloat, top: Bool, bare: Bool) -> some View {
-        let icon = Image(systemName: "checkmark").font(.system(size: size * 0.36, weight: .semibold))
+        let icon = Image(systemName: "checkmark").scaledFont(size * 0.36, weight: .semibold)
             .foregroundStyle(controlInk)
             .frame(width: size, height: size)
         return Group {
@@ -1101,7 +1101,7 @@ struct AlbumDetailView: View {
     /// Liquid Glass capsule (e.g. the top-right download + ⋯ group), Apple-style.
     private func circleButton(_ system: String, bounce: Bool = false, size: CGFloat = 40, top: Bool = false, bare: Bool = false, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            let icon = Image(systemName: system).font(.system(size: size * 0.36)).foregroundStyle(controlInk)
+            let icon = Image(systemName: system).scaledFont(size * 0.36).foregroundStyle(controlInk)
                 .contentTransition(.symbolEffect(.replace))
                 .symbolEffect(.bounce, value: bounce)
                 .frame(width: size, height: size)
@@ -1300,10 +1300,10 @@ struct AlbumDetailView: View {
 
             HStack {
                 Text(bought ? "RECEIPT" : "IN YOUR LIBRARY")
-                    .font(.system(size: 11, weight: .bold)).kerning(1.5).foregroundStyle(p.muted2)
+                    .scaledFont(11, weight: .bold).kerning(1.5).foregroundStyle(p.muted2)
                 Spacer()
                 Image(systemName: bought ? "bag.fill" : "tray.full.fill")
-                    .font(.system(size: 12)).foregroundStyle(p.muted2)
+                    .scaledFont(12).foregroundStyle(p.muted2)
             }
 
             receiptRow("Source", bought ? "Bandcamp" : (live.format == "Apple Music" ? "Apple Music" : "Imported"))
@@ -1317,16 +1317,16 @@ struct AlbumDetailView: View {
 
             if bought {
                 HStack(spacing: 6) {
-                    Image(systemName: "heart.fill").font(.system(size: 11)).foregroundStyle(.pink)
+                    Image(systemName: "heart.fill").scaledFont(11).foregroundStyle(.pink)
                     Text("You bought this directly from the artist.")
-                        .font(.system(size: 12, weight: .medium)).foregroundStyle(p.muted)
+                        .scaledFont(12, weight: .medium).foregroundStyle(p.muted)
                 }
                 .padding(.top, 2)
                 if let url = shareURL {
                     Link(destination: url) {
                         HStack(spacing: 5) {
-                            Text("View on Bandcamp").font(.system(size: 12, weight: .semibold))
-                            Image(systemName: "arrow.up.right").font(.system(size: 10, weight: .semibold))
+                            Text("View on Bandcamp").scaledFont(12, weight: .semibold)
+                            Image(systemName: "arrow.up.right").scaledFont(11, weight: .semibold)
                         }.foregroundStyle(p.text)
                     }
                 }
@@ -1340,9 +1340,9 @@ struct AlbumDetailView: View {
 
     private func receiptRow(_ label: String, _ value: String) -> some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(label).font(.system(size: 13)).foregroundStyle(p.muted)
+            Text(label).scaledFont(13).foregroundStyle(p.muted)
             Spacer(minLength: Space.s4)
-            Text(value).font(.system(size: 13, weight: .semibold)).foregroundStyle(p.text)
+            Text(value).scaledFont(13, weight: .semibold).foregroundStyle(p.text)
                 .multilineTextAlignment(.trailing)
         }
     }
@@ -1372,14 +1372,14 @@ private struct ExpandableText: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(text)
-                .font(.system(size: 14)).foregroundStyle(p.text.opacity(0.85))
+                .scaledFont(14).foregroundStyle(p.text.opacity(0.85))
                 .lineLimit(expanded ? nil : lineLimit)
                 .fixedSize(horizontal: false, vertical: true)
                 .background(
-                    Text(text).font(.system(size: 14)).lineLimit(lineLimit)
+                    Text(text).scaledFont(14).lineLimit(lineLimit)
                         .fixedSize(horizontal: false, vertical: true).hidden()
                         .overlay(GeometryReader { clamped in
-                            Text(text).font(.system(size: 14))
+                            Text(text).scaledFont(14)
                                 .fixedSize(horizontal: false, vertical: true).hidden()
                                 .background(GeometryReader { full in
                                     Color.clear.onAppear {
@@ -1392,7 +1392,7 @@ private struct ExpandableText: View {
                 Button(expanded ? "Show less" : "More") {
                     withAnimation(Motion.screen) { expanded.toggle() }
                 }
-                .font(.system(size: 13, weight: .semibold)).foregroundStyle(p.accent)
+                .scaledFont(13, weight: .semibold).foregroundStyle(p.accent)
             }
         }
     }
@@ -1417,31 +1417,31 @@ private struct ArtistSheet: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Space.s4) {
                 HStack {
-                    Text(artist).font(.system(size: 24, weight: .bold)).kerning(-0.4)
+                    Text(artist).scaledFont(24, weight: .bold).kerning(-0.4)
                     Spacer()
                     Button { dismiss() } label: {
-                        Image(systemName: "xmark").font(.system(size: 14, weight: .semibold))
+                        Image(systemName: "xmark").scaledFont(14, weight: .semibold)
                             .foregroundStyle(p.text).frame(width: 32, height: 32)
                             .background(Circle().fill(p.glassFill))
                     }.buttonStyle(.plain)
                 }
                 if let loc = location {
                     Label(loc, systemImage: "mappin.and.ellipse")
-                        .font(.system(size: 14)).foregroundStyle(p.muted)
+                        .scaledFont(14).foregroundStyle(p.muted)
                 }
                 if let bio, !bio.text.isEmpty {
-                    Text(bio.text).font(.system(size: 15)).foregroundStyle(p.text.opacity(0.9))
+                    Text(bio.text).scaledFont(15).foregroundStyle(p.text.opacity(0.9))
                         .fixedSize(horizontal: false, vertical: true)
                     if let src = bio.sourceURL, let url = URL(string: src) {
                         Link("Read more on \(bio.sourceName)", destination: url)
-                            .font(.system(size: 13)).foregroundStyle(p.accent)
+                            .scaledFont(13).foregroundStyle(p.accent)
                     } else {
-                        Text("Source: \(bio.sourceName)").font(.system(size: 12)).foregroundStyle(p.muted2)
+                        Text("Source: \(bio.sourceName)").scaledFont(12).foregroundStyle(p.muted2)
                     }
                 } else if loading {
-                    HStack(spacing: Space.s2) { OrbLoader(size: 48); Text("Looking up…").font(.system(size: 13)).foregroundStyle(p.muted) }
+                    HStack(spacing: Space.s2) { OrbLoader(size: 48); Text("Looking up…").scaledFont(13).foregroundStyle(p.muted) }
                 } else {
-                    Text("No artist bio found.").font(.system(size: 14)).foregroundStyle(p.muted2)
+                    Text("No artist bio found.").scaledFont(14).foregroundStyle(p.muted2)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1582,7 +1582,15 @@ struct AlbumTrackRow: View {
     let menuItems: () -> [AppMenuItem]
     let play: () -> Void
 
+    /// The number column: 24 pt at the default text size, growing with it.
+    @ScaledMetric(relativeTo: .subheadline) private var numberWidth: CGFloat = 24
+
     var body: some View {
+        // Capped: a dense row / fixed layout that breaks past this text size.
+        rowBody.dynamicTypeSize(...DynamicTypeSize.accessibility2)
+    }
+
+    @ViewBuilder private var rowBody: some View {
         HStack(spacing: 0) {
             Button(action: play) {
                 HStack(spacing: Space.s4) {
@@ -1590,21 +1598,22 @@ struct AlbumTrackRow: View {
                         if playing && isPlaying {
                             NowPlayingBars(color: p.accent)
                         } else if playing {
-                            Image(systemName: "pause.fill").font(.system(size: 12)).foregroundStyle(p.accent)
+                            Image(systemName: "pause.fill").scaledFont(12).foregroundStyle(p.accent)
                         } else {
-                            Text("\(number)").font(.system(size: 15)).foregroundStyle(p.muted2)
+                            Text("\(number)").scaledFont(15).foregroundStyle(p.muted2)
                         }
-                    }.frame(width: 24)
+                    }.frame(width: numberWidth)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(track.title).font(.system(size: 17, weight: .semibold))
+                        Text(track.title).scaledFont(17, weight: .semibold)
                             .foregroundStyle(playing ? p.accent : p.text).lineLimit(1)
-                        Text(track.artist).font(.system(size: 14))
+                        Text(track.artist).scaledFont(14)
                             .foregroundStyle(p.muted).lineLimit(1)
                     }
                     Spacer(minLength: Space.s2)
                     if let d = duration {
                         Text(AlbumDetailView.mmss(d))
-                            .font(.system(size: 14).monospacedDigit())
+                            .scaledFont(14).monospacedDigit()
+                            .fixedSize()   // the title truncates first, never the time
                             .foregroundStyle(playing ? p.accent : p.muted2)
                             .accessibilityLabel(AlbumDetailView.spokenLength(d))
                     }
@@ -1637,7 +1646,7 @@ struct AlbumTrackRow: View {
                     }
                 }
             } label: {
-                Image(systemName: "ellipsis").font(.system(size: 17)).foregroundStyle(p.muted)
+                Image(systemName: "ellipsis").scaledFont(17).foregroundStyle(p.muted)
                     .frame(width: 40, height: 44).contentShape(Rectangle())
             }
         }

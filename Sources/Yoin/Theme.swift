@@ -126,3 +126,85 @@ extension View {
             .background { CabinBackground(album: album, themed: themed) }
     }
 }
+
+// MARK: - Dynamic Type for Cabin's fixed point sizes
+
+extension View {
+    /// `.scaledFont(weight:design:)` that follows the user's text size: exactly `size` at
+    /// the default (Large) setting, and grows or shrinks with it like the iOS text style of that
+    /// size (17 → Body, 15 → Subheadline, 11 → Caption 2…; pass `relativeTo` to choose).
+    nonisolated func scaledFont(_ size: CGFloat, weight: Font.Weight? = nil, design: Font.Design? = nil,
+                    relativeTo style: Font.TextStyle? = nil) -> some View {
+        modifier(ScaledSystemFont(size: size, weight: weight, design: design,
+                                  style: style ?? ScaledSystemFont.style(for: size)))
+    }
+}
+
+struct ScaledSystemFont: ViewModifier {
+    let size: CGFloat
+    let weight: Font.Weight?
+    let design: Font.Design?
+    let style: Font.TextStyle
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    func body(content: Content) -> some View {
+        content.font(.system(size: Self.scaled(size, style, typeSize), weight: weight, design: design))
+    }
+
+    /// The iOS text style whose default size is closest at or below `size`.
+    nonisolated static func style(for size: CGFloat) -> Font.TextStyle {
+        switch size {
+        case 34...:     return .largeTitle
+        case 28..<34:   return .title
+        case 22..<28:   return .title2
+        case 20..<22:   return .title3
+        case 17..<20:   return .body
+        case 16..<17:   return .callout
+        case 14..<16:   return .subheadline
+        case 13..<14:   return .footnote
+        case 12..<13:   return .caption
+        default:        return .caption2
+        }
+    }
+
+    /// `size` at the default text size, scaled with `style` otherwise.
+    @MainActor static func scaled(_ size: CGFloat, _ style: Font.TextStyle, _ typeSize: DynamicTypeSize) -> CGFloat {
+        guard typeSize != .large else { return size }
+        #if os(iOS)
+        return (size * factor(style, typeSize) * 2).rounded() / 2   // to the half point
+        #else
+        return size
+        #endif
+    }
+
+    #if os(iOS)
+    @MainActor private static var factors: [String: CGFloat] = [:]
+
+    /// How much `style` grows at `typeSize` (UIFontMetrics), cached.
+    @MainActor private static func factor(_ style: Font.TextStyle, _ typeSize: DynamicTypeSize) -> CGFloat {
+        let key = "\(style)|\(typeSize)"
+        if let f = factors[key] { return f }
+        let metrics = UIFontMetrics(forTextStyle: uiStyle(style))
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
+        let f = metrics.scaledValue(for: 1000, compatibleWith: traits) / 1000
+        factors[key] = f
+        return f
+    }
+
+    private static func uiStyle(_ s: Font.TextStyle) -> UIFont.TextStyle {
+        switch s {
+        case .largeTitle:  return .largeTitle
+        case .title:       return .title1
+        case .title2:      return .title2
+        case .title3:      return .title3
+        case .headline:    return .headline
+        case .subheadline: return .subheadline
+        case .callout:     return .callout
+        case .footnote:    return .footnote
+        case .caption:     return .caption1
+        case .caption2:    return .caption2
+        default:           return .body
+        }
+    }
+    #endif
+}

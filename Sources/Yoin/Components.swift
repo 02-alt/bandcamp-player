@@ -70,7 +70,7 @@ struct Pill: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 10, weight: .semibold)).kerning(0.6)
+            .scaledFont(11, weight: .semibold).kerning(0.6)
             .textCase(.uppercase)
             .padding(.vertical, 3).padding(.horizontal, 8)
             .foregroundStyle(filled ? p.text : p.muted2)
@@ -94,7 +94,7 @@ struct IconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: system)
-                .font(.system(size: 14))
+                .scaledFont(14)
                 .foregroundStyle(p.text)
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: 36, height: 36)

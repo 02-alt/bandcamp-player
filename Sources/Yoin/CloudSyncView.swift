@@ -89,13 +89,13 @@ struct CloudSyncView: View {
     @ViewBuilder
     private func trailing(_ item: CloudSync.CatalogItem) -> some View {
         if state.cloudAlreadyHave(item.id) {
-            Image(systemName: "checkmark.circle.fill").font(.system(size: 20))
+            Image(systemName: "checkmark.circle.fill").scaledFont(20)
                 .foregroundStyle(.green).accessibilityLabel("Downloaded")
         } else if state.cloudDownloading.contains(item.id) {
             ProgressView().controlSize(.small)
         } else {
             Button { state.downloadCloudAlbum(item) } label: {
-                Image(systemName: "icloud.and.arrow.down.fill").font(.system(size: 20)).foregroundStyle(p.accent)
+                Image(systemName: "icloud.and.arrow.down.fill").scaledFont(20).foregroundStyle(p.accent)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Download \(item.title)")
@@ -125,7 +125,7 @@ struct CloudSyncView: View {
         HStack {
             Spacer()
             VStack(spacing: 6) {
-                Image(systemName: "icloud").font(.system(size: 30)).foregroundStyle(p.muted2)
+                Image(systemName: "icloud").scaledFont(30).foregroundStyle(p.muted2)
                 Text(state.cloudCatalogLoading ? "Checking iCloud…" : "Nothing here yet")
                     .font(.subheadline.weight(.medium)).foregroundStyle(p.muted)
                 if !state.cloudCatalogLoading {

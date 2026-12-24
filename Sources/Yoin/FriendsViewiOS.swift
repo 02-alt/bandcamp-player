@@ -25,7 +25,7 @@ struct Avatar: View {
         ZStack {
             Circle().fill(p.glassFill)
             Text(String(friend.name.prefix(1)).uppercased())
-                .font(.system(size: size * 0.42, weight: .bold)).foregroundStyle(p.muted)
+                .scaledFont(size * 0.42, weight: .bold).foregroundStyle(p.muted)
         }
     }
 }
@@ -45,7 +45,7 @@ struct OwnersMacaron: View {
             }
             if friends.count > shown.count {
                 Text("+\(friends.count - shown.count)")
-                    .font(.system(size: size * 0.42, weight: .bold)).foregroundStyle(p.accentInk)
+                    .scaledFont(size * 0.42, weight: .bold).foregroundStyle(p.accentInk)
                     .frame(width: size, height: size)
                     .background(Circle().fill(p.accent))
                     .overlay(Circle().strokeBorder(p.page, lineWidth: 2))
@@ -141,17 +141,17 @@ struct FriendsList: View {
                     }
                 }
             VStack(alignment: .leading, spacing: 2) {
-                Text(friend.name).font(.system(size: 17, weight: .semibold))
+                Text(friend.name).scaledFont(17, weight: .semibold)
                     .foregroundStyle(p.text).lineLimit(1)
                 if newCount > 0 {
                     Text("\(newCount) new record\(newCount == 1 ? "" : "s")")
-                        .font(.system(size: 14, weight: .medium)).foregroundStyle(p.accent).lineLimit(1)
+                        .scaledFont(14, weight: .medium).foregroundStyle(p.accent).lineLimit(1)
                 } else if let loc = friend.location {
-                    Text(loc).font(.system(size: 14)).foregroundStyle(p.muted).lineLimit(1)
+                    Text(loc).scaledFont(14).foregroundStyle(p.muted).lineLimit(1)
                 }
             }
             Spacer(minLength: 0)
-            Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold))
+            Image(systemName: "chevron.right").scaledFont(14, weight: .semibold)
                 .foregroundStyle(p.muted2)
         }
         .padding(Space.s3)
@@ -198,9 +198,9 @@ struct FriendDetailView: View {
             Section {
                 VStack(spacing: Space.s3) {
                     Avatar(friend: friend, size: 88)
-                    Text(friend.name).font(.system(size: 22, weight: .bold)).foregroundStyle(p.text)
+                    Text(friend.name).scaledFont(22, weight: .bold).foregroundStyle(p.text)
                     if let loc = friend.location {
-                        Text(loc).font(.system(size: 14)).foregroundStyle(p.muted)
+                        Text(loc).scaledFont(14).foregroundStyle(p.muted)
                     }
                     Picker("", selection: $wishlist) {
                         Text("Collection").tag(false)
@@ -215,7 +215,7 @@ struct FriendDetailView: View {
             }
 
             if let msg = items.failed, items.albums.isEmpty {
-                Text(msg).font(.system(size: 14)).foregroundStyle(p.muted).listRowBackground(Color.clear)
+                Text(msg).scaledFont(14).foregroundStyle(p.muted).listRowBackground(Color.clear)
             } else if items.albums.isEmpty && (items.loading || !items.started) {
                 ForEach(0..<6, id: \.self) { _ in
                     AlbumSkeletonRow().listRowBackground(Color.clear).listRowSeparator(.hidden)
@@ -244,7 +244,7 @@ struct FriendDetailView: View {
                         Task { await state.loadMoreFriend(friend, wishlist: wishlist) }
                     } label: {
                         HStack { Spacer()
-                            if items.loading { ProgressView() } else { Text("Load more").font(.system(size: 15, weight: .semibold)) }
+                            if items.loading { ProgressView() } else { Text("Load more").scaledFont(15, weight: .semibold) }
                             Spacer() }
                     }
                     .disabled(items.loading)
@@ -315,14 +315,14 @@ struct FriendAlbumRow: View {
             AlbumArt(album: album, corner: 8).frame(width: 52, height: 52)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: Space.s2) {
-                    Text(album.title).font(.system(size: 15, weight: .semibold))
+                    Text(album.title).scaledFont(15, weight: .semibold)
                         .foregroundStyle(p.text).lineLimit(1)
                     if owned != nil { tag("OWNED", bg: p.accent, fg: p.accentInk) }
                     else if isNew { tag("NEW", bg: p.accent.opacity(0.9), fg: p.accentInk) }
                 }
-                Text(album.artist).font(.system(size: 13)).foregroundStyle(p.muted).lineLimit(1)
+                Text(album.artist).scaledFont(13).foregroundStyle(p.muted).lineLimit(1)
                 if let why = album.friendReview, !why.isEmpty {
-                    Text("“\(why)”").font(.system(size: 13)).italic().foregroundStyle(p.muted2)
+                    Text("“\(why)”").scaledFont(13).italic().foregroundStyle(p.muted2)
                         .lineLimit(noteExpanded ? nil : 3)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 1)
@@ -331,7 +331,7 @@ struct FriendAlbumRow: View {
             Spacer(minLength: 0)
             if bandcampURL != nil {
                 Button { if let u = bandcampURL { openURL(u) } } label: {
-                    Image(systemName: "bag").font(.system(size: 15)).foregroundStyle(p.muted)
+                    Image(systemName: "bag").scaledFont(15).foregroundStyle(p.muted)
                         .frame(width: 40, height: 40)
                 }
                 .buttonStyle(.plain)
@@ -373,7 +373,7 @@ struct FriendAlbumRow: View {
     }
 
     private func tag(_ text: String, bg: Color, fg: Color) -> some View {
-        Text(text).font(.system(size: 9, weight: .bold)).kerning(0.5).foregroundStyle(fg)
+        Text(text).scaledFont(11, weight: .bold).kerning(0.5).foregroundStyle(fg)
             .padding(.horizontal, 5).padding(.vertical, 2)
             .background(Capsule().fill(bg))
     }

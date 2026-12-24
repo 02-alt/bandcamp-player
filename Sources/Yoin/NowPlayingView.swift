@@ -708,7 +708,7 @@ struct NowPlayingInfoPanel: View {
             ForEach(Tab.allCases, id: \.self) { t in
                 let on = tab == t
                 Button { withAnimation(Motion.glide) { tab = t } } label: {
-                    Text(t.rawValue.uppercased()).font(.system(size: 11, weight: .bold)).kerning(0.6)
+                    Text(t.rawValue.uppercased()).scaledFont(11, weight: .bold).kerning(0.6)
                         .lineLimit(1).fixedSize()
                         .foregroundStyle(on ? p.text : p.muted)
                         .padding(.vertical, 6).padding(.horizontal, 12)
@@ -731,18 +731,18 @@ struct NowPlayingInfoPanel: View {
     // MARK: Artist (Wikipedia bio)
 
     @ViewBuilder private var artistBody: some View {
-        Text(artist.uppercased()).font(.system(size: 12, weight: .bold)).kerning(1)
+        Text(artist.uppercased()).scaledFont(12, weight: .bold).kerning(1)
             .foregroundStyle(p.muted2)
         if let bio {
-            Text(bio.text).font(.system(size: 13)).foregroundStyle(p.text)
+            Text(bio.text).scaledFont(13).foregroundStyle(p.text)
                 .fixedSize(horizontal: false, vertical: true)
             if let urlStr = bio.sourceURL, let url = URL(string: urlStr) {
                 Link(destination: url) {
-                    Text("via \(bio.sourceName)").font(.system(size: 11, weight: .semibold))
+                    Text("via \(bio.sourceName)").scaledFont(11, weight: .semibold)
                         .foregroundStyle(p.muted).underline()
                 }.padding(.top, 2)
             } else {
-                Text("via \(bio.sourceName)").font(.system(size: 11)).foregroundStyle(p.muted2)
+                Text("via \(bio.sourceName)").scaledFont(11).foregroundStyle(p.muted2)
             }
         } else if bioLoading {
             OrbLoadingRow(text: "Finding artist…", size: 44)
@@ -754,20 +754,20 @@ struct NowPlayingInfoPanel: View {
     // MARK: Album (details + tracklist)
 
     @ViewBuilder private var albumBody: some View {
-        Text(album.title).font(.system(size: 15, weight: .bold)).foregroundStyle(p.text)
+        Text(album.title).scaledFont(15, weight: .bold).foregroundStyle(p.text)
             .fixedSize(horizontal: false, vertical: true)
         let meta = [album.year, album.label, album.genre]
             .compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · ")
         if !meta.isEmpty {
-            Text(meta).font(.system(size: 12)).foregroundStyle(p.muted)
+            Text(meta).scaledFont(12).foregroundStyle(p.muted)
         }
         // The album's presentation text — Bandcamp notes, else the artist's Wikipedia/Genius blurb.
         if let about, !about.isEmpty {
-            Text(about).font(.system(size: 13)).foregroundStyle(p.text.opacity(0.9))
+            Text(about).scaledFont(13).foregroundStyle(p.text.opacity(0.9))
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 2)
             if let src = aboutSource {
-                Text("via \(src)").font(.system(size: 11)).foregroundStyle(p.muted2)
+                Text("via \(src)").scaledFont(11).foregroundStyle(p.muted2)
             }
         } else if aboutLoading {
             OrbLoadingRow(text: "Finding album notes…", size: 44)
@@ -778,13 +778,13 @@ struct NowPlayingInfoPanel: View {
                 let playing = i == player.index
                 Button { player.jump(to: i) } label: {
                     HStack(spacing: Space.s3) {
-                        Text("\(i + 1)").font(.system(size: 11, design: .monospaced))
+                        Text("\(i + 1)").scaledFont(11, design: .monospaced)
                             .foregroundStyle(p.muted2).frame(width: 18, alignment: .trailing)
-                        Text(tr.title).font(.system(size: 13, weight: playing ? .semibold : .regular))
+                        Text(tr.title).scaledFont(13, weight: playing ? .semibold : .regular)
                             .foregroundStyle(playing ? p.text : p.muted).lineLimit(1)
                         Spacer(minLength: 0)
                         if playing {
-                            Image(systemName: "waveform").font(.system(size: 11)).foregroundStyle(p.accent)
+                            Image(systemName: "waveform").scaledFont(11).foregroundStyle(p.accent)
                         }
                     }
                     .contentShape(Rectangle())
@@ -797,17 +797,17 @@ struct NowPlayingInfoPanel: View {
     // MARK: Credits (current song, Genius)
 
     @ViewBuilder private var creditsBody: some View {
-        Text(title.uppercased()).font(.system(size: 12, weight: .bold)).kerning(1)
+        Text(title.uppercased()).scaledFont(12, weight: .bold).kerning(1)
             .foregroundStyle(p.muted2).lineLimit(2)
         if let credits, !credits.isEmpty {
             ForEach(Array(credits.enumerated()), id: \.offset) { _, c in
                 HStack(alignment: .top, spacing: Space.s4) {
-                    Text(c.role).font(.system(size: 12)).foregroundStyle(p.muted2)
+                    Text(c.role).scaledFont(12).foregroundStyle(p.muted2)
                     Spacer(minLength: Space.s3)
                     VStack(alignment: .trailing, spacing: 2) {
                         ForEach(Array(CreditNames.splitList(c.names).enumerated()), id: \.offset) { _, n in
                             // No NavigationStack in the panel: a credited name opens its page in a sheet.
-                            CreditName(name: n, font: .system(size: 13, weight: .medium)) { personSheet = $0 }
+                            CreditName(name: n, font: .footnote.weight(.medium)) { personSheet = $0 }
                         }
                     }
                 }
@@ -821,8 +821,8 @@ struct NowPlayingInfoPanel: View {
 
     private func emptyNote(icon: String, text: String) -> some View {
         VStack(alignment: .leading, spacing: Space.s2) {
-            Image(systemName: icon).font(.system(size: 22)).foregroundStyle(p.muted2)
-            Text(text).font(.system(size: 13, weight: .medium)).foregroundStyle(p.muted)
+            Image(systemName: icon).scaledFont(22).foregroundStyle(p.muted2)
+            Text(text).scaledFont(13, weight: .medium).foregroundStyle(p.muted)
         }.padding(.top, Space.s3)
     }
 
@@ -960,6 +960,8 @@ private struct EQCurvePage: View {
                                   dragging: $dragging, peek: $peek, listening: $listening,
                                   onChange: { band, db in player.setEQBand(band, db) },
                                   onAudition: { player.eqAudition = $0 })
+                        // Ten frequency labels share the width: past this size they collide.
+                        .dynamicTypeSize(...DynamicTypeSize.xLarge)
                         .frame(height: 200)
                         .padding(.horizontal, Space.s3)
                     infoRow
@@ -1209,7 +1211,7 @@ private struct EQCurveEditor: View {
                     let gi = gains.indices.contains(i) ? gains[i] : 0
                     handle(i, gain: gi, held: shown == i).position(x: geo.x(i), y: geo.y(gi))
                     Text(Self.hz(EQ.bands[i]))
-                        .font(.system(size: 10, weight: shown == i ? .bold : .medium, design: .monospaced))
+                        .scaledFont(11, weight: shown == i ? .bold : .medium, design: .monospaced)
                         .foregroundStyle(shown == i ? p.text : p.muted2)
                         .position(x: geo.x(i), y: g.size.height - 8)
                         .accessibilityHidden(true)

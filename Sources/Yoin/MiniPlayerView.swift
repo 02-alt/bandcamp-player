@@ -67,8 +67,8 @@ struct MiniPlayerView: View {
             Spacer(minLength: 0)
             VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(.system(size: 20, weight: .bold)).lineLimit(2)
-                    Text(artist).font(.system(size: 14, weight: .medium))
+                    Text(title).scaledFont(20, weight: .bold).lineLimit(2)
+                    Text(artist).scaledFont(14, weight: .medium)
                         .foregroundStyle(.white.opacity(0.75)).lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -100,7 +100,7 @@ struct MiniPlayerView: View {
                 Spacer()
                 Text(timeString(player.duration))
             }
-            .font(.system(size: 10, weight: .medium).monospacedDigit())
+            .scaledFont(10, weight: .medium).monospacedDigit()
             .foregroundStyle(.white.opacity(0.7))
         }
     }
@@ -111,7 +111,7 @@ struct MiniPlayerView: View {
             MiniControl(system: "backward.fill", size: 19) { player.prev() }
             Button { playOrToggle() } label: {
                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 22, weight: .semibold))
+                    .scaledFont(22, weight: .semibold)
                     .foregroundStyle(.black)
                     .frame(width: 52, height: 52)
                     .background(Circle().fill(.white))
@@ -125,7 +125,7 @@ struct MiniPlayerView: View {
     }
 
     private func glyph(_ system: String) -> some View {
-        Image(systemName: system).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+        Image(systemName: system).scaledFont(12, weight: .semibold).foregroundStyle(.white)
             .frame(width: 28, height: 28).background(.black.opacity(0.35), in: Circle())
             .overlay(Circle().strokeBorder(.white.opacity(0.12), lineWidth: 1)).contentShape(Circle())
     }
@@ -156,7 +156,7 @@ private struct MiniControl: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: system)
-                .font(.system(size: size, weight: .semibold))
+                .scaledFont(size, weight: .semibold)
                 .foregroundStyle(.white.opacity(active ? 1 : (dim ? (hovering ? 0.9 : 0.6) : 1)))
                 .shadow(color: .black.opacity(0.45), radius: 3, y: 1)
                 .frame(width: size + 14, height: size + 14)

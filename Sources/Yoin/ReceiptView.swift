@@ -113,8 +113,8 @@ struct ReceiptView: View {
             HStack(spacing: Space.s3) {
                 Button { addPlaylist() } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "text.badge.plus").font(.system(size: 12))
-                        Text("Add \(SmartRule.monthName(month.month)) playlist").font(.system(size: 13, weight: .bold)).lineLimit(1)
+                        Image(systemName: "text.badge.plus").scaledFont(12)
+                        Text("Add \(SmartRule.monthName(month.month)) playlist").scaledFont(13, weight: .bold).lineLimit(1)
                     }
                     .foregroundStyle(p.accentInk)
                     .padding(.vertical, 11).padding(.horizontal, Space.s5)
@@ -123,7 +123,7 @@ struct ReceiptView: View {
                 .buttonStyle(.plain).disabled(recap.isEmpty)
 
                 Button { share() } label: {
-                    Image(systemName: "square.and.arrow.up").font(.system(size: 14)).foregroundStyle(p.text)
+                    Image(systemName: "square.and.arrow.up").scaledFont(14).foregroundStyle(p.text)
                         .frame(width: 42, height: 42)
                         .background(Circle().fill(p.glassFill))
                         .overlay(Circle().strokeBorder(p.edgeSoft, lineWidth: 1))
@@ -131,7 +131,7 @@ struct ReceiptView: View {
                 .buttonStyle(.plain).accessibilityLabel("Share receipt")
 
                 Button { close() } label: {
-                    Text("Done").font(.system(size: 13, weight: .semibold)).foregroundStyle(p.text)
+                    Text("Done").scaledFont(13, weight: .semibold).foregroundStyle(p.text)
                         .padding(.vertical, 11).padding(.horizontal, Space.s4)
                         .background(Capsule().fill(p.glassFill))
                         .overlay(Capsule().strokeBorder(p.edgeSoft, lineWidth: 1))
@@ -141,7 +141,7 @@ struct ReceiptView: View {
             // The whole month, card by card — the Recap screen opened on this month.
             Button { openFullRecap() } label: {
                 Label("See full \(SmartRule.monthName(month.month)) recap", systemImage: "chart.bar.xaxis")
-                    .font(.system(size: 13, weight: .semibold))
+                    .scaledFont(13, weight: .semibold)
             }
             .buttonStyle(.plain).foregroundStyle(p.text.opacity(0.85))
             .disabled(recap.isEmpty)
@@ -212,16 +212,16 @@ struct ReceiptTicket: View {
         VStack(alignment: .leading, spacing: 24) {
             header
             if recap.isEmpty {
-                Text("No plays logged this month.").font(.system(size: 14)).foregroundStyle(p.muted)
+                Text("No plays logged this month.").scaledFont(14).foregroundStyle(p.muted)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 12)
             } else {
                 stats
                 Rectangle().fill(p.edgeSoft).frame(height: 1)
                 if let artist = recap.topArtist {
                     HStack {
-                        Text("Top artist").font(.system(size: 13)).foregroundStyle(p.muted)
+                        Text("Top artist").scaledFont(13).foregroundStyle(p.muted)
                         Spacer()
-                        Text(artist).font(.system(size: 15, weight: .semibold)).foregroundStyle(p.text).lineLimit(1)
+                        Text(artist).scaledFont(15, weight: .semibold).foregroundStyle(p.text).lineLimit(1)
                     }
                 }
                 mostPlayed
@@ -239,9 +239,9 @@ struct ReceiptTicket: View {
         HStack(spacing: 14) {
             coverThumb
             VStack(alignment: .leading, spacing: 3) {
-                Text("MONTHLY RECAP").font(.system(size: 11, weight: .semibold)).kerning(1.3).foregroundStyle(p.muted)
-                Text(SmartRule.monthName(month.month)).font(.system(size: 24, weight: .bold)).foregroundStyle(p.text)
-                Text(String(month.year)).font(.system(size: 13, weight: .medium)).foregroundStyle(p.muted)
+                Text("MONTHLY RECAP").scaledFont(11, weight: .semibold).kerning(1.3).foregroundStyle(p.muted)
+                Text(SmartRule.monthName(month.month)).scaledFont(24, weight: .bold).foregroundStyle(p.text)
+                Text(String(month.year)).scaledFont(13, weight: .medium).foregroundStyle(p.muted)
             }
             Spacer(minLength: 0)
         }
@@ -270,21 +270,21 @@ struct ReceiptTicket: View {
 
     private func stat(_ label: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(value).font(.system(size: 26, weight: .bold)).foregroundStyle(p.text)
-            Text(label).font(.system(size: 12)).foregroundStyle(p.muted)
+            Text(value).scaledFont(26, weight: .bold).foregroundStyle(p.text)
+            Text(label).scaledFont(12).foregroundStyle(p.muted)
         }
     }
 
     private var mostPlayed: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Most played").font(.system(size: 13)).foregroundStyle(p.muted)
+            Text("Most played").scaledFont(13).foregroundStyle(p.muted)
             VStack(spacing: 14) {
                 ForEach(Array(recap.top(4).enumerated()), id: \.element.id) { i, item in
                     HStack(spacing: 12) {
-                        Text("\(i + 1)").font(.system(size: 13, weight: .semibold, design: .monospaced)).foregroundStyle(p.muted).frame(width: 16, alignment: .leading)
-                        Text(item.title).font(.system(size: 14, weight: .medium)).foregroundStyle(p.text).lineLimit(1).truncationMode(.tail)
+                        Text("\(i + 1)").scaledFont(13, weight: .semibold, design: .monospaced).foregroundStyle(p.muted).frame(width: 16, alignment: .leading)
+                        Text(item.title).scaledFont(14, weight: .medium).foregroundStyle(p.text).lineLimit(1).truncationMode(.tail)
                         Spacer(minLength: 10)
-                        Text(item.plays == 1 ? "1 play" : "\(item.plays) plays").font(.system(size: 13)).foregroundStyle(p.muted)
+                        Text(item.plays == 1 ? "1 play" : "\(item.plays) plays").scaledFont(13).foregroundStyle(p.muted)
                     }
                 }
             }

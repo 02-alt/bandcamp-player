@@ -92,7 +92,7 @@ struct WhatsNewView: View {
                     Text("What\u{2019}s New").font(.uiTitle3.weight(.semibold)).foregroundStyle(p.muted)
                     // The release, big, before the version number.
                     Text(WhatsNew.releaseTitle)
-                        .font(.system(size: 44, weight: .bold)).kerning(-0.8)
+                        .scaledFont(44, weight: .bold).kerning(-0.8)
                         .foregroundStyle(p.text)
                         .lineLimit(1).minimumScaleFactor(0.6)
                         .accessibilityAddTraits(.isHeader)
@@ -106,7 +106,7 @@ struct WhatsNewView: View {
                     ForEach(WhatsNew.items) { item in
                         HStack(alignment: .top, spacing: Space.s4) {
                             Image(systemName: item.symbol)
-                                .font(.system(size: symbolSize, weight: .regular))
+                                .scaledFont(symbolSize, weight: .regular)
                                 .symbolRenderingMode(.hierarchical)
                                 .foregroundStyle(p.accent)
                                 .frame(width: symbolColumn, alignment: .center)
