@@ -20,7 +20,7 @@ struct SearchGrid: View {
 
     var body: some View {
         // The whole library (not the crate's filter), in the shared sort order.
-        let albums = state.sortedForDisplay(state.albums)
+        let albums = state.sortedLibrary   // cached; re-sorted only when the library or sort changes
         let q = query.trimmingCharacters(in: .whitespaces)
         ScrollView {
             if pullSyncing {
