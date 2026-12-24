@@ -13,13 +13,10 @@ import CabinCore
 struct EqualizerPage: View {
     @EnvironmentObject var player: PlayerEngine
     @EnvironmentObject var state: AppState
-    @Environment(\.palette) private var p
     @State private var dragging: Int?
     @State private var peek: Int?
     @State private var listening = false
     @State private var tab: Tab = .genre
-    /// The preset list's height, set from the window's on appear (2 to 6 rows).
-    @State private var listHeight: CGFloat = 210
 
     enum Tab: Hashable { case genre, classic }
 
@@ -46,82 +43,69 @@ struct EqualizerPage: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.s3) {
-            // The panel's tab already says Equalizer: this row is just its switch.
-            HStack(alignment: .center) {
-                Text(player.eqEnabled ? "On · turn off to hear the original" : "Off · the original sound")
-                    .font(.uiCallout).foregroundStyle(p.muted)
-                Spacer()
-                Toggle("Equalizer", isOn: $player.eqEnabled)
-                    .toggleStyle(.switch).labelsHidden().controlSize(.small)
+        ScrollViewReader { proxy in
+        Form {
+            Section {
+                Toggle(isOn: $player.eqEnabled) {
+                    Text("Equalizer")
+                    Text(player.eqEnabled ? "Turn off to hear the original" : "Playing the original sound")
+                }
+                .toggleStyle(.switch)
             }
 
-            EQCurveEditor(gains: player.eqGains, enabled: player.eqEnabled,
-                          dragging: $dragging, peek: $peek, listening: $listening,
-                          onChange: { band, db in player.setEQBand(band, db) },
-                          onAudition: { player.eqAudition = $0 })
-                .frame(height: 150)
+            Section {
+                EQCurveEditor(gains: player.eqGains, enabled: player.eqEnabled,
+                              dragging: $dragging, peek: $peek, listening: $listening,
+                              onChange: { band, db in player.setEQBand(band, db) },
+                              onAudition: { player.eqAudition = $0 })
+                    .frame(height: 150)
+                    .padding(.vertical, 4)
+                infoRow
+            } footer: {
+                Text("Point at a dot to see what it does, hold the click to hear just that part, drag to change it, double-click to reset.")
+                    .foregroundStyle(.secondary)
+            }
 
-            infoRow
-
-            Toggle(isOn: Binding(get: { player.albumEQ != nil }, set: { player.keepEQForAlbum($0) })) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Keep for this album").font(.uiCallout.weight(.medium)).foregroundStyle(p.text)
+            Section {
+                Toggle(isOn: Binding(get: { player.albumEQ != nil }, set: { player.keepEQForAlbum($0) })) {
+                    Text("Keep for this album")
                     Text(album?.title ?? "Play an album to keep its own EQ")
-                        .font(.uiCaption).foregroundStyle(p.muted).lineLimit(1)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .toggleStyle(.switch)
+                .disabled(player.current?.albumID == nil)
             }
-            .toggleStyle(.switch).controlSize(.small)
-            .disabled(player.current?.albumID == nil)
 
-            VStack(spacing: 0) {
+            Section {
+                if tab == .genre {
+                    presetRow("Auto", shown: EQ.label("Auto", genre: album?.genre), gains: (autoStyle ?? EQ.flat).gains,
+                              note: autoStyle.map { "From the album’s tags · \($0.name)" } ?? "No tag matched · stays flat")
+                        .id("presets")
+                    ForEach(EQ.styles) { presetRow($0.name, gains: $0.gains, note: $0.note) }
+                } else {
+                    ForEach(EQ.classicList) { presetRow($0.name, gains: $0.gains, note: $0.note) }
+                        .id("presets")
+                }
+            } header: {
                 Picker("Presets", selection: $tab) {
-                    Text("By genre").tag(Tab.genre)
-                    Text("Classic sounds").tag(Tab.classic)
+                    Text("By Genre").tag(Tab.genre)
+                    Text("Classic Sounds").tag(Tab.classic)
                 }
-                .pickerStyle(.segmented).labelsHidden()
-                .padding(.horizontal, Space.s2).padding(.vertical, 6)
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        if tab == .genre {
-                            presetRow("Auto", gains: (autoStyle ?? EQ.flat).gains,
-                                      note: autoStyle.map { "From the album’s tags · \($0.name)" } ?? "No tag matched · stays flat",
-                                      shown: EQ.label("Auto", genre: album?.genre))
-                            ForEach(EQ.styles) { presetRow($0.name, gains: $0.gains, note: $0.note) }
-                        } else {
-                            ForEach(EQ.classicList) { presetRow($0.name, gains: $0.gains, note: $0.note) }
-                        }
-                    }
-                    .padding(.horizontal, Space.s1)
-                    .padding(.bottom, Space.s1)
-                }
-                .frame(height: listHeight)
-                .scrollIndicators(.automatic)
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .frame(maxWidth: .infinity)
             }
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(p.text.opacity(0.04)))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(p.text.opacity(0.08), lineWidth: 1))
-
-            HStack(alignment: .firstTextBaseline) {
-                Text("Hold a dot to hear it · drag to change · double-click to reset")
-                    .font(.uiCaption).foregroundStyle(p.muted2)
-                    .lineLimit(1).minimumScaleFactor(0.9)
-                Spacer(minLength: Space.s2)
-                Button("Back to Flat") {
-                    withAnimation(.spring(duration: 0.45, bounce: 0.2)) { player.selectEQPreset("Flat") }
-                }
-                .font(.uiCallout)
-                .foregroundStyle(p.muted)
-                .buttonStyle(.soft(hover: 1.0, press: Press.small, brighten: 0))
-                .disabled(player.eqActivePreset == "Flat")
-                .opacity(player.eqActivePreset == "Flat" ? 0.4 : 1)
-            }
+        }
+        .formStyle(.grouped)
+        .task {
+            // QA hook: CABIN_FX_SCROLL=presets scrolls the page down to the preset list (screenshots).
+            guard ProcessInfo.processInfo.environment["CABIN_FX_SCROLL"] == "presets" else { return }
+            try? await Task.sleep(for: .milliseconds(900))
+            proxy.scrollTo("presets", anchor: .top)
+        }
         }
         .onAppear {
             player.eqPageOpen = true
-            // The sheet doesn't scroll: the list takes whatever height the window leaves it.
-            let window = NSApp.mainWindow?.frame.height ?? 800
-            listHeight = min(252, max(84, window - 542))
             // Open on the tab holding the preset in play.
             let active = player.eqActivePreset
             if EQ.classicList.contains(where: { $0.name == active }) { tab = .classic }
@@ -129,93 +113,60 @@ struct EqualizerPage: View {
         .onDisappear { player.eqPageOpen = false }   // also drops any audition
     }
 
-    /// Under the curve, like a row of fields: the pointed-at band's name · frequency · level and
-    /// what it does — or, with no point under the pointer, the curve in play and where it comes from.
+    /// Under the curve, a standard form row: the pointed-at band's name and frequency, what it
+    /// does, and its level — or, with no point under the pointer, the curve in play.
     private var infoRow: some View {
         let band = dragging ?? peek
-        return VStack(alignment: .leading, spacing: Space.s1) {
-            HStack(spacing: 0) {
-                if let i = band, player.eqGains.indices.contains(i) {
-                    Text(EQ.bandNames[i])
-                        .font(.uiCallout.weight(.semibold)).foregroundStyle(p.text)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    fieldDivider
-                    Text(EQCurveEditor.hzLong(EQ.bands[i]))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.leading, Space.s3)
-                    fieldDivider
-                    Text(EQCurveEditor.db(player.eqGains[i]))
-                        .contentTransition(.numericText())
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                } else {
-                    Text(currentName)
-                        .font(.uiCallout.weight(.semibold)).foregroundStyle(p.text)
-                        .contentTransition(.interpolate)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
+        return LabeledContent {
+            if let i = band, player.eqGains.indices.contains(i) {
+                Text(EQCurveEditor.db(player.eqGains[i]))
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
             }
-            .font(.uiCallout.monospacedDigit())
-            .foregroundStyle(p.muted)
-            .lineLimit(1)
-            .padding(.horizontal, Space.s3)
-            .frame(height: 34)
-            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(p.text.opacity(0.14), lineWidth: 1))
-            Text(band.map { listening ? "Listening to just this part…" : EQ.bandHints[$0] } ?? currentNote)
-                .font(.uiCaption).foregroundStyle(p.muted2)
-                .lineLimit(1)
-                .padding(.horizontal, Space.s1)
+        } label: {
+            if let i = band, player.eqGains.indices.contains(i) {
+                Text("\(EQ.bandNames[i]) · \(EQCurveEditor.hzLong(EQ.bands[i]))")
+                Text(listening ? "Listening to just this part…" : EQ.bandHints[i].prefix(1).uppercased() + EQ.bandHints[i].dropFirst())
+            } else {
+                Text(currentName)
+                Text(currentNote)
+            }
         }
         .animation(.easeOut(duration: 0.15), value: band)
-        .animation(.easeOut(duration: 0.15), value: listening)
         .accessibilityElement(children: .combine)
     }
 
-    private var fieldDivider: some View {
-        Rectangle().fill(p.text.opacity(0.14)).frame(width: 1, height: 34)
-    }
-
-    /// One preset in the list: its little curve, its name, one plain line; a tick when it's playing.
-    private func presetRow(_ name: String, gains: [Float], note: String, shown: String? = nil) -> some View {
+    /// One preset in the list, a standard form row: its little curve as a leading accessory, its
+    /// name and one plain line, and a checkmark when it's the one playing. Click to use it.
+    private func presetRow(_ name: String, shown: String? = nil, gains: [Float], note: String) -> some View {
         let on = player.eqEnabled && player.eqActivePreset == name
         return Button {
             withAnimation(.spring(duration: 0.45, bounce: 0.2)) { player.selectEQPreset(name, enable: true) }
         } label: {
-            HStack(spacing: Space.s3) {
+            HStack(spacing: 10) {
                 MiniCurve(gains: gains)
-                    .stroke(p.text.opacity(on ? 1 : 0.6), style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
-                    .padding(.horizontal, 4).padding(.vertical, 5)
-                    .frame(width: 44, height: 28)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(p.text.opacity(0.05)))
+                    .stroke(on ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary),
+                            style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
+                    .padding(.horizontal, 3).padding(.vertical, 4)
+                    .frame(width: 34, height: 22)
+                    .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(.quaternary))
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(shown ?? name).font(.uiCallout.weight(on ? .semibold : .regular)).foregroundStyle(p.text)
-                    Text(note).font(.uiCaption).foregroundStyle(p.muted)
+                    Text(shown ?? name)
+                    Text(note).font(.caption).foregroundStyle(.secondary)
                 }
-                .lineLimit(1)
-                Spacer(minLength: Space.s2)
+                Spacer(minLength: 8)
                 Image(systemName: "checkmark")
-                    .font(.uiCallout.weight(.semibold)).foregroundStyle(p.text)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.tint)
                     .opacity(on ? 1 : 0)
+                    .accessibilityHidden(true)
             }
-            .padding(.horizontal, Space.s2)
-            .frame(minHeight: 42)
             .contentShape(Rectangle())
         }
-        .buttonStyle(PresetRowStyle())
+        .buttonStyle(.plain)
         .accessibilityAddTraits(on ? [.isSelected] : [])
         .accessibilityHint(note)
-    }
-}
-
-/// A preset row: a soft highlight under the pointer, a little darker while pressed.
-private struct PresetRowStyle: ButtonStyle {
-    @Environment(\.palette) private var p
-    @State private var hover = false
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(p.text.opacity(configuration.isPressed ? 0.10 : hover ? 0.06 : 0)))
-            .onHover { hover = $0 }
-            .animation(.easeOut(duration: 0.12), value: hover)
     }
 }
 
