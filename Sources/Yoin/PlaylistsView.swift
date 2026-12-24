@@ -1631,6 +1631,13 @@ struct SetSpineCard: View {
     @State private var tint: Color?
 
     private static let gap: CGFloat = 0.5
+
+    /// The spines' back corners, in the crate's proportion: its 3 pt radius on a spine 0.035 of a
+    /// 312 pt sleeve is about a quarter of the spine's thickness.
+    private var corner: CGFloat { spine * 0.25 }
+    private var spineShape: UnevenRoundedRectangle {
+        UnevenRoundedRectangle(topLeadingRadius: corner, topTrailingRadius: corner, style: .continuous)
+    }
     /// The shortest strip that still carries the set's name; less is shared out between the spines.
     private static let nameMinimum: CGFloat = 10
     /// Height of the "+N more" line.
@@ -1669,11 +1676,11 @@ struct SetSpineCard: View {
             VStack(spacing: gap) {
                 if overflow { moreLine(count - pile.count) }
                 ForEach(pile.reversed()) { album in
-                    SleeveSpine(album: album)
+                    SleeveSpine(album: album, corner: corner)
                         .frame(width: side, height: spine)
                 }
                 if count == 0 {
-                    StackDeck.spineShape
+                    spineShape
                         .strokeBorder(p.muted2.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
                         .frame(width: side, height: spine)
                 }
@@ -1729,7 +1736,7 @@ struct SetSpineCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 6)
             .frame(width: side, height: max(spine, Self.moreHeight))
-            .background(StackDeck.spineShape.fill(p.text.opacity(0.1)))
+            .background(spineShape.fill(p.text.opacity(0.1)))
     }
 }
 #endif
