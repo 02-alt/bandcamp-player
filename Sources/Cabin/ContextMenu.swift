@@ -442,7 +442,7 @@ func nowPlayingTrackMenuItems(for track: Track, state: AppState, player: PlayerE
 
 /// The full-screen player's right-click menu (First Listen): the playing track's
 /// actions — or, before anything plays, the shown album's — plus the effects rows. Without the
-/// album fallback, a not-yet-started player offered only "Art Mode".
+/// album fallback, a not-yet-started player offered almost nothing.
 @MainActor
 func playerScreenMenuItems(track: Track?, album: Album?, state: AppState, player: PlayerEngine) -> [AppMenuItem] {
     if let track { return nowPlayingTrackMenuItems(for: track, state: state, player: player, includeEffects: true) }

@@ -667,7 +667,7 @@ private struct FirstListenScreen: View {
             editorialLayout(size)
         } else {
         ZStack {
-            // The shared ambient background (same as the main window, Now Playing and Art mode).
+            // The shared ambient background (same as the main window and Now Playing).
             AmbientBackground(album: source, palette: p, tint: ambientTint)
 
             // Centre column stays truly centred; the side panels hang off the edges so a missing
@@ -719,7 +719,7 @@ private struct FirstListenScreen: View {
         .overlay(alignment: .topTrailing) { if !laptop && !nativeButtons { closeButton } }
         // Desktop size: close + mini player float below the title bar as larger native glass buttons.
         .overlay(alignment: .topLeading) { if nativeButtons { floatingWindowButtons } }
-        .toolbar { if laptop && !player.artMode { smallToolbar } }   // Art mode covers the window
+        .toolbar { if laptop { smallToolbar } }
         .overlay(alignment: .bottom) {
             // Left "Notes" pill opens the tabbed card; right "Lyrics" pill opens the synced column.
             // The heart stays dead-centre; equal-width side groups keep it from shifting, and a pill
@@ -835,12 +835,8 @@ private struct FirstListenScreen: View {
     /// bottom "Lyrics" pill, so it's no longer here.
     private func firstListenMenuItems() -> [AppMenuItem] {
         var items = playerScreenMenuItems(track: player.current, album: source, state: state, player: player)
-        // Art mode (fullscreen cover).
-        if !items.isEmpty { items.append(.divider()) }
-        items.append(AppMenuItem(title: "Art Mode", systemImage: "photo.artframe") {
-            withAnimation(.easeInOut(duration: 0.3)) { player.artMode = true }
-        })
         if let track = player.current {
+            if !items.isEmpty { items.append(.divider()) }
             items.append(AppMenuItem(title: "Share Now Playing", systemImage: "square.and.arrow.up") {
                 state.shareNowPlaying(track, palette: p)
             })
@@ -1161,7 +1157,7 @@ private struct FirstListenScreen: View {
             .opacity(appeared ? 1 : 0)
         }
         .frame(width: size.width, height: size.height)
-        .toolbar { if !player.artMode { smallToolbar } }   // Art mode covers the window
+        .toolbar { smallToolbar }
         .overlay(alignment: .bottomTrailing) { panelSwitch }
         .animation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.88), value: openPanel)
     }
@@ -1193,7 +1189,7 @@ private struct FirstListenScreen: View {
     }
 
     @ViewBuilder private var backdrop: some View {
-        // The shared ambient background (same as the main window, Now Playing and Art mode).
+        // The shared ambient background (same as the main window and Now Playing).
         AmbientBackground(album: source, palette: p, tint: ambientTint)
     }
 

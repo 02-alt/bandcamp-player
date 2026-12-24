@@ -94,6 +94,8 @@ struct SettingsView: View {
                     // Profile, recap link and Listening Stats live in the header's profile drawer now.
                 // Appearance — visual theme picker.
                 card("Appearance", icon: "paintbrush") {
+                    // Light / Auto are off pending the light-mode redesign (AppState.lightModeEnabled).
+                    if AppState.lightModeEnabled {
                     HStack(spacing: Space.s3) {
                         choiceTile(title: "Light", subtitle: "Always light", selected: state.appearanceMode == .light) {
                             themePreview(.light)
@@ -106,6 +108,7 @@ struct SettingsView: View {
                         } action: { state.appearanceMode = .system }
                     }
                     Divider().overlay(p.edgeSoft)
+                    }
                     toggleRow("Ambient cover theming", isOn: $ambientTheming)
                     note("Tints the background glow with a colour pulled from the now-playing cover, in the app and on share cards.")
                 }

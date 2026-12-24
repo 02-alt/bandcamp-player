@@ -130,7 +130,7 @@ enum AmbientColor {
     }
 }
 
-/// The ONE ambient background, shared by the main window, Now Playing and Art mode so they
+/// The ONE ambient background, shared by the main window and Now Playing so they
 /// always match: the playing album's bespoke skin when it has one, else the page with the
 /// cover-tinted glow (two soft blobs + a faint wash), else neutral blobs. Each screen used to
 /// build its own (different glow strengths, a blurred-cover layer, different skin scrims), so
@@ -160,7 +160,7 @@ struct AmbientBackground: View {
         } else if p.scheme == .light, themed {
             LitWall(tint: ambient == nil ? nil : state.wallTint).ignoresSafeArea()
         } else {
-            // The "deep" look (from the original Art mode): near-black page, two cover-coloured
+            // The "deep" look (from the original fullscreen cover mode): near-black page, two cover-coloured
             // glows, a faint blurred copy of the cover for texture, then a dark veil over it all —
             // the colour reads as a soft glow in the middle with darker, vignetted edges.
             ZStack {

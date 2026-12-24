@@ -150,11 +150,11 @@ struct CabinApp: App {
                     player.currentGenre = { [weak state] in state?.nowPlayingAlbum?.genre }
                     if player.vinylCrackle { player.applyCrackle() }
                     // Screenshot/QA hook: CABIN_NP=1 starts the first album (or CABIN_ALBUM=<title>) and
-                    // opens Now Playing; CABIN_NP=art opens Art mode instead, CABIN_NP=bar leaves it docked.
+                    // opens Now Playing; CABIN_NP=bar leaves it docked.
                     let env = ProcessInfo.processInfo.environment
                     // CABIN_FLIP=<seconds>: flip Light/Dark once after that delay, without saving the
                     // choice — to check every control follows a live appearance switch.
-                    if let d = env["CABIN_FLIP"].flatMap(Double.init) {
+                    if AppState.lightModeEnabled, let d = env["CABIN_FLIP"].flatMap(Double.init) {
                         DispatchQueue.main.asyncAfter(deadline: .now() + d) {
                             withAnimation(.easeInOut(duration: 0.25)) { state.scheme = state.scheme == .dark ? .light : .dark }
                         }
@@ -167,7 +167,7 @@ struct CabinApp: App {
                         state.play(a, on: player)
                         // …and brings it to the front of the crate, so the playing mark shows.
                         if let i = state.visibleAlbums.firstIndex(where: { $0.id == a.id }) { state.front = i }
-                        if np == "art" { player.artMode = true } else if np != "bar" { player.expanded = true }
+                        if np != "bar" { player.expanded = true }
                         // Paused, so screenshots stay silent (volume would persist to the real app).
                         for delay in [0.4, 1.5, 3.0] {
                             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { if player.isPlaying { player.toggle() } }
@@ -702,11 +702,20 @@ final class AppState: ObservableObject {
     /// Measured height of the docked player bar, so screens that scroll behind it (the album
     /// tracklist) know how much bottom clearance to add. 0 while the bar is hidden.
     @Published var playerBarHeight: CGFloat = 0
+    /// Light ("white" / Plaster) mode is off pending its redesign: the app always runs dark,
+    /// whatever macOS or the saved choice says, and Settings hides the picker. The light palette and
+    /// the picker stay in place — flip this to bring them back.
+    static let lightModeEnabled = false
     /// Light / Dark / follow macOS. Persisted; Dark stays the default look for a fresh install.
     enum AppearanceMode: String, CaseIterable { case system, light, dark }
-    @Published var appearanceMode: AppearanceMode =
-        AppearanceMode(rawValue: UserDefaults.standard.string(forKey: "cabin.appearance") ?? "") ?? .dark {
+    /// The saved choice, or Dark while light mode is off (a saved Light / Auto is ignored, not erased).
+    private static var savedAppearance: AppearanceMode {
+        guard lightModeEnabled else { return .dark }
+        return AppearanceMode(rawValue: UserDefaults.standard.string(forKey: "cabin.appearance") ?? "") ?? .dark
+    }
+    @Published var appearanceMode: AppearanceMode = AppState.savedAppearance {
         didSet {
+            guard Self.lightModeEnabled || appearanceMode == .dark else { appearanceMode = .dark; return }
             UserDefaults.standard.set(appearanceMode.rawValue, forKey: "cabin.appearance")
             withAnimation(.easeInOut(duration: 0.25)) { resolveScheme() }
             applyAppAppearance()   // Light ⇄ Auto can leave `scheme` unchanged
@@ -714,9 +723,11 @@ final class AppState: ObservableObject {
     }
     /// The concrete scheme in effect (what `Palette` is built from) — `appearanceMode` resolved
     /// against the system setting.
-    @Published var scheme: ColorScheme = AppState.resolvedScheme(
-        AppearanceMode(rawValue: UserDefaults.standard.string(forKey: "cabin.appearance") ?? "") ?? .dark) {
-        didSet { applyAppAppearance() }
+    @Published var scheme: ColorScheme = AppState.resolvedScheme(AppState.savedAppearance) {
+        didSet {
+            guard Self.lightModeEnabled || scheme == .dark else { scheme = .dark; return }
+            applyAppAppearance()
+        }
     }
     /// The app-wide AppKit appearance, kept in step with `scheme`. `.preferredColorScheme` only
     /// reaches the main window; everything in its own window — the menu-bar dropdown, the mini
@@ -2928,6 +2939,7 @@ final class AppState: ObservableObject {
     }
 
     func toggleScheme() {
+        guard Self.lightModeEnabled else { return }
         appearanceMode = (scheme == .dark) ? .light : .dark
     }
 

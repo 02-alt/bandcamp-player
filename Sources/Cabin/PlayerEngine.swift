@@ -84,8 +84,6 @@ final class PlayerEngine: ObservableObject {
     }
     /// Whether the full-window Now Playing screen is showing.
     @Published var expanded = false
-    /// Whether the fullscreen "art mode" (screensaver-style cover display) is showing.
-    @Published var artMode = false
 
     // MARK: Slowed + Reverb (DJ mode — varispeed speed + separate pitch shift + reverb tail)
     /// When on, local tracks play via the varispeed engine so `speed` bends tempo *and*
