@@ -422,7 +422,7 @@ struct SettingsView: View {
                         .contentTransition(.symbolEffect(.replace))
                 }
                 Toggle(isOn: $shareWithName) {
-                    Label("Include my name when sharing", systemImage: "person.text.rectangle").settingsTile()
+                    Label("Include my name when sharing", systemImage: "person.text.rectangle").settingsIcon()
                 }
             } header: { SettingsHeader("You") } footer: {
                 Text("Share copies a private link — your listening data rides inside the URL, so nothing is uploaded.")
@@ -444,7 +444,7 @@ struct SettingsView: View {
                     LabeledContent {
                         Text(state.isConnected ? "Connected" : "Not connected").foregroundStyle(p.muted)
                     } label: {
-                        Label("Bandcamp", systemImage: "link").settingsTile()
+                        Label("Bandcamp", systemImage: "link").settingsIcon()
                     }
                 }
                 Button { importingMusic = true } label: { Label("Import music", systemImage: "square.and.arrow.down") }
@@ -454,7 +454,7 @@ struct SettingsView: View {
                     LabeledContent {
                         if cloudPendingCount > 0 { Text("\(cloudPendingCount)").foregroundStyle(p.muted) }
                     } label: {
-                        Label("Songs from your Mac", systemImage: "icloud.and.arrow.down").settingsTile()
+                        Label("Songs from your Mac", systemImage: "icloud.and.arrow.down").settingsIcon()
                     }
                 }
                 NavigationLink { LazyView { downloadsScreen } } label: { Label("Downloads", systemImage: "arrow.down.circle") }
@@ -468,7 +468,7 @@ struct SettingsView: View {
             }
 
             Section {
-                Toggle(isOn: $statsSync) { Label("Share stats & profile", systemImage: "icloud").settingsTile() }
+                Toggle(isOn: $statsSync) { Label("Share stats & profile", systemImage: "icloud").settingsIcon() }
                     .onChange(of: statsSync) { _, on in if on { state.syncStats() } }
             } footer: {
                 Text("Your listening history, name and photo stay in step with Cabin on your Macs through your private iCloud — so recaps, play counts and stats include every device. Songs aren't included.")
@@ -1014,37 +1014,35 @@ struct SettingsView: View {
 
 extension View {
     /// Settings and its pages: the system grouped Form on Cabin's background, each row's symbol in
-    /// a grey tile (the iOS Settings pattern, monochrome), and switches that read when on.
+    /// a fixed column, and switches that read when on.
     func settingsForm() -> some View {
-        labelStyle(SettingsTileLabelStyle())
+        labelStyle(SettingsIconLabelStyle())
             .toggleStyle(SettingsSwitchStyle())
             .cabinPage()
     }
 
     /// For a Label inside a Toggle or LabeledContent, which restyle their labels themselves.
-    func settingsTile() -> some View { labelStyle(SettingsTileLabelStyle()) }
+    func settingsIcon() -> some View { labelStyle(SettingsIconLabelStyle()) }
 }
 
-/// A row's SF Symbol in a small rounded-square tile, like the system Settings app, in Cabin's
-/// greys instead of colours. The tile and glyph scale with Dynamic Type; the row separator starts
-/// at the title, as in Settings.
-struct SettingsTileLabelStyle: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View { SettingsTileLabel(configuration: configuration) }
+/// A row's SF Symbol on its own (no tile), one step above the body text, centred in a fixed
+/// column so every title lines up. Both scale with Dynamic Type; the row separator starts at the
+/// title, as in Settings.
+struct SettingsIconLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View { SettingsIconLabel(configuration: configuration) }
 }
 
-private struct SettingsTileLabel: View {
+private struct SettingsIconLabel: View {
     let configuration: LabelStyleConfiguration
     @Environment(\.palette) private var p
-    @ScaledMetric(relativeTo: .body) private var side: CGFloat = 29
+    @ScaledMetric(relativeTo: .title3) private var column: CGFloat = 30
 
     var body: some View {
         HStack(spacing: 14) {
             configuration.icon
-                .font(.system(size: side * 0.55, weight: .medium))
+                .font(.title3)
                 .foregroundStyle(p.text)
-                .frame(width: side, height: side)
-                .background(RoundedRectangle(cornerRadius: side * 0.26, style: .continuous)
-                    .fill(p.text.opacity(0.16)))
+                .frame(width: column)
                 .accessibilityHidden(true)
             configuration.title
                 .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
