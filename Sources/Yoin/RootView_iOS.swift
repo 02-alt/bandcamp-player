@@ -131,7 +131,7 @@ struct RootView_iOS: View {
             case "search": tab = .search
             case "playlists": tab = .playlists
             case "wishlist": tab = .wishlist
-            case "profile", "settings": peopleTab = .profile; peopleShown = true
+            case "profile", "settings", "settings-page": peopleTab = .profile; peopleShown = true
             case "friends": peopleTab = .friends; peopleShown = true
             default: break
             }

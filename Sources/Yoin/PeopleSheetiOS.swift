@@ -14,6 +14,8 @@ struct PeopleSheet: View {
     @Environment(\.palette) private var p
     @Environment(\.dismiss) private var dismiss
     @State private var selectedFriend: Friend?
+    /// QA hook (YOIN_TAB=settings-page): push Settings as the sheet opens, for screenshots.
+    @State private var qaSettings = ProcessInfo.processInfo.environment["YOIN_TAB"] == "settings-page"
 
     private var friendsWithNews: Int {
         state.isConnected ? state.friends.filter { state.friendHasNew($0.id) }.count : 0
@@ -48,6 +50,7 @@ struct PeopleSheet: View {
                 ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
             }
             .navigationDestination(item: $selectedFriend) { FriendDetailView(friend: $0) }
+            .navigationDestination(isPresented: $qaSettings) { SettingsView() }
         }
         .environment(\.palette, p)
     }
