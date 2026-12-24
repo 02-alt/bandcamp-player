@@ -53,6 +53,10 @@ struct RootView_iOS: View {
         // still (set on the tabs alone, so the covers presented below don't inherit it).
         coverLayerC(coverLayerB(coverLayerA(
             tabs(p).environment(\.skinPaused, player.expanded || state.firstListenAlbum != nil), p), p), p)
+        // Text grows with the user's size up to here; the largest two sizes break most layouts.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility3)
+        // QA hook: YOIN_TYPESIZE=xLarge | xxxLarge | accessibility1… forces a text size (screenshots).
+        .modifier(QATypeSize())
         .sheet(isPresented: $state.queueOpen) {
             QueueView().environment(\.palette, p)
         }
@@ -736,7 +740,7 @@ struct RootView_iOS: View {
     /// Bandcamp Friday banner — shown atop the wishlist on the first Friday of the month.
     private var bandcampFridayBanner: some View {
         HStack(spacing: Space.s3) {
-            Image(systemName: "party.popper.fill").font(.system(size: 20)).foregroundStyle(pal.accent)
+            Image(systemName: "party.popper.fill").scaledFont(20).foregroundStyle(pal.accent)
             VStack(alignment: .leading, spacing: 2) {
                 Text("It's Bandcamp Friday").font(.uiTitle3.weight(.bold)).foregroundStyle(pal.text)
                 Text("Bandcamp waives its cut today — ~100% goes to the artists.")
@@ -755,7 +759,7 @@ struct RootView_iOS: View {
         VStack {
             if let notice = state.notice {
                 Text(notice)
-                    .font(.system(size: 13, weight: .semibold))
+                    .scaledFont(13, weight: .semibold)
                     .foregroundStyle(p.text)
                     .padding(.horizontal, Space.s4).padding(.vertical, Space.s3)
                     .background(.ultraThinMaterial, in: Capsule())
@@ -1215,8 +1219,8 @@ private struct LibraryFilterMenu: View {
             }
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: "square.grid.2x2.fill").font(.system(size: 12, weight: .semibold))
-                Text(currentLabel).font(.system(size: 15, weight: .semibold))
+                Image(systemName: "square.grid.2x2.fill").scaledFont(12, weight: .semibold)
+                Text(currentLabel).scaledFont(15, weight: .semibold)
             }
             .foregroundStyle(p.text)
             .padding(.vertical, 7).padding(.horizontal, 14)
@@ -1335,9 +1339,9 @@ extension View {
     @ViewBuilder
     func playerAccessory<C: View>(show: Bool, @ViewBuilder _ content: () -> C) -> some View {
         if #available(iOS 26.1, *) {
-            tabViewBottomAccessory(isEnabled: show) { content() }
+            tabViewBottomAccessory(isEnabled: show) { content().dynamicTypeSize(...DynamicTypeSize.xxxLarge) }
         } else if show {
-            tabViewBottomAccessory { content() }
+            tabViewBottomAccessory { content().dynamicTypeSize(...DynamicTypeSize.xxxLarge) }
         } else {
             self
         }
@@ -1413,12 +1417,12 @@ struct ExternalAlbumDetailView: View {
                     if !owners.isEmpty { OwnersMacaron(friends: owners, size: 40).padding(Space.s3) }
                 }
             VStack(spacing: 4) {
-                Text(album.title).font(.system(size: 22, weight: .bold)).kerning(-0.3)
+                Text(album.title).scaledFont(22, weight: .bold).kerning(-0.3)
                     .multilineTextAlignment(.center).foregroundStyle(p.text)
                 Button { state.openedArtistSourceURL = album.bandcampItemURL; state.openedArtist = album.artist } label: {
-                    Text(album.artist).font(.system(size: 15)).foregroundStyle(p.muted)
+                    Text(album.artist).scaledFont(15).foregroundStyle(p.muted)
                 }.buttonStyle(.plain)
-                Text(note).font(.system(size: 11, weight: .semibold)).kerning(0.5)
+                Text(note).scaledFont(11, weight: .semibold).kerning(0.5)
                     .foregroundStyle(p.muted2)
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .background(Capsule().fill(p.glassFill))
@@ -1457,7 +1461,7 @@ struct ExternalAlbumDetailView: View {
 
     private func pairLabel<L: View>(@ViewBuilder _ label: () -> L) -> some View {
         label()
-            .font(.system(size: 16, weight: .bold))
+            .scaledFont(16, weight: .bold)
             .lineLimit(1).minimumScaleFactor(0.8)
             .padding(.horizontal, Space.s4)
             .frame(maxWidth: .infinity, minHeight: 48)
@@ -1473,7 +1477,7 @@ struct ExternalAlbumDetailView: View {
                 OrbLoadingRow(text: "Loading tracks…", size: 64)
             } else if tracks.isEmpty {
                 Text("Couldn't load tracks for this album.")
-                    .font(.system(size: 13)).foregroundStyle(p.muted)
+                    .scaledFont(13).foregroundStyle(p.muted)
                     .frame(maxWidth: .infinity, minHeight: 120)
             } else {
                 VStack(spacing: 0) {
@@ -1515,10 +1519,10 @@ struct ExternalAlbumDetailView: View {
         if !meta.isEmpty || (extras?.about?.isEmpty == false) {
             VStack(alignment: .leading, spacing: Space.s2) {
                 if !meta.isEmpty {
-                    Text(meta.joined(separator: " · ")).font(.system(size: 13)).foregroundStyle(p.muted)
+                    Text(meta.joined(separator: " · ")).scaledFont(13).foregroundStyle(p.muted)
                 }
                 if let about = extras?.about, !about.isEmpty {
-                    Text(about).font(.system(size: 13)).foregroundStyle(p.text.opacity(0.9))
+                    Text(about).scaledFont(13).foregroundStyle(p.text.opacity(0.9))
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -1529,7 +1533,7 @@ struct ExternalAlbumDetailView: View {
     private func bioSection(_ bio: ArtistBio) -> some View {
         VStack(alignment: .leading, spacing: Space.s2) {
             SectionTitle(album.artist)
-            Text(bio.text).font(.system(size: 13)).foregroundStyle(p.text)
+            Text(bio.text).scaledFont(13).foregroundStyle(p.text)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1569,12 +1573,12 @@ struct PreviewWallView: View {
     var body: some View {
         VStack(spacing: Space.s5) {
             Image(systemName: "headphones")
-                .font(.system(size: 34, weight: .semibold)).foregroundStyle(p.accent)
+                .scaledFont(34, weight: .semibold).foregroundStyle(p.accent)
                 .padding(.top, Space.s6)
             VStack(spacing: Space.s2) {
-                Text("That's the preview").font(.system(size: 22, weight: .bold)).kerning(-0.3)
+                Text("That's the preview").scaledFont(22, weight: .bold).kerning(-0.3)
                 Text("You've heard a 30-second sample of “\(wall.title)”. Buy it on Bandcamp to hear the whole thing — almost all of it goes straight to \(wall.artist).")
-                    .font(.system(size: 15)).foregroundStyle(p.muted)
+                    .scaledFont(15).foregroundStyle(p.muted)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -1584,13 +1588,13 @@ struct PreviewWallView: View {
                 if let url = wall.url {
                     Button { openURL(url); dismiss() } label: {
                         Label("Buy on Bandcamp", systemImage: "bag.fill")
-                            .font(.system(size: 16, weight: .bold)).foregroundStyle(p.accentInk)
+                            .scaledFont(16, weight: .bold).foregroundStyle(p.accentInk)
                             .frame(maxWidth: .infinity).padding(.vertical, 14)
                             .background(Capsule().fill(p.accent))
                     }.buttonStyle(.plain)
                 }
                 Button { dismiss() } label: {
-                    Text("Maybe later").font(.system(size: 15, weight: .semibold))
+                    Text("Maybe later").scaledFont(15, weight: .semibold)
                         .foregroundStyle(p.muted).frame(maxWidth: .infinity).padding(.vertical, 12)
                 }.buttonStyle(.plain)
             }
@@ -1659,4 +1663,34 @@ extension View {
     }
 }
 
+#endif
+
+#if os(iOS)
+/// QA hook (YOIN_TYPESIZE): force a text size for screenshots, as if set in Settings — a trait
+/// override on the window scene, so sheets and full-screen covers follow it too.
+private struct QATypeSize: ViewModifier {
+    private static let category: UIContentSizeCategory? = {
+        switch ProcessInfo.processInfo.environment["YOIN_TYPESIZE"] {
+        case "xSmall": .extraSmall
+        case "small": .small
+        case "medium": .medium
+        case "large": .large
+        case "xLarge": .extraLarge
+        case "xxLarge": .extraExtraLarge
+        case "xxxLarge": .extraExtraExtraLarge
+        case "accessibility1": .accessibilityMedium
+        case "accessibility2": .accessibilityLarge
+        case "accessibility3": .accessibilityExtraLarge
+        default: nil
+        }
+    }()
+    func body(content: Content) -> some View {
+        content.onAppear {
+            guard let c = Self.category else { return }
+            for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+                scene.traitOverrides.preferredContentSizeCategory = c
+            }
+        }
+    }
+}
 #endif

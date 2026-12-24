@@ -109,15 +109,15 @@ struct QueueView: View {
         HStack(spacing: Space.s3) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(player.current?.title ?? "Not playing")
-                    .font(.system(size: 17, weight: .semibold)).foregroundStyle(p.text).lineLimit(1)
+                    .scaledFont(17, weight: .semibold).foregroundStyle(p.text).lineLimit(1)
                 Text(player.current?.artist ?? "")
-                    .font(.system(size: 14)).foregroundStyle(p.muted).lineLimit(1)
+                    .scaledFont(14).foregroundStyle(p.muted).lineLimit(1)
             }
             Spacer(minLength: 0)
             if let track = player.current {
                 Button { state.toggleLikedSong(track) } label: {
                     Image(systemName: state.isLiked(track) ? "heart.fill" : "heart")
-                        .font(.system(size: 18)).foregroundStyle(state.isLiked(track) ? p.text : p.muted)
+                        .scaledFont(18).foregroundStyle(state.isLiked(track) ? p.text : p.muted)
                         .contentTransition(.symbolEffect(.replace))   // same heart as everywhere else
                         .symbolEffect(.bounce, value: state.isLiked(track))
                 }.buttonStyle(.soft(press: Press.small))
@@ -128,7 +128,7 @@ struct QueueView: View {
                             Label(item.title, systemImage: item.systemImage) } }
                     }
                 } label: {
-                    Image(systemName: "ellipsis").font(.system(size: 18, weight: .semibold)).foregroundStyle(p.text)
+                    Image(systemName: "ellipsis").scaledFont(18, weight: .semibold).foregroundStyle(p.text)
                         .frame(width: 32, height: 32)
                         .contentShape(Rectangle().inset(by: -6))   // 44 pt touch target
                 }
@@ -146,7 +146,7 @@ struct QueueView: View {
 
     private func pill(_ icon: String, on: Bool, _ action: @escaping () -> Void) -> some View {
         Button { action(); Haptics.selection() } label: {
-            Image(systemName: icon).font(.system(size: 15, weight: .semibold))
+            Image(systemName: icon).scaledFont(15, weight: .semibold)
                 .foregroundStyle(on ? p.accentInk : p.text)
                 .frame(width: 64, height: 34)
                 .background(Capsule().fill(on ? p.accent : p.glassFill))
@@ -161,11 +161,11 @@ struct QueueView: View {
     private var playingNextList: some View {
         VStack(alignment: .leading, spacing: Space.s2) {
             VStack(alignment: .leading, spacing: 1) {
-                Text("Playing Next").font(.system(size: 15, weight: .bold)).foregroundStyle(p.text)
-                Text(sourceLabel).font(.system(size: 12)).foregroundStyle(p.muted)
+                Text("Playing Next").scaledFont(15, weight: .bold).foregroundStyle(p.text)
+                Text(sourceLabel).scaledFont(12).foregroundStyle(p.muted)
             }
             if upNext.isEmpty {
-                Text("Nothing queued").font(.system(size: 13)).foregroundStyle(p.muted2)
+                Text("Nothing queued").scaledFont(13).foregroundStyle(p.muted2)
                     .frame(maxWidth: .infinity, minHeight: 80, alignment: .center)
             } else {
                 List {
@@ -216,18 +216,18 @@ struct QueueView: View {
                     Text(timeString(player.currentTime))
                     Spacer()
                     Text("-" + timeString(max(0, player.duration - player.currentTime)))
-                }.font(.system(size: 11, design: .monospaced)).foregroundStyle(p.muted2)
+                }.scaledFont(11, design: .monospaced).foregroundStyle(p.muted2)
             }
             HStack(spacing: Space.s7) {
-                Button { player.prev() } label: { Image(systemName: "backward.fill").font(.system(size: 22)) }
+                Button { player.prev() } label: { Image(systemName: "backward.fill").scaledFont(22) }
                 Button { player.toggle() } label: {
-                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 30))
+                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").scaledFont(30)
                         .contentTransition(.symbolEffect(.replace))
                 }
-                Button { player.next() } label: { Image(systemName: "forward.fill").font(.system(size: 22)) }
+                Button { player.next() } label: { Image(systemName: "forward.fill").scaledFont(22) }
             }.foregroundStyle(p.text).buttonStyle(.plain)
             HStack(spacing: Space.s3) {
-                Image(systemName: "speaker.fill").font(.system(size: 11)).foregroundStyle(p.text.opacity(0.6))
+                Image(systemName: "speaker.fill").scaledFont(11).foregroundStyle(p.text.opacity(0.6))
                 GeometryReader { g in
                     ZStack(alignment: .leading) {
                         Capsule().fill(p.text.opacity(0.22)).frame(height: 4)
@@ -239,7 +239,7 @@ struct QueueView: View {
                     })
                 }.frame(height: 16)
                 .accessibleVolumeBar(player)
-                Image(systemName: "speaker.wave.3.fill").font(.system(size: 11)).foregroundStyle(p.text.opacity(0.6))
+                Image(systemName: "speaker.wave.3.fill").scaledFont(11).foregroundStyle(p.text.opacity(0.6))
             }
         }
     }
@@ -267,17 +267,17 @@ struct QueueView: View {
     private var panel: some View {
         VStack(alignment: .leading, spacing: Space.s4) {
             HStack {
-                Text("Up Next").font(.system(size: 17, weight: .bold)).kerning(-0.3)
+                Text("Up Next").scaledFont(17, weight: .bold).kerning(-0.3)
                 Spacer()
                 if player.queue.count > 1 {
                     Button { player.clearQueue() } label: {
-                        Text("Clear").font(.system(size: 12, weight: .semibold)).foregroundStyle(p.muted)
+                        Text("Clear").scaledFont(12, weight: .semibold).foregroundStyle(p.muted)
                     }.buttonStyle(.soft)
                 }
                 IconButton(system: "xmark") { close() }
             }
             if player.queue.isEmpty {
-                Text("Nothing queued").font(.system(size: 13)).foregroundStyle(p.muted)
+                Text("Nothing queued").scaledFont(13).foregroundStyle(p.muted)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List {
@@ -315,24 +315,29 @@ private struct QueueRow: View {
     @State private var hovering = false
 
     var body: some View {
+        // Capped: a dense row / fixed layout that breaks past this text size.
+        rowBody.dynamicTypeSize(...DynamicTypeSize.accessibility2)
+    }
+
+    @ViewBuilder private var rowBody: some View {
         Button(action: onTap) {
             HStack(spacing: Space.s3) {
                 cover
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(track.title).font(.system(size: 15, weight: isCurrent ? .bold : .medium))
+                    Text(track.title).scaledFont(15, weight: isCurrent ? .bold : .medium)
                         .foregroundStyle(isCurrent ? p.text : p.text).lineLimit(1)
-                    Text(track.artist).font(.system(size: 12)).foregroundStyle(p.muted).lineLimit(1)
+                    Text(track.artist).scaledFont(12).foregroundStyle(p.muted).lineLimit(1)
                 }
                 Spacer(minLength: 0)
                 if playing {
-                    Image(systemName: "speaker.wave.2.fill").font(.system(size: 11)).foregroundStyle(p.muted)
+                    Image(systemName: "speaker.wave.2.fill").scaledFont(11).foregroundStyle(p.muted)
                 } else if hovering, let onRemove {
                     Button(action: onRemove) {
-                        Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(p.muted)
+                        Image(systemName: "xmark").scaledFont(10, weight: .bold).foregroundStyle(p.muted)
                             .frame(width: 22, height: 22).background(Circle().fill(p.glassFill))
                     }.buttonStyle(.soft)
                 } else if showHandle {
-                    Image(systemName: "line.3.horizontal").font(.system(size: 15)).foregroundStyle(p.muted2)
+                    Image(systemName: "line.3.horizontal").scaledFont(15).foregroundStyle(p.muted2)
                 }
             }
             .padding(.vertical, 5).padding(.horizontal, Space.s2)

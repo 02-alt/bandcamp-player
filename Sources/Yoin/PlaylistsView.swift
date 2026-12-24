@@ -215,7 +215,7 @@ struct PlaylistsView: View {
             Button { state.selectedPlaylistID = AppState.likedSongsID } label: {
                 RoundedRectangle(cornerRadius: CoverGrid.corner, style: .continuous).fill(p.glassFill)
                     .overlay {
-                        Image(systemName: "heart.fill").font(.system(size: side * 0.26, weight: .semibold))
+                        Image(systemName: "heart.fill").scaledFont(side * 0.26, weight: .semibold)
                             .foregroundStyle(p.muted)
                     }
                     .overlay(RoundedRectangle(cornerRadius: CoverGrid.corner, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
@@ -244,15 +244,15 @@ struct PlaylistsView: View {
                 RoundedRectangle(cornerRadius: CoverGrid.corner, style: .continuous)
                     .strokeBorder(p.edgeSoft, style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
                     .overlay {
-                        Image(systemName: "plus").font(.system(size: 28, weight: .semibold)).foregroundStyle(p.muted)
+                        Image(systemName: "plus").scaledFont(28, weight: .semibold).foregroundStyle(p.muted)
                     }
                     .frame(width: side, height: side)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0))
             VStack(alignment: .leading, spacing: 1) {
-                Text("New set").font(.system(size: 15, weight: .semibold)).foregroundStyle(p.text)
-                Text("A box of whole albums").font(.system(size: 13)).foregroundStyle(p.muted).lineLimit(1)
+                Text("New set").scaledFont(15, weight: .semibold).foregroundStyle(p.text)
+                Text("A box of whole albums").scaledFont(13).foregroundStyle(p.muted).lineLimit(1)
             }
         }
         .frame(width: side, alignment: .leading)
@@ -265,15 +265,15 @@ struct PlaylistsView: View {
                 RoundedRectangle(cornerRadius: CoverGrid.corner, style: .continuous)
                     .strokeBorder(p.edgeSoft, style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
                     .overlay {
-                        Image(systemName: "plus").font(.system(size: 28, weight: .semibold)).foregroundStyle(p.muted)
+                        Image(systemName: "plus").scaledFont(28, weight: .semibold).foregroundStyle(p.muted)
                     }
                     .frame(width: side, height: side)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0))
             VStack(alignment: .leading, spacing: 1) {
-                Text("New playlist").font(.system(size: 15, weight: .semibold)).foregroundStyle(p.text)
-                Text("Or long-press any song").font(.system(size: 13)).foregroundStyle(p.muted).lineLimit(1)
+                Text("New playlist").scaledFont(15, weight: .semibold).foregroundStyle(p.text)
+                Text("Or long-press any song").scaledFont(13).foregroundStyle(p.muted).lineLimit(1)
             }
         }
         .frame(width: side, alignment: .leading)
@@ -302,8 +302,8 @@ struct PlaylistsView: View {
             VStack(alignment: .leading, spacing: Space.s2) {
                 StationArt(covers: s.covers, side: side, live: live, starting: state.radioStarting == s.seed)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(s.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(p.text).lineLimit(1)
-                    Text(s.subtitle).font(.system(size: 12)).foregroundStyle(p.muted)
+                    Text(s.title).scaledFont(15, weight: .semibold).foregroundStyle(p.text).lineLimit(1)
+                    Text(s.subtitle).scaledFont(12).foregroundStyle(p.muted)
                         .lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading)
                 }
             }
@@ -332,7 +332,7 @@ struct PlaylistsView: View {
                                startPoint: .top, endPoint: .bottom)
                 if let rule = pl.smart {
                     Label(rule.blurb, systemImage: rule.symbol)
-                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(.white.opacity(0.85))
+                        .scaledFont(12, weight: .semibold).foregroundStyle(.white.opacity(0.85))
                         .lineLimit(1)
                         .padding(Space.s4)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -342,9 +342,9 @@ struct PlaylistsView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .shadow(color: .black.opacity(0.4), radius: 8, y: 4)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(pl.name).font(.system(size: 18, weight: .bold)).foregroundStyle(.white)
+                        Text(pl.name).scaledFont(18, weight: .bold).foregroundStyle(.white)
                             .lineLimit(2).multilineTextAlignment(.leading)
-                        Text(pl.itemCountLabel).font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.7))
+                        Text(pl.itemCountLabel).scaledFont(12, weight: .medium).foregroundStyle(.white.opacity(0.7))
                     }
                     Spacer(minLength: 44)
                 }
@@ -430,7 +430,7 @@ struct PlaylistsView: View {
     /// Round ▶ that plays a record without opening it.
     private func playBubble(dark: Bool, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: "play.fill").font(.system(size: 14, weight: .bold))
+            Image(systemName: "play.fill").scaledFont(14, weight: .bold)
                 .foregroundStyle(dark ? .white : .black)
                 .frame(width: 38, height: 38)
                 .background(Circle().fill(dark ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(Color.white)))
@@ -444,16 +444,16 @@ struct PlaylistsView: View {
     private func emptyCard(_ title: String, detail: String, symbol: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: Space.s4) {
-                Image(systemName: symbol).font(.system(size: 22, weight: .semibold)).foregroundStyle(p.accent)
+                Image(systemName: symbol).scaledFont(22, weight: .semibold).foregroundStyle(p.accent)
                     .frame(width: 52, height: 52)
                     .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(p.accent.opacity(0.14)))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.system(size: 16, weight: .semibold)).foregroundStyle(p.text)
-                    Text(detail).font(.system(size: 13)).foregroundStyle(p.muted)
+                    Text(title).scaledFont(16, weight: .semibold).foregroundStyle(p.text)
+                    Text(detail).scaledFont(13).foregroundStyle(p.muted)
                         .fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading)
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "plus").font(.system(size: 15, weight: .bold)).foregroundStyle(p.muted2)
+                Image(systemName: "plus").scaledFont(15, weight: .bold).foregroundStyle(p.muted2)
             }
             .padding(Space.s4)
             .background(RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -494,7 +494,7 @@ struct PlaylistsView: View {
     private var rail: some View {
         VStack(alignment: .leading, spacing: Space.s3) {
             HStack {
-                Text("Playlists").font(.system(size: 18, weight: .bold)).kerning(-0.3)
+                Text("Playlists").scaledFont(18, weight: .bold).kerning(-0.3)
                 Spacer()
                 Menu {
                     Button {
@@ -508,7 +508,7 @@ struct PlaylistsView: View {
                         state.renamingPlaylistID = s.id
                     } label: { Label("New set", systemImage: "square.grid.2x2") }
                 } label: {
-                    Image(systemName: "plus").font(.system(size: 13, weight: .semibold))
+                    Image(systemName: "plus").scaledFont(13, weight: .semibold)
                         .foregroundStyle(p.text).frame(width: 30, height: 30)
                         .glass(in: Circle(), interactive: true)
                 }
@@ -524,7 +524,7 @@ struct PlaylistsView: View {
                 let gesture = "Long-press"
                 #endif
                 Text("No playlists yet.\n\(gesture) any album →\n“Add to playlist”.")
-                    .font(.system(size: 12)).foregroundStyle(p.muted2)
+                    .scaledFont(12).foregroundStyle(p.muted2)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, Space.s2).padding(.top, Space.s3)
                 Spacer()
@@ -545,9 +545,9 @@ struct PlaylistsView: View {
 
     private var emptyDetail: some View {
         VStack(spacing: Space.s3) {
-            Image(systemName: "music.note.list").font(.system(size: 34)).foregroundStyle(p.muted2)
+            Image(systemName: "music.note.list").scaledFont(34).foregroundStyle(p.muted2)
             Text("Create a playlist to get started")
-                .font(.system(size: 14, weight: .medium)).foregroundStyle(p.muted)
+                .scaledFont(14, weight: .medium).foregroundStyle(p.muted)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -567,13 +567,13 @@ private struct PlaylistRailRow: View {
             HStack(spacing: Space.s3) {
                 PlaylistMosaic(tracks: playlist.coverTracks, side: 40, custom: playlist.coverImageData)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(playlist.name).font(.system(size: 13, weight: .semibold))
+                    Text(playlist.name).scaledFont(13, weight: .semibold)
                         .foregroundStyle(p.text).lineLimit(1)
                     HStack(spacing: 4) {
                         Image(systemName: playlist.kind == .set ? "square.grid.2x2" : "music.note.list")
-                            .font(.system(size: 9, weight: .semibold)).foregroundStyle(p.muted2)
+                            .scaledFont(9, weight: .semibold).foregroundStyle(p.muted2)
                         Text(playlist.itemCountLabel)
-                            .font(.system(size: 11)).foregroundStyle(p.muted2)
+                            .scaledFont(11).foregroundStyle(p.muted2)
                     }
                 }
                 Spacer(minLength: 0)
@@ -648,12 +648,12 @@ private struct PlaylistDetail: View {
                          : isLikedAlbums ? "No liked albums yet"
                          : playlist.isSmart ? "Nothing here yet"
                          : playlist.kind == .set ? "This set is empty" : "This playlist is empty")
-                        .font(.system(size: 15, weight: .medium)).foregroundStyle(p.muted)
+                        .scaledFont(15, weight: .medium).foregroundStyle(p.muted)
                     Text(isLikedList ? "Tap the heart on any song to save it here."
                          : isLikedAlbums ? "Tap the heart on any album to save it here."
                          : playlist.isSmart ? "It fills in automatically as you listen."
                          : playlist.kind == .set ? "Long-press an album → “Add to set”." : "Long-press an album → “Add to playlist”.")
-                        .font(.system(size: 13)).foregroundStyle(p.muted2)
+                        .scaledFont(13).foregroundStyle(p.muted2)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if playlist.kind == .set {
@@ -806,28 +806,28 @@ private struct PlaylistDetail: View {
             .animation(.easeInOut(duration: 0.3), value: nowSpinning?.id)
 
             VStack(spacing: 4) {
-                Text(playlist.name).font(.system(size: 24, weight: .bold)).kerning(-0.4)
+                Text(playlist.name).scaledFont(24, weight: .bold).kerning(-0.4)
                     .foregroundStyle(p.text).multilineTextAlignment(.center).lineLimit(2)
                 if let cur = nowSpinning {
                     Label("\(cur.title) · \(cur.artist)", systemImage: "music.note")
-                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(p.accent)
+                        .scaledFont(13, weight: .semibold).foregroundStyle(p.accent)
                         .lineLimit(1)
                 } else {
                     Text(playlist.itemCountLabel)
-                        .font(.system(size: 14)).foregroundStyle(p.muted)
+                        .scaledFont(14).foregroundStyle(p.muted)
                 }
             }
             HStack(spacing: Space.s3) {
                 Button { play() } label: {
                     Label("Play", systemImage: "play.fill")
-                        .font(.system(size: 17, weight: .bold)).foregroundStyle(p.accentInk)
+                        .scaledFont(17, weight: .bold).foregroundStyle(p.accentInk)
                         .frame(maxWidth: .infinity).padding(.vertical, 15)
                         .background(Capsule().fill(p.accent))
                 }
                 .buttonStyle(.plain).disabled(playlist.isEmpty)
                 Button { play(shuffled: true) } label: {
                     Image(systemName: "shuffle")
-                        .font(.system(size: 17, weight: .bold)).foregroundStyle(p.text)
+                        .scaledFont(17, weight: .bold).foregroundStyle(p.text)
                         .frame(width: 54, height: 54)
                         .background(Circle().fill(p.glassFill))
                         .overlay(Circle().strokeBorder(p.edgeSoft, lineWidth: 1))
@@ -887,9 +887,9 @@ private struct PlaylistDetail: View {
             if playlist.isEmpty {
                 VStack(spacing: Space.s2) {
                     Text(playlist.kind == .set ? "This set is empty" : "This playlist is empty")
-                        .font(.system(size: 14, weight: .medium)).foregroundStyle(p.muted)
+                        .scaledFont(14, weight: .medium).foregroundStyle(p.muted)
                     Text(playlist.kind == .set ? "Right-click an album → “Add to set”." : "Right-click an album → “Add to playlist”.")
-                        .font(.system(size: 12)).foregroundStyle(p.muted2)
+                        .scaledFont(12).foregroundStyle(p.muted2)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if playlist.kind == .set {
@@ -947,7 +947,7 @@ private struct PlaylistDetail: View {
                 .shadow(color: .black.opacity(0.4), radius: 16, y: 8)
                 .overlay(alignment: .bottomTrailing) {
                     Button { pickCover() } label: {
-                        Image(systemName: "camera.fill").font(.system(size: 11))
+                        Image(systemName: "camera.fill").scaledFont(11)
                             .foregroundStyle(p.accentInk)
                             .frame(width: 26, height: 26)
                             .background(Circle().fill(p.accent))
@@ -964,30 +964,30 @@ private struct PlaylistDetail: View {
                 }
             VStack(alignment: .leading, spacing: Space.s2) {
                 Text(playlist.kind == .set ? "SET" : "PLAYLIST")
-                    .font(.system(size: 11, weight: .bold)).kerning(1.5).foregroundStyle(p.muted2)
+                    .scaledFont(11, weight: .bold).kerning(1.5).foregroundStyle(p.muted2)
                 if isRenaming {
                     TextField("Playlist name", text: $draftName)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 30, weight: .bold)).kerning(-0.5)
+                        .scaledFont(30, weight: .bold).kerning(-0.5)
                         .foregroundStyle(p.text)
                         .focused($nameFocused)
                         .onSubmit { commitName() }
                         .onAppear { draftName = playlist.name; nameFocused = true }
                         .onChange(of: nameFocused) { _, focused in if !focused { commitName() } }
                 } else {
-                    Text(playlist.name).font(.system(size: 30, weight: .bold)).kerning(-0.5)
+                    Text(playlist.name).scaledFont(30, weight: .bold).kerning(-0.5)
                         .foregroundStyle(p.text).lineLimit(2)
                         .onTapGesture(count: 2) { state.renamingPlaylistID = playlist.id }
                         .accessibilityAction(named: "Rename") { state.renamingPlaylistID = playlist.id }
                 }
                 Text(playlist.itemCountLabel)
-                    .font(.system(size: 13)).foregroundStyle(p.muted)
+                    .scaledFont(13).foregroundStyle(p.muted)
 
                 HStack(spacing: Space.s3) {
                     Button { play() } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: "play.fill").font(.system(size: 12))
-                            Text("Play").font(.system(size: 13, weight: .bold))
+                            Image(systemName: "play.fill").scaledFont(12)
+                            Text("Play").scaledFont(13, weight: .bold)
                         }
                         .foregroundStyle(p.accentInk)
                         .padding(.vertical, 9).padding(.horizontal, Space.s5)
@@ -999,8 +999,8 @@ private struct PlaylistDetail: View {
                         play(shuffled: true)
                     } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: "shuffle").font(.system(size: 12))
-                            Text("Shuffle").font(.system(size: 13, weight: .bold))
+                            Image(systemName: "shuffle").scaledFont(12)
+                            Text("Shuffle").scaledFont(13, weight: .bold)
                         }
                         .foregroundStyle(p.muted)
                         .padding(.vertical, 9).padding(.horizontal, Space.s4)
@@ -1094,21 +1094,21 @@ private struct PlaylistTrackRow: View {
         Button(action: onPlay) {
             HStack(spacing: Space.s3) {
                 ZStack {
-                    Text("\(index + 1)").font(.system(size: 12, design: .monospaced))
+                    Text("\(index + 1)").scaledFont(12, design: .monospaced)
                         .foregroundStyle(p.muted2).opacity(hovering ? 0 : 1)
-                    Image(systemName: "play.fill").font(.system(size: 11))
+                    Image(systemName: "play.fill").scaledFont(11)
                         .foregroundStyle(p.text).opacity(hovering ? 1 : 0)
                 }
                 .frame(width: 22)
                 PlaylistMosaic(tracks: [track], side: 34)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(track.title).font(.system(size: 13, weight: .medium))
+                    Text(track.title).scaledFont(13, weight: .medium)
                         .foregroundStyle(p.text).lineLimit(1)
                     Text("\(track.artist) · \(track.albumTitle)")
-                        .font(.system(size: 11)).foregroundStyle(p.muted).lineLimit(1)
+                        .scaledFont(11).foregroundStyle(p.muted).lineLimit(1)
                     if let reason = track.reason {
                         Label(reason, systemImage: "sparkles")
-                            .font(.system(size: 10, weight: .medium)).foregroundStyle(p.accent)
+                            .scaledFont(10, weight: .medium).foregroundStyle(p.accent)
                             .labelStyle(.titleAndIcon).lineLimit(1)
                     }
                 }
@@ -1160,7 +1160,7 @@ private struct SetGrid: View {
                                 .strokeBorder(p.edgeSoft, style: StrokeStyle(lineWidth: 2, dash: [6, 5]))
                                 .aspectRatio(1, contentMode: .fit)
                                 .overlay {
-                                    Image(systemName: "plus").font(.system(size: 26, weight: .semibold))
+                                    Image(systemName: "plus").scaledFont(26, weight: .semibold)
                                         .foregroundStyle(p.muted)
                                 }
                         }
@@ -1340,14 +1340,14 @@ private struct AddAlbumsToSetSheet: View {
                                     }
                                     .overlay(alignment: .topTrailing) {
                                         Image(systemName: added ? "checkmark.circle.fill" : "plus.circle.fill")
-                                            .font(.system(size: 22)).symbolRenderingMode(.palette)
+                                            .scaledFont(22).symbolRenderingMode(.palette)
                                             .foregroundStyle(.white, added ? p.accent : Color.black.opacity(0.5))
                                             .padding(6)
                                     }
                                     .opacity(added ? 0.7 : 1)
-                                Text(album.title).font(.system(size: 12, weight: .semibold))
+                                Text(album.title).scaledFont(12, weight: .semibold)
                                     .foregroundStyle(p.text).lineLimit(1)
-                                Text(album.artist).font(.system(size: 11))
+                                Text(album.artist).scaledFont(11)
                                     .foregroundStyle(p.muted).lineLimit(1)
                             }
                         }
@@ -1390,7 +1390,7 @@ struct PlaylistMosaic: View {
                 if let custom, let img = ArtworkCache.image(data: custom, maxPixel: 600) {
                     Image(platformImage: img).resizable().scaledToFill().frame(width: side, height: side)
                 } else if covers.isEmpty {
-                    Image(systemName: "music.note").font(.system(size: side * 0.34)).foregroundStyle(p.muted2)
+                    Image(systemName: "music.note").scaledFont(side * 0.34).foregroundStyle(p.muted2)
                 } else if covers.count < 4 {
                     cover(covers[0])
                 } else {
@@ -1442,11 +1442,11 @@ struct AddToChooserSheet: View {
                     } label: {
                         HStack(spacing: Space.s4) {
                             Image(systemName: isSet ? "square.grid.2x2" : "music.note.list")
-                                .font(.system(size: 20, weight: .semibold)).foregroundStyle(p.accentInk)
+                                .scaledFont(20, weight: .semibold).foregroundStyle(p.accentInk)
                                 .frame(width: 56, height: 56)
                                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(p.accent))
                             Text(isSet ? "New set" : "New playlist")
-                                .font(.system(size: 17, weight: .semibold)).foregroundStyle(p.text)
+                                .scaledFont(17, weight: .semibold).foregroundStyle(p.text)
                             Spacer(minLength: 0)
                         }
                         .padding(.vertical, 4).contentShape(Rectangle())
@@ -1461,9 +1461,9 @@ struct AddToChooserSheet: View {
                                 HStack(spacing: Space.s4) {
                                     PlaylistMosaic(tracks: pl.coverTracks, side: 56, custom: pl.coverImageData)
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(pl.name).font(.system(size: 17, weight: .semibold))
+                                        Text(pl.name).scaledFont(17, weight: .semibold)
                                             .foregroundStyle(p.text).lineLimit(1)
-                                        Text(pl.itemCountLabel).font(.system(size: 14)).foregroundStyle(p.muted)
+                                        Text(pl.itemCountLabel).scaledFont(14).foregroundStyle(p.muted)
                                     }
                                     Spacer(minLength: 0)
                                 }
@@ -1527,9 +1527,9 @@ struct StationArt: View {
         .overlay(alignment: .topLeading) {
             if side >= 80 {
                 HStack(spacing: 4) {
-                    Image(systemName: "dot.radiowaves.left.and.right").font(.system(size: 10, weight: .bold))
+                    Image(systemName: "dot.radiowaves.left.and.right").scaledFont(10, weight: .bold)
                         .symbolEffect(.variableColor.iterative, isActive: live)
-                    if live { Text("ON AIR").font(.system(size: 10, weight: .heavy)).kerning(0.6) }
+                    if live { Text("ON AIR").scaledFont(10, weight: .heavy).kerning(0.6) }
                 }
                 .foregroundStyle(.white)
                 .padding(.horizontal, 7).padding(.vertical, 5)
@@ -1568,11 +1568,11 @@ struct RadioView: View {
                     HStack(spacing: Space.s3) {
                         Image(systemName: "dot.radiowaves.left.and.right").foregroundStyle(p.accent)
                             .symbolEffect(.variableColor.iterative)
-                        Text("On air: \(label)").font(.system(size: 14, weight: .semibold)).foregroundStyle(p.text).lineLimit(1)
+                        Text("On air: \(label)").scaledFont(14, weight: .semibold).foregroundStyle(p.text).lineLimit(1)
                         Spacer(minLength: 0)
                         Button { state.saveCurrentRadio() } label: {
                             Label(state.isCurrentRadioSaved ? "Saved" : "Save", systemImage: state.isCurrentRadioSaved ? "checkmark" : "plus")
-                                .font(.system(size: 13, weight: .semibold))
+                                .scaledFont(13, weight: .semibold)
                         }.buttonStyle(.soft).disabled(state.isCurrentRadioSaved)
                     }
                     .padding(.horizontal, Space.s2)
@@ -1582,15 +1582,15 @@ struct RadioView: View {
                 Button { state.startLibraryRadio(on: player) } label: {
                     HStack(spacing: Space.s4) {
                         Image(systemName: "antenna.radiowaves.left.and.right")
-                            .font(.system(size: 22, weight: .semibold)).foregroundStyle(p.accentInk)
+                            .scaledFont(22, weight: .semibold).foregroundStyle(p.accentInk)
                             .frame(width: 52, height: 52)
                             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(p.accent))
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Library radio").font(.system(size: 17, weight: .semibold)).foregroundStyle(p.text)
-                            Text("Endless mix from your whole library").font(.system(size: 13)).foregroundStyle(p.muted)
+                            Text("Library radio").scaledFont(17, weight: .semibold).foregroundStyle(p.text)
+                            Text("Endless mix from your whole library").scaledFont(13).foregroundStyle(p.muted)
                         }
                         Spacer(minLength: 0)
-                        Image(systemName: "play.fill").font(.system(size: 15)).foregroundStyle(p.muted2)
+                        Image(systemName: "play.fill").scaledFont(15).foregroundStyle(p.muted2)
                     }
                     .padding(Space.s4)
                     .cardSurface()
@@ -1654,22 +1654,22 @@ struct RadioView: View {
         return Button { state.startStation(seed, on: player) } label: {
             HStack(spacing: Space.s3) {
                 if covers.isEmpty {
-                    Image(systemName: seed.icon).font(.system(size: 16))
+                    Image(systemName: seed.icon).scaledFont(16)
                         .foregroundStyle(p.text).frame(width: 48, height: 48)
                         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(p.glassFill))
                 } else {
                     StationArt(covers: covers, side: 48, live: live, corner: 10)
                 }
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(live ? p.accent : p.text).lineLimit(1)
-                    Text(subtitle).font(.system(size: 12)).foregroundStyle(p.muted).lineLimit(1)
+                    Text(title).scaledFont(15, weight: .semibold).foregroundStyle(live ? p.accent : p.text).lineLimit(1)
+                    Text(subtitle).scaledFont(12).foregroundStyle(p.muted).lineLimit(1)
                 }
                 Spacer(minLength: 0)
                 if state.radioStarting == seed { ProgressView() }
                 else if live {
-                    Image(systemName: "dot.radiowaves.left.and.right").font(.system(size: 13)).foregroundStyle(p.accent)
+                    Image(systemName: "dot.radiowaves.left.and.right").scaledFont(13).foregroundStyle(p.accent)
                         .symbolEffect(.variableColor.iterative)
-                } else { Image(systemName: "play.fill").font(.system(size: 13)).foregroundStyle(p.muted2) }
+                } else { Image(systemName: "play.fill").scaledFont(13).foregroundStyle(p.muted2) }
             }
             .padding(.vertical, 4).contentShape(Rectangle())
         }
@@ -1809,7 +1809,7 @@ struct SetSpineCard: View {
     /// The top line when the set is bigger than the card: how many records aren't showing.
     private func moreLine(_ n: Int) -> some View {
         Text("+\(n) more")
-            .font(.system(size: 8, weight: .bold).width(.condensed))
+            .font(.system(size: 11, weight: .bold).width(.condensed))
             .foregroundStyle(.white.opacity(0.75))
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 6)

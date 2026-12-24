@@ -265,7 +265,7 @@ struct CreditProfileView: View {
         let records = Set(guest.map(\.albumID)).count
         return VStack(spacing: Space.s3) {
             Text(CreditNames.initials(person.name))
-                .font(.system(size: 34, weight: .semibold, design: .rounded)).foregroundStyle(p.text)
+                .scaledFont(34, weight: .semibold, design: .rounded).foregroundStyle(p.text)
                 .frame(width: 96, height: 96)
                 .background(Circle().fill(p.glassFill))
                 .overlay(Circle().strokeBorder(p.edgeSoft, lineWidth: 1))
@@ -465,7 +465,7 @@ struct CreditProfileView: View {
                             NavigationLink(value: CreditPersonRoute(key: o.person.key)) {
                                 VStack(spacing: 6) {
                                     Text(CreditNames.initials(o.person.name))
-                                        .font(.system(size: 22, weight: .semibold, design: .rounded)).foregroundStyle(p.text)
+                                        .scaledFont(22, weight: .semibold, design: .rounded).foregroundStyle(p.text)
                                         .frame(width: 68, height: 68)
                                         .background(Circle().fill(p.glassFill))
                                         .overlay(Circle().strokeBorder(p.edgeSoft, lineWidth: 1))
@@ -581,7 +581,7 @@ struct CreditPeopleSearchSection: View {
                     NavigationLink(value: CreditPersonRoute(key: person.key)) {
                         HStack(spacing: Space.s3) {
                             Text(CreditNames.initials(person.name))
-                                .font(.system(size: 17, weight: .semibold, design: .rounded)).foregroundStyle(p.text)
+                                .scaledFont(17, weight: .semibold, design: .rounded).foregroundStyle(p.text)
                                 .frame(width: 48, height: 48)
                                 .background(Circle().fill(p.glassFill))
                                 .accessibilityHidden(true)

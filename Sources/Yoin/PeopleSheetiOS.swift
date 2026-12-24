@@ -75,7 +75,7 @@ struct ProfilePhotoButton: View {
                     Image(platformImage: img).resizable().scaledToFill()
                         .frame(width: 30, height: 30).clipShape(Circle())
                 } else {
-                    Image(systemName: "person.crop.circle").font(.system(size: 20, weight: .regular))
+                    Image(systemName: "person.crop.circle").scaledFont(20, weight: .regular)
                 }
             }
             .overlay(alignment: .topTrailing) {
@@ -143,7 +143,7 @@ struct ProfileTab: View {
             if let img = state.profile.avatarImage {
                 Image(platformImage: img).resizable().scaledToFill().clipShape(Circle())
             } else {
-                Image(systemName: "person.fill").font(.system(size: 32)).foregroundStyle(p.muted2)
+                Image(systemName: "person.fill").scaledFont(32).foregroundStyle(p.muted2)
             }
             Circle().strokeBorder(p.edgeSoft, lineWidth: 1)
         }

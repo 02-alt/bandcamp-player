@@ -536,11 +536,13 @@ struct EQEditor: View {
             ForEach(Array(EQ.bands.enumerated()), id: \.offset) { i, f in
                 VStack(spacing: 5) {
                     fader(i).frame(maxWidth: .infinity)
-                    Text(label(f)).font(.system(size: 8, weight: .medium, design: .monospaced))
+                    Text(label(f)).scaledFont(11, weight: .medium, design: .monospaced)
                         .foregroundStyle(p.muted2)
                 }
             }
         }
+        // Ten frequency labels share the width: past this size they collide.
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .accessibilityLabel("Equalizer")
     }
 

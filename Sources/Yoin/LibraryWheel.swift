@@ -35,6 +35,11 @@ struct LibraryWheel: View {
     private var playingID: UUID? { player.playingAlbumID(fallback: state.nowPlayingAlbumID) }
 
     var body: some View {
+        // Capped: a dense row / fixed layout that breaks past this text size.
+        wheelBody.dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    }
+
+    @ViewBuilder private var wheelBody: some View {
         content
             // A new filter is a new list: start it from the top, like the first open. Without this
             // `pos` kept the old list's index (e.g. #40 of All → Imported has 5) and every cover was
@@ -119,16 +124,16 @@ struct LibraryWheel: View {
         VStack(spacing: Space.s4) {
             Spacer()
             Image(systemName: state.isConnected ? "square.stack" : "square.grid.2x2")
-                .font(.system(size: 46, weight: .light))
+                .scaledFont(46, weight: .light)
                 .foregroundStyle(p.muted2)
             VStack(spacing: Space.s2) {
                 Text(state.isConnected ? "No music yet" : "Your library lives here")
-                    .font(.system(size: 22, weight: .bold)).kerning(-0.4)
+                    .scaledFont(22, weight: .bold).kerning(-0.4)
                     .foregroundStyle(p.text)
                 Text(state.isConnected
                      ? "Albums from your Bandcamp collection will appear here once they sync."
                      : "Log in to Bandcamp to bring in the music you own.")
-                    .font(.system(size: 15))
+                    .scaledFont(15)
                     .foregroundStyle(p.muted)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
@@ -137,7 +142,7 @@ struct LibraryWheel: View {
             if !state.isConnected {
                 Button { state.connect() } label: {
                     Text("Log in to Bandcamp")
-                        .font(.system(size: 16, weight: .semibold))
+                        .scaledFont(16, weight: .semibold)
                         .foregroundStyle(p.accentInk)
                         .padding(.horizontal, Space.s6)
                         .padding(.vertical, Space.s3)
@@ -158,13 +163,13 @@ struct LibraryWheel: View {
     private var landscapeInfo: some View {
         let album = state.current
         return VStack(alignment: .leading, spacing: Space.s2) {
-            Text("IN THE CRATE").font(.system(size: 11)).kerning(1)
+            Text("IN THE CRATE").scaledFont(11).kerning(1)
                 .foregroundStyle(p.muted2)
                 .padding(.bottom, Space.s2)
-            Text(album.title).font(.system(size: 24, weight: .bold)).kerning(-0.4)
+            Text(album.title).scaledFont(24, weight: .bold).kerning(-0.4)
                 .lineLimit(3).foregroundStyle(p.text)
             Text(album.year.isEmpty ? album.artist : "\(album.artist) · \(album.year)")
-                .font(.system(size: 15))
+                .scaledFont(15)
                 .lineLimit(2).foregroundStyle(p.muted)
 
             // Format / genre pills.
@@ -198,7 +203,7 @@ struct LibraryWheel: View {
     /// "Out 6 Nov" for a pre-order — only its singles are out, so it isn't a full album yet.
     private func preorderPill(_ pre: Preorder) -> some View {
         Label("Pre-order · Out \(pre.shortDate)", systemImage: "clock.fill")
-            .font(.system(size: 11, weight: .bold))
+            .scaledFont(11, weight: .bold)
             .labelStyle(.titleAndIcon)
             .foregroundStyle(p.text)
             .padding(.horizontal, 10).padding(.vertical, 4)
@@ -210,7 +215,7 @@ struct LibraryWheel: View {
     /// Small circular control used in the landscape info column.
     private func infoIcon(_ system: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: system).font(.system(size: 15, weight: .medium))
+            Image(systemName: system).scaledFont(15, weight: .medium)
                 .foregroundStyle(p.text)
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: 38, height: 38)
@@ -228,9 +233,9 @@ struct LibraryWheel: View {
                 // crossfade per album so a fast drag doesn't flicker.
                 ZStack {
                     VStack(spacing: 2) {
-                        Text(album.title).font(.system(size: 18, weight: .bold)).kerning(-0.3)
+                        Text(album.title).scaledFont(18, weight: .bold).kerning(-0.3)
                             .lineLimit(1).foregroundStyle(p.text)
-                        Text(album.artist).font(.system(size: 14))
+                        Text(album.artist).scaledFont(14)
                             .lineLimit(1).foregroundStyle(p.muted)
                         if let pre = album.preorder { preorderPill(pre).padding(.top, 4) }
                     }

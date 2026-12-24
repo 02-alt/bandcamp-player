@@ -126,7 +126,7 @@ struct SettingsView: View {
                         Divider().overlay(p.edgeSoft)
                         row("Speed") {
                             Text(String(format: "%.2f×", player.speed))
-                                .font(.system(size: 13, design: .monospaced)).foregroundStyle(p.muted)
+                                .scaledFont(13, design: .monospaced).foregroundStyle(p.muted)
                         }
                         Slider(value: $player.speed, in: 0.5...1.5, step: 0.01)
                             .accessibilityLabel("Playback speed")
@@ -145,7 +145,7 @@ struct SettingsView: View {
                         row("Extra pitch") {
                             Text(player.pitch == 0 ? "0 st"
                                  : String(format: "%+.0f st", player.pitch))
-                                .font(.system(size: 13, design: .monospaced)).foregroundStyle(p.muted)
+                                .scaledFont(13, design: .monospaced).foregroundStyle(p.muted)
                         }
                         Slider(value: $player.pitch, in: -12...12, step: 1)
                             .accessibilityLabel("Extra pitch, semitones")
@@ -154,7 +154,7 @@ struct SettingsView: View {
                         Divider().overlay(p.edgeSoft)
                         row("Reverb") {
                             Text(String(format: "%.0f%%", player.reverbMix))
-                                .font(.system(size: 13, design: .monospaced)).foregroundStyle(p.muted)
+                                .scaledFont(13, design: .monospaced).foregroundStyle(p.muted)
                         }
                         Slider(value: $player.reverbMix, in: 0...100, step: 1)
                             .accessibilityLabel("Reverb wet/dry mix")
@@ -192,7 +192,7 @@ struct SettingsView: View {
                         row("Account") {
                             HStack(spacing: 7) {
                                 Circle().fill(p.text).frame(width: 7, height: 7)
-                                Text("Connected").font(.system(size: 13)).foregroundStyle(p.muted)
+                                Text("Connected").scaledFont(13).foregroundStyle(p.muted)
                             }
                             .accessibilityElement()
                             .accessibilityLabel("Account connected")
@@ -204,7 +204,7 @@ struct SettingsView: View {
                                 Button { Task { await state.syncBandcamp(announce: true) } } label: {
                                     HStack(spacing: 6) {
                                         if syncing { OrbLoader(size: 14) }
-                                        Text(syncing ? "Syncing…" : "Sync now").font(.system(size: 12, weight: .bold))
+                                        Text(syncing ? "Syncing…" : "Sync now").scaledFont(12, weight: .bold)
                                     }
                                     .foregroundStyle(p.accentInk)
                                     .padding(.vertical, 9).padding(.horizontal, Space.s4)
@@ -284,7 +284,7 @@ struct SettingsView: View {
                     row("Credits source") { creditsSegments }
                     #else
                     VStack(alignment: .leading, spacing: Space.s2) {
-                        Text("Credits source").font(.system(size: 14, weight: .medium))
+                        Text("Credits source").scaledFont(14, weight: .medium)
                         creditsSegments.frame(maxWidth: .infinity)
                     }
                     #endif
@@ -296,7 +296,7 @@ struct SettingsView: View {
                     Divider().overlay(p.edgeSoft)
                     let tokenField = SecureField("paste token", text: $discogsToken)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 12, design: .monospaced))
+                        .scaledFont(12, design: .monospaced)
                         .padding(.vertical, 7).padding(.horizontal, Space.s3)
                         .background(Capsule().fill(p.glassFill))
                         .overlay(Capsule().strokeBorder(p.edgeSoft, lineWidth: 1))
@@ -308,7 +308,7 @@ struct SettingsView: View {
                     row("Discogs token") { tokenField.frame(width: 200) }
                     #else
                     VStack(alignment: .leading, spacing: Space.s2) {
-                        Text("Discogs token").font(.system(size: 14, weight: .medium))
+                        Text("Discogs token").scaledFont(14, weight: .medium)
                         tokenField.frame(maxWidth: .infinity)
                     }
                     #endif
@@ -316,7 +316,7 @@ struct SettingsView: View {
                     Divider().overlay(p.edgeSoft)
                     let geniusField = SecureField("paste token", text: $geniusToken)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 12, design: .monospaced))
+                        .scaledFont(12, design: .monospaced)
                         .padding(.vertical, 7).padding(.horizontal, Space.s3)
                         .background(Capsule().fill(p.glassFill))
                         .overlay(Capsule().strokeBorder(p.edgeSoft, lineWidth: 1))
@@ -328,7 +328,7 @@ struct SettingsView: View {
                     row("Genius token") { geniusField.frame(width: 200) }
                     #else
                     VStack(alignment: .leading, spacing: Space.s2) {
-                        Text("Genius token").font(.system(size: 14, weight: .medium))
+                        Text("Genius token").scaledFont(14, weight: .medium)
                         geniusField.frame(maxWidth: .infinity)
                     }
                     #endif
@@ -353,7 +353,7 @@ struct SettingsView: View {
                     row("Folder") { EmptyView() }
                     #endif
                     Text(AppState.libraryFolder.path)
-                        .font(.system(size: 11, design: .monospaced)).foregroundStyle(p.muted2)
+                        .scaledFont(11, design: .monospaced).foregroundStyle(p.muted2)
                     Divider().overlay(p.edgeSoft)
                     row("\(downloadedCount) downloaded · \(downloadableCount) remaining") {
                         pillButton("Download all in FLAC") { state.downloadAll() }
@@ -368,14 +368,14 @@ struct SettingsView: View {
                     row("Cabin") {
                         HStack(spacing: Space.s3) {
                             #if os(macOS)
-                            Text("v\(appVersion) · macOS").font(.system(size: 12)).foregroundStyle(p.muted)
+                            Text("v\(appVersion) · macOS").scaledFont(12).foregroundStyle(p.muted)
                             pillButton("Check for updates", subtle: true) {
                                 updater.checkForUpdates()
                             }
                             .disabled(!updater.canCheckForUpdates)
                             #else
                             // iOS: the App Store handles updates.
-                            Text("v\(appVersion) · iOS").font(.system(size: 12)).foregroundStyle(p.muted)
+                            Text("v\(appVersion) · iOS").scaledFont(12).foregroundStyle(p.muted)
                             #endif
                         }
                     }
@@ -388,7 +388,7 @@ struct SettingsView: View {
                     note("The highlights from the latest update — the same card Cabin shows you after it updates.")
                     Divider().overlay(p.edgeSoft)
                     VStack(alignment: .leading, spacing: Space.s2) {
-                        Text("Thanks").font(.system(size: 13, weight: .semibold)).foregroundStyle(p.text)
+                        Text("Thanks").scaledFont(13, weight: .semibold).foregroundStyle(p.text)
                         note("Thanks to all my friends at 22 for their help and support. Everything at btbr is made with love — hope you'll like the app.")
                         note("— buildtoberemembered")
                     }
@@ -782,7 +782,7 @@ struct SettingsView: View {
             Section {
                 // The release, big, above the version number (same name as the release notes).
                 Text(WhatsNew.releaseTitle)
-                    .font(.system(size: 34, weight: .bold)).kerning(-0.6)
+                    .scaledFont(34, weight: .bold).kerning(-0.6)
                     .foregroundStyle(p.text)
                     .lineLimit(1).minimumScaleFactor(0.6)
                     .frame(maxWidth: .infinity)
@@ -831,7 +831,7 @@ struct SettingsView: View {
 
     private var header: some View {
         HStack {
-            Text("Settings").font(.system(size: 26, weight: .bold)).kerning(-0.4)
+            Text("Settings").scaledFont(26, weight: .bold).kerning(-0.4)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
             #if os(macOS)
@@ -865,9 +865,9 @@ struct SettingsView: View {
     private func card(_ title: String, icon: String, @ViewBuilder _ content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: Space.s4) {
             HStack(spacing: Space.s2) {
-                Image(systemName: icon).font(.system(size: 12, weight: .semibold))
+                Image(systemName: icon).scaledFont(12, weight: .semibold)
                     .foregroundStyle(p.muted2).frame(width: 16)
-                Text(title.uppercased()).font(.system(size: 11, weight: .bold)).kerning(1)
+                Text(title.uppercased()).scaledFont(11, weight: .bold).kerning(1)
                     .foregroundStyle(p.muted2)
             }
             .accessibilityElement()
@@ -885,7 +885,7 @@ struct SettingsView: View {
 
     private func row(_ label: String, @ViewBuilder _ trailing: () -> some View) -> some View {
         HStack {
-            Text(label).font(.system(size: 14, weight: .medium))
+            Text(label).scaledFont(14, weight: .medium)
             Spacer()
             trailing()
         }
@@ -901,7 +901,7 @@ struct SettingsView: View {
 
     /// Small explanatory caption. Muted, but ≥ the contrast floor for secondary text.
     private func note(_ text: String) -> some View {
-        Text(text).font(.system(size: 11)).foregroundStyle(p.muted2)
+        Text(text).scaledFont(11).foregroundStyle(p.muted2)
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -921,14 +921,14 @@ struct SettingsView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .accessibilityHidden(true)
                 HStack(spacing: 6) {
-                    Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(p.text)
+                    Text(title).scaledFont(13, weight: .semibold).foregroundStyle(p.text)
                     Spacer()
                     Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 15))
+                        .scaledFont(15)
                         .foregroundStyle(selected ? p.accent : p.muted2)
                 }
                 if let subtitle {
-                    Text(subtitle).font(.system(size: 11)).foregroundStyle(p.muted2)
+                    Text(subtitle).scaledFont(11).foregroundStyle(p.muted2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -965,7 +965,7 @@ struct SettingsView: View {
         return Button {
             state.miniPlayerStyle = s
         } label: {
-            Text(s.label).font(.system(size: 12, weight: .semibold))
+            Text(s.label).scaledFont(12, weight: .semibold)
                 .lineLimit(1).fixedSize()
                 .foregroundStyle(on ? p.text : p.muted)
                 .padding(.vertical, 6).padding(.horizontal, 14)
@@ -984,7 +984,7 @@ struct SettingsView: View {
             creditsSource = s
             MetadataPrefs.creditsSource = s
         } label: {
-            Text(s.label).font(.system(size: 12, weight: .semibold))
+            Text(s.label).scaledFont(12, weight: .semibold)
                 .lineLimit(1).fixedSize()
                 .foregroundStyle(on ? p.text : p.muted)
                 .padding(.vertical, 6).padding(.horizontal, 14)
@@ -999,7 +999,7 @@ struct SettingsView: View {
 
     private func pillButton(_ label: String, subtle: Bool = false, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(label).font(.system(size: 12, weight: .bold))
+            Text(label).scaledFont(12, weight: .bold)
                 .lineLimit(1).fixedSize()
                 .foregroundStyle(subtle ? p.muted : p.accentInk)
                 .padding(.vertical, 9).padding(.horizontal, Space.s4)

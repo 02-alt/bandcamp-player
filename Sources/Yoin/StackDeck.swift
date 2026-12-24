@@ -556,7 +556,7 @@ struct StackCrate: View {
                 .foregroundStyle(title)
                 .multilineTextAlignment(.center).lineLimit(2)
             Text(a.year.isEmpty ? a.artist : "\(a.artist), \(a.year)")
-                .font(.system(size: 16, design: .serif).italic())
+                .scaledFont(16, design: .serif).italic()
                 .foregroundStyle(artist).lineLimit(1)
         }
     }

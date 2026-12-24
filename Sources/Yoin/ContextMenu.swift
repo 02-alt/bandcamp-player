@@ -347,8 +347,8 @@ private struct MenuRow: View {
     var body: some View {
         Button(action: onTap) {
             HStack(spacing: Space.s3) {
-                Image(systemName: item.systemImage).font(.system(size: 13)).frame(width: 18)
-                Text(item.title).font(.system(size: 13, weight: .medium))
+                Image(systemName: item.systemImage).scaledFont(13).frame(width: 18)
+                Text(item.title).scaledFont(13, weight: .medium)
                 Spacer(minLength: Space.s5)
             }
             .foregroundStyle(p.text)
@@ -377,9 +377,9 @@ private struct HoldToConfirmRow: View {
 
     var body: some View {
         HStack(spacing: Space.s3) {
-            Image(systemName: item.systemImage).font(.system(size: 13)).frame(width: 18)
+            Image(systemName: item.systemImage).scaledFont(13).frame(width: 18)
             Text(holding ? "Hold to confirm…" : item.title)
-                .font(.system(size: 13, weight: .semibold))
+                .scaledFont(13, weight: .semibold)
             Spacer(minLength: Space.s5)
         }
         .foregroundStyle(danger)
