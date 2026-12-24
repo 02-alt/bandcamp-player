@@ -14,6 +14,9 @@ struct PeopleSheet: View {
     @Environment(\.palette) private var p
     @Environment(\.dismiss) private var dismiss
     @State private var selectedFriend: Friend?
+    /// QA hook (YOIN_TAB=settings-page|settings-about): push Settings (and About) as the sheet
+    /// opens, for screenshots.
+    @State private var qaSettings = ProcessInfo.processInfo.environment["YOIN_TAB"]?.hasPrefix("settings-") == true
 
     private var friendsWithNews: Int {
         state.isConnected ? state.friends.filter { state.friendHasNew($0.id) }.count : 0
@@ -48,6 +51,7 @@ struct PeopleSheet: View {
                 ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
             }
             .navigationDestination(item: $selectedFriend) { FriendDetailView(friend: $0) }
+            .navigationDestination(isPresented: $qaSettings) { SettingsView() }
         }
         .environment(\.palette, p)
     }
@@ -71,7 +75,7 @@ struct ProfilePhotoButton: View {
                     Image(platformImage: img).resizable().scaledToFill()
                         .frame(width: 30, height: 30).clipShape(Circle())
                 } else {
-                    Image(systemName: "person.crop.circle").font(.system(size: 20, weight: .regular))
+                    Image(systemName: "person.crop.circle").scaledFont(20, weight: .regular)
                 }
             }
             .overlay(alignment: .topTrailing) {
@@ -139,7 +143,7 @@ struct ProfileTab: View {
             if let img = state.profile.avatarImage {
                 Image(platformImage: img).resizable().scaledToFill().clipShape(Circle())
             } else {
-                Image(systemName: "person.fill").font(.system(size: 32)).foregroundStyle(p.muted2)
+                Image(systemName: "person.fill").scaledFont(32).foregroundStyle(p.muted2)
             }
             Circle().strokeBorder(p.edgeSoft, lineWidth: 1)
         }

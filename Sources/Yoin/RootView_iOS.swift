@@ -21,6 +21,8 @@ struct RootView_iOS: View {
     /// The Search tab's query (your own library only).
     @State private var query = ""
     @State private var wishlistQuery = ""
+    /// QA hook (YOIN_WISH_OPEN=<title substring>|1): push a wishlist album page for screenshots.
+    @State private var qaWishAlbum: Album?
     /// Whether each tab's search field is active. Opening a result deactivates it (the query
     /// stays): an active search keeps its bar's height reserved, which pushed pages that hide the
     /// navigation bar (album pages) showed as a big empty band at the top.
@@ -47,7 +49,14 @@ struct RootView_iOS: View {
         // The presentation chain is split across small `coverLayer` helpers so the Swift
         // type-checker isn't asked to infer one enormous modifier chain (it times out past a
         // certain length — even a dozen chained covers/sheets can trip it).
-        coverLayerC(coverLayerB(coverLayerA(tabs(p), p), p), p)
+        // Under the full-screen Now Playing the tabs can't be seen: their animated album skins hold
+        // still (set on the tabs alone, so the covers presented below don't inherit it).
+        coverLayerC(coverLayerB(coverLayerA(
+            tabs(p).environment(\.skinPaused, player.expanded || state.firstListenAlbum != nil), p), p), p)
+        // Text grows with the user's size up to here; the largest two sizes break most layouts.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility3)
+        // QA hook: YOIN_TYPESIZE=xLarge | xxxLarge | accessibility1… forces a text size (screenshots).
+        .modifier(QATypeSize())
         .sheet(isPresented: $state.queueOpen) {
             QueueView().environment(\.palette, p)
         }
@@ -110,14 +119,34 @@ struct RootView_iOS: View {
             case "dark": state.scheme = .dark
             default: break
             }
+            // Test hook: YOIN_SCHEME_FLIP=<seconds> toggles Light/Dark once while running, to check
+            // every surface follows a live switch (YOIN_PALETTE_STALE=1 reproduces the old bug).
+            if ProcessInfo.processInfo.environment["YOIN_PALETTE_STALE"] != nil { Palette.followsLiveScheme = false }
+            if let s = ProcessInfo.processInfo.environment["YOIN_SCHEME_FLIP"].flatMap(Double.init) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + s) { state.toggleScheme() }
+                // …then YOIN_FLIP_THEN=library|close shows what was off screen during the switch.
+                DispatchQueue.main.asyncAfter(deadline: .now() + s + 2) {
+                    switch ProcessInfo.processInfo.environment["YOIN_FLIP_THEN"] {
+                    case "library": tab = .library
+                    case "close": peopleShown = false
+                    default: break
+                    }
+                }
+            }
             // Test hook: SIMCTL_CHILD_YOIN_TAB=search jumps to a tab for screenshots.
             switch ProcessInfo.processInfo.environment["YOIN_TAB"] {
             case "search": tab = .search
             case "playlists": tab = .playlists
             case "wishlist": tab = .wishlist
-            case "profile", "settings": peopleTab = .profile; peopleShown = true
+            case "profile", "settings", "settings-page", "settings-about": peopleTab = .profile; peopleShown = true
             case "friends": peopleTab = .friends; peopleShown = true
             default: break
+            }
+            // Test hook: YOIN_TAB_SWITCH=playlists|wishlist|library switches tab 3 s after launch, the
+            // way a tap would (checks the tab-switch fade ends fully shown).
+            if let t = ProcessInfo.processInfo.environment["YOIN_TAB_SWITCH"] {
+                let target: TabID? = ["library": .library, "playlists": .playlists, "wishlist": .wishlist, "search": .search][t]
+                if let target { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { tab = target } }
             }
             // Test hook: YOIN_CREDIT=1 opens the most-credited person's profile; =search shows them
             // in Search's People section.
@@ -151,7 +180,18 @@ struct RootView_iOS: View {
             if let tok = ProcessInfo.processInfo.environment["YOIN_GENIUS_TOKEN"], !tok.isEmpty {
                 MetadataPrefs.geniusToken = tok
             }
-            if ProcessInfo.processInfo.environment["YOIN_PLAY"] != nil, let a = state.albums.first {
+            // YOIN_PLAY=real plays a real album (a downloaded one first: instant, no network), so the
+            // audio path runs for real (EQ tap, spectrum); the other values seed a silent fake track.
+            if ProcessInfo.processInfo.environment["YOIN_PLAY"] == "real",
+               let a = state.albums.first(where: \.hasLocalFiles) ?? state.albums.first(where: \.isPlayable) {
+                state.play(a, on: player)
+                if ProcessInfo.processInfo.environment["YOIN_NP"] != nil {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { player.expanded = true }
+                }
+            } else if let hook = ProcessInfo.processInfo.environment["YOIN_PLAY"],
+               let a = hook == "small"
+                   ? state.albums.filter(\.canDownload).min(by: { (state.cachedTracks(for: $0)?.count ?? 99) < (state.cachedTracks(for: $1)?.count ?? 99) })
+                   : state.albums.first {
                 // CABIN_MINI_TITLE overrides the song title (to see the mini player's marquee).
                 let title = ProcessInfo.processInfo.environment["CABIN_MINI_TITLE"] ?? a.title
                 player.queue = [Track(title: title, artist: a.artist,
@@ -176,6 +216,13 @@ struct RootView_iOS: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                     let match = q == "1" ? nil : state.albums.first { $0.title.localizedCaseInsensitiveContains(q) }
                     state.openedAlbumID = (match ?? state.albums.first)?.id
+                }
+            }
+            // QA hook: CABIN_FRONT=<n> moves the crate (Ring or Stack) to album n first, so a flight
+            // starts from a cover that wasn't the one shown at launch.
+            if let n = ProcessInfo.processInfo.environment["CABIN_FRONT"].flatMap(Int.init) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                    state.front = min(max(0, n), max(0, state.visibleAlbums.count - 1))
                 }
             }
             if let d = ProcessInfo.processInfo.environment["CABIN_FLIGHT_OPEN"] {
@@ -497,6 +544,7 @@ struct RootView_iOS: View {
                     NavigationStack {
                         // The crate (Ring or Stack); the grid of every cover is the Search tab.
                         LibraryView(coverNS: zoomNS).underAlbumOverlay(state.albumMorph, scope: .library)
+                            .tabEntrance(.library, selected: tab)
                             .cabinPage()
                             .navigationBarTitleDisplayMode(.inline)
                             // iPad/Files: drop audio files or folders onto the library to import them,
@@ -526,6 +574,7 @@ struct RootView_iOS: View {
             Tab("Playlists", systemImage: "music.note.list", value: TabID.playlists) {
                 NavigationStack {
                     PlaylistsView()
+                        .tabEntrance(.playlists, selected: tab)
                         .cabinPage()
                         .navigationTitle("Playlists")
                         .navigationBarTitleDisplayMode(.inline)   // centred, like Search + Wishlist
@@ -537,6 +586,7 @@ struct RootView_iOS: View {
                 }
             }
             Tab("Wishlist", systemImage: "heart", value: TabID.wishlist) {
+              ZStack {
                 NavigationStack {
                     wishlistBrowser(wishlistQuery)
                         .navigationTitle("Wishlist")
@@ -555,6 +605,9 @@ struct RootView_iOS: View {
                         }
                         .artistDestination(artistBinding(.wishlist))
                 }
+                // A wishlist cover's album page: over the grid, which stays live under it.
+                AlbumOverlay(scope: .wishlist)
+              }
             }
             // The iOS 26 search tab: on iPhone it's the round button beside the tab bar, and its
             // field sits at the bottom, Apple Music-style. It searches only your own collection
@@ -565,6 +618,7 @@ struct RootView_iOS: View {
                         // Your whole library as a cover grid; typing narrows it to your own artists,
                         // albums, songs and credited people.
                         SearchGrid(query: query, coverNS: searchNS).underAlbumOverlay(state.albumMorph, scope: .search)
+                        .tabEntrance(.search, selected: tab)
                         .cabinPage()
                         .creditDestinations()
                         .navigationDestination(item: $creditHookRoute) { CreditProfileView(key: $0.key) }
@@ -604,7 +658,8 @@ struct RootView_iOS: View {
         // Album detail is pushed inside the active tab (not presented), so the native tab
         // bar + mini-player accessory stay on screen. Clear it (and a pushed artist) when
         // switching tabs so a stale push doesn't ride along to another tab.
-        .onChange(of: tab) { _, _ in
+        .onChange(of: tab) { _, new in
+            TabSwitch.arriving = new   // a tab built for the first time fades in on appear
             state.albumMorph.drop()
             if state.openedAlbumID != nil { state.openedAlbumID = nil }
             if artistRoute != nil { artistRoute = nil }
@@ -651,10 +706,16 @@ struct RootView_iOS: View {
                 }
             } else {
                 CoverGridStack(items) { album in
-                        NavigationLink { ExternalAlbumDetailView(album: album).environment(\.palette, pal) } label: {
+                        // The cover morphs into the page, as from the Library and Search; a plain push
+                        // when it can't (Reduce Motion, cover not measured).
+                        Button {
+                            if !state.albumMorph.open(album.id, from: .wishlist, state: state) { qaWishAlbum = album }
+                        } label: {
                             GridCover(album: album, owners: state.owners(forBandcampURL: album.bandcampItemURL))
                         }
                         .buttonStyle(.plain)
+                        .albumMorphSource(album.id, scope: .wishlist, morph: state.albumMorph, corner: CoverGrid.corner,
+                                          shadowOpacity: AlbumMorph.opacity(0.3, pal), radius: 14, y: 10, square: true)
                         .contextMenu {
                             Button { state.play(album, on: player) } label: { Label("Play", systemImage: "play.fill") }
                             if let s = album.bandcampItemURL, let url = URL(string: s) {
@@ -668,16 +729,34 @@ struct RootView_iOS: View {
             }
         }
         .scrollIndicators(.hidden)
+        .underAlbumOverlay(state.albumMorph, scope: .wishlist)
         .refreshable { await state.syncWishlist(force: true) }
+        .tabEntrance(.wishlist, selected: tab)
         .cabinPage()
+        .navigationDestination(isPresented: Binding(get: { qaWishAlbum != nil }, set: { if !$0 { qaWishAlbum = nil } })) {
+            if let a = qaWishAlbum { ExternalAlbumDetailView(album: a, note: "In your wishlist").environment(\.palette, pal) }
+        }
+        .task(id: state.wishlist.count) {
+            guard let q = ProcessInfo.processInfo.environment["YOIN_WISH_OPEN"], qaWishAlbum == nil,
+                  !state.wishlist.isEmpty, !Self.qaWishOpened else { return }
+            Self.qaWishOpened = true
+            try? await Task.sleep(for: .seconds(1))
+            let pick = state.wishlist.first { $0.title.lowercased().contains(q.lowercased()) } ?? state.wishlist.first
+            // YOIN_WISH_MORPH=1: open it the way a tap does (the cover morph; pair with
+            // CABIN_FLIGHT_FREEZE=0.5 for a mid-morph still).
+            if ProcessInfo.processInfo.environment["YOIN_WISH_MORPH"] != nil, let pick,
+               state.albumMorph.open(pick.id, from: .wishlist, state: state) { return }
+            qaWishAlbum = pick
+        }
     }
+    nonisolated(unsafe) private static var qaWishOpened = false
 
     private var pal: Palette { Palette(scheme: state.scheme, highContrast: contrast == .increased) }
 
     /// Bandcamp Friday banner — shown atop the wishlist on the first Friday of the month.
     private var bandcampFridayBanner: some View {
         HStack(spacing: Space.s3) {
-            Image(systemName: "party.popper.fill").font(.system(size: 20)).foregroundStyle(pal.accent)
+            Image(systemName: "party.popper.fill").scaledFont(20).foregroundStyle(pal.accent)
             VStack(alignment: .leading, spacing: 2) {
                 Text("It's Bandcamp Friday").font(.uiTitle3.weight(.bold)).foregroundStyle(pal.text)
                 Text("Bandcamp waives its cut today — ~100% goes to the artists.")
@@ -696,7 +775,7 @@ struct RootView_iOS: View {
         VStack {
             if let notice = state.notice {
                 Text(notice)
-                    .font(.system(size: 13, weight: .semibold))
+                    .scaledFont(13, weight: .semibold)
                     .foregroundStyle(p.text)
                     .padding(.horizontal, Space.s4).padding(.vertical, Space.s3)
                     .background(.ultraThinMaterial, in: Capsule())
@@ -1029,12 +1108,12 @@ private struct MiniNowPlayingBar: View {
     private var artwork: some View {
         // Cached, downsampled decode — this is drawn inside the disc's per-frame timeline.
         if let a = loadingAlbum {
-            AlbumArt(album: a, corner: 0)
+            AlbumArt(album: a, corner: 0, eager: true)
         } else if let t = track, let data = t.artworkData,
            let img = ArtworkCache.image(for: t.albumID ?? t.id, data: data, maxPixel: 240) {
             Image(platformImage: img).resizable().scaledToFill()
         } else if let url = track?.artworkURL {
-            CachedRemoteImage(url: url) { coverFallback }
+            CachedRemoteImage(url: url, eager: true) { coverFallback }
         } else {
             coverFallback
         }
@@ -1156,8 +1235,8 @@ private struct LibraryFilterMenu: View {
             }
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: "square.grid.2x2.fill").font(.system(size: 12, weight: .semibold))
-                Text(currentLabel).font(.system(size: 15, weight: .semibold))
+                Image(systemName: "square.grid.2x2.fill").scaledFont(12, weight: .semibold)
+                Text(currentLabel).scaledFont(15, weight: .semibold)
             }
             .foregroundStyle(p.text)
             .padding(.vertical, 7).padding(.horizontal, 14)
@@ -1276,9 +1355,9 @@ extension View {
     @ViewBuilder
     func playerAccessory<C: View>(show: Bool, @ViewBuilder _ content: () -> C) -> some View {
         if #available(iOS 26.1, *) {
-            tabViewBottomAccessory(isEnabled: show) { content() }
+            tabViewBottomAccessory(isEnabled: show) { content().dynamicTypeSize(...DynamicTypeSize.xxxLarge) }
         } else if show {
-            tabViewBottomAccessory { content() }
+            tabViewBottomAccessory { content().dynamicTypeSize(...DynamicTypeSize.xxxLarge) }
         } else {
             self
         }
@@ -1301,6 +1380,15 @@ struct ExternalAlbumDetailView: View {
     @State private var loadingTracks = true
     @State private var extras: BandcampClient.Extras?
     @State private var bio: ArtistBio?
+    /// On the Wishlist's overlay (it morphed out of a grid cover), not pushed.
+    @Environment(\.albumOverlay) private var inOverlay
+    /// The artist page, pushed on the overlay's own stack (the tab's stack is under it).
+    @State private var showArtist = false
+    /// The floating back button's size (the album page's, Apple's 44 pt minimum).
+    private static let topControl: CGFloat = 44
+    /// The inline navigation bar's height on iOS 26 (measured: the pushed page's content starts
+    /// 54 pt below the status bar), so the overlay page lines up with the pushed one exactly.
+    private static let barHeight: CGFloat = 54
 
     private var moreByArtist: [Album] {
         var seen = Set<UUID>()
@@ -1316,18 +1404,45 @@ struct ExternalAlbumDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Space.s5) {
                 header
-                buyRow
-                trackSection
-                infoSection
-                if let bio, !bio.text.isEmpty { bioSection(bio) }
-                if !moreByArtist.isEmpty { moreSection }
+                buyRow.modifier(MorphReveal(id: album.id, order: 0.5, morph: state.albumMorph))
+                Group {
+                    trackSection
+                    infoSection
+                    if let bio, !bio.text.isEmpty { bioSection(bio) }
+                    if !moreByArtist.isEmpty { moreSection }
+                }
+                .modifier(MorphReveal(id: album.id, order: 1, morph: state.albumMorph))
             }
             .padding(.horizontal, pageMargin)
-            .padding(.top, Space.s4)
+            // On the overlay there's no navigation bar: the back button floats in its place, so the
+            // page sits exactly where the pushed one does.
+            .padding(.top, inOverlay ? Self.barHeight + Space.s4 : Space.s4)
             .padding(.bottom, Space.s7)
         }
         .scrollIndicators(.hidden)
-        .cabinPage(album: album)
+        // `cabinPage(album:)`, with the backdrop fading in over the grid as the cover morphs.
+        .scrollContentBackground(.hidden)
+        .background {
+            CabinBackground(album: album).modifier(MorphBackdrop(id: album.id, morph: state.albumMorph))
+        }
+        .overlay(alignment: .topLeading) {
+            if inOverlay {
+                Button { state.albumMorph.close() } label: {
+                    Image(systemName: "chevron.left").scaledFont(17, weight: .semibold)
+                        .foregroundStyle(p.text)
+                        .frame(width: Self.topControl, height: Self.topControl)
+                        .glass(in: Circle(), interactive: true)
+                }
+                .pressStyle(onInteractiveGlass: true)
+                .accessibilityLabel("Back")
+                .padding(.leading, pageMargin)
+                .frame(height: Self.barHeight)   // centred in the bar's band, like the system back button
+                .modifier(MorphReveal(id: album.id, order: 0, morph: state.albumMorph))
+            }
+        }
+        .navigationDestination(isPresented: $showArtist) {
+            ArtistDetailView(artist: album.artist, sourceURL: album.bandcampItemURL)
+        }
         .navigationTitle(album.title)
         .navigationBarTitleDisplayMode(.inline)
         .task {
@@ -1345,70 +1460,122 @@ struct ExternalAlbumDetailView: View {
 
     private var header: some View {
         VStack(spacing: Space.s4) {
-            AlbumArt(album: album, corner: Radius.card)
-                .frame(maxWidth: 280).aspectRatio(1, contentMode: .fit)
-                .heroShadow()
+            // Square first, then capped: the other way round, the cap narrowed a square proposal
+            // to 280 wide but kept its full height, so the cover came out a tall rectangle.
+            // The page cover: on the Wishlist's overlay it's the grid cover, flying in (`AlbumPageCover`).
+            Color.clear
+                .aspectRatio(1, contentMode: .fit).frame(maxWidth: 280)
+                .overlay {
+                    GeometryReader { g in
+                        AlbumPageCover(album: album, size: g.size.width, sleeve: false,
+                                       morph: state.albumMorph, corner: Radius.card)
+                    }
+                }
                 .overlay(alignment: .bottomTrailing) {
-                    if !owners.isEmpty { OwnersMacaron(friends: owners, size: 40).padding(Space.s3) }
+                    if !owners.isEmpty {
+                        OwnersMacaron(friends: owners, size: 40).padding(Space.s3)
+                            .modifier(MorphReveal(id: album.id, order: 0, morph: state.albumMorph))
+                    }
                 }
             VStack(spacing: 4) {
-                Text(album.title).font(.system(size: 22, weight: .bold)).kerning(-0.3)
+                Text(album.title).scaledFont(22, weight: .bold).kerning(-0.3)
                     .multilineTextAlignment(.center).foregroundStyle(p.text)
-                Button { state.openedArtistSourceURL = album.bandcampItemURL; state.openedArtist = album.artist } label: {
-                    Text(album.artist).font(.system(size: 15)).foregroundStyle(p.muted)
+                Button {
+                    if inOverlay { showArtist = true }
+                    else { state.openedArtistSourceURL = album.bandcampItemURL; state.openedArtist = album.artist }
+                } label: {
+                    Text(album.artist).scaledFont(15).foregroundStyle(p.muted)
                 }.buttonStyle(.plain)
-                Text(note).font(.system(size: 11, weight: .semibold)).kerning(0.5)
+                Text(note).scaledFont(11, weight: .semibold).kerning(0.5)
                     .foregroundStyle(p.muted2)
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .background(Capsule().fill(p.glassFill))
                     .padding(.top, 2)
             }
+            .modifier(MorphReveal(id: album.id, order: 0, morph: state.albumMorph))
         }
         .frame(maxWidth: .infinity)
     }
 
+    /// Play + Buy: two equal capsules, same height, real inner padding, one gap. The Buy label
+    /// shortens to "Buy" (bag icon kept) before it would ever touch the edge.
     private var buyRow: some View {
         HStack(spacing: Space.s3) {
             Button { if tracks.isEmpty { state.play(album, on: player) } else { player.play(tracks) } } label: {
-                Label("Play", systemImage: "play.fill")
-                    .font(.system(size: 16, weight: .bold)).foregroundStyle(p.text)
-                    .frame(maxWidth: .infinity).padding(.vertical, 12)
+                pairLabel { Label("Play", systemImage: "play.fill") }
+                    .foregroundStyle(p.text)
                     .background(Capsule().fill(p.glassFill))
                     .overlay(Capsule().strokeBorder(p.edgeSoft, lineWidth: 1))
             }.buttonStyle(.plain)
             if let url = buyURL {
                 Button { openURL(url) } label: {
-                    Label("Buy on Bandcamp", systemImage: "bag.fill")
-                        .font(.system(size: 16, weight: .bold)).foregroundStyle(p.accentInk)
-                        .frame(maxWidth: .infinity).padding(.vertical, 12)
-                        .background(Capsule().fill(p.accent))
-                }.buttonStyle(.plain)
+                    pairLabel {
+                        ViewThatFits(in: .horizontal) {
+                            Label("Buy on Bandcamp", systemImage: "bag.fill")
+                            Label("Buy", systemImage: "bag.fill")
+                        }
+                    }
+                    .foregroundStyle(p.accentInk)
+                    .background(Capsule().fill(p.accent))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Buy on Bandcamp")
             }
         }
     }
 
-    @ViewBuilder private var trackSection: some View {
-        if loadingTracks {
-            HStack { Spacer(); ProgressView(); Spacer() }.padding(.vertical, Space.s4)
-        } else if !tracks.isEmpty {
-            VStack(spacing: 0) {
-                ForEach(Array(tracks.enumerated()), id: \.element.id) { i, t in
-                    Button { player.play(tracks, startAt: i) } label: {
-                        HStack(spacing: Space.s3) {
-                            Text("\(i + 1)").font(.system(size: 13, design: .monospaced))
-                                .foregroundStyle(p.muted2).frame(width: 22, alignment: .trailing)
-                            Text(t.title).font(.system(size: 15)).foregroundStyle(p.muted).lineLimit(1)
-                            Spacer(minLength: 0)
-                            Image(systemName: "play.circle").font(.system(size: 18)).foregroundStyle(p.muted2)
+    private func pairLabel<L: View>(@ViewBuilder _ label: () -> L) -> some View {
+        label()
+            .scaledFont(16, weight: .bold)
+            .lineLimit(1).minimumScaleFactor(0.8)
+            .padding(.horizontal, Space.s4)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .contentShape(Capsule())
+    }
+
+    /// The owned album page's tracklist (`AlbumTrackRow`): same rows, type, playing bars and
+    /// menus — minus the library-only actions (like, playlists, radio, credits) for a preview.
+    private var trackSection: some View {
+        VStack(alignment: .leading, spacing: Space.s3) {
+            SectionTitle("Tracks")
+            if loadingTracks {
+                OrbLoadingRow(text: "Loading tracks…", size: 64)
+            } else if tracks.isEmpty {
+                Text("Couldn't load tracks for this album.")
+                    .scaledFont(13).foregroundStyle(p.muted)
+                    .frame(maxWidth: .infinity, minHeight: 120)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(tracks.enumerated()), id: \.element.id) { i, t in
+                        AlbumTrackRow(number: i + 1, track: t, playing: isPlaying(t),
+                                      isPlaying: player.isPlaying, duration: t.duration, p: p,
+                                      shareURL: buyURL, menuItems: { trackMenuItems(i, t) }) {
+                            player.play(tracks, startAt: i)
                         }
-                        .padding(.vertical, 10).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                    if i < tracks.count - 1 { Divider().overlay(p.edgeSoft) }
+                    }
                 }
             }
-            .padding(.horizontal, Space.s4)
-            .cardSurface()
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .animation(.easeOut(duration: 0.22), value: loadingTracks)
+    }
+
+    /// The player is on this song: the same track, or the same song of this page's album
+    /// (a re-resolve mints new track ids).
+    private func isPlaying(_ t: Track) -> Bool {
+        guard let c = player.current else { return false }
+        if c.id == t.id { return true }
+        guard let src = c.previewSourceURL, src == album.bandcampItemURL else { return false }
+        if let a = c.trackIndex, let b = t.trackIndex { return a == b }
+        return c.title == t.title
+    }
+
+    private func trackMenuItems(_ i: Int, _ t: Track) -> [AppMenuItem] {
+        [
+            AppMenuItem(title: "Play", systemImage: "play.fill") { player.play(tracks, startAt: i) },
+            AppMenuItem(title: "Play next", systemImage: "text.insert") { player.playNext([t]) },
+            AppMenuItem(title: "Add to queue", systemImage: "text.append") { player.addToQueue([t]) },
+        ]
     }
 
     @ViewBuilder private var infoSection: some View {
@@ -1417,10 +1584,10 @@ struct ExternalAlbumDetailView: View {
         if !meta.isEmpty || (extras?.about?.isEmpty == false) {
             VStack(alignment: .leading, spacing: Space.s2) {
                 if !meta.isEmpty {
-                    Text(meta.joined(separator: " · ")).font(.system(size: 13)).foregroundStyle(p.muted)
+                    Text(meta.joined(separator: " · ")).scaledFont(13).foregroundStyle(p.muted)
                 }
                 if let about = extras?.about, !about.isEmpty {
-                    Text(about).font(.system(size: 13)).foregroundStyle(p.text.opacity(0.9))
+                    Text(about).scaledFont(13).foregroundStyle(p.text.opacity(0.9))
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -1431,7 +1598,7 @@ struct ExternalAlbumDetailView: View {
     private func bioSection(_ bio: ArtistBio) -> some View {
         VStack(alignment: .leading, spacing: Space.s2) {
             SectionTitle(album.artist)
-            Text(bio.text).font(.system(size: 13)).foregroundStyle(p.text)
+            Text(bio.text).scaledFont(13).foregroundStyle(p.text)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1471,12 +1638,12 @@ struct PreviewWallView: View {
     var body: some View {
         VStack(spacing: Space.s5) {
             Image(systemName: "headphones")
-                .font(.system(size: 34, weight: .semibold)).foregroundStyle(p.accent)
+                .scaledFont(34, weight: .semibold).foregroundStyle(p.accent)
                 .padding(.top, Space.s6)
             VStack(spacing: Space.s2) {
-                Text("That's the preview").font(.system(size: 22, weight: .bold)).kerning(-0.3)
+                Text("That's the preview").scaledFont(22, weight: .bold).kerning(-0.3)
                 Text("You've heard a 30-second sample of “\(wall.title)”. Buy it on Bandcamp to hear the whole thing — almost all of it goes straight to \(wall.artist).")
-                    .font(.system(size: 15)).foregroundStyle(p.muted)
+                    .scaledFont(15).foregroundStyle(p.muted)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -1486,13 +1653,13 @@ struct PreviewWallView: View {
                 if let url = wall.url {
                     Button { openURL(url); dismiss() } label: {
                         Label("Buy on Bandcamp", systemImage: "bag.fill")
-                            .font(.system(size: 16, weight: .bold)).foregroundStyle(p.accentInk)
+                            .scaledFont(16, weight: .bold).foregroundStyle(p.accentInk)
                             .frame(maxWidth: .infinity).padding(.vertical, 14)
                             .background(Capsule().fill(p.accent))
                     }.buttonStyle(.plain)
                 }
                 Button { dismiss() } label: {
-                    Text("Maybe later").font(.system(size: 15, weight: .semibold))
+                    Text("Maybe later").scaledFont(15, weight: .semibold)
                         .foregroundStyle(p.muted).frame(maxWidth: .infinity).padding(.vertical, 12)
                 }.buttonStyle(.plain)
             }
@@ -1506,4 +1673,89 @@ struct PreviewWallView: View {
     }
 }
 
+// MARK: - Tab switch fade (experiment)
+
+/// Switching tabs: the incoming tab's screen fades in (and rises a few points) instead of
+/// appearing at once. Apple's own apps swap tab content instantly — this is a deliberate, subtle
+/// experiment. Only the screen's content moves: its background, toolbar, the tab bar and the
+/// mini player stay put, and each tab keeps its scroll position and state (it's an opacity and
+/// offset change, never a rebuild). Reduce Motion: a plain fade.
+enum TabSwitch {
+    /// Seconds. 0 turns it off (the instant system swap).
+    static let duration: Double = 0.18
+    /// How far the incoming screen rises into place, in points.
+    static let rise: CGFloat = 6
+    /// The tab just switched to, for a tab whose screen is built on that switch (first visit).
+    nonisolated(unsafe) static var arriving: RootView_iOS.TabID?
+}
+
+private struct TabEntrance: ViewModifier {
+    let value: RootView_iOS.TabID
+    let selected: RootView_iOS.TabID
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var settled = true
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(settled ? 1 : 0)
+            .offset(y: settled || reduceMotion ? 0 : TabSwitch.rise)
+            .onChange(of: selected) { old, new in
+                if new == value, old != value { enter() }
+            }
+            .onAppear {
+                guard TabSwitch.arriving == value else { return }
+                TabSwitch.arriving = nil
+                enter()
+            }
+    }
+
+    private func enter() {
+        guard TabSwitch.duration > 0 else { return }
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) { settled = false }
+        // Next runloop turn, so the hidden frame is drawn before the fade starts.
+        DispatchQueue.main.async {
+            withAnimation(.easeOut(duration: TabSwitch.duration)) { settled = true }
+        }
+    }
+}
+
+extension View {
+    /// Fades this tab's screen in when `selected` switches to `value` (see `TabSwitch`).
+    func tabEntrance(_ value: RootView_iOS.TabID, selected: RootView_iOS.TabID) -> some View {
+        modifier(TabEntrance(value: value, selected: selected))
+    }
+}
+
+#endif
+
+#if os(iOS)
+/// QA hook (YOIN_TYPESIZE): force a text size for screenshots, as if set in Settings — a trait
+/// override on the window scene, so sheets and full-screen covers follow it too.
+private struct QATypeSize: ViewModifier {
+    private static let category: UIContentSizeCategory? = {
+        switch ProcessInfo.processInfo.environment["YOIN_TYPESIZE"] {
+        case "xSmall": .extraSmall
+        case "small": .small
+        case "medium": .medium
+        case "large": .large
+        case "xLarge": .extraLarge
+        case "xxLarge": .extraExtraLarge
+        case "xxxLarge": .extraExtraExtraLarge
+        case "accessibility1": .accessibilityMedium
+        case "accessibility2": .accessibilityLarge
+        case "accessibility3": .accessibilityExtraLarge
+        default: nil
+        }
+    }()
+    func body(content: Content) -> some View {
+        content.onAppear {
+            guard let c = Self.category else { return }
+            for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+                scene.traitOverrides.preferredContentSizeCategory = c
+            }
+        }
+    }
+}
 #endif

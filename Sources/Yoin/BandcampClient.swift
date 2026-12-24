@@ -271,7 +271,37 @@ struct BandcampClient {
     /// Resolves the actual downloadable file URL (a zip for albums) in the best available format.
     func resolveDownloadURL(pageURL: String,
                             formats: [String] = ["flac", "alac", "wav", "aiff-lossless", "mp3-320"]
-    ) async throws -> (url: URL, format: String) {
+    ) async throws -> (url: URL, format: String, bytes: Int64?) {
+        let downloads = try await downloadsTable(pageURL: pageURL)
+        var picked: (String, String)? = nil
+        for f in formats {
+            if let d = downloads[f] as? [String: Any], let u = d["url"] as? String { picked = (u, f); break }
+        }
+        guard let (dl, fmt) = picked else { throw BandcampError.decode }
+        let bytes = Self.sizeBytes(downloads[fmt])
+
+        // The download URL must be "activated" via the statdownload endpoint to get the real file URL.
+        let statStr = dl.replacingOccurrences(of: "/download/", with: "/statdownload/") + "&.vrs=1"
+        if let statURL = URL(string: statStr),
+           let (sdata, sresp) = try? await Self.session.data(for: request(statURL)),
+           ((sresp as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false),
+           let final = Self.parseFinalURL(sdata) {
+            return (final, fmt, bytes)
+        }
+        // Fallback: hit the download URL directly (it often 302s to the file).
+        guard let direct = URL(string: dl) else { throw BandcampError.decode }
+        return (direct, fmt, bytes)
+    }
+
+    /// The download size Bandcamp lists for the format we'd download (nil when it isn't given).
+    func downloadSize(pageURL: String,
+                      formats: [String] = ["flac", "alac", "wav", "aiff-lossless", "mp3-320"]) async throws -> Int64? {
+        let downloads = try await downloadsTable(pageURL: pageURL)
+        guard let f = formats.first(where: { (downloads[$0] as? [String: Any])?["url"] != nil }) else { return nil }
+        return Self.sizeBytes(downloads[f])
+    }
+
+    private func downloadsTable(pageURL: String) async throws -> [String: Any] {
         guard let url = URL(string: pageURL) else { throw BandcampError.decode }
         let (data, resp) = try await Self.session.data(for: request(url))
         try Self.check(resp)
@@ -283,24 +313,18 @@ struct BandcampClient {
             NSLog("Bandcamp: couldn't parse a download page")   // the URL is signed — don't log it
             throw BandcampError.decode
         }
+        return downloads
+    }
 
-        var picked: (String, String)? = nil
-        for f in formats {
-            if let d = downloads[f] as? [String: Any], let u = d["url"] as? String { picked = (u, f); break }
+    /// "412.3MB" / "1.1GB" / "850KB" → bytes.
+    static func sizeBytes(_ entry: Any?) -> Int64? {
+        guard let s = ((entry as? [String: Any])?["size_mb"] as? String)?.uppercased()
+                .replacingOccurrences(of: " ", with: "") else { return nil }
+        let units: [(String, Double)] = [("GB", 1_000_000_000), ("MB", 1_000_000), ("KB", 1_000)]
+        for (u, m) in units where s.hasSuffix(u) {
+            if let v = Double(s.dropLast(u.count)), v > 0 { return Int64(v * m) }
         }
-        guard let (dl, fmt) = picked else { throw BandcampError.decode }
-
-        // The download URL must be "activated" via the statdownload endpoint to get the real file URL.
-        let statStr = dl.replacingOccurrences(of: "/download/", with: "/statdownload/") + "&.vrs=1"
-        if let statURL = URL(string: statStr),
-           let (sdata, sresp) = try? await Self.session.data(for: request(statURL)),
-           ((sresp as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false),
-           let final = Self.parseFinalURL(sdata) {
-            return (final, fmt)
-        }
-        // Fallback: hit the download URL directly (it often 302s to the file).
-        guard let direct = URL(string: dl) else { throw BandcampError.decode }
-        return (direct, fmt)
+        return nil
     }
 
     /// Extract the `#pagedata` data-blob JSON from a Bandcamp page.

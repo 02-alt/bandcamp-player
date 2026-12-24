@@ -16,8 +16,9 @@ import Combine
 /// While a First Listen session runs for the album on screen, skipping needs a long-press (the
 /// commit-to-it rule), a one-time intro explains that, and a closing card sums the record up.
 struct FirstListenView: View {
-    /// Shows the playhead — re-renders on position ticks (nothing else in the tree does).
-    @EnvironmentObject private var clock: PlaybackClock
+    // No `PlaybackClock` here: the playhead is read only by small children (`NowPlayingScrubber`,
+    // `SessionFinishWatcher`, the lyrics' line watcher), so position ticks don't rebuild the pages,
+    // the background or an open Effects sheet.
     /// The ceremony's album; nil = follow the player.
     private let fixedAlbum: Album?
     init(album: Album? = nil) { fixedAlbum = album }
@@ -53,11 +54,6 @@ struct FirstListenView: View {
     /// Bumped to play the one-time glint on the corner icon (a pop and a ring).
     @State private var glintTrigger = 0
     @State private var glintHold = false            // test hook: freeze the glint mid-way
-    /// The corner hint spells itself out only on the visit that plays the one-time glint; after
-    /// that it's just the icon.
-    @State private var hintSpelledOut = false
-
-    private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     // MARK: What's on screen
 
@@ -91,12 +87,6 @@ struct FirstListenView: View {
     private var lyricsOnScreen: Bool { heroPage == 2 || landIndex == 1 }
 
     private func clock(_ s: Int) -> String { String(format: "%d:%02d", s / 60, s % 60) }
-    private func timeString(_ t: Double) -> String {
-        guard t.isFinite, t > 0 else { return "0:00" }
-        let s = Int(t)
-        return String(format: "%d:%02d", s / 60, s % 60)
-    }
-
     var body: some View {
         ZStack {
             GeometryReader { geo in
@@ -150,11 +140,22 @@ struct FirstListenView: View {
                 .gesture(dismissDrag)
             }
 
+            // A First Listen ends on its closing card when the last song runs out (plain Now Playing
+            // just plays on, so it watches nothing).
+            if isSession && !finished {
+                SessionFinishWatcher { t in detectFinish(at: t) }
+            }
             if finished { endCard.transition(.opacity) }
             if showIntro { introCard.transition(.opacity).zIndex(2).accessibilityAddTraits(.isModal) }
         }
         // The redesign's one ambient background, full-bleed so no bare strip shows at the edges.
-        .background { CabinBackground(album: fixedAlbum).clipped().ignoresSafeArea() }
+        // The Effects sheet at full height hides it: an animated album skin holds still meanwhile.
+        .background {
+            CabinBackground(album: fixedAlbum).clipped().ignoresSafeArea()
+                .environment(\.skinPaused, fxShown && fxDetent == .large)
+        }
+        // A fixed one-screen layout (cover, title, transport in fixed frames): cap the text size.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         // VoiceOver "scrub" (two-finger Z) closes it, like any modal.
         .accessibilityAction(.escape) { dismiss() }
         .task {
@@ -191,14 +192,22 @@ struct FirstListenView: View {
             }
         }
         .task { await playFXNudge() }
-        .onReceive(ticker) { _ in if isSession && player.isPlaying && !finished { elapsed += 1 } }
+        // Session listening time, a second at a time (only while a First Listen runs).
+        .task(id: isSession) {
+            guard isSession else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { return }
+                if player.isPlaying && !finished { elapsed += 1 }
+            }
+        }
         .onChange(of: player.current?.id) { _, _ in
             if lyricsOnScreen { Task { await loadLyrics() } }   // new song: refresh what's open
         }
-        .onChange(of: player.currentTime) { _, t in detectFinish(at: t) }
         .previewWallHost(state, active: true)   // this is the top screen while it's up
         .sheet(isPresented: $fxShown, onDismiss: { fxDetent = .medium }) {
-            EffectsSheet()
+            EffectsSheet(detent: $fxDetent)
+                .environmentObject(player.fx)
                 .environment(\.palette, p)
                 .presentationDetents([.medium, .large], selection: $fxDetent)
                 .presentationDragIndicator(.visible)
@@ -239,6 +248,8 @@ struct FirstListenView: View {
         .onChange(of: heroPage, initial: true) { _, page in
             if page == 2 { Task { await loadLyrics() } }
         }
+        // QA hook: YOIN_NP_PERSON=1 opens the Info page (it then opens a credited person).
+        .onAppear { if ProcessInfo.processInfo.environment["YOIN_NP_PERSON"] != nil { heroPage = 0 } }
     }
 
     private var infoPanel: some View {
@@ -326,7 +337,7 @@ struct FirstListenView: View {
 
     private func circleButton(_ system: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: system).font(.system(size: 16, weight: .semibold))
+            Image(systemName: system).scaledFont(16, weight: .semibold)
                 .foregroundStyle(p.text)
                 .frame(width: 44, height: 44)                 // HIG minimum tap target
                 .background(Circle().fill(p.glassFill))
@@ -362,12 +373,12 @@ struct FirstListenView: View {
 
     @ViewBuilder private var coverArt: some View {
         if albumMatchesTrack {
-            AlbumArt(album: album, corner: 0)
+            AlbumArt(album: album, corner: 0, eager: true)
         } else if let t = current, let d = t.artworkData,
                   let img = ArtworkCache.image(for: t.albumID ?? t.id, data: d) {
             Image(platformImage: img).resizable().scaledToFill()
         } else if let url = current?.artworkURL {
-            CachedRemoteImage(url: url) { Rectangle().fill(album.cover) }
+            CachedRemoteImage(url: url, eager: true) { Rectangle().fill(album.cover) }
         } else {
             Rectangle().fill(album.cover)
         }
@@ -428,17 +439,17 @@ struct FirstListenView: View {
         VStack(spacing: 6) {
             if isSession && !tracks.isEmpty {
                 Text("FIRST LISTEN · TRACK \(runIndex + 1) OF \(tracks.count)")
-                    .font(.system(size: 11, weight: .bold)).kerning(1)
+                    .scaledFont(11, weight: .bold).kerning(1)
                     .foregroundStyle(p.accent).lineLimit(1)
             }
             HStack(spacing: Space.s2) {
-                Text(title).font(.system(size: 24, weight: .bold)).kerning(-0.4)
+                Text(title).scaledFont(24, weight: .bold).kerning(-0.4)
                     .foregroundStyle(AlbumTheme.titleStyle(for: album) ?? AnyShapeStyle(p.text))
                     .lineLimit(1).truncationMode(.tail)
                 if isPreview { previewPill }
             }
             Button { openArtist() } label: {
-                Text(artist).font(.system(size: 15)).foregroundStyle(p.muted).lineLimit(1)
+                Text(artist).scaledFont(15).foregroundStyle(p.muted).lineLimit(1)
             }
             .buttonStyle(.soft(hover: 1.0, press: Press.surface, brighten: 0))
             .accessibilityHint("Opens the artist")
@@ -447,39 +458,14 @@ struct FirstListenView: View {
 
     /// Small badge marking the current track as a not-owned sample.
     private var previewPill: some View {
-        Text("PREVIEW").font(.system(size: 10, weight: .bold)).kerning(0.5)
+        Text("PREVIEW").scaledFont(10, weight: .bold).kerning(0.5)
             .foregroundStyle(p.muted)
             .padding(.horizontal, 7).padding(.vertical, 3)
             .background(Capsule().fill(p.glassFill))
             .overlay(Capsule().strokeBorder(p.edgeSoft, lineWidth: 1))
     }
 
-    private var scrubber: some View {
-        VStack(spacing: 6) {
-            GeometryReader { g in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(p.text.opacity(0.15)).frame(height: 4)
-                    Capsule().fill(p.text).frame(width: g.size.width * player.progress, height: 4)
-                    Circle().fill(p.text).frame(width: 12, height: 12)
-                        .offset(x: max(0, g.size.width * player.progress - 6))
-                }
-                .frame(maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0).onChanged { v in
-                    player.seek(fraction: v.location.x / max(1, g.size.width))
-                })
-            }
-            .frame(height: 16)
-            .accessibleSeekBar(player)
-            HStack {
-                Text(timeString(player.currentTime))
-                Spacer()
-                Text(timeString(player.duration))
-            }
-            .font(.system(size: 11, design: .monospaced)).foregroundStyle(p.muted)
-            .accessibilityHidden(true)
-        }
-    }
+    private var scrubber: some View { NowPlayingScrubber(p: p) }
 
     /// With nothing loaded (a fresh launch) a bare `toggle()` no-ops — start the album on screen.
     private func playOrToggle() {
@@ -499,26 +485,28 @@ struct FirstListenView: View {
                                  activeDir: $activeSkip, progress: $skipProgress) { player.prev() }
             } else {
                 Button { player.prev() } label: {
-                    Image(systemName: "backward.fill").font(.system(size: 20))
+                    Image(systemName: "backward.fill").scaledFont(34)
                         .foregroundStyle(player.current == nil ? p.muted2 : p.text)
-                        .frame(width: 44, height: 44)
-                }.buttonStyle(.soft).disabled(player.current == nil)
+                        .frame(width: 64, height: 64)
+                        .contentShape(Circle())
+                }.buttonStyle(.transport).disabled(player.current == nil)
                 .accessibilityLabel("Previous track")
             }
 
+            // Apple Music-style: a plain, large glyph — no circle behind it at rest.
             Button { playOrToggle() } label: {
                 ZStack {
-                    Circle().fill(p.accent)
                     if player.isLoading {
-                        ProgressView().tint(p.accentInk)
+                        ProgressView().controlSize(.large).tint(p.text)
                     } else {
-                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 22))
-                            .foregroundStyle(p.accentInk)
+                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").scaledFont(46)
+                            .foregroundStyle(p.text)
                             .contentTransition(.symbolEffect(.replace))
                     }
                 }
-                .frame(width: 68, height: 68)
-            }.buttonStyle(.soft)
+                .frame(width: 76, height: 76)
+                .contentShape(Circle())
+            }.buttonStyle(.transport)
             .accessibilityLabel(player.isLoading ? "Loading" : (player.isPlaying ? "Pause" : "Play"))
 
             if isSession {
@@ -526,10 +514,11 @@ struct FirstListenView: View {
                                  activeDir: $activeSkip, progress: $skipProgress) { player.next() }
             } else {
                 Button { player.next() } label: {
-                    Image(systemName: "forward.fill").font(.system(size: 20))
+                    Image(systemName: "forward.fill").scaledFont(34)
                         .foregroundStyle(player.hasNext ? p.text : p.muted2)
-                        .frame(width: 44, height: 44)
-                }.buttonStyle(.soft).disabled(!player.hasNext)
+                        .frame(width: 64, height: 64)
+                        .contentShape(Circle())
+                }.buttonStyle(.transport).disabled(!player.hasNext)
                 .accessibilityLabel("Next track")
             }
         }
@@ -546,7 +535,7 @@ struct FirstListenView: View {
                 // Not owned: a buy CTA takes the favourite's place — you can't favourite a sample.
                 if let url = buyURL {
                     Button { openURL(url) } label: {
-                        Image(systemName: "bag.fill").font(.system(size: 15, weight: .bold))
+                        Image(systemName: "bag.fill").scaledFont(15, weight: .bold)
                             .foregroundStyle(p.accentInk).frame(width: 34, height: 34)
                             .background(Circle().fill(p.accent))
                     }.buttonStyle(.soft)
@@ -554,7 +543,7 @@ struct FirstListenView: View {
                 }
             } else {
                 Button { state.toggleFavourite(album.id) } label: {
-                    Image(systemName: album.isFavourite ? "heart.fill" : "heart").font(.system(size: 16))
+                    Image(systemName: album.isFavourite ? "heart.fill" : "heart").scaledFont(16)
                         .foregroundStyle(album.isFavourite ? p.text : p.muted)
                         .contentTransition(.symbolEffect(.replace))
                         .symbolEffect(.bounce, value: album.isFavourite)
@@ -564,7 +553,7 @@ struct FirstListenView: View {
                 .symbolButtonAccessibility(album.isFavourite ? "heart.fill" : "heart")
             }
 
-            Image(systemName: "speaker.fill").font(.system(size: 12)).foregroundStyle(p.text.opacity(0.6))
+            Image(systemName: "speaker.fill").scaledFont(12).foregroundStyle(p.text.opacity(0.6))
                 .accessibilityHidden(true)
             GeometryReader { g in
                 ZStack(alignment: .leading) {
@@ -579,7 +568,7 @@ struct FirstListenView: View {
             }
             .frame(height: 16)
             .accessibleVolumeBar(player)
-            Image(systemName: "speaker.wave.3.fill").font(.system(size: 12)).foregroundStyle(p.text.opacity(0.6))
+            Image(systemName: "speaker.wave.3.fill").scaledFont(12).foregroundStyle(p.text.opacity(0.6))
                 .accessibilityHidden(true)
 
             AirPlayRoutePicker(tint: UIColor(p.muted))
@@ -590,8 +579,8 @@ struct FirstListenView: View {
 
     // MARK: Effects (the corner icon → one Effects sheet)
 
-    /// The page dots, plus a small effects control under the cover's trailing edge: on the first
-    /// visit "Effects" or the full names of what's on, after that the icon alone. Tapping it is the
+    /// The page dots, plus a small effects control under the cover's trailing edge: the icon alone,
+    /// never a text label (VoiceOver reads "Effects" or what's on). Tapping it is the
     /// one way into the Effects sheet (besides the cover's touch-and-hold menu).
     private func dotsRow(width: CGFloat) -> some View {
         dots(current: heroPage)
@@ -612,48 +601,28 @@ struct FirstListenView: View {
             .animation(.easeOut(duration: 0.2), value: activeEffects)
     }
 
-    /// First visit: the icon + "Effects" or the names of what's on. After that, the icon alone —
-    /// brighter with a small dot when an effect is on (VoiceOver reads the names). The whole hint
-    /// carries the one-time glint (see `playFXNudge`).
+    /// The icon alone — brighter with a small dot when an effect is on (VoiceOver reads the names).
+    /// It carries the one-time glint (see `playFXNudge`).
     private var effectsHint: some View {
         let on = !activeEffects.isEmpty
-        return Group {
-            if hintSpelledOut {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    glintIcon(size: 10, base: p.muted)
-                    if on {
-                        Text(activeEffects.joined(separator: " · "))
-                            .multilineTextAlignment(.trailing)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        Text("Effects")
-                    }
+        return glintIcon(size: 13, base: on ? p.text : p.muted2)
+            .overlay(alignment: .topTrailing) {
+                if on {
+                    Circle().fill(p.accent).frame(width: 5, height: 5)
+                        .overlay(Circle().strokeBorder(p.page, lineWidth: 1))
+                        .offset(x: 3, y: -2)
                 }
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(p.muted)
-                .padding(.vertical, 6)   // a fingertip-sized target around small type
-            } else {
-                glintIcon(size: 13, base: on ? p.text : p.muted2)
-                    .overlay(alignment: .topTrailing) {
-                        if on {
-                            Circle().fill(p.accent).frame(width: 5, height: 5)
-                                .overlay(Circle().strokeBorder(p.page, lineWidth: 1))
-                                .offset(x: 3, y: -2)
-                        }
-                    }
-                .frame(width: 44, height: 30, alignment: .trailing)   // a fingertip target, flush right
-                .animation(.easeOut(duration: 0.2), value: on)
             }
-        }
-        .contentShape(Rectangle())
+            .frame(width: 44, height: 44, alignment: .trailing)   // a fingertip target, flush right
+            .contentShape(Rectangle())
+            .animation(.easeOut(duration: 0.2), value: on)
     }
 
     /// The effects icon with its one-time glint, a sonar that says "tap me": the icon lights up to
     /// full ink and swells a touch while three soft rings radiate from it and fade, then it settles
     /// back to its muted tone (~1.8 s). Reduce Motion keeps only the brighten.
     private func glintIcon(size: CGFloat, base: Color) -> some View {
-        let symbol = Image(systemName: "dial.low.fill").font(.system(size: size, weight: .semibold))
+        let symbol = Image(systemName: "dial.low.fill").scaledFont(size, weight: .semibold)
         return symbol.foregroundStyle(base)
             .keyframeAnimator(initialValue: GlintFrame(), trigger: glintTrigger) { view, live in
                 let g = glintHold ? GlintFrame.held : live
@@ -729,7 +698,6 @@ struct FirstListenView: View {
     private func playFXNudge() async {
         let hook = ProcessInfo.processInfo.environment["YOIN_FX_NUDGE"]
         if hook != nil { fxNudgeSeen = false }
-        hintSpelledOut = !fxNudgeSeen
         guard !fxNudgeSeen, !(isSession && !introSeen) else { return }
         let landscape = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?
             .effectiveGeometry.interfaceOrientation.isLandscape ?? false
@@ -767,9 +735,9 @@ struct FirstListenView: View {
             OrbLoadingRow(text: "Finding lyrics…", size: 56)
         } else {
             VStack(spacing: Space.s2) {
-                Image(systemName: "music.mic").font(.system(size: 30)).foregroundStyle(p.muted2)
+                Image(systemName: "music.mic").scaledFont(30).foregroundStyle(p.muted2)
                 Text("No synced lyrics for this track")
-                    .font(.system(size: 14, weight: .medium)).foregroundStyle(p.muted)
+                    .scaledFont(14, weight: .medium).foregroundStyle(p.muted)
             }
         }
     }
@@ -802,9 +770,9 @@ struct FirstListenView: View {
         VStack(spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: activeSkip == .prev ? "backward.fill" : "forward.fill")
-                    .font(.system(size: 11, weight: .bold))
+                    .scaledFont(11, weight: .bold)
                 Text(activeSkip == .prev ? "Hold — previous track" : "Hold — skip track")
-                    .font(.system(size: 12, weight: .semibold))
+                    .scaledFont(12, weight: .semibold)
             }
             .foregroundStyle(p.text)
             Capsule().fill(p.text.opacity(0.15))
@@ -827,16 +795,16 @@ struct FirstListenView: View {
         ZStack(alignment: .bottom) {
             Color.black.opacity(0.5).ignoresSafeArea().onTapGesture { dismissIntro() }
             VStack(spacing: Space.s4) {
-                Text("FIRST LISTEN").font(.system(size: 11, weight: .bold)).kerning(1.5).foregroundStyle(p.muted2)
+                Text("FIRST LISTEN").scaledFont(11, weight: .bold).kerning(1.5).foregroundStyle(p.muted2)
                 ZStack {
                     RoundedRectangle(cornerRadius: 18, style: .continuous).fill(p.accent.opacity(0.12))
-                    Image(systemName: "hand.tap.fill").font(.system(size: 46)).foregroundStyle(p.accent)
+                    Image(systemName: "hand.tap.fill").scaledFont(46).foregroundStyle(p.accent)
                 }
                 .frame(height: 150)
-                Text("Hold to skip any song").font(.system(size: 20, weight: .bold)).kerning(-0.3)
+                Text("Hold to skip any song").scaledFont(20, weight: .bold).kerning(-0.3)
                     .foregroundStyle(p.text).multilineTextAlignment(.center)
                 Button { dismissIntro() } label: {
-                    Text("Start listening").font(.system(size: 16, weight: .bold)).foregroundStyle(p.accentInk)
+                    Text("Start listening").scaledFont(16, weight: .bold).foregroundStyle(p.accentInk)
                         .frame(maxWidth: .infinity).padding(.vertical, 14)
                         .background(Capsule().fill(p.accent))
                 }.buttonStyle(.soft(press: Press.large))
@@ -862,23 +830,23 @@ struct FirstListenView: View {
             Rectangle().fill(.black.opacity(0.35)).ignoresSafeArea()
             ScrollView {
                 VStack(spacing: Space.s5) {
-                    Text("THAT'S THE RECORD").font(.system(size: 12, weight: .bold)).kerning(1.5)
+                    Text("THAT'S THE RECORD").scaledFont(12, weight: .bold).kerning(1.5)
                         .foregroundStyle(p.accent)
                     AlbumArt(album: album, corner: 16).frame(width: 150, height: 150)
                         .shadow(color: .black.opacity(0.5), radius: 20, y: 10)
                     VStack(spacing: 4) {
-                        Text(album.title).font(.system(size: 20, weight: .bold))
+                        Text(album.title).scaledFont(20, weight: .bold)
                             .multilineTextAlignment(.center).foregroundStyle(p.text)
                         Text("You listened for \(clock(elapsed))")
-                            .font(.system(size: 14, weight: .medium)).foregroundStyle(p.muted)
+                            .scaledFont(14, weight: .medium).foregroundStyle(p.muted)
                     }
 
                     if !lovedTracks.isEmpty {
                         VStack(spacing: 6) {
                             Label("Tracks you loved", systemImage: "heart.fill")
-                                .font(.system(size: 12, weight: .bold)).foregroundStyle(.pink)
+                                .scaledFont(12, weight: .bold).foregroundStyle(.pink)
                             Text(lovedTracks.map(\.title).joined(separator: " · "))
-                                .font(.system(size: 13, weight: .medium)).foregroundStyle(p.text)
+                                .scaledFont(13, weight: .medium).foregroundStyle(p.text)
                                 .multilineTextAlignment(.center)
                         }
                         .padding(Space.s4)
@@ -890,9 +858,9 @@ struct FirstListenView: View {
                     // leave a note on their album; shown disabled until that ships.
                     VStack(spacing: 4) {
                         Label("A message from the artist", systemImage: "envelope")
-                            .font(.system(size: 12, weight: .bold)).foregroundStyle(p.muted)
+                            .scaledFont(12, weight: .bold).foregroundStyle(p.muted)
                         Text("Coming soon — artists will be able to leave a note here.")
-                            .font(.system(size: 12)).foregroundStyle(p.muted2)
+                            .scaledFont(12).foregroundStyle(p.muted2)
                             .multilineTextAlignment(.center)
                     }
                     .padding(Space.s4).frame(maxWidth: .infinity)
@@ -902,7 +870,7 @@ struct FirstListenView: View {
                         if let url = album.bandcampItemURL.flatMap(URL.init) {
                             Link(destination: url) {
                                 Label("Thank the artist on Bandcamp", systemImage: "heart")
-                                    .font(.system(size: 15, weight: .bold)).foregroundStyle(p.accentInk)
+                                    .scaledFont(15, weight: .bold).foregroundStyle(p.accentInk)
                                     .frame(maxWidth: .infinity).padding(.vertical, 14)
                                     .background(Capsule().fill(p.accent))
                             }
@@ -912,12 +880,12 @@ struct FirstListenView: View {
                             state.nowPlayingAlbumID = album.id; state.play(album, on: player)
                         } label: {
                             Label("Listen again", systemImage: "arrow.counterclockwise")
-                                .font(.system(size: 15, weight: .semibold)).foregroundStyle(p.text)
+                                .scaledFont(15, weight: .semibold).foregroundStyle(p.text)
                                 .frame(maxWidth: .infinity).padding(.vertical, 14)
                                 .background(Capsule().fill(p.glassFill))
                         }.buttonStyle(.soft)
                         Button { state.endFirstListen(); dismiss() } label: {
-                            Text("Done").font(.system(size: 15, weight: .medium)).foregroundStyle(p.muted)
+                            Text("Done").scaledFont(15, weight: .medium).foregroundStyle(p.muted)
                                 .frame(maxWidth: .infinity).padding(.vertical, 10)
                         }.buttonStyle(.plain)
                     }
@@ -931,6 +899,61 @@ struct FirstListenView: View {
 }
 
 enum SkipDir { case prev, next }
+
+/// The scrubber and its time labels: the only part of Now Playing that follows the playhead, so
+/// position ticks redraw this row and nothing else.
+private struct NowPlayingScrubber: View {
+    let p: Palette
+    @EnvironmentObject private var clock: PlaybackClock
+    @EnvironmentObject private var player: PlayerEngine
+
+    private func timeString(_ t: Double) -> String {
+        guard t.isFinite, t > 0 else { return "0:00" }
+        let s = Int(t)
+        return String(format: "%d:%02d", s / 60, s % 60)
+    }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(p.text.opacity(0.15)).frame(height: 4)
+                    Capsule().fill(p.text).frame(width: g.size.width * player.progress, height: 4)
+                    Circle().fill(p.text).frame(width: 12, height: 12)
+                        .offset(x: max(0, g.size.width * player.progress - 6))
+                }
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0).onChanged { v in
+                    player.seek(fraction: v.location.x / max(1, g.size.width))
+                })
+            }
+            .frame(height: 16)
+            .accessibleSeekBar(player)
+            HStack {
+                Text(timeString(clock.time))
+                Spacer()
+                Text(timeString(clock.duration))
+            }
+            .scaledFont(11, design: .monospaced).foregroundStyle(p.muted)
+            .accessibilityHidden(true)
+        }
+    }
+}
+
+/// Follows the playhead for a running First Listen and reports each position, so the session can
+/// end on its closing card. Invisible; only it re-renders on position ticks.
+private struct SessionFinishWatcher: View {
+    @EnvironmentObject private var clock: PlaybackClock
+    let onTime: (Double) -> Void
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onChange(of: clock.time) { _, t in onTime(t) }
+    }
+}
 
 /// A skip control that must be held: while pressed it drives a shared progress (0→1 over ~0.5s)
 /// that a floating pill above the transport renders, plus a subtle ring on the button itself. Light
@@ -956,10 +979,10 @@ private struct HoldToSkipButton: View {
             Circle().trim(from: 0, to: holding ? progress : 0)
                 .stroke(tint, style: StrokeStyle(lineWidth: 3, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-            Image(systemName: system).font(.system(size: 22)).foregroundStyle(tint)
+            Image(systemName: system).scaledFont(34).foregroundStyle(tint)
                 .scaleEffect(holding ? 0.84 : 1)
         }
-        .frame(width: 56, height: 56)
+        .frame(width: 64, height: 64)
         .contentShape(Circle())
         .animation(.easeOut(duration: 0.18), value: holding)
         .gesture(

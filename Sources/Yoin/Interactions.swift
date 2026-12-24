@@ -111,6 +111,29 @@ extension ButtonStyle where Self == SoftButtonStyle {
     }
 }
 
+/// Now Playing transport glyphs, Apple Music-style: no resting background; while a finger is
+/// down a soft circle lights up behind the glyph and it dips slightly. On instantly, off gently.
+struct TransportPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { TransportPress(configuration: configuration) }
+
+    private struct TransportPress: View {
+        let configuration: Configuration
+        @Environment(\.palette) private var p
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        var body: some View {
+            configuration.label
+                .scaleEffect(configuration.isPressed && !reduceMotion ? 0.86 : 1)
+                .background(Circle().fill(p.text.opacity(0.1)).opacity(configuration.isPressed ? 1 : 0))
+                .animation(configuration.isPressed ? Motion.pressIn : Motion.pressOut, value: configuration.isPressed)
+        }
+    }
+}
+
+extension ButtonStyle where Self == TransportPressStyle {
+    static var transport: TransportPressStyle { .init() }
+}
+
 /// List rows, Apple Music-style: a soft fill appears the instant a finger lands and fades out on
 /// release. Rows don't shrink — scaling a full-width row reads as the whole list wobbling.
 struct RowPressStyle: ButtonStyle {

@@ -35,7 +35,7 @@ struct SearchOverlay: View {
                     Image(systemName: "magnifyingglass").foregroundStyle(p.muted)
                     TextField("Search music", text: $query)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 15, design: .monospaced))
+                        .scaledFont(15, design: .monospaced)
                 }
                 .padding(.vertical, Space.s3).padding(.horizontal, Space.s5)
                 .frame(maxWidth: 520)
@@ -43,7 +43,7 @@ struct SearchOverlay: View {
                 .overlay(Capsule().strokeBorder(p.edgeSoft, lineWidth: 1))
 
                 Text("\(results.count) \(results.count == 1 ? "ALBUM" : "ALBUMS")")
-                    .font(.system(size: 11, design: .monospaced)).kerning(1.8)
+                    .scaledFont(11, design: .monospaced).kerning(1.8)
                     .foregroundStyle(p.muted)
                     .padding(.vertical, Space.s5)
 
@@ -57,10 +57,10 @@ struct SearchOverlay: View {
                                         .aspectRatio(1, contentMode: .fit)
                                         .shadow(color: .black.opacity(0.35), radius: 10, y: 8)
                                     Text(album.title)
-                                        .font(.system(size: 12, design: .monospaced)).lineLimit(1)
+                                        .scaledFont(12, design: .monospaced).lineLimit(1)
                                         .foregroundStyle(p.text)
                                     Text(album.artist.uppercased())
-                                        .font(.system(size: 10, design: .monospaced)).kerning(0.5)
+                                        .scaledFont(10, design: .monospaced).kerning(0.5)
                                         .foregroundStyle(p.muted2).lineLimit(1)
                                 }
                                 .padding(Space.s3)
@@ -79,7 +79,7 @@ struct SearchOverlay: View {
             Button {
                 withAnimation(.easeInOut(duration: 0.2)) { state.searchOpen = false }
             } label: {
-                Image(systemName: "xmark").font(.system(size: 15))
+                Image(systemName: "xmark").scaledFont(15)
                     .foregroundStyle(p.text)
                     .frame(width: 44, height: 44)
                     .background(Circle().fill(p.glassFill))

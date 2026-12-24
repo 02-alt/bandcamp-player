@@ -142,11 +142,14 @@ struct StackDeck: View {
     static func sleeveFace(album: Album, shade: Double, image: UIImage? = nil) -> some View {
         Group {
             if let image {
-                Image(uiImage: image).resizable().scaledToFill()   // drawn synchronously (flight)
+                // Drawn synchronously (flight). Filled into the face's square and cropped there:
+                // a bare `scaledToFill` takes the art's own shape, so a portrait cover stood tall.
+                Color.clear.overlay { Image(uiImage: image).resizable().scaledToFill() }
             } else {
                 AlbumArt(album: album, corner: 0)
             }
         }
+            .aspectRatio(1, contentMode: .fit)
             .overlay { SleeveLight(shade: shade) }
             .clipShape(faceShape)
             .overlay { faceShape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75) }
@@ -553,7 +556,7 @@ struct StackCrate: View {
                 .foregroundStyle(title)
                 .multilineTextAlignment(.center).lineLimit(2)
             Text(a.year.isEmpty ? a.artist : "\(a.artist), \(a.year)")
-                .font(.system(size: 16, design: .serif).italic())
+                .scaledFont(16, design: .serif).italic()
                 .foregroundStyle(artist).lineLimit(1)
         }
     }
@@ -593,6 +596,9 @@ struct StackCrate: View {
 /// and album printed along it, like the spines in a record crate.
 struct SleeveSpine: View {
     let album: Album
+    /// The radius of the spine's back corners: the crate's 3 pt by default; smaller copies of the
+    /// spine (a Set card's) pass one in proportion to their thickness.
+    var corner: CGFloat = StackDeck.corner
     @State private var sampled: SleeveTone.Tone?
 
     var body: some View {
@@ -621,7 +627,7 @@ struct SleeveSpine: View {
         }
         // The far (back) edge carries the sleeve's rounded corners; the fold, where it meets the
         // face's square top edge, stays square — one continuous board.
-        .clipShape(StackDeck.spineShape)
+        .clipShape(UnevenRoundedRectangle(topLeadingRadius: corner, topTrailingRadius: corner, style: .continuous))
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .task(id: album.id) {

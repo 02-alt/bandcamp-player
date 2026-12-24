@@ -41,7 +41,7 @@ struct ProfileCropSheet: View {
     var body: some View {
         VStack(spacing: Space.s5) {
             Text(title)
-                .font(.system(size: 16, weight: .bold)).foregroundStyle(p.text)
+                .scaledFont(16, weight: .bold).foregroundStyle(p.text)
 
             ZStack {
                 transformed
@@ -69,14 +69,14 @@ struct ProfileCropSheet: View {
             .frame(width: viewport)
 
             Text("Drag to reposition · pinch or use the slider to zoom")
-                .font(.system(size: 11)).foregroundStyle(p.muted2)
+                .scaledFont(11).foregroundStyle(p.muted2)
 
             HStack(spacing: Space.s3) {
                 Button("Cancel", action: onCancel)
                     .buttonStyle(.soft)
                     .foregroundStyle(p.muted)
                 Button { crop() } label: {
-                    Text("Use photo").font(.system(size: 13, weight: .bold))
+                    Text("Use photo").scaledFont(13, weight: .bold)
                         .foregroundStyle(p.accentInk)
                         .padding(.vertical, 9).padding(.horizontal, Space.s5)
                         .background(Capsule().fill(p.accent))

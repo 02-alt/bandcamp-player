@@ -64,13 +64,13 @@ struct UnboxRevealView: View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text(shown.count > 1 ? "NEW IN YOUR COLLECTION" : "JUST ADDED")
-                    .font(.system(size: 12, weight: .bold)).kerning(1.5).foregroundStyle(p.accent)
+                    .scaledFont(12, weight: .bold).kerning(1.5).foregroundStyle(p.accent)
                 Text(shown.count > 1 ? "\(shown.count) new albums" : "A new record")
-                    .font(.system(size: 22, weight: .bold)).kerning(-0.4).foregroundStyle(p.text)
+                    .scaledFont(22, weight: .bold).kerning(-0.4).foregroundStyle(p.text)
             }
             Spacer()
             Button { dismiss() } label: {
-                Image(systemName: "xmark").font(.system(size: 15, weight: .semibold))
+                Image(systemName: "xmark").scaledFont(15, weight: .semibold)
                     .foregroundStyle(p.text).frame(width: 36, height: 36)
                     .background(Circle().fill(p.glassFill))
             }.buttonStyle(.plain)
@@ -92,10 +92,10 @@ struct UnboxRevealView: View {
                 .scaleEffect(revealed ? 1 : 0.8)
                 .offset(y: revealed ? 0 : 40)
             VStack(spacing: Space.s2) {
-                Text(album.title).font(.system(size: 24, weight: .bold)).kerning(-0.4)
+                Text(album.title).scaledFont(24, weight: .bold).kerning(-0.4)
                     .multilineTextAlignment(.center).lineLimit(3).foregroundStyle(p.text)
                 Text(album.year.isEmpty ? album.artist : "\(album.artist) · \(album.year)")
-                    .font(.system(size: 15, weight: .medium)).foregroundStyle(p.muted)
+                    .scaledFont(15, weight: .medium).foregroundStyle(p.muted)
             }
             .opacity(revealed ? 1 : 0)
         }
@@ -110,8 +110,8 @@ struct UnboxRevealView: View {
                 state.firstListenAlbum = album
             } label: {
                 HStack(spacing: Space.s2) {
-                    Image(systemName: "record.circle").font(.system(size: 16, weight: .bold))
-                    Text("First Listen").font(.system(size: 17, weight: .bold))
+                    Image(systemName: "record.circle").scaledFont(16, weight: .bold)
+                    Text("First Listen").scaledFont(17, weight: .bold)
                 }
                 .foregroundStyle(p.accentInk)
                 .frame(maxWidth: .infinity).padding(.vertical, 15)
@@ -135,8 +135,8 @@ struct UnboxRevealView: View {
 
     private func label(_ text: String, _ icon: String) -> some View {
         HStack(spacing: Space.s2) {
-            Image(systemName: icon).font(.system(size: 14, weight: .semibold))
-            Text(text).font(.system(size: 15, weight: .semibold))
+            Image(systemName: icon).scaledFont(14, weight: .semibold)
+            Text(text).scaledFont(15, weight: .semibold)
         }
         .foregroundStyle(p.text)
         .frame(maxWidth: .infinity).padding(.vertical, 12)

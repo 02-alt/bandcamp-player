@@ -20,7 +20,7 @@ struct AlbumCreditsView: View {
         if let album {
             VStack(alignment: .leading, spacing: Space.s3) {
                 HStack {
-                    Text("CREDITS").font(.system(size: 11, weight: .bold)).kerning(1)
+                    Text("CREDITS").scaledFont(11, weight: .bold).kerning(1)
                         .foregroundStyle(p.muted2)
                     Spacer()
                     if !readOnly {
@@ -39,16 +39,16 @@ struct AlbumCreditsView: View {
                     .compactMap { $0 }.filter { !$0.isEmpty }
                 if !meta.isEmpty {
                     Text(meta.joined(separator: "  ·  "))
-                        .font(.system(size: 13)).foregroundStyle(p.muted)
+                        .scaledFont(13).foregroundStyle(p.muted)
                 }
 
                 if let credits = album.credits, !credits.isEmpty {
                     VStack(spacing: 0) {
                         ForEach(credits) { c in
                             HStack(alignment: .top, spacing: Space.s4) {
-                                Text(c.role).font(.system(size: 13)).foregroundStyle(p.muted2)
+                                Text(c.role).scaledFont(13).foregroundStyle(p.muted2)
                                     .frame(width: 130, alignment: .leading)
-                                Text(c.name).font(.system(size: 13, weight: .medium))
+                                Text(c.name).scaledFont(13, weight: .medium)
                                     .foregroundStyle(p.text)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
@@ -58,7 +58,7 @@ struct AlbumCreditsView: View {
                     }
                 } else if readOnly {
                     Text("No credits yet — add them from the album's right-click menu ▸ Manage ▸ Album credits.")
-                        .font(.system(size: 13)).foregroundStyle(p.muted)
+                        .scaledFont(13).foregroundStyle(p.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
                     // No credits yet — offer to fetch, and nudge toward a token for depth.
@@ -68,8 +68,8 @@ struct AlbumCreditsView: View {
                         } label: {
                             HStack(spacing: 6) {
                                 if loading { OrbLoader(size: 64) }
-                                else { Image(systemName: "sparkles").font(.system(size: 12)) }
-                                Text(loading ? "Looking up…" : "Fetch credits").font(.system(size: 13, weight: .bold))
+                                else { Image(systemName: "sparkles").scaledFont(12) }
+                                Text(loading ? "Looking up…" : "Fetch credits").scaledFont(13, weight: .bold)
                             }
                             .foregroundStyle(p.accentInk)
                             .padding(.vertical, 9).padding(.horizontal, Space.s4)
@@ -79,7 +79,7 @@ struct AlbumCreditsView: View {
 
                         if MetadataPrefs.creditsSource == .discogs && MetadataPrefs.discogsToken == nil {
                             Text("Discogs needs a token — or switch Credits source to MusicBrainz (no account) in Settings.")
-                                .font(.system(size: 11)).foregroundStyle(p.muted2)
+                                .scaledFont(11).foregroundStyle(p.muted2)
                         }
                     }
                 }
@@ -106,22 +106,22 @@ struct AlbumCreditsView: View {
     private func historySection(_ history: [AlbumEdit]) -> some View {
         VStack(alignment: .leading, spacing: Space.s3) {
             Divider().overlay(p.edgeSoft).padding(.vertical, Space.s2)
-            Text("HISTORY").font(.system(size: 11, weight: .bold)).kerning(1)
+            Text("HISTORY").scaledFont(11, weight: .bold).kerning(1)
                 .foregroundStyle(p.muted2)
             Text("Restore an earlier version if a match or edit went wrong.")
-                .font(.system(size: 11)).foregroundStyle(p.muted2)
+                .scaledFont(11).foregroundStyle(p.muted2)
             VStack(spacing: 0) {
                 ForEach(history) { edit in
                     HStack(alignment: .top, spacing: Space.s3) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(edit.summary).font(.system(size: 12, weight: .medium))
+                            Text(edit.summary).scaledFont(12, weight: .medium)
                                 .foregroundStyle(p.text).lineLimit(1)
                             Text("was: \(edit.snapshot.title) — \(edit.snapshot.artist)")
-                                .font(.system(size: 11)).foregroundStyle(p.muted2).lineLimit(1)
+                                .scaledFont(11).foregroundStyle(p.muted2).lineLimit(1)
                         }
                         Spacer()
                         Button { state.revert(albumID: albumID, to: edit.id) } label: {
-                            Text("Revert").font(.system(size: 12, weight: .semibold))
+                            Text("Revert").scaledFont(12, weight: .semibold)
                                 .foregroundStyle(p.text)
                                 .padding(.vertical, 5).padding(.horizontal, Space.s3)
                                 .background(Capsule().fill(p.glassFill))
@@ -138,8 +138,8 @@ struct AlbumCreditsView: View {
     private func pillButton(_ icon: String, _ title: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 5) {
-                Image(systemName: icon).font(.system(size: 11, weight: .semibold))
-                Text(title).font(.system(size: 12, weight: .semibold))
+                Image(systemName: icon).scaledFont(11, weight: .semibold)
+                Text(title).scaledFont(12, weight: .semibold)
             }
             .foregroundStyle(p.muted)
             .padding(.vertical, 6).padding(.horizontal, Space.s3)
@@ -178,9 +178,9 @@ struct EditDetailsSheet: View {
         VStack(alignment: .leading, spacing: Space.s4) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Edit details").font(.system(size: 15, weight: .bold))
+                    Text("Edit details").scaledFont(15, weight: .bold)
                     Text("Type the correct info by hand. Credits are kept as-is.")
-                        .font(.system(size: 12)).foregroundStyle(p.muted)
+                        .scaledFont(12).foregroundStyle(p.muted)
                 }
                 Spacer()
                 Button("Cancel") { dismiss() }.buttonStyle(.soft).foregroundStyle(p.muted)
@@ -197,8 +197,8 @@ struct EditDetailsSheet: View {
                     HStack(spacing: Space.s3) {
                         Button { pickImage() } label: {
                             HStack(spacing: 6) {
-                                Image(systemName: "photo").font(.system(size: 11, weight: .semibold))
-                                Text("Choose image file…").font(.system(size: 12, weight: .semibold))
+                                Image(systemName: "photo").scaledFont(11, weight: .semibold)
+                                Text("Choose image file…").scaledFont(12, weight: .semibold)
                             }
                             .foregroundStyle(p.text)
                             .padding(.vertical, 7).padding(.horizontal, Space.s3)
@@ -208,17 +208,17 @@ struct EditDetailsSheet: View {
                         if pickedImageData != nil {
                             HStack(spacing: 5) {
                                 Image(systemName: "checkmark.circle.fill").foregroundStyle(p.text)
-                                Text("New image selected").font(.system(size: 11)).foregroundStyle(p.muted)
+                                Text("New image selected").scaledFont(11).foregroundStyle(p.muted)
                             }
                         }
                     }
                     Text("Paste an image URL or choose a file to replace the cover. Otherwise it stays as-is.")
-                        .font(.system(size: 11)).foregroundStyle(p.muted2)
+                        .scaledFont(11).foregroundStyle(p.muted2)
                 }
             }.scrollIndicators(.hidden)
 
             Button { save() } label: {
-                Text("Save changes").font(.system(size: 13, weight: .bold))
+                Text("Save changes").scaledFont(13, weight: .bold)
                     .foregroundStyle(p.accentInk)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
@@ -241,11 +241,11 @@ struct EditDetailsSheet: View {
 
     private func field(_ label: String, text: Binding<String>) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(label.uppercased()).font(.system(size: 10, weight: .bold)).kerning(0.8)
+            Text(label.uppercased()).scaledFont(11, weight: .bold).kerning(0.8)
                 .foregroundStyle(p.muted2)
             TextField(label, text: text)
                 .textFieldStyle(.plain)
-                .font(.system(size: 14))
+                .scaledFont(14)
                 .padding(.vertical, 9).padding(.horizontal, Space.s3)
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(p.glassFill))
                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
@@ -304,8 +304,8 @@ struct CreditsSheet: View {
         VStack(alignment: .leading, spacing: Space.s4) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(album?.title ?? "Credits").font(.system(size: 16, weight: .bold)).lineLimit(1)
-                    Text(readOnly ? "Album credits" : "Edit album credits").font(.system(size: 12)).foregroundStyle(p.muted)
+                    Text(album?.title ?? "Credits").scaledFont(16, weight: .bold).lineLimit(1)
+                    Text(readOnly ? "Album credits" : "Edit album credits").scaledFont(12).foregroundStyle(p.muted)
                 }
                 Spacer()
                 Button("Done") { dismiss() }.buttonStyle(.soft).foregroundStyle(p.muted)
@@ -355,8 +355,8 @@ struct AlbumAllCreditsView: View {
                         Spacer()
                         Button { Task { await refresh() } } label: {
                             HStack(spacing: 5) {
-                                Image(systemName: "arrow.clockwise").font(.system(size: 11))
-                                Text("Refresh").font(.system(size: 12, weight: .medium))
+                                Image(systemName: "arrow.clockwise").scaledFont(11)
+                                Text("Refresh").scaledFont(12, weight: .medium)
                             }
                             .foregroundStyle(p.muted2)
                         }
@@ -372,7 +372,7 @@ struct AlbumAllCreditsView: View {
                 if let bc = album.bcCredits, !bc.isEmpty {
                     VStack(alignment: .leading, spacing: Space.s3) {
                         trackHeader(number: nil, title: "From the artist", artist: nil)
-                        Text(bc).font(.system(size: 13)).foregroundStyle(p.muted)
+                        Text(bc).scaledFont(13).foregroundStyle(p.muted)
                             .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
                         #if os(iOS)
                         // The people in the artist's own credits who have a profile, as links.
@@ -392,12 +392,12 @@ struct AlbumAllCreditsView: View {
                 if loading {
                     HStack(spacing: Space.s2) {
                         OrbLoader(size: 16)
-                        Text("Gathering credits…").font(.system(size: 12)).foregroundStyle(p.muted2)
+                        Text("Gathering credits…").scaledFont(12).foregroundStyle(p.muted2)
                     }
                     .padding(.top, Space.s2)
                 } else if (album.credits?.isEmpty != false), (album.bcCredits?.isEmpty != false), !anyGenius {
                     Text("No credits found for this album — try the right-click menu ▸ Manage ▸ Album credits to fetch them.")
-                        .font(.system(size: 13)).foregroundStyle(p.muted)
+                        .scaledFont(13).foregroundStyle(p.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -414,14 +414,14 @@ struct AlbumAllCreditsView: View {
             VStack(alignment: .leading, spacing: Space.s5) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, r in
                     HStack(alignment: .top, spacing: Space.s5) {
-                        Text(r.role).font(.system(size: 13)).foregroundStyle(p.muted2)
+                        Text(r.role).scaledFont(13).foregroundStyle(p.muted2)
                         Spacer(minLength: Space.s4)
                         VStack(alignment: .trailing, spacing: 4) {
                             ForEach(Array(r.names.enumerated()), id: \.offset) { _, name in
                                 #if os(iOS)
                                 CreditName(name: name)   // a link when they have a credit profile
                                 #else
-                                Text(name).font(.system(size: 15, weight: .medium)).foregroundStyle(p.text)
+                                Text(name).scaledFont(15, weight: .medium).foregroundStyle(p.text)
                                     .multilineTextAlignment(.trailing)
                                 #endif
                             }
@@ -435,12 +435,12 @@ struct AlbumAllCreditsView: View {
     private func trackHeader(number: Int?, title: String, artist: String?) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: Space.s3) {
             if let number {
-                Text("\(number)").font(.system(size: 13, design: .monospaced)).foregroundStyle(p.muted2)
+                Text("\(number)").scaledFont(13, design: .monospaced).foregroundStyle(p.muted2)
                     .frame(minWidth: 18, alignment: .leading)
             }
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.system(size: 15, weight: .bold)).foregroundStyle(p.text).lineLimit(2)
-                if let artist { Text(artist).font(.system(size: 12)).foregroundStyle(p.muted).lineLimit(1) }
+                Text(title).scaledFont(15, weight: .bold).foregroundStyle(p.text).lineLimit(2)
+                if let artist { Text(artist).scaledFont(12).foregroundStyle(p.muted).lineLimit(1) }
             }
             Spacer(minLength: 0)
         }
@@ -493,8 +493,8 @@ struct TrackCreditsSheet: View {
         VStack(alignment: .leading, spacing: Space.s4) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.system(size: 16, weight: .bold)).lineLimit(1)
-                    Text("Track credits").font(.system(size: 12)).foregroundStyle(p.muted)
+                    Text(title).scaledFont(16, weight: .bold).lineLimit(1)
+                    Text("Track credits").scaledFont(12).foregroundStyle(p.muted)
                 }
                 Spacer()
                 Button("Done") { dismiss() }.buttonStyle(.soft).foregroundStyle(p.muted)
@@ -511,7 +511,7 @@ struct TrackCreditsSheet: View {
         if loading {
             VStack(spacing: Space.s3) {
                 OrbLoader(size: 64)
-                Text("Loading credits…").font(.system(size: 13)).foregroundStyle(p.muted)
+                Text("Loading credits…").scaledFont(13).foregroundStyle(p.muted)
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if !credits.isEmpty {
             ScrollView { creditRows(credits) }.scrollIndicators(.hidden)
@@ -521,7 +521,7 @@ struct TrackCreditsSheet: View {
         } else if let alb = album?.credits, !alb.isEmpty {
             VStack(alignment: .leading, spacing: Space.s2) {
                 Text("No track-specific credits — showing album credits.")
-                    .font(.system(size: 12)).foregroundStyle(p.muted2)
+                    .scaledFont(12).foregroundStyle(p.muted2)
                 ScrollView { creditRows(alb) }.scrollIndicators(.hidden)
             }
         } else {
@@ -533,9 +533,9 @@ struct TrackCreditsSheet: View {
         VStack(spacing: 0) {
             ForEach(list) { c in
                 HStack(alignment: .top, spacing: Space.s4) {
-                    Text(c.role).font(.system(size: 13)).foregroundStyle(p.muted2)
+                    Text(c.role).scaledFont(13).foregroundStyle(p.muted2)
                         .frame(width: 130, alignment: .leading)
-                    Text(c.name).font(.system(size: 13, weight: .medium)).foregroundStyle(p.text)
+                    Text(c.name).scaledFont(13, weight: .medium).foregroundStyle(p.text)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.vertical, 6)
@@ -546,8 +546,8 @@ struct TrackCreditsSheet: View {
 
     private func emptyState(_ title: String, hint: String?) -> some View {
         VStack(spacing: Space.s2) {
-            Text(title).font(.system(size: 13)).foregroundStyle(p.muted)
-            if let hint { Text(hint).font(.system(size: 11)).foregroundStyle(p.muted2).multilineTextAlignment(.center) }
+            Text(title).scaledFont(13).foregroundStyle(p.muted)
+            if let hint { Text(hint).scaledFont(11).foregroundStyle(p.muted2).multilineTextAlignment(.center) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.horizontal, Space.s5)
@@ -593,9 +593,9 @@ struct AlbumMatchSheet: View {
         VStack(alignment: .leading, spacing: Space.s4) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Find the right album").font(.system(size: 15, weight: .bold))
+                    Text("Find the right album").scaledFont(15, weight: .bold)
                     Text("Search Discogs & iTunes, then pick the correct release.")
-                        .font(.system(size: 12)).foregroundStyle(p.muted)
+                        .scaledFont(12).foregroundStyle(p.muted)
                 }
                 Spacer()
                 Button("Done") { dismiss() }.buttonStyle(.soft).foregroundStyle(p.muted)
@@ -604,13 +604,13 @@ struct AlbumMatchSheet: View {
             HStack(spacing: Space.s2) {
                 TextField("Artist – Album", text: $query)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 14))
+                    .scaledFont(14)
                     .padding(.vertical, 9).padding(.horizontal, Space.s3)
                     .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(p.glassFill))
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
                     .onSubmit { search() }
                 Button { search() } label: {
-                    Text("Search").font(.system(size: 13, weight: .bold))
+                    Text("Search").scaledFont(13, weight: .bold)
                         .foregroundStyle(p.accentInk)
                         .padding(.vertical, 9).padding(.horizontal, Space.s4)
                         .background(Capsule().fill(p.accent))
@@ -621,7 +621,7 @@ struct AlbumMatchSheet: View {
                 OrbLoadingRow(text: "Searching…", size: 64)
             } else if results.isEmpty {
                 Text("No results yet — try refining the search.")
-                    .font(.system(size: 13)).foregroundStyle(p.muted2)
+                    .scaledFont(13).foregroundStyle(p.muted2)
                     .frame(maxWidth: .infinity, minHeight: 120)
             } else {
                 ScrollView {
@@ -657,8 +657,8 @@ struct AlbumMatchSheet: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(c.title.isEmpty ? "Unknown" : c.title)
-                        .font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                    Text(c.subtitle).font(.system(size: 12)).foregroundStyle(p.muted).lineLimit(1)
+                        .scaledFont(13, weight: .semibold).lineLimit(1)
+                    Text(c.subtitle).scaledFont(12).foregroundStyle(p.muted).lineLimit(1)
                 }
                 Spacer()
                 if applyingID == c.id { OrbLoader(size: 64) }

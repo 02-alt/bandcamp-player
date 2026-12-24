@@ -3,6 +3,41 @@ import SwiftUI
 import UIKit
 #endif
 
+// MARK: Pausing the skins under a covering screen
+
+extension EnvironmentValues {
+    /// Something fully covers this screen (a full-height sheet, the full-screen Now Playing): the
+    /// animated skins hold still instead of redrawing unseen at 24–30 fps.
+    @Entry var skinPaused = false
+}
+
+/// A skin's animation clock: `TimelineView(.animation(minimumInterval:))`, but it holds still while
+/// `skinPaused` and picks up where it stopped (the paused stretch is skipped), so the drift never
+/// jumps when the covering screen goes away.
+struct SkinTimeline<Content: View>: View {
+    let interval: Double
+    @ViewBuilder let content: (Double) -> Content
+    @Environment(\.skinPaused) private var paused
+    /// When the current pause began.
+    @State private var pausedAt: Date?
+    /// Total time spent paused, taken off the clock.
+    @State private var lag: TimeInterval = 0
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: interval, paused: paused)) { tl in
+            content((pausedAt ?? tl.date).timeIntervalSinceReferenceDate - lag)
+        }
+        .onChange(of: paused) { _, now in
+            if now {
+                pausedAt = .now
+            } else if let at = pausedAt {
+                lag += Date.now.timeIntervalSince(at)
+                pausedAt = nil
+            }
+        }
+    }
+}
+
 /// Bespoke per-album skins — a specific record overrides the ambient look with its own
 /// background and title treatment. Matched by title + artist so it survives re-imports.
 /// (iOS port of the macOS AlbumTheme; the chrome skin uses the app's default Metal library.)
@@ -244,8 +279,8 @@ struct OceanWaveBackground: View {
             waves(t: 0)
         } else {
             // ~24fps — the full-screen Canvas rebuild + blur(24) is heavy and drift reads fine slower.
-            TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { timeline in
-                waves(t: timeline.date.timeIntervalSinceReferenceDate)
+            SkinTimeline(interval: 1.0 / 24.0) { now in
+                waves(t: now)
             }
         }
     }
@@ -315,8 +350,8 @@ struct LiquidChromeBackground: View {
             slick(ramp: r, t: 0)
         } else {
             // ~30fps: the shader + blur(40) is GPU-heavy and the "breathing" reads fine slower.
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { tl in
-                slick(ramp: r, t: Float(tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3600)))
+            SkinTimeline(interval: 1.0 / 30.0) { now in
+                slick(ramp: r, t: Float(now.truncatingRemainder(dividingBy: 3600)))
             }
         }
     }
@@ -424,8 +459,8 @@ struct OldPaperBackground: View {
             } else {
                 // 30fps like the other skins — it's slow drift; uncapped it redrew blurred
                 // full-screen layers at up to 120Hz.
-                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { tl in
-                    content(tl.date.timeIntervalSinceReferenceDate)
+                SkinTimeline(interval: 1.0 / 30.0) { now in
+                    content(now)
                 }
             }
         }
@@ -609,7 +644,7 @@ struct SkyBackground: View {
     var body: some View {
         Group {
             if reduceMotion { content(0) }
-            else { TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { tl in content(tl.date.timeIntervalSinceReferenceDate) } }
+            else { SkinTimeline(interval: 1.0 / 30.0) { now in content(now) } }
         }
         .ignoresSafeArea()
     }
@@ -631,8 +666,8 @@ struct ShimmerTitle<Label: View>: View {
         if active && !reduceMotion {
             ZStack {
                 label()
-                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { tl in
-                    sheen(t: tl.date.timeIntervalSinceReferenceDate)
+                SkinTimeline(interval: 1.0 / 30.0) { now in
+                    sheen(t: now)
                 }
                 .mask(label())
                 .allowsHitTesting(false)
@@ -705,7 +740,7 @@ struct DollcorpseBackground: View {
     var body: some View {
         Group {
             if reduceMotion { content(0) }
-            else { TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { tl in content(tl.date.timeIntervalSinceReferenceDate) } }
+            else { SkinTimeline(interval: 1.0 / 30.0) { now in content(now) } }
         }
         .ignoresSafeArea()
     }

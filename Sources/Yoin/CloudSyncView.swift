@@ -53,7 +53,7 @@ struct CloudSyncView: View {
                             ForEach(state.cloudCatalog) { row($0) }
                         } header: {
                             HStack {
-                                Text("Available")
+                                SettingsHeader("Available")
                                 Spacer()
                                 if !pending.isEmpty {
                                     Button("Get all (\(pending.count))") { state.downloadAllCloud() }
@@ -64,7 +64,7 @@ struct CloudSyncView: View {
                     }
                 }
             }
-            .cabinPage()
+            .settingsForm()
             .navigationTitle("From your Mac")
             .navigationBarTitleDisplayMode(.inline)
             .refreshable { if cloudSyncImports { state.refreshCloudCatalog(announce: false) } }
@@ -76,9 +76,9 @@ struct CloudSyncView: View {
         HStack(spacing: 12) {
             cover(item)
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(p.text).lineLimit(1)
-                Text(item.artist).font(.system(size: 13)).foregroundStyle(p.muted).lineLimit(1)
-                Text(subtitle(item)).font(.system(size: 11)).foregroundStyle(p.muted2)
+                Text(item.title).font(.body.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
+                Text(item.artist).font(.subheadline).foregroundStyle(p.muted).lineLimit(1)
+                Text(subtitle(item)).font(.caption).foregroundStyle(p.muted2)
             }
             Spacer(minLength: 8)
             trailing(item)
@@ -89,13 +89,13 @@ struct CloudSyncView: View {
     @ViewBuilder
     private func trailing(_ item: CloudSync.CatalogItem) -> some View {
         if state.cloudAlreadyHave(item.id) {
-            Image(systemName: "checkmark.circle.fill").font(.system(size: 20))
+            Image(systemName: "checkmark.circle.fill").scaledFont(20)
                 .foregroundStyle(.green).accessibilityLabel("Downloaded")
         } else if state.cloudDownloading.contains(item.id) {
             ProgressView().controlSize(.small)
         } else {
             Button { state.downloadCloudAlbum(item) } label: {
-                Image(systemName: "icloud.and.arrow.down.fill").font(.system(size: 20)).foregroundStyle(p.accent)
+                Image(systemName: "icloud.and.arrow.down.fill").scaledFont(20).foregroundStyle(p.accent)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Download \(item.title)")
@@ -125,15 +125,15 @@ struct CloudSyncView: View {
         HStack {
             Spacer()
             VStack(spacing: 6) {
-                Image(systemName: "icloud").font(.system(size: 30)).foregroundStyle(p.muted2)
+                Image(systemName: "icloud").scaledFont(30).foregroundStyle(p.muted2)
                 Text(state.cloudCatalogLoading ? "Checking iCloud…" : "Nothing here yet")
-                    .font(.system(size: 14, weight: .medium)).foregroundStyle(p.muted)
+                    .font(.subheadline.weight(.medium)).foregroundStyle(p.muted)
                 if !state.cloudCatalogLoading {
                     Text("Import songs in the Mac app and they'll appear here.")
-                        .font(.system(size: 12)).foregroundStyle(p.muted2).multilineTextAlignment(.center)
+                        .font(.footnote).foregroundStyle(p.muted2).multilineTextAlignment(.center)
                     if let status = state.cloudStatus {
                         Text(status)
-                            .font(.system(size: 11)).foregroundStyle(p.muted2).multilineTextAlignment(.center)
+                            .font(.caption).foregroundStyle(p.muted2).multilineTextAlignment(.center)
                             .textSelection(.enabled)
                     }
                 }
