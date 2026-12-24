@@ -728,6 +728,31 @@ private struct PlaylistDetail: View {
         return parts.joined(separator: " · ")
     }
 
+    /// A set's card artwork at `side`: the same view as its grid card.
+    @ViewBuilder private func setArtwork(side: CGFloat) -> some View {
+        if let custom = playlist.coverImageData {
+            PlaylistMosaic(tracks: [], side: side, custom: custom)
+        } else {
+            let spine = StackDeck.boardShare * side
+            SetSpineCard(name: playlist.name,
+                         albums: playlist.albumRefs.prefix(SetSpineCard.lines(side: side, spine: spine)).map(spineAlbum),
+                         count: playlist.albumRefs.count,
+                         liked: isLikedAlbums,
+                         backdrop: state.setBackdrop(of: playlist),
+                         side: side, spine: spine)
+        }
+    }
+
+    /// A set's record as a library album (the live one, or rebuilt from what the set stored).
+    private func spineAlbum(_ ref: SetAlbum) -> Album {
+        if let live = state.album(id: ref.id) { return live }
+        var a = Album(title: ref.title, artist: ref.artist, year: "", format: "", lossless: false, g0: ref.g0, g1: ref.g1)
+        a.id = ref.id
+        a.artworkURL = ref.artworkURL
+        a.artworkData = ref.artworkData
+        return a
+    }
+
     private var kindLabel: String {
         if isLikedList || isLikedAlbums { return "LIKED" }
         if playlist.isSmart { return "MADE FOR YOU" }
@@ -740,7 +765,17 @@ private struct PlaylistDetail: View {
     private var header: some View {
         HStack(alignment: .bottom, spacing: Space.s6) {
             Group {
-                if let cur = nowSpinning {
+                if playlist.kind == .set {
+                    // A set shows its own card, as in the grid: its photo, or the sky + spine pile
+                    // + name. A spinning record just badges it.
+                    setArtwork(side: 220)
+                        .overlay(alignment: .bottomLeading) {
+                            if nowSpinning != nil {
+                                NowPlayingBars(color: .white).padding(8)
+                                    .background(Circle().fill(.black.opacity(0.55))).padding(8)
+                            }
+                        }
+                } else if let cur = nowSpinning {
                     // While a record from this box is spinning, the header features it.
                     recordCover(cur, side: 220)
                         .overlay(alignment: .bottomLeading) {
@@ -1407,6 +1442,9 @@ struct SetSpineCard: View {
         }
         .frame(width: side, height: side)
         .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
+        // The sky and the spines don't hit-test, so the card's whole square is its hit area
+        // (otherwise only the name's text opens the set).
+        .contentShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
         .task(id: backdrop == .auto ? pile.map(\.id) : []) {
             guard backdrop == .auto else { return }
             tones = await SetBackdrop.tones(of: pile)
