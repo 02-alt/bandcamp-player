@@ -46,7 +46,7 @@ enum WhatsNew {
                 detail: "Until something plays, the player shows the Cabin mark, and its buttons light up softly as you point at them."),
         Feature(symbol: "checkmark.circle",
                 title: "Small Fixes",
-                detail: "Settings and your recap scroll on under the player, and First Listen\u{2019}s buttons stay clear in white mode."),
+                detail: "Settings and your recap scroll on under the player."),
     ]
 
     /// True when these notes haven't been seen on this build yet — and advances the marker so
