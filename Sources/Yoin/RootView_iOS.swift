@@ -135,6 +135,12 @@ struct RootView_iOS: View {
             case "friends": peopleTab = .friends; peopleShown = true
             default: break
             }
+            // Test hook: YOIN_TAB_SWITCH=playlists|wishlist|library switches tab 3 s after launch, the
+            // way a tap would (checks the tab-switch fade ends fully shown).
+            if let t = ProcessInfo.processInfo.environment["YOIN_TAB_SWITCH"] {
+                let target: TabID? = ["library": .library, "playlists": .playlists, "wishlist": .wishlist, "search": .search][t]
+                if let target { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { tab = target } }
+            }
             // Test hook: YOIN_CREDIT=1 opens the most-credited person's profile; =search shows them
             // in Search's People section.
             if let mode = ProcessInfo.processInfo.environment["YOIN_CREDIT"] {
@@ -531,6 +537,7 @@ struct RootView_iOS: View {
                     NavigationStack {
                         // The crate (Ring or Stack); the grid of every cover is the Search tab.
                         LibraryView(coverNS: zoomNS).underAlbumOverlay(state.albumMorph, scope: .library)
+                            .tabEntrance(.library, selected: tab)
                             .cabinPage()
                             .navigationBarTitleDisplayMode(.inline)
                             // iPad/Files: drop audio files or folders onto the library to import them,
@@ -560,6 +567,7 @@ struct RootView_iOS: View {
             Tab("Playlists", systemImage: "music.note.list", value: TabID.playlists) {
                 NavigationStack {
                     PlaylistsView()
+                        .tabEntrance(.playlists, selected: tab)
                         .cabinPage()
                         .navigationTitle("Playlists")
                         .navigationBarTitleDisplayMode(.inline)   // centred, like Search + Wishlist
@@ -599,6 +607,7 @@ struct RootView_iOS: View {
                         // Your whole library as a cover grid; typing narrows it to your own artists,
                         // albums, songs and credited people.
                         SearchGrid(query: query, coverNS: searchNS).underAlbumOverlay(state.albumMorph, scope: .search)
+                        .tabEntrance(.search, selected: tab)
                         .cabinPage()
                         .creditDestinations()
                         .navigationDestination(item: $creditHookRoute) { CreditProfileView(key: $0.key) }
@@ -638,7 +647,8 @@ struct RootView_iOS: View {
         // Album detail is pushed inside the active tab (not presented), so the native tab
         // bar + mini-player accessory stay on screen. Clear it (and a pushed artist) when
         // switching tabs so a stale push doesn't ride along to another tab.
-        .onChange(of: tab) { _, _ in
+        .onChange(of: tab) { _, new in
+            TabSwitch.arriving = new   // a tab built for the first time fades in on appear
             state.albumMorph.drop()
             if state.openedAlbumID != nil { state.openedAlbumID = nil }
             if artistRoute != nil { artistRoute = nil }
@@ -703,6 +713,7 @@ struct RootView_iOS: View {
         }
         .scrollIndicators(.hidden)
         .refreshable { await state.syncWishlist(force: true) }
+        .tabEntrance(.wishlist, selected: tab)
         .cabinPage()
         .navigationDestination(isPresented: Binding(get: { qaWishAlbum != nil }, set: { if !$0 { qaWishAlbum = nil } })) {
             if let a = qaWishAlbum { ExternalAlbumDetailView(album: a, note: "In your wishlist").environment(\.palette, pal) }
@@ -1587,6 +1598,61 @@ struct PreviewWallView: View {
         .background(p.page)
         .presentationDetents([.height(360)])
         .presentationDragIndicator(.visible)
+    }
+}
+
+// MARK: - Tab switch fade (experiment)
+
+/// Switching tabs: the incoming tab's screen fades in (and rises a few points) instead of
+/// appearing at once. Apple's own apps swap tab content instantly — this is a deliberate, subtle
+/// experiment. Only the screen's content moves: its background, toolbar, the tab bar and the
+/// mini player stay put, and each tab keeps its scroll position and state (it's an opacity and
+/// offset change, never a rebuild). Reduce Motion: a plain fade.
+enum TabSwitch {
+    /// Seconds. 0 turns it off (the instant system swap).
+    static let duration: Double = 0.18
+    /// How far the incoming screen rises into place, in points.
+    static let rise: CGFloat = 6
+    /// The tab just switched to, for a tab whose screen is built on that switch (first visit).
+    nonisolated(unsafe) static var arriving: RootView_iOS.TabID?
+}
+
+private struct TabEntrance: ViewModifier {
+    let value: RootView_iOS.TabID
+    let selected: RootView_iOS.TabID
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var settled = true
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(settled ? 1 : 0)
+            .offset(y: settled || reduceMotion ? 0 : TabSwitch.rise)
+            .onChange(of: selected) { old, new in
+                if new == value, old != value { enter() }
+            }
+            .onAppear {
+                guard TabSwitch.arriving == value else { return }
+                TabSwitch.arriving = nil
+                enter()
+            }
+    }
+
+    private func enter() {
+        guard TabSwitch.duration > 0 else { return }
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) { settled = false }
+        // Next runloop turn, so the hidden frame is drawn before the fade starts.
+        DispatchQueue.main.async {
+            withAnimation(.easeOut(duration: TabSwitch.duration)) { settled = true }
+        }
+    }
+}
+
+extension View {
+    /// Fades this tab's screen in when `selected` switches to `value` (see `TabSwitch`).
+    func tabEntrance(_ value: RootView_iOS.TabID, selected: RootView_iOS.TabID) -> some View {
+        modifier(TabEntrance(value: value, selected: selected))
     }
 }
 
