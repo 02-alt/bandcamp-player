@@ -14,8 +14,9 @@ struct PeopleSheet: View {
     @Environment(\.palette) private var p
     @Environment(\.dismiss) private var dismiss
     @State private var selectedFriend: Friend?
-    /// QA hook (YOIN_TAB=settings-page): push Settings as the sheet opens, for screenshots.
-    @State private var qaSettings = ProcessInfo.processInfo.environment["YOIN_TAB"] == "settings-page"
+    /// QA hook (YOIN_TAB=settings-page|settings-about): push Settings (and About) as the sheet
+    /// opens, for screenshots.
+    @State private var qaSettings = ProcessInfo.processInfo.environment["YOIN_TAB"]?.hasPrefix("settings-") == true
 
     private var friendsWithNews: Int {
         state.isConnected ? state.friends.filter { state.friendHasNew($0.id) }.count : 0

@@ -481,7 +481,11 @@ struct SettingsView: View {
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.large)
         .tint(p.accent)
+        .navigationDestination(isPresented: $qaAbout) { aboutScreen }
     }
+
+    /// QA hook (YOIN_TAB=settings-about): push About as Settings opens.
+    @State private var qaAbout = ProcessInfo.processInfo.environment["YOIN_TAB"] == "settings-about"
 
     // MARK: iOS — pushed detail screens (keep the top level short and scannable)
 
@@ -773,6 +777,16 @@ struct SettingsView: View {
 
     @ViewBuilder private var aboutScreen: some View {
         Form {
+            Section {
+                // The release, big, above the version number (same name as the release notes).
+                Text(WhatsNew.releaseTitle)
+                    .font(.system(size: 34, weight: .bold)).kerning(-0.6)
+                    .foregroundStyle(p.text)
+                    .lineLimit(1).minimumScaleFactor(0.6)
+                    .frame(maxWidth: .infinity)
+                    .listRowBackground(Color.clear)
+                    .accessibilityAddTraits(.isHeader)
+            }
             Section {
                 LabeledContent("Version", value: "v\(appVersion) · iOS")
                 Button("What's new") { state.showWhatsNew = true }
