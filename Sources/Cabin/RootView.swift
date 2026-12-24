@@ -190,12 +190,19 @@ struct RootView: View {
                     .environment(\.palette, p)
             }
             .sheet(isPresented: $state.showSlowedReverbPanel) {
-                SlowedReverbPanel { state.showSlowedReverbPanel = false }
+                SlowedReverbPanel(page: $state.fxPanelPage) { state.showSlowedReverbPanel = false }
                     .environmentObject(player)
+                    .environmentObject(state)
                     .environment(\.palette, p)
             }
-            // Right-click ▸ Slowed + Reverb ▸ Customise… (works from every Now Playing surface).
+            // Right-click ▸ Slowed + Reverb ▸ Customise… / Equalizer ▸ Edit Equalizer… (works from
+            // every Now Playing surface).
             .onReceive(NotificationCenter.default.publisher(for: .openSlowedReverbFX)) { _ in
+                state.fxPanelPage = .slowed
+                state.showSlowedReverbPanel = true
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .openEqualizerFX)) { _ in
+                state.fxPanelPage = .equalizer
                 state.showSlowedReverbPanel = true
             }
             .onChange(of: panelCovered) { _, covered in
