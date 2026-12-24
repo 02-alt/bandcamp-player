@@ -88,6 +88,33 @@ enum ArtworkCache {
         return nil
     }
 
+    /// This URL's art at any size already decoded in memory: the smallest at least `px`, else the
+    /// sharpest smaller one (drawn briefly upscaled until the right size loads). No decode.
+    static func cachedAny(_ url: URL, atLeast px: CGFloat = 0) -> PlatformImage? {
+        let s = url.absoluteString
+        for b in buckets where b >= px { if let hit = cached("\(s):\(Int(b))" as NSString) { return hit } }
+        for b in buckets.reversed() where b < px { if let hit = cached("\(s):\(Int(b))" as NSString) { return hit } }
+        return nil
+    }
+
+    /// A cover RIGHT NOW, for a single cover that must not flash empty when it appears (the mini
+    /// player, Now Playing): any size already in memory, else the downloaded copy on disk decoded
+    /// on the spot. Never touches the network (nil → the caller loads as usual).
+    static func immediate(_ url: URL, maxPixel: CGFloat = coverMaxPixel) -> PlatformImage? {
+        if let hit = cachedAny(url, atLeast: maxPixel) { return hit }
+        guard let data = CoverStore.diskData(for: url), let img = downsample(data, maxPixel: maxPixel) else { return nil }
+        put(img, "\(url.absoluteString):\(Int(maxPixel))" as NSString)
+        return img
+    }
+
+    /// `immediate` for an album: its embedded art (cached or decoded now) or its remote cover.
+    static func immediateCover(_ album: Album) -> PlatformImage? {
+        if let hit = loadedCover(album) { return hit }
+        if let d = album.artworkData { return image(for: album.id, data: d) }
+        if let url = album.artworkURL { return immediate(url) }
+        return nil
+    }
+
     /// Synchronous embedded decode — used by single-cover consumers (mini-players, Now Playing)
     /// where a one-off decode is fine. Returns a cache hit instantly; otherwise decodes on the
     /// caller's thread (downsampled). Scrolling surfaces should use the async `embedded(...)`.
@@ -107,12 +134,21 @@ actor CoverStore {
     static let shared = CoverStore()
     private var inFlight: [URL: Task<Data?, Never>] = [:]
     private var trimmed = false
-    private let dir: URL = {
+    private static let directory: URL = {
         let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Covers", isDirectory: true)
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         return d
     }()
+    private var dir: URL { Self.directory }
+
+    /// The bytes already on this device (a local file, or a cover downloaded before), read
+    /// synchronously; nil if it would need the network.
+    nonisolated static func diskData(for url: URL) -> Data? {
+        let file = url.isFileURL ? url : directory.appendingPathComponent(fileName(url))
+        guard let d = try? Data(contentsOf: file), !d.isEmpty else { return nil }
+        return d
+    }
     /// Disk budget; past it the least recently written covers go first (checked once a launch).
     private static let maxBytes = 300 * 1024 * 1024
 
@@ -134,7 +170,7 @@ actor CoverStore {
         return d
     }
 
-    private static func fileName(_ url: URL) -> String {
+    nonisolated private static func fileName(_ url: URL) -> String {
         SHA256.hash(data: Data(url.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
@@ -186,6 +222,19 @@ struct CachedRemoteImage<Placeholder: View>: View {
     var maxPixel: CGFloat = ArtworkCache.coverMaxPixel
     @ViewBuilder var placeholder: () -> Placeholder
     @State private var image: PlatformImage?
+    private let eager: Bool
+
+    /// `eager`: a single cover that must not flash its placeholder — take the art from memory or
+    /// disk synchronously on the first frame (`ArtworkCache.immediate`); the network still loads
+    /// asynchronously. Leave it off in grids and lists.
+    init(url: URL?, maxPixel: CGFloat = ArtworkCache.coverMaxPixel, eager: Bool = false,
+         @ViewBuilder placeholder: @escaping () -> Placeholder) {
+        self.url = url
+        self.maxPixel = maxPixel
+        self.placeholder = placeholder
+        self.eager = eager
+        _image = State(initialValue: eager ? url.flatMap { ArtworkCache.immediate($0, maxPixel: maxPixel) } : nil)
+    }
 
     var body: some View {
         Group {
@@ -195,11 +244,15 @@ struct CachedRemoteImage<Placeholder: View>: View {
                 placeholder()
             }
         }
+        .onChange(of: url) { _, new in
+            if eager { image = new.flatMap { ArtworkCache.immediate($0, maxPixel: maxPixel) } }
+        }
         .task(id: url) { await load() }
     }
 
     private func load() async {
         guard let url else { image = nil; return }
-        image = await ArtworkCache.remote(url, maxPixel: maxPixel)
+        let img = await ArtworkCache.remote(url, maxPixel: maxPixel)
+        if img != nil || image == nil { image = img }   // a failed fetch doesn't blank art already shown
     }
 }

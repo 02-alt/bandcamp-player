@@ -586,6 +586,7 @@ struct RootView_iOS: View {
                 }
             }
             Tab("Wishlist", systemImage: "heart", value: TabID.wishlist) {
+              ZStack {
                 NavigationStack {
                     wishlistBrowser(wishlistQuery)
                         .navigationTitle("Wishlist")
@@ -604,6 +605,9 @@ struct RootView_iOS: View {
                         }
                         .artistDestination(artistBinding(.wishlist))
                 }
+                // A wishlist cover's album page: over the grid, which stays live under it.
+                AlbumOverlay(scope: .wishlist)
+              }
             }
             // The iOS 26 search tab: on iPhone it's the round button beside the tab bar, and its
             // field sits at the bottom, Apple Music-style. It searches only your own collection
@@ -702,10 +706,16 @@ struct RootView_iOS: View {
                 }
             } else {
                 CoverGridStack(items) { album in
-                        NavigationLink { ExternalAlbumDetailView(album: album).environment(\.palette, pal) } label: {
+                        // The cover morphs into the page, as from the Library and Search; a plain push
+                        // when it can't (Reduce Motion, cover not measured).
+                        Button {
+                            if !state.albumMorph.open(album.id, from: .wishlist, state: state) { qaWishAlbum = album }
+                        } label: {
                             GridCover(album: album, owners: state.owners(forBandcampURL: album.bandcampItemURL))
                         }
                         .buttonStyle(.plain)
+                        .albumMorphSource(album.id, scope: .wishlist, morph: state.albumMorph, corner: CoverGrid.corner,
+                                          shadowOpacity: AlbumMorph.opacity(0.3, pal), radius: 14, y: 10, square: true)
                         .contextMenu {
                             Button { state.play(album, on: player) } label: { Label("Play", systemImage: "play.fill") }
                             if let s = album.bandcampItemURL, let url = URL(string: s) {
@@ -719,6 +729,7 @@ struct RootView_iOS: View {
             }
         }
         .scrollIndicators(.hidden)
+        .underAlbumOverlay(state.albumMorph, scope: .wishlist)
         .refreshable { await state.syncWishlist(force: true) }
         .tabEntrance(.wishlist, selected: tab)
         .cabinPage()
@@ -730,7 +741,12 @@ struct RootView_iOS: View {
                   !state.wishlist.isEmpty, !Self.qaWishOpened else { return }
             Self.qaWishOpened = true
             try? await Task.sleep(for: .seconds(1))
-            qaWishAlbum = state.wishlist.first { $0.title.lowercased().contains(q.lowercased()) } ?? state.wishlist.first
+            let pick = state.wishlist.first { $0.title.lowercased().contains(q.lowercased()) } ?? state.wishlist.first
+            // YOIN_WISH_MORPH=1: open it the way a tap does (the cover morph; pair with
+            // CABIN_FLIGHT_FREEZE=0.5 for a mid-morph still).
+            if ProcessInfo.processInfo.environment["YOIN_WISH_MORPH"] != nil, let pick,
+               state.albumMorph.open(pick.id, from: .wishlist, state: state) { return }
+            qaWishAlbum = pick
         }
     }
     nonisolated(unsafe) private static var qaWishOpened = false
@@ -1092,12 +1108,12 @@ private struct MiniNowPlayingBar: View {
     private var artwork: some View {
         // Cached, downsampled decode — this is drawn inside the disc's per-frame timeline.
         if let a = loadingAlbum {
-            AlbumArt(album: a, corner: 0)
+            AlbumArt(album: a, corner: 0, eager: true)
         } else if let t = track, let data = t.artworkData,
            let img = ArtworkCache.image(for: t.albumID ?? t.id, data: data, maxPixel: 240) {
             Image(platformImage: img).resizable().scaledToFill()
         } else if let url = track?.artworkURL {
-            CachedRemoteImage(url: url) { coverFallback }
+            CachedRemoteImage(url: url, eager: true) { coverFallback }
         } else {
             coverFallback
         }
@@ -1364,6 +1380,15 @@ struct ExternalAlbumDetailView: View {
     @State private var loadingTracks = true
     @State private var extras: BandcampClient.Extras?
     @State private var bio: ArtistBio?
+    /// On the Wishlist's overlay (it morphed out of a grid cover), not pushed.
+    @Environment(\.albumOverlay) private var inOverlay
+    /// The artist page, pushed on the overlay's own stack (the tab's stack is under it).
+    @State private var showArtist = false
+    /// The floating back button's size (the album page's, Apple's 44 pt minimum).
+    private static let topControl: CGFloat = 44
+    /// The inline navigation bar's height on iOS 26 (measured: the pushed page's content starts
+    /// 54 pt below the status bar), so the overlay page lines up with the pushed one exactly.
+    private static let barHeight: CGFloat = 54
 
     private var moreByArtist: [Album] {
         var seen = Set<UUID>()
@@ -1379,18 +1404,45 @@ struct ExternalAlbumDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Space.s5) {
                 header
-                buyRow
-                trackSection
-                infoSection
-                if let bio, !bio.text.isEmpty { bioSection(bio) }
-                if !moreByArtist.isEmpty { moreSection }
+                buyRow.modifier(MorphReveal(id: album.id, order: 0.5, morph: state.albumMorph))
+                Group {
+                    trackSection
+                    infoSection
+                    if let bio, !bio.text.isEmpty { bioSection(bio) }
+                    if !moreByArtist.isEmpty { moreSection }
+                }
+                .modifier(MorphReveal(id: album.id, order: 1, morph: state.albumMorph))
             }
             .padding(.horizontal, pageMargin)
-            .padding(.top, Space.s4)
+            // On the overlay there's no navigation bar: the back button floats in its place, so the
+            // page sits exactly where the pushed one does.
+            .padding(.top, inOverlay ? Self.barHeight + Space.s4 : Space.s4)
             .padding(.bottom, Space.s7)
         }
         .scrollIndicators(.hidden)
-        .cabinPage(album: album)
+        // `cabinPage(album:)`, with the backdrop fading in over the grid as the cover morphs.
+        .scrollContentBackground(.hidden)
+        .background {
+            CabinBackground(album: album).modifier(MorphBackdrop(id: album.id, morph: state.albumMorph))
+        }
+        .overlay(alignment: .topLeading) {
+            if inOverlay {
+                Button { state.albumMorph.close() } label: {
+                    Image(systemName: "chevron.left").scaledFont(17, weight: .semibold)
+                        .foregroundStyle(p.text)
+                        .frame(width: Self.topControl, height: Self.topControl)
+                        .glass(in: Circle(), interactive: true)
+                }
+                .pressStyle(onInteractiveGlass: true)
+                .accessibilityLabel("Back")
+                .padding(.leading, pageMargin)
+                .frame(height: Self.barHeight)   // centred in the bar's band, like the system back button
+                .modifier(MorphReveal(id: album.id, order: 0, morph: state.albumMorph))
+            }
+        }
+        .navigationDestination(isPresented: $showArtist) {
+            ArtistDetailView(artist: album.artist, sourceURL: album.bandcampItemURL)
+        }
         .navigationTitle(album.title)
         .navigationBarTitleDisplayMode(.inline)
         .task {
@@ -1410,16 +1462,28 @@ struct ExternalAlbumDetailView: View {
         VStack(spacing: Space.s4) {
             // Square first, then capped: the other way round, the cap narrowed a square proposal
             // to 280 wide but kept its full height, so the cover came out a tall rectangle.
-            AlbumArt(album: album, corner: Radius.card)
+            // The page cover: on the Wishlist's overlay it's the grid cover, flying in (`AlbumPageCover`).
+            Color.clear
                 .aspectRatio(1, contentMode: .fit).frame(maxWidth: 280)
-                .heroShadow()
+                .overlay {
+                    GeometryReader { g in
+                        AlbumPageCover(album: album, size: g.size.width, sleeve: false,
+                                       morph: state.albumMorph, corner: Radius.card)
+                    }
+                }
                 .overlay(alignment: .bottomTrailing) {
-                    if !owners.isEmpty { OwnersMacaron(friends: owners, size: 40).padding(Space.s3) }
+                    if !owners.isEmpty {
+                        OwnersMacaron(friends: owners, size: 40).padding(Space.s3)
+                            .modifier(MorphReveal(id: album.id, order: 0, morph: state.albumMorph))
+                    }
                 }
             VStack(spacing: 4) {
                 Text(album.title).scaledFont(22, weight: .bold).kerning(-0.3)
                     .multilineTextAlignment(.center).foregroundStyle(p.text)
-                Button { state.openedArtistSourceURL = album.bandcampItemURL; state.openedArtist = album.artist } label: {
+                Button {
+                    if inOverlay { showArtist = true }
+                    else { state.openedArtistSourceURL = album.bandcampItemURL; state.openedArtist = album.artist }
+                } label: {
                     Text(album.artist).scaledFont(15).foregroundStyle(p.muted)
                 }.buttonStyle(.plain)
                 Text(note).scaledFont(11, weight: .semibold).kerning(0.5)
@@ -1428,6 +1492,7 @@ struct ExternalAlbumDetailView: View {
                     .background(Capsule().fill(p.glassFill))
                     .padding(.top, 2)
             }
+            .modifier(MorphReveal(id: album.id, order: 0, morph: state.albumMorph))
         }
         .frame(maxWidth: .infinity)
     }

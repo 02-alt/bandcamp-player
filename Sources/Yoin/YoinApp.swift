@@ -2043,12 +2043,17 @@ final class AppState: ObservableObject {
             var out: [Album] = []
             var seen = Set<String>()
             var token: String? = nil
+            // Keep each item's id across a refresh (matched by its Bandcamp page): a page that's open
+            // (the cover morph's overlay looks its album up by id) must not lose it when the list lands.
+            var previousIDs: [String: UUID] = [:]
+            for a in wishlist { if let u = a.bandcampItemURL { previousIDs[u] = a.id } }
             for _ in 0..<10 {   // cap the pull so a huge wishlist doesn't page forever
                 let page = try await client.wishlistPage(fanID: fanID, olderThan: token)
                 for bc in page.items {
                     let key = bc.itemURL ?? "id:\(bc.id)"
                     if seen.insert(key).inserted {
                         var a = friendAlbum(from: bc)
+                        if let u = a.bandcampItemURL, let id = previousIDs[u] { a.id = id }
                         a.format = "Wishlist"
                         out.append(a)
                     }

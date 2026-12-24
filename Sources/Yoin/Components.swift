@@ -12,13 +12,19 @@ struct AlbumArt: View {
     /// The decode size for this cover's on-screen size (an `ArtworkCache` bucket). Only ever
     /// grows, so a cover that's been big doesn't drop to a softer bitmap. 0 until laid out.
     @State private var decodePixels: CGFloat = 0
+    /// Takes the art synchronously (memory, then disk) so it never shows the bare gradient.
+    private let eager: Bool
 
     /// `image`: the art, when it's already decoded, drawn from the first frame instead of the
     /// placeholder (a cover that's moving can't wait a frame for it).
-    init(album: Album, corner: CGFloat = Radius.sm, image: PlatformImage? = nil) {
+    /// `eager`: for a single cover that appears suddenly (the mini player, Now Playing): no image
+    /// passed → take any size already decoded, or the copy on disk, on the first frame
+    /// (`ArtworkCache.immediateCover`). Leave it off in grids and lists.
+    init(album: Album, corner: CGFloat = Radius.sm, image: PlatformImage? = nil, eager: Bool = false) {
         self.album = album
         self.corner = corner
-        _image = State(initialValue: image)
+        self.eager = eager
+        _image = State(initialValue: image ?? (eager ? ArtworkCache.immediateCover(album) : nil))
     }
 
     /// Re-load only when the actual artwork source changes, not on every unrelated album mutation.
@@ -47,15 +53,22 @@ struct AlbumArt: View {
                 let px = ArtworkCache.bucket(forPoints: side, scale: displayScale)
                 if px > decodePixels { decodePixels = px }
             }
+            // Another album in the same place (the player's next song): show its art at once.
+            .onChange(of: artKey) { _, _ in
+                if eager { image = ArtworkCache.immediateCover(album) }
+            }
             .task(id: "\(artKey)|\(Int(decodePixels))") {
                 guard decodePixels > 0 else { return }
+                let loaded: PlatformImage?
                 if let d = album.artworkData {
-                    image = await ArtworkCache.embedded(id: album.id, data: d, maxPixel: decodePixels)
+                    loaded = await ArtworkCache.embedded(id: album.id, data: d, maxPixel: decodePixels)
                 } else if let remote = album.artworkURL {
-                    image = await ArtworkCache.remote(remote, maxPixel: decodePixels)
+                    loaded = await ArtworkCache.remote(remote, maxPixel: decodePixels)
                 } else {
-                    image = nil
+                    loaded = nil
                 }
+                // An eager cover keeps what it showed if the fetch fails (offline).
+                if loaded != nil || !eager { image = loaded }
             }
     }
 }
