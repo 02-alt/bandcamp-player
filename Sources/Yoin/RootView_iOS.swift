@@ -167,7 +167,15 @@ struct RootView_iOS: View {
             if let tok = ProcessInfo.processInfo.environment["YOIN_GENIUS_TOKEN"], !tok.isEmpty {
                 MetadataPrefs.geniusToken = tok
             }
-            if let hook = ProcessInfo.processInfo.environment["YOIN_PLAY"],
+            // YOIN_PLAY=real plays a real album (a downloaded one first: instant, no network), so the
+            // audio path runs for real (EQ tap, spectrum); the other values seed a silent fake track.
+            if ProcessInfo.processInfo.environment["YOIN_PLAY"] == "real",
+               let a = state.albums.first(where: \.hasLocalFiles) ?? state.albums.first(where: \.isPlayable) {
+                state.play(a, on: player)
+                if ProcessInfo.processInfo.environment["YOIN_NP"] != nil {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { player.expanded = true }
+                }
+            } else if let hook = ProcessInfo.processInfo.environment["YOIN_PLAY"],
                let a = hook == "small"
                    ? state.albums.filter(\.canDownload).min(by: { (state.cachedTracks(for: $0)?.count ?? 99) < (state.cachedTracks(for: $1)?.count ?? 99) })
                    : state.albums.first {
