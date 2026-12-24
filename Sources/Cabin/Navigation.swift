@@ -34,11 +34,10 @@ struct ExternalAlbum: Equatable, @unchecked Sendable {
 }
 
 /// What covered the library when a page was opened from it — Now Playing (with its open panel),
-/// Art mode, First Listen, search, Up Next, the friends drawer or the map. Those close so the page shows;
+/// First Listen, search, Up Next, the friends drawer or the map. Those close so the page shows;
 /// Back puts them back, so you land where you clicked, not on the main feed.
 struct DetailOrigin: Equatable, Sendable {
     var nowPlaying = false
-    var artMode = false
     var firstListen: UUID? = nil
     var search: String? = nil      // search was open, with this query
     var queue = false
@@ -186,7 +185,6 @@ extension AppState {
     func openCreditProfile(_ key: String, player: PlayerEngine) {
         let origin = currentOrigin(player: player)
         if player.expanded { player.expanded = false }
-        if player.artMode { player.artMode = false }
         firstListenAlbum = nil
         if showNewAlbumReveal { showNewAlbumReveal = false; unboxAlbums = [] }
         queueOpen = false; searchOpen = false; paletteOpen = false
@@ -199,7 +197,6 @@ extension AppState {
         let origin = currentOrigin(player: player)
         if let player {
             if player.expanded { player.expanded = false }
-            if player.artMode { player.artMode = false }
         }
         firstListenAlbum = nil
         queueOpen = false
@@ -208,10 +205,10 @@ extension AppState {
         detail.push(.album(id), id: reopeningEntry(id), origin: origin)
     }
 
-    /// What's over the library right now (nil: nothing). `player` adds Now Playing / Art mode.
+    /// What's over the library right now (nil: nothing). `player` adds Now Playing.
     func currentOrigin(player: PlayerEngine? = nil) -> DetailOrigin? {
         var o = DetailOrigin()
-        if let player { o.nowPlaying = player.expanded; o.artMode = player.artMode }
+        if let player { o.nowPlaying = player.expanded }
         o.firstListen = firstListenAlbum?.id
         if searchOpen { o.search = searchQuery }
         o.queue = queueOpen
@@ -230,7 +227,6 @@ extension AppState {
         if origin.friends { friendsOpen = true; openedFriend = origin.friend }
         if let id = origin.firstListen, let a = album(id: id) { firstListenAlbum = a }
         if origin.nowPlaying { NowPlayingMemory.restorePending = true; player.expanded = true }
-        if origin.artMode { player.artMode = true }
         if origin.map { mapOpen = true }
         detail.pop()
     }
