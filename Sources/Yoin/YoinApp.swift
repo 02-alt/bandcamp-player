@@ -427,7 +427,14 @@ final class AppState: ObservableObject {
     @Published var renamingPlaylistID: UUID?
     /// Whether the "Up Next" queue panel is open.
     @Published var queueOpen = false
-    @Published var scheme: ColorScheme = .dark
+    /// Light ("white") mode is switched off until its redesign: the app always runs dark, and
+    /// the Appearance setting is hidden. The light palette is all still there — flip this to bring
+    /// it back (Settings' Appearance rows and `toggleScheme` follow it).
+    static let lightModeEnabled = false
+    @Published var scheme: ColorScheme = .dark {
+        // Whatever asks for light (a QA hook, a stale caller) gets dark while it's off.
+        didSet { if !Self.lightModeEnabled, scheme != .dark { scheme = .dark } }
+    }
     // Start empty; the saved library loads in init() and Bandcamp sync fills it.
     // (Album.sample is demo data only — seeding it left fake "Imported" albums behind.)
     @Published var albums: [Album] = [] { didSet { rebuildAlbumIndexes() } }
@@ -1467,6 +1474,7 @@ final class AppState: ObservableObject {
     }
 
     func toggleScheme() {
+        guard Self.lightModeEnabled else { return }
         withAnimation(.easeInOut(duration: 0.25)) {
             scheme = (scheme == .dark) ? .light : .dark
         }

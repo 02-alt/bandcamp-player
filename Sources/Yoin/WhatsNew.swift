@@ -19,9 +19,12 @@ enum WhatsNew {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
     }
 
-    /// The release's name, shown in the title ("What’s New in Cabin Yukon"). `nil` for an
-    /// unnamed release, which falls back to "What’s New in Cabin".
+    /// The release's name, shown big above the version ("Cabin Yukon") on the release notes and
+    /// Settings › About. The one place to rename a release (Montana next). `nil` for an unnamed
+    /// release, which shows just "Cabin".
     static let releaseName: String? = "Yukon"
+    /// "Cabin Yukon" — the app and its release name.
+    static var releaseTitle: String { "Cabin" + (releaseName.map { " \($0)" } ?? "") }
 
     private static let lastSeenKey = "lastSeenWhatsNewVersion"
 
@@ -37,7 +40,7 @@ enum WhatsNew {
     static let items: [Feature] = [
         Feature(symbol: "sparkles",
                 title: "A fresh new look",
-                detail: "Cabin on iPhone now matches the Mac: a true white mode, one clean page layout, three tabs plus Search, and Profile and Friends together in one sheet."),
+                detail: "Cabin on iPhone now matches the Mac: one clean page layout, three tabs plus Search, and Profile and Friends together in one sheet."),
         Feature(symbol: "square.stack.fill",
                 title: "Your library is a crate",
                 detail: "Flip through your records in Stack or Ring style, with titles that follow your finger. Pull down to sync with Bandcamp."),
@@ -86,10 +89,12 @@ struct WhatsNewView: View {
         ScrollView {
             VStack(spacing: 0) {
                 VStack(spacing: Space.s1) {
-                    Text("What\u{2019}s New in Cabin" + (WhatsNew.releaseName.map { " \($0)" } ?? ""))
-                        .font(.uiPageTitle.weight(.bold)).kerning(-0.4)
+                    Text("What\u{2019}s New").font(.uiTitle3.weight(.semibold)).foregroundStyle(p.muted)
+                    // The release, big, before the version number.
+                    Text(WhatsNew.releaseTitle)
+                        .font(.system(size: 44, weight: .bold)).kerning(-0.8)
                         .foregroundStyle(p.text)
-                        .multilineTextAlignment(.center)
+                        .lineLimit(1).minimumScaleFactor(0.6)
                         .accessibilityAddTraits(.isHeader)
                     if let v = WhatsNew.version {
                         Text("Version \(v)").font(.uiSubheadline).foregroundStyle(p.muted2)

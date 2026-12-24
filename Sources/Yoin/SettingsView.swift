@@ -103,6 +103,7 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: Space.s6) {
                 // Appearance — visual theme picker.
                 card("Appearance", icon: "paintbrush") {
+                    if AppState.lightModeEnabled {
                     HStack(spacing: Space.s3) {
                         choiceTile(title: "Light", selected: state.scheme == .light) {
                             themePreview(.light)
@@ -112,6 +113,7 @@ struct SettingsView: View {
                         } action: { if state.scheme != .dark { state.toggleScheme() } }
                     }
                     Divider().overlay(p.edgeSoft)
+                    }
                     toggleRow("Ambient player background", isOn: $state.ambientPlayerBG)
                     note("Now Playing fills its background with slowly drifting, blurred copies of the cover — the Apple Music look. Off falls back to a single blurred cover. Automatically disabled under Reduce Motion.")
                 }
@@ -428,7 +430,10 @@ struct SettingsView: View {
             Section {
                 NavigationLink { equalizerScreen } label: { Label("Equalizer", systemImage: "slider.horizontal.3") }
                 NavigationLink { djScreen } label: { Label("Slowed + Reverb", systemImage: "dial.medium") }
-                NavigationLink { appearanceScreen } label: { Label("Appearance", systemImage: "paintbrush") }
+                // Light mode is off pending its redesign: Dark is the only theme, so no screen.
+                if AppState.lightModeEnabled {
+                    NavigationLink { appearanceScreen } label: { Label("Appearance", systemImage: "paintbrush") }
+                }
             } header: { Text("Playback") }
 
             // Library
@@ -476,7 +481,11 @@ struct SettingsView: View {
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.large)
         .tint(p.accent)
+        .navigationDestination(isPresented: $qaAbout) { aboutScreen }
     }
+
+    /// QA hook (YOIN_TAB=settings-about): push About as Settings opens.
+    @State private var qaAbout = ProcessInfo.processInfo.environment["YOIN_TAB"] == "settings-about"
 
     // MARK: iOS — pushed detail screens (keep the top level short and scannable)
 
@@ -768,6 +777,16 @@ struct SettingsView: View {
 
     @ViewBuilder private var aboutScreen: some View {
         Form {
+            Section {
+                // The release, big, above the version number (same name as the release notes).
+                Text(WhatsNew.releaseTitle)
+                    .font(.system(size: 34, weight: .bold)).kerning(-0.6)
+                    .foregroundStyle(p.text)
+                    .lineLimit(1).minimumScaleFactor(0.6)
+                    .frame(maxWidth: .infinity)
+                    .listRowBackground(Color.clear)
+                    .accessibilityAddTraits(.isHeader)
+            }
             Section {
                 LabeledContent("Version", value: "v\(appVersion) · iOS")
                 Button("What's new") { state.showWhatsNew = true }
