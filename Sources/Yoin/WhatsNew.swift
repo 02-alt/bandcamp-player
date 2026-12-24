@@ -3,14 +3,15 @@ import SwiftUI
 /// "What's New" release notes. Shown once on the first launch after an update, and always
 /// re-openable from Settings ▸ About. Modelled on the emulator app's card.
 ///
-/// How the once-per-build behaviour works: `UserDefaults` remembers the last version whose
-/// notes were seen (`lastSeenWhatsNewVersion`). On launch, if that differs from the running
-/// version, the card is shown and the marker advances — so it appears exactly once per build,
-/// and any version bump re-triggers it. A genuine fresh install (no marker yet) records the
-/// version silently: a brand-new player hasn't "updated" to anything.
+/// How the once-per-build behaviour works: `UserDefaults` remembers the last version + build whose
+/// notes were seen (`lastSeenWhatsNewVersion`, e.g. "1.12.26 (11)"). On launch, if that differs
+/// from the running one, the card is shown and the marker advances — so it appears exactly once per
+/// build, and a version or build-number bump re-triggers it (a fix update keeps the version and
+/// bumps only the build). A genuine fresh install (no marker yet) records it silently: a brand-new
+/// player hasn't "updated" to anything.
 ///
-/// To ship notes for a release: bump the version in `package.sh` as usual, then rewrite
-/// `items` to describe what changed. Nothing else to wire.
+/// To ship notes for a release: bump the build number (and the version for a new release), then
+/// rewrite `items` to describe what changed. Nothing else to wire.
 enum WhatsNew {
     /// The build these notes describe — the running app version, so a version bump alone
     /// re-shows them. `nil` on an unbundled dev build (no `CFBundleShortVersionString`),
@@ -28,6 +29,13 @@ enum WhatsNew {
 
     private static let lastSeenKey = "lastSeenWhatsNewVersion"
 
+    /// What the seen-marker records: version and build, so a build-only update shows its notes.
+    private static var marker: String? {
+        guard let version else { return nil }
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+        return build.map { "\(version) (\($0))" } ?? version
+    }
+
     struct Feature: Identifiable {
         let id = UUID()
         let symbol: String
@@ -38,35 +46,36 @@ enum WhatsNew {
     /// The highlights of the latest update. Keep it short — a few rows, a sentence or two each.
     /// The sheet scrolls if they don't fit, but Apple's What's New sheets never need to.
     static let items: [Feature] = [
-        Feature(symbol: "sparkles",
-                title: "A fresh new look",
-                detail: "Cabin on iPhone now matches the Mac: one clean page layout, three tabs plus Search, and Profile and Friends together in one sheet."),
-        Feature(symbol: "square.stack.fill",
-                title: "Your library is a crate",
-                detail: "Flip through your records in Stack or Ring style, with titles that follow your finger. Pull down to sync with Bandcamp."),
-        Feature(symbol: "magnifyingglass",
-                title: "Search your whole shelf",
-                detail: "Search opens on a grid of every album you own."),
-        Feature(symbol: "slider.horizontal.3",
-                title: "The swipe player is back",
-                detail: "Tap the icon at the corner of the cover for Slowed + Reverb, Tube Warmth, Old Radio, Through a Wall and Vinyl Crackle. Fine-tune speed, pitch, reverb, room and crackle, or tap Bypass to hear the original."),
+        Feature(symbol: "slider.vertical.3",
+                title: "A real Equalizer",
+                detail: "Effects \u{203A} Equalizer shows your sound as a curve. Pick a preset by genre or a classic sound, hold a point to hear just that part, and keep a curve for one album."),
         Feature(symbol: "rectangle.stack.fill",
-                title: "Better album pages",
-                detail: "A cleaner album page with song lengths. We also removed a few features to keep Cabin simple."),
-        Feature(symbol: "arrow.up.left.and.arrow.down.right",
-                title: "Covers that open up",
-                detail: "Tap a cover and it grows into the album page. Swipe right to put it back."),
+                title: "New Set cards",
+                detail: "Your Sets look like a pile of record spines under a sky. Change the background with Edit Cover."),
+        Feature(symbol: "heart.text.square",
+                title: "Square covers, full wishlist pages",
+                detail: "Covers are always square, and albums in your Wishlist open into a full page with the same tracklist as your own."),
+        Feature(symbol: "speedometer",
+                title: "Smoother all round",
+                detail: "Now Playing, lyrics and effects run lighter, and covers are kept on your iPhone so they load once."),
+        Feature(symbol: "textformat.size",
+                title: "Text that fits you",
+                detail: "Text follows your iPhone\u{2019}s text size, Settings look like iOS again, and Cabin stays dark for now."),
+        Feature(symbol: "sparkles",
+                title: "Little touches",
+                detail: "The player shows its cover right away, Wishlist albums open out of their cover, and tabs fade as you switch."),
     ]
 
     /// True when these notes haven't been seen on this build yet — and advances the marker so
     /// the next call returns false. A fresh install records the version silently (returns false).
     static func shouldAutoShow() -> Bool {
-        guard let version else { return false }   // dev build — nothing to show
+        guard let marker else { return false }   // dev build — nothing to show
         let defaults = UserDefaults.standard
         let last = defaults.string(forKey: lastSeenKey)
-        defaults.set(version, forKey: lastSeenKey)   // advance the marker either way
-        // nil marker = fresh install (skip); same version = already seen; empty notes = nothing.
-        guard let last, last != version, !items.isEmpty else { return false }
+        defaults.set(marker, forKey: lastSeenKey)   // advance the marker either way
+        // nil marker = fresh install (skip); same build = already seen; empty notes = nothing.
+        // (Build 10 stored the bare version, "1.12.26", so it differs and build 11 shows once.)
+        guard let last, last != marker, !items.isEmpty else { return false }
         return true
     }
 }
