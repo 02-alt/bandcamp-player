@@ -7,7 +7,11 @@ struct AlbumArt: View {
     let album: Album
     var corner: CGFloat
     @Environment(\.palette) private var p
+    @Environment(\.displayScale) private var displayScale
     @State private var image: PlatformImage?
+    /// The decode size for this cover's on-screen size (an `ArtworkCache` bucket). Only ever
+    /// grows, so a cover that's been big doesn't drop to a softer bitmap. 0 until laid out.
+    @State private var decodePixels: CGFloat = 0
 
     /// `image`: the art, when it's already decoded, drawn from the first frame instead of the
     /// placeholder (a cover that's moving can't wait a frame for it).
@@ -39,11 +43,16 @@ struct AlbumArt: View {
                 RoundedRectangle(cornerRadius: corner, style: .continuous)
                     .strokeBorder(p.edgeSoft, lineWidth: 1)
             )
-            .task(id: artKey) {
+            .onGeometryChange(for: CGFloat.self) { max($0.size.width, $0.size.height) } action: { side in
+                let px = ArtworkCache.bucket(forPoints: side, scale: displayScale)
+                if px > decodePixels { decodePixels = px }
+            }
+            .task(id: "\(artKey)|\(Int(decodePixels))") {
+                guard decodePixels > 0 else { return }
                 if let d = album.artworkData {
-                    image = await ArtworkCache.embedded(id: album.id, data: d)
+                    image = await ArtworkCache.embedded(id: album.id, data: d, maxPixel: decodePixels)
                 } else if let remote = album.artworkURL {
-                    image = await ArtworkCache.remote(remote)
+                    image = await ArtworkCache.remote(remote, maxPixel: decodePixels)
                 } else {
                     image = nil
                 }

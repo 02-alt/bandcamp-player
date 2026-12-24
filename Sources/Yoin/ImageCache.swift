@@ -1,5 +1,6 @@
 import SwiftUI
 import ImageIO
+import CryptoKit
 
 /// In-memory cache of decoded cover images, so scrolling the grid doesn't
 /// re-decode `Data`/re-download URLs every frame.
@@ -8,6 +9,16 @@ enum ArtworkCache {
     /// decode to a giant bitmap for a small cell. Bandcamp art is ≤700px, so this never upscales
     /// or softens it. Points-ish; comfortably crisp for the full-width album-detail cover too.
     static let coverMaxPixel: CGFloat = 1200
+
+    /// Decode sizes (longest edge, px). A cover on screen decodes at the smallest bucket that's at
+    /// least its displayed size × the screen scale (+10 % headroom for perspective/rounding), so it
+    /// is never shown below its pixel size and looks exactly as before — a 40 pt row thumbnail no
+    /// longer holds a 1200 px bitmap. Anything bigger than 800 px gets the full `coverMaxPixel`.
+    static let buckets: [CGFloat] = [160, 320, 480, 640, 800, coverMaxPixel]
+    static func bucket(forPoints side: CGFloat, scale: CGFloat) -> CGFloat {
+        let px = side * scale * 1.1
+        return buckets.first { $0 >= px } ?? coverMaxPixel
+    }
 
     // NSCache is internally thread-safe.
     nonisolated(unsafe) private static let cache: NSCache<NSString, PlatformImage> = {
@@ -52,10 +63,11 @@ enum ArtworkCache {
     }
 
     /// Downloaded + downsampled remote artwork, decoded OFF the main thread and cached by URL.
+    /// The bytes come from `CoverStore` (disk cache, one download per URL however many ask).
     static func remote(_ url: URL, maxPixel: CGFloat = coverMaxPixel) async -> PlatformImage? {
         let key = "\(url.absoluteString):\(Int(maxPixel))" as NSString
         if let hit = cached(key) { return hit }
-        guard let (data, _) = try? await URLSession.shared.data(from: url) else { return nil }
+        guard let data = await CoverStore.shared.data(for: url) else { return nil }
         let img = await Task.detached(priority: .userInitiated) { downsample(data, maxPixel: maxPixel) }.value
         if let img { put(img, key) }
         return img
@@ -63,12 +75,16 @@ enum ArtworkCache {
 
     /// The cover an `AlbumArt` on screen has already loaded, without decoding or downloading
     /// anything (nil if it hasn't loaded yet). For the cover flight's still image.
+    /// The sharpest size already decoded wins.
     static func loadedCover(_ album: Album) -> PlatformImage? {
-        if let d = album.artworkData {
-            let fp = "\(d.count):\(d.first ?? 0):\(d.last ?? 0)"
-            return cached("id:\(album.id.uuidString):\(fp):\(Int(coverMaxPixel))" as NSString)
+        for px in buckets.reversed() {
+            if let d = album.artworkData {
+                let fp = "\(d.count):\(d.first ?? 0):\(d.last ?? 0)"
+                if let hit = cached("id:\(album.id.uuidString):\(fp):\(Int(px))" as NSString) { return hit }
+            } else if let url = album.artworkURL {
+                if let hit = cached("\(url.absoluteString):\(Int(px))" as NSString) { return hit }
+            }
         }
-        if let url = album.artworkURL { return cached("\(url.absoluteString):\(Int(coverMaxPixel))" as NSString) }
         return nil
     }
 
@@ -82,6 +98,60 @@ enum ArtworkCache {
         guard let img = downsample(data, maxPixel: maxPixel) else { return nil }
         put(img, key)
         return img
+    }
+}
+
+/// Downloaded cover bytes: kept on disk (Caches/Covers, so a relaunch or an evicted bitmap doesn't
+/// download again) and fetched once per URL, however many views ask for it at the same moment.
+actor CoverStore {
+    static let shared = CoverStore()
+    private var inFlight: [URL: Task<Data?, Never>] = [:]
+    private var trimmed = false
+    private let dir: URL = {
+        let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Covers", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }()
+    /// Disk budget; past it the least recently written covers go first (checked once a launch).
+    private static let maxBytes = 300 * 1024 * 1024
+
+    func data(for url: URL) async -> Data? {
+        if url.isFileURL { return try? Data(contentsOf: url) }
+        if !trimmed { trimmed = true; let d = dir; Task.detached(priority: .utility) { Self.trim(d) } }
+        if let running = inFlight[url] { return await running.value }
+        let file = dir.appendingPathComponent(Self.fileName(url))
+        let task = Task<Data?, Never>(priority: .userInitiated) {
+            if let d = try? Data(contentsOf: file), !d.isEmpty { return d }
+            guard let (d, response) = try? await URLSession.shared.data(from: url), !d.isEmpty else { return nil }
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { return d }  // decode as before, don't keep
+            try? d.write(to: file, options: .atomic)
+            return d
+        }
+        inFlight[url] = task
+        let d = await task.value
+        inFlight[url] = nil
+        return d
+    }
+
+    private static func fileName(_ url: URL) -> String {
+        SHA256.hash(data: Data(url.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func trim(_ dir: URL) {
+        let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey]
+        guard let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys) else { return }
+        var items = files.compactMap { f -> (URL, Int, Date)? in
+            guard let v = try? f.resourceValues(forKeys: Set(keys)) else { return nil }
+            return (f, v.fileSize ?? 0, v.contentModificationDate ?? .distantPast)
+        }
+        var total = items.reduce(0) { $0 + $1.1 }
+        guard total > maxBytes else { return }
+        items.sort { $0.2 < $1.2 }
+        for (f, size, _) in items where total > maxBytes * 3 / 4 {
+            try? FileManager.default.removeItem(at: f)
+            total -= size
+        }
     }
 }
 

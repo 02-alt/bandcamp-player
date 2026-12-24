@@ -211,34 +211,10 @@ struct EffectsSheet: View {
             if !owned {
                 fxNote("Pitch and reverb work on albums you own.", icon: "lock")
             } else if let album, dl == .downloading {
-                let prog = qa == "downloading"
-                    ? AppState.DownloadProgress(received: 173_000_000, total: 412_000_000) : state.downloadProgress[album.id]
-                let got = prog?.received ?? 0, total = prog?.total ?? 0
-                // Preparing (fetching the download link) → bytes (percent when the size is known,
-                // MB with a moving bar when it isn't) → finishing (unpacking the files).
-                let phase = got == 0 ? "Preparing…" : (total > 0 && got >= total ? "Finishing…" : "Downloading…")
-                VStack(alignment: .leading, spacing: Space.s2) {
-                    HStack {
-                        Text(phase).font(.subheadline.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
-                            .contentTransition(.opacity)
-                        Spacer()
-                        if got > 0 {
-                            Text(total > 0 ? "\(Int(min(1, Double(got) / Double(total)) * 100)) % · \(Self.mb(got)) of \(Self.mb(total))"
-                                           : Self.mb(got))
-                                .font(.footnote.monospacedDigit()).foregroundStyle(p.muted)
-                                .contentTransition(.numericText())
-                        }
-                    }
-                    if got > 0, total > 0, got < total {
-                        ProgressView(value: min(1, Double(got) / Double(total)))
-                            .tint(p.text)
-                            .animation(.linear(duration: 0.2), value: got)
-                    } else {
-                        IndeterminateBar()
-                    }
-                }
-                .padding(.horizontal, Space.s4).padding(.vertical, Space.s3)
-                .accessibilityElement(children: .combine)
+                // Its own view observing only the progress store, so the byte ticks redraw this row
+                // and nothing else.
+                FXDownloadProgressRow(store: state.downloadProgressStore, albumID: album.id,
+                                      qa: qa == "downloading")
             } else if !online {
                 fxNote("You're offline. Download when you're back online.", icon: "wifi.slash")
             } else if let album, album.canDownload || qa != nil {
@@ -1438,5 +1414,45 @@ private struct AnimatableVector: VectorArithmetic {
         return AnimatableVector((0..<n).map { i in
             op(i < l.values.count ? l.values[i] : 0, i < r.values.count ? r.values[i] : 0)
         })
+    }
+}
+
+/// The Effects sheet's "Downloading…" row: reads only the download-progress store, so its frequent
+/// byte updates redraw this row and nothing else.
+private struct FXDownloadProgressRow: View {
+    @ObservedObject var store: DownloadProgressStore
+    let albumID: UUID
+    /// QA (YOIN_FX_ROW=downloading): a fixed mid-download state for screenshots.
+    var qa = false
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        let prog = qa ? AppState.DownloadProgress(received: 173_000_000, total: 412_000_000) : store.progress[albumID]
+        let got = prog?.received ?? 0, total = prog?.total ?? 0
+        // Preparing (fetching the download link) → bytes (percent when the size is known,
+        // MB with a moving bar when it isn't) → finishing (unpacking the files).
+        let phase = got == 0 ? "Preparing…" : (total > 0 && got >= total ? "Finishing…" : "Downloading…")
+        VStack(alignment: .leading, spacing: Space.s2) {
+            HStack {
+                Text(phase).font(.subheadline.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
+                    .contentTransition(.opacity)
+                Spacer()
+                if got > 0 {
+                    Text(total > 0 ? "\(Int(min(1, Double(got) / Double(total)) * 100)) % · \(EffectsSheet.mb(got)) of \(EffectsSheet.mb(total))"
+                                   : EffectsSheet.mb(got))
+                        .font(.footnote.monospacedDigit()).foregroundStyle(p.muted)
+                        .contentTransition(.numericText())
+                }
+            }
+            if got > 0, total > 0, got < total {
+                ProgressView(value: min(1, Double(got) / Double(total)))
+                    .tint(p.text)
+                    .animation(.linear(duration: 0.2), value: got)
+            } else {
+                IndeterminateBar()
+            }
+        }
+        .padding(.horizontal, Space.s4).padding(.vertical, Space.s3)
+        .accessibilityElement(children: .combine)
     }
 }

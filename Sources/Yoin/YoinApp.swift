@@ -459,6 +459,7 @@ final class AppState: ObservableObject {
     }
 
     private func rebuildVisible() {
+        sortedLibraryCache = nil
         let filtered: [Album]
         switch filter {
         case .all:        filtered = albums
@@ -469,6 +470,16 @@ final class AppState: ObservableObject {
         case .imported:   filtered = albums.filter { $0.source == .local }
         }
         visibleAlbums = sortedForDisplay(filtered)
+    }
+
+    /// The whole library in the display sort, for the Search grid: sorted once per change of the
+    /// albums or the sort (`rebuildVisible` clears it), not on every redraw.
+    private var sortedLibraryCache: [Album]?
+    var sortedLibrary: [Album] {
+        if let cached = sortedLibraryCache { return cached }
+        let sorted = sortedForDisplay(albums)
+        sortedLibraryCache = sorted
+        return sorted
     }
 
     func sortedForDisplay(_ list: [Album]) -> [Album] {
@@ -581,7 +592,10 @@ final class AppState: ObservableObject {
     @Published var downloads: [UUID: DownloadState] = [:]
     /// Bytes received / expected for a running album download (URLSession task progress).
     struct DownloadProgress: Equatable { var received: Int64; var total: Int64 }
-    @Published var downloadProgress: [UUID: DownloadProgress] = [:]
+    /// Live byte progress lives in its own small observable (see `DownloadProgressStore`): it ticks
+    /// many times a second, and on AppState every tick re-rendered every view observing the app.
+    let downloadProgressStore = DownloadProgressStore()
+    var downloadProgress: [UUID: DownloadProgress] { downloadProgressStore.progress }
     /// An album's download size from Bandcamp's download page (`size_mb`). Absent = unknown.
     @Published var downloadSizes: [UUID: Int64] = [:]
     private var progressPublishes = 0
@@ -2839,8 +2853,9 @@ final class AppState: ObservableObject {
               downloads[album.id] != .downloading else { return }
         downloads[album.id] = .downloading
         let id = album.id
-        downloadProgress[id] = DownloadProgress(received: 0, total: downloadSizes[id] ?? 0)
-        defer { downloadProgress[id] = nil }
+        let store = downloadProgressStore
+        store.set(id, DownloadProgress(received: 0, total: downloadSizes[id] ?? 0))
+        defer { store.set(id, nil) }
         do {
             let files = try await Self.performDownload(identity: identity, pageURL: page,
                                                        artist: album.artist, title: album.title,
@@ -2851,12 +2866,14 @@ final class AppState: ObservableObject {
                     guard let self, self.downloads[id] == .downloading else { return }
                     // No Content-Length: fall back to the size Bandcamp listed; neither → 0 (unknown).
                     let t = total > 0 ? total : (self.downloadSizes[id] ?? 0)
-                    let old = self.downloadProgress[id]
-                    // Publish in ~0.5 % steps (or every 256 KB when the total is unknown).
+                    let old = store.progress[id]
+                    // Publish in ~0.5 % steps (or every 256 KB when the total is unknown), at most
+                    // ~10 times a second; the first bytes and the last always show.
                     let step = t > 0 ? Double(t) * 0.005 : 262_144
-                    if old == nil || old?.received == 0 || abs(Double(got - (old?.received ?? 0))) >= step || (t > 0 && got >= t) {
+                    let first = old == nil || old?.received == 0, last = t > 0 && got >= t
+                    if first || last || (abs(Double(got - (old?.received ?? 0))) >= step && store.mayPublish(id)) {
                         self.progressPublishes += 1
-                        self.downloadProgress[id] = DownloadProgress(received: got, total: t)
+                        store.set(id, DownloadProgress(received: got, total: t))
                     }
                 }
             })
@@ -3248,4 +3265,23 @@ final class AlbumRoute: ObservableObject {
     @Published var id: UUID?
     /// The open album is on a tab's overlay (it came out of a cover, see `AlbumMorph`): not pushed.
     @Published var overlay = false
+}
+
+/// Live byte progress of running album downloads (album page, Effects "Hear it now"). Only the
+/// progress UI observes it, so its frequent updates don't re-render the rest of the app.
+@MainActor
+final class DownloadProgressStore: ObservableObject {
+    @Published private(set) var progress: [UUID: AppState.DownloadProgress] = [:]
+    private var lastPublish: [UUID: CFTimeInterval] = [:]
+    /// At most ~10 updates a second per download.
+    private static let minInterval: CFTimeInterval = 0.1
+
+    func set(_ id: UUID, _ value: AppState.DownloadProgress?) {
+        progress[id] = value
+        if value == nil { lastPublish[id] = nil } else { lastPublish[id] = CACurrentMediaTime() }
+    }
+
+    func mayPublish(_ id: UUID) -> Bool {
+        CACurrentMediaTime() - (lastPublish[id] ?? 0) >= Self.minInterval
+    }
 }
