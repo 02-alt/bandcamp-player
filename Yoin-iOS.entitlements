@@ -5,6 +5,8 @@
 	<key>keychain-access-groups</key>
 	<array>
 		<string>$(AppIdentifierPrefix)com.yoin.player.ios</string>
+		<!-- Wi-Fi transfer: the iCloud-synced secret Cabin on the Mac shares (same Apple Account = trusted). -->
+		<string>$(AppIdentifierPrefix)com.cabin.transfer</string>
 	</array>
 	<!-- CloudKit: pull IMPORTED (.local) albums the macOS app uploaded, from one shared
 	     private-database container (must match CloudSync.containerID and the macOS target). -->

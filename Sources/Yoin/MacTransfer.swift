@@ -51,6 +51,18 @@ final class MacTransfer: ObservableObject {
     /// Macs found right now, by name.
     @Published private(set) var macs: [NearbyMac] = []
 
+    /// The connection to the Mac: trusted (same Apple Account or paired), or waiting for a code.
+    enum Session: Equatable {
+        case idle
+        case connecting
+        /// Not trusted yet: the Mac shows a 6-digit code to type here.
+        case needsCode
+        case connected
+        case failed(String)
+    }
+    @Published private(set) var session: Session = .idle
+    private var sessionMacID: UUID?
+
     /// The person turned "On your Mac" on (or this account already shares with a Mac).
     @Published var enabled: Bool {
         didSet {
@@ -105,6 +117,36 @@ final class MacTransfer: ObservableObject {
         browser = nil
         macs = []
         discovery = .idle
+        session = .idle
+        sessionMacID = nil
+    }
+
+    // MARK: Trust
+
+    /// Connect to the Mac found: trusted straight away on the same Apple Account (iCloud
+    /// Keychain) or after an earlier code pairing; otherwise `.needsCode`.
+    func connect() async {
+        guard let mac else { return }
+        if sessionMacID == mac.id, session == .connecting || session == .connected { return }
+        sessionMacID = mac.id
+        session = .connecting
+        do {
+            switch try await service.connect(to: mac) {
+            case .trusted: session = .connected
+            case .needsCode: session = .needsCode
+            }
+        } catch {
+            session = .failed(error.localizedDescription)
+        }
+    }
+
+    /// Pair with the code the Mac shows, then connect. Throws so the sheet can say what went wrong.
+    func pair(code: String) async throws {
+        guard let mac else { throw MacTransferError.unreachable }
+        guard let digits = PairingCode.normalize(code) else { throw MacTransferError.wrongCode }
+        try await service.pair(with: mac, code: digits)
+        session = .idle
+        await connect()
     }
 
     private func browserState(_ state: NWBrowser.State) {
@@ -134,6 +176,11 @@ final class MacTransfer: ObservableObject {
         var seen = Set<UUID>()
         let unique = found.filter { seen.insert($0.id).inserted }.sorted { $0.name < $1.name }
         if unique != macs { macs = unique }
+        // The Mac went away (asleep, Cabin quit): the next one found starts a new session.
+        if let id = sessionMacID, !unique.contains(where: { $0.id == id }) {
+            sessionMacID = nil
+            session = .idle
+        }
         if discovery == .denied || discovery == .idle { discovery = .searching }
     }
 }
