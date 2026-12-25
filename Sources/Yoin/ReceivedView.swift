@@ -261,10 +261,15 @@ struct ReceivedView: View {
     /// Sky Grain in Dusk (colours read from CabinCore `SetBackdrop`).
     static let bloom: ProximityBloomStyle = .skyGrain(.dusk)
 
-    /// QA: CABIN_BLOOM_AT=<seconds> holds the bloom at that moment (screenshots).
+    #if DEBUG
+    /// Debug builds only. CABIN_BLOOM_AT=<seconds> holds the bloom at that moment (screenshots).
     private static let freeze = ProcessInfo.processInfo.environment["CABIN_BLOOM_AT"].flatMap(Double.init)
-    /// QA: CABIN_BLOOM_SLOW=<factor> plays the bloom that many times slower (10 = Slow ×10).
+    /// Debug builds only. CABIN_BLOOM_SLOW=<factor> plays the bloom that many times slower (10 = Slow ×10).
     static let slow = max(1, ProcessInfo.processInfo.environment["CABIN_BLOOM_SLOW"].flatMap(Double.init) ?? 1)
+    #else
+    private static let freeze: Double? = nil
+    static let slow: Double = 1
+    #endif
 
     private func play(size: CGSize) async {
         guard start == nil else { return }
