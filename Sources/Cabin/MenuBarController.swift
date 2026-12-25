@@ -32,7 +32,14 @@ final class MenuBarController: NSObject, NSWindowDelegate {
 
     /// Add or remove the status item to match the Settings toggle.
     func setInstalled(_ installed: Bool) {
-        installed ? install() : remove()
+        // "Keep sharing from the menu bar" needs the item even with the menu-bar player off:
+        // it's how Cabin stays reachable with no window open.
+        (installed || TransferHost.keepsRunningInMenuBar) ? install() : remove()
+    }
+
+    /// Re-apply after a sharing setting changed.
+    func refreshInstalled() {
+        setInstalled(UserDefaults.standard.object(forKey: "menuBarPlayer") as? Bool ?? true)
     }
 
     // MARK: - Status item

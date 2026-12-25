@@ -50,7 +50,16 @@ actor AppTransferLibrary: TransferLibrary {
         }
         self.files = files
         self.covers = covers
-        return (albums, playlists)
+        return (albums.map(Self.slim), playlists)
+    }
+
+    /// Drops Mac-only bulk from what goes in the manifest, which must fit one 32 MB control
+    /// frame: an album's edit `history` (revert snapshots). Playlist ref covers are stripped
+    /// by CabinCore's `LibraryManifestBuilder`.
+    static func slim(_ album: Album) -> Album {
+        var a = album
+        a.history = []
+        return a
     }
 
     /// Every audio file in the library, for warming the hash cache.

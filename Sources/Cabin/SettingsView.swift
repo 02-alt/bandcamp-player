@@ -33,7 +33,12 @@ struct SettingsView: View {
     @AppStorage("cloudSyncImports") private var cloudSyncImports = false
     @AppStorage("cabin.statsSync") private var statsSync = true
     @AppStorage(TransferHost.enabledKey) private var transferSharing = false
+    @AppStorage(TransferHost.keepInMenuBarKey) private var keepInMenuBar = true
     @ObservedObject private var transferHost = TransferHost.shared
+    @State private var showPairSheet = false
+    @State private var deviceToRemove: TrustedDevice?
+    @State private var openAtLogin = LoginItem.isEnabled
+    @State private var loginError: String?
 
     // Restore-removed picker
     @State private var showRestoreSheet = false
@@ -562,6 +567,29 @@ struct SettingsView: View {
             .runsUnderPlayer()
         }
         .onChange(of: transferSharing) { _, _ in transferHost.apply() }
+        .onChange(of: keepInMenuBar) { _, _ in MenuBarController.shared.refreshInstalled() }
+        .onChange(of: openAtLogin) { _, on in
+            guard on != LoginItem.isEnabled else { return }
+            do { try LoginItem.set(on); loginError = nil }
+            catch { loginError = "Couldn't change the login item: \(error.localizedDescription)" }
+            openAtLogin = LoginItem.isEnabled || LoginItem.needsApproval
+        }
+        .sheet(isPresented: $showPairSheet) {
+            TransferPairSheet(host: transferHost).environment(\.palette, p)
+        }
+        .confirmationDialog("Remove \u{201C}\(deviceToRemove?.name ?? "")\u{201D}?",
+                            isPresented: Binding(get: { deviceToRemove != nil }, set: { if !$0 { deviceToRemove = nil } }),
+                            presenting: deviceToRemove) { d in
+            Button("Remove", role: .destructive) { transferHost.removeDevice(d.id) }
+        } message: { _ in
+            Text("It won't be able to browse this Mac until you pair it again.")
+        }
+        .onAppear {
+            // QA: CABIN_SETTINGS_TAB=iphone opens a tab; CABIN_PAIR=1 also opens the pair sheet.
+            let env = ProcessInfo.processInfo.environment
+            if let t = env["CABIN_SETTINGS_TAB"].flatMap(SettingsTab.init(rawValue:)) { tab = t }
+            if env["CABIN_PAIR"] == "1" { showPairSheet = true }
+        }
         .sheet(isPresented: $showRestoreSheet) {
             RestoreRemovedSheet(onDone: { showRestoreSheet = false })
                 .environmentObject(state)
@@ -577,14 +605,85 @@ struct SettingsView: View {
         card("Wi-Fi", icon: "wifi") {
             toggleRow("Share library with iPhone", isOn: $transferSharing)
             note(transferStatusNote)
+            if transferSharing, !transferHost.connected.isEmpty || !transferHost.sending.isEmpty {
+                Divider().overlay(p.edgeSoft)
+                ForEach(transferHost.connected) { d in
+                    row(d.name) {
+                        Label("Connected", systemImage: "iphone.radiowaves.left.and.right")
+                            .font(.uiSubheadline).foregroundStyle(p.muted2)
+                    }
+                }
+                ForEach(transferHost.sending) { s in
+                    HStack(spacing: Space.s2) {
+                        ProgressView().controlSize(.small)
+                        Text("Sending \u{201C}\(transferHost.title(of: s.albumID))\u{201D}")
+                            .font(.uiSubheadline).foregroundStyle(p.muted)
+                        Spacer()
+                    }
+                }
+            }
+        }
+
+        card("Trusted devices", icon: "checkmark.shield") {
+            row("Same Apple Account") {
+                Text(transferHost.sameAccountAvailable ? (transferHost.sameAccountReady ? "Trusted automatically" : "Waiting for iCloud Keychain")
+                                                       : "Not in this build")
+                    .font(.uiSubheadline).foregroundStyle(p.muted2)
+            }
+            note("iPhones signed in to the same Apple Account connect with no code, through iCloud Keychain.")
+            Divider().overlay(p.edgeSoft)
+            if transferHost.trustedDevices.isEmpty {
+                note("No iPhones paired with a code.")
+            } else {
+                ForEach(transferHost.trustedDevices) { d in
+                    HStack(spacing: Space.s3) {
+                        Image(systemName: "iphone").font(.uiCallout).foregroundStyle(p.muted2).frame(width: 16)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(d.name).font(.system(size: 14, weight: .medium)).foregroundStyle(p.text)
+                            Text("Paired \(d.pairedAt.formatted(date: .abbreviated, time: .omitted))")
+                                .font(.uiSubheadline).foregroundStyle(p.muted2)
+                        }
+                        Spacer()
+                        Button("Remove") { deviceToRemove = d }
+                            .modifier(GlassButton()).controlSize(.regular)
+                            .accessibilityLabel("Remove \(d.name)")
+                    }
+                    .accessibilityElement(children: .contain)
+                }
+            }
+            Divider().overlay(p.edgeSoft)
+            row("Another iPhone") {
+                pillButton("Pair with Code\u{2026}", subtle: true, icon: "number") { showPairSheet = true }
+                .disabled(!transferSharing)
+            }
+            note(transferSharing ? "For an iPhone on another Apple Account, or with iCloud Keychain off. Cabin shows a 6-digit code to enter on the iPhone."
+                                 : "Turn on Share library with iPhone to pair.")
+        }
+
+        card("On this Mac", icon: "menubar.rectangle") {
+            toggleRow("Keep sharing from the menu bar", isOn: $keepInMenuBar)
+                .disabled(!transferSharing)
+                .opacity(transferSharing ? 1 : 0.45)
+            note("Closing the window leaves Cabin running in the menu bar, so your iPhone can still reach the library. Quit with \u{2318}Q or from the Dock.")
+            Divider().overlay(p.edgeSoft)
+            toggleRow("Open at login", isOn: $openAtLogin)
+            if let loginError {
+                note(loginError)
+            } else if LoginItem.needsApproval {
+                row("Needs approval in System Settings") {
+                    pillButton("Open Login Items", subtle: true) { LoginItem.openSystemSettings() }
+                }
+            } else {
+                note("Starts Cabin when you log in, so sharing is ready without opening it.")
+            }
         }
     }
 
     private var transferStatusNote: String {
         switch transferHost.status {
         case .off: "Lets Cabin on your iPhone browse this Mac's library and download albums over Wi-Fi. Cabin needs to be open on this Mac."
-        case .starting: "Starting…"
-        case .sharing: "Sharing over Wi-Fi. Open Cabin on your iPhone to see this Mac."
+        case .starting: "Starting\u{2026}"
+        case .sharing: transferHost.connected.isEmpty ? "Sharing over Wi-Fi. Open Cabin on your iPhone to see this Mac." : "Sharing over Wi-Fi."
         case .failed(let why): "Couldn't start sharing: \(why)"
         }
     }

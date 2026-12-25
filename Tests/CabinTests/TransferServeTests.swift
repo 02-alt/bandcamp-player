@@ -64,3 +64,46 @@ final class TransferServeTests: XCTestCase {
         XCTAssertFalse(s.isHeld)
     }
 }
+
+/// "Keep sharing from the menu bar": on by default, but only while sharing is on.
+final class TransferKeepRunningTests: XCTestCase {
+    func testKeepsRunningOnlyWhileSharingAndDefaultsOn() {
+        let d = UserDefaults.standard
+        let saved = (d.object(forKey: TransferHost.enabledKey), d.object(forKey: TransferHost.keepInMenuBarKey))
+        defer {
+            d.set(saved.0, forKey: TransferHost.enabledKey)
+            d.set(saved.1, forKey: TransferHost.keepInMenuBarKey)
+        }
+        d.removeObject(forKey: TransferHost.keepInMenuBarKey)
+        d.set(false, forKey: TransferHost.enabledKey)
+        XCTAssertFalse(TransferHost.keepsRunningInMenuBar)
+        d.set(true, forKey: TransferHost.enabledKey)
+        XCTAssertTrue(TransferHost.keepsRunningInMenuBar, "on by default once sharing is on")
+        d.set(false, forKey: TransferHost.keepInMenuBarKey)
+        XCTAssertFalse(TransferHost.keepsRunningInMenuBar)
+    }
+}
+
+/// The manifest must fit one 32 MB control frame: album edit history stays on the Mac, and
+/// playlist ref covers are stripped by CabinCore (a real library hit 47 MB and the iPhone
+/// dropped the connection).
+final class TransferManifestSlimTests: XCTestCase {
+    func testManifestDropsEditHistoryAndPlaylistRefCovers() async throws {
+        let blob = Data(count: 400_000)
+        var album = Album(title: "A", artist: "B", year: "", format: "", lossless: false, g0: 0, g1: 0)
+        album.history = [AlbumEdit(date: Date(), summary: "x", snapshot: album.metadata)]
+        album.artworkData = blob
+        let a = AppTransferLibrary.slim(album)
+        XCTAssertTrue(a.history.isEmpty)
+        XCTAssertEqual(a.artworkData, blob, "the album cover itself still ships")
+
+        var list = Playlist(name: "Mix", tracks: [PlaylistTrack(albumID: album.id, albumTitle: "A", artist: "B",
+                                                                title: "T", trackIndex: 0, artworkData: blob)])
+        list.albumRefs = [SetAlbum(id: album.id, title: "A", artist: "B", artworkData: blob)]
+        let entry = try LibraryManifestBuilder().entry(for: list)
+        let back = try LibraryManifestBuilder.decodePlaylist(Playlist.self, from: entry, remap: [:])
+        XCTAssertNil(back.tracks[0].artworkData)
+        XCTAssertNil(back.albumRefs[0].artworkData)
+        XCTAssertEqual(back.tracks[0].albumID, album.id)
+    }
+}
