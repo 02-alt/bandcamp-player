@@ -63,6 +63,14 @@ final class MacTransfer: ObservableObject {
     @Published private(set) var session: Session = .idle
     private var sessionMacID: UUID?
 
+    /// The Mac's library once connected, and where each album stands on this phone.
+    enum LibraryLoad: Equatable { case idle, loading, loaded, failed(String) }
+    @Published private(set) var library: MacLibrary?
+    @Published private(set) var libraryLoad: LibraryLoad = .idle
+    @Published private(set) var matches: [UUID: MacAlbumMatch] = [:]
+    /// Inline covers fetched so far (not published: each cell loads and keeps its own).
+    private var covers: [UUID: Data] = [:]
+
     /// The person turned "On your Mac" on (or this account already shares with a Mac).
     @Published var enabled: Bool {
         didSet {
@@ -119,7 +127,57 @@ final class MacTransfer: ObservableObject {
         discovery = .idle
         session = .idle
         sessionMacID = nil
+        resetLibrary()
     }
+
+    private func resetLibrary() {
+        library = nil
+        libraryLoad = .idle
+        matches = [:]
+        covers = [:]
+    }
+
+    // MARK: Browse
+
+    /// Fetch the Mac's library (its manifest) and match it against the phone's.
+    func loadLibrary(local: [Album]) async {
+        guard let mac, session == .connected, libraryLoad != .loading else { return }
+        libraryLoad = .loading
+        do {
+            let lib = try await service.library(of: mac)
+            library = lib
+            libraryLoad = .loaded
+            refreshMatches(local: local)
+        } catch {
+            libraryLoad = .failed(error.localizedDescription)
+        }
+    }
+
+    /// Re-match after the phone's library changed (an album arrived, a sync).
+    func refreshMatches(local: [Album]) {
+        guard let mac, library != nil else { return }
+        let infos = local.map { Self.localInfo($0) }
+        let new = service.matches(on: mac, local: infos)
+        if new != matches { matches = new }
+    }
+
+    static func localInfo(_ a: Album) -> LocalAlbumInfo {
+        LocalAlbumInfo(id: a.id, dedupeKey: a.dedupeKey, hasFiles: a.hasLocalFiles || a.url != nil, receivedContentHash: nil)
+    }
+
+    func state(of album: MacAlbum) -> MacAlbumState { matches[album.id]?.state ?? (album.fileCount > 0 ? .get : .unavailable) }
+
+    /// An album's inline cover, fetched once.
+    func cover(for album: MacAlbum) async -> Data? {
+        guard album.hasInlineCover, let mac else { return nil }
+        if let hit = covers[album.id] { return hit }
+        guard let data = try? await service.cover(of: album.id, from: mac) else { return nil }
+        covers[album.id] = data
+        return data
+    }
+
+    /// Download albums from the Mac (the queue arrives with the download engine).
+    func download(_ albums: [MacAlbum]) {}
 
     // MARK: Trust
 
@@ -180,6 +238,7 @@ final class MacTransfer: ObservableObject {
         if let id = sessionMacID, !unique.contains(where: { $0.id == id }) {
             sessionMacID = nil
             session = .idle
+            resetLibrary()
         }
         if discovery == .denied || discovery == .idle { discovery = .searching }
     }
