@@ -42,7 +42,8 @@ actor AppTransferLibrary: TransferLibrary {
 
     @discardableResult
     private func refresh() async -> ([Album], [Playlist]) {
-        let (albums, playlists) = await snapshot().value
+        let (all, allPlaylists) = await snapshot().value
+        let (albums, playlists) = Self.importedOnly(all, allPlaylists)
         var files: [UUID: [URL]] = [:], covers: [UUID: Data] = [:]
         for a in albums where LibraryManifestBuilder.isOffered(a) {
             files[a.id] = PortableAlbumCodec.audioURLs(of: a)
@@ -51,6 +52,21 @@ actor AppTransferLibrary: TransferLibrary {
         self.files = files
         self.covers = covers
         return (albums.map(Self.slim), playlists)
+    }
+
+    /// Only what this Mac imported is offered: Bandcamp albums already reach the iPhone through
+    /// Bandcamp. Playlists keep only the albums that remain, and go if none do (the iPhone
+    /// applies the same filter).
+    static func importedOnly(_ albums: [Album], _ playlists: [Playlist]) -> ([Album], [Playlist]) {
+        let kept = albums.filter { $0.portableSource != .bandcamp }
+        let ids = Set(kept.map(\.id))
+        let lists = playlists.compactMap { p -> Playlist? in
+            var p = p
+            p.tracks.removeAll { !ids.contains($0.albumID) }
+            p.albumRefs.removeAll { !ids.contains($0.id) }
+            return p.referencedAlbumIDs.isEmpty ? nil : p
+        }
+        return (kept, lists)
     }
 
     /// Drops Mac-only bulk from what goes in the manifest, which must fit one 32 MB control

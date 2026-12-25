@@ -23,11 +23,13 @@ final class TransferServeTests: XCTestCase {
         bandcamp.source = .bandcamp
         bandcamp.bandcampItemURL = "https://b.bandcamp.com/album/stream"
         let empty = Album(title: "Nothing", artist: "C", year: "", format: "", lossless: false, g0: 0, g1: 0)
-        let mix = Playlist(name: "Mix", tracks: [PlaylistTrack(albumID: imported.id, albumTitle: "LP", artist: "A", title: "Song", trackIndex: 0)])
+        let mix = Playlist(name: "Mix", tracks: [PlaylistTrack(albumID: imported.id, albumTitle: "LP", artist: "A", title: "Song", trackIndex: 0),
+                                                 PlaylistTrack(albumID: bandcamp.id, albumTitle: "Stream", artist: "B", title: "S", trackIndex: 0)])
+        let bcOnly = Playlist(name: "BC", tracks: [PlaylistTrack(albumID: bandcamp.id, albumTitle: "Stream", artist: "B", title: "S", trackIndex: 0)])
 
         let mac = TransferDevice(id: UUID(), name: "Mac")
         let library = AppTransferLibrary(device: mac, hashes: FileHashCache()) {
-            Unchecked(value: ([imported, bandcamp, empty], [mix]))
+            Unchecked(value: ([imported, bandcamp, empty], [mix, bcOnly]))
         }
         let server = TransferServer(device: mac, library: library)
         let key = TransferKey(identity: "dev.v1:test", secret: SymmetricKey(size: .bits256))
@@ -38,10 +40,10 @@ final class TransferServeTests: XCTestCase {
         let client = try await TransferClient.connect(to: .hostPort(host: "127.0.0.1", port: port), keys: [key],
                                                       me: TransferDevice(id: UUID(), name: "iPhone"))
         let m = try await client.manifest()
-        XCTAssertEqual(Set(m.albums.map(\.id)), [imported.id, bandcamp.id], "imports with files + every Bandcamp album")
+        XCTAssertEqual(m.albums.map(\.id), [imported.id], "only imports with files; Bandcamp reaches the phone by itself")
         XCTAssertEqual(m.album(imported.id)?.files.map(\.name), ["01 Song.flac"])
-        XCTAssertEqual(m.album(bandcamp.id)?.isTransferable, false)
-        XCTAssertEqual(m.playlists.map(\.albumIDs), [[imported.id]])
+        XCTAssertEqual(m.playlists.map(\.albumIDs), [[imported.id]], "Bandcamp tracks dropped, Bandcamp-only playlist gone")
+        XCTAssertEqual(m.playlists.first?.itemCount, 1)
 
         let cover = try await client.cover(album: imported.id)
         XCTAssertEqual(cover, imported.artworkData)
