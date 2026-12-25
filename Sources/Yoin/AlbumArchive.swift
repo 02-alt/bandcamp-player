@@ -93,8 +93,13 @@ enum AlbumArchive {
 }
 
 extension AppState {
-    /// An album file opened from outside the app (AirDrop, Files, Share sheet): copy it out of
-    /// the Inbox, unpack it into the library, delete the incoming copy and confirm.
+    /// An album file opened from outside the app (AirDrop, Files, Share sheet): copy it out,
+    /// unpack it into the library, delete the incoming copy and confirm.
+    ///
+    /// AirDrop and Share-sheet files arrive as a system copy in our Inbox. With
+    /// `LSSupportsOpeningDocumentsInPlace` on (the library stays visible in Files), a file tapped
+    /// in Files arrives in place instead: a security-scoped URL to the user's own file, which is
+    /// read under coordination (it may be an iCloud placeholder) and never deleted.
     func openIncomingAlbum(_ url: URL) {
         guard UTType(filenameExtension: url.pathExtension)?.conforms(to: .cabinAlbum) == true else { return }
         Task { @MainActor in
@@ -103,14 +108,13 @@ extension AppState {
                 let fm = FileManager.default
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                // The Inbox copy is read/delete only: work from our own copy, then drop the original.
                 let local = fm.temporaryDirectory.appendingPathComponent("Incoming-\(UUID().uuidString).cabinalbum")
                 defer {
                     try? fm.removeItem(at: local)
-                    Self.removeIncoming(url)
+                    if Self.isSystemInboxCopy(url) { Self.removeIncoming(url) }
                 }
                 do {
-                    try fm.copyItem(at: url, to: local)
+                    try Self.coordinatedCopy(url, to: local)
                     return .success(try AlbumArchive.unpack(local, into: library))
                 } catch {
                     return .failure(error)
@@ -149,13 +153,31 @@ extension AppState {
         showNotice("Added “\(incoming.title)” to your Library")
     }
 
+    /// Copy a file that may be in place elsewhere (iCloud Drive, another app's folder) under a
+    /// file coordinator, which also downloads an iCloud placeholder first.
+    nonisolated private static func coordinatedCopy(_ url: URL, to dest: URL) throws {
+        var coordinationError: NSError?
+        var copyError: Error?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { readable in
+            do { try FileManager.default.copyItem(at: readable, to: dest) } catch { copyError = error }
+        }
+        if let e = coordinationError ?? copyError { throw e }
+    }
+
+    /// Whether `url` is the system's own copy in our container's Inbox (AirDrop, Share sheet,
+    /// Open In) rather than the user's file opened in place — only that copy is ours to delete.
+    nonisolated private static func isSystemInboxCopy(_ url: URL) -> Bool {
+        let home = URL(fileURLWithPath: NSHomeDirectory()).resolvingSymlinksInPath().path + "/"
+        let file = url.resolvingSymlinksInPath()
+        return file.path.hasPrefix(home) && file.deletingLastPathComponent().lastPathComponent.hasSuffix("Inbox")
+    }
+
     /// Delete the system's incoming copy, and its Inbox folder once empty, so nothing is left in Files.
     nonisolated private static func removeIncoming(_ url: URL) {
         let fm = FileManager.default
         try? fm.removeItem(at: url)
         let parent = url.deletingLastPathComponent()
-        if parent.lastPathComponent.hasSuffix("Inbox"),
-           (try? fm.contentsOfDirectory(atPath: parent.path))?.isEmpty == true {
+        if (try? fm.contentsOfDirectory(atPath: parent.path))?.isEmpty == true {
             try? fm.removeItem(at: parent)
         }
     }
