@@ -4,7 +4,7 @@ import CabinCore
 /// What a player surface should show *right now*. The precedence rule — the playing track's own
 /// title/artist/artwork win over the album's, and `nowPlayingAlbum` wins over the browsing
 /// `current` — is an app invariant that was previously re-derived by hand in five views
-/// (NowPlaying, PlayerBar, the two mini players, Art mode), which had already drifted apart
+/// (NowPlaying, PlayerBar, the two mini players), which had already drifted apart
 /// (PlayerBar dropped the `nowPlayingAlbum` layer). Deriving it once here removes that divergence
 /// and makes the rule unit-testable without SwiftUI.
 struct NowPlayingSubject {

@@ -36,6 +36,8 @@ struct AppMenuItem: Identifiable {
 extension Notification.Name {
     /// Opens the Slowed + Reverb sliders sheet (right-click ▸ Slowed + Reverb ▸ Customise…).
     static let openSlowedReverbFX = Notification.Name("cabin.openSlowedReverbFX")
+    /// Opens the same sheet on its Equalizer page (right-click ▸ Equalizer ▸ Edit Equalizer…).
+    static let openEqualizerFX = Notification.Name("cabin.openEqualizerFX")
 }
 
 /// Builds an "Add to playlist…" row whose flyout lists "New playlist…" + every playlist.
@@ -231,7 +233,92 @@ func effectsMenuItems(player: PlayerEngine) -> [AppMenuItem] {
     }
     crackleItem.selected = player.vinylCrackle
 
-    return [presetItem, amountItem, crackleItem, slowedReverbMenuItem(player: player)]
+    return [presetItem, amountItem, crackleItem, slowedReverbMenuItem(player: player), equalizerMenuItem(player: player)]
+}
+
+/// Hovering an Equalizer preset plays it (`PlayerEngine.eqPreviewGains`, nothing saved); leaving
+/// the flyout without clicking goes back to what was playing. Same idea as `RoomPreview`.
+@MainActor private final class EQPreview {
+    private let player: PlayerEngine
+    private var hovers = 0
+    init(_ p: PlayerEngine) { player = p }
+
+    func hover(_ entering: Bool, gains: [Float]) {
+        if entering { hovers += 1; player.eqPreviewGains = gains }
+        else {
+            hovers = max(0, hovers - 1)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.hovers == 0 else { return }
+                self.player.eqPreviewGains = nil
+            }
+        }
+    }
+
+    func commit(_ apply: () -> Void) { hovers = 0; player.eqPreviewGains = nil; apply() }
+}
+
+/// "Equalizer" parent row → Edit Equalizer… (the Effects panel's Equalizer page), Off, Auto, Flat,
+/// the By genre presets, Classic sounds in a flyout, and Keep for This Album. Hovering a preset
+/// auditions it; clicking keeps it (turning the EQ on). Same state as the panel and Settings.
+@MainActor
+func equalizerMenuItem(player: PlayerEngine) -> AppMenuItem {
+    let preview = EQPreview(player)
+    let active = player.eqEnabled ? player.eqActivePreset : ""
+    let genre = player.currentGenre?() ?? nil
+    func row(_ name: String, gains: [Float], title: String? = nil) -> AppMenuItem {
+        let on = active == name
+        var item = AppMenuItem(title: title ?? name, systemImage: on ? "checkmark" : "") {
+            preview.commit { player.selectEQPreset(name, enable: true) }
+        }
+        item.onHover = { entering in preview.hover(entering, gains: gains) }
+        item.selected = on
+        return item
+    }
+
+    var off = AppMenuItem(title: "Off", systemImage: player.eqEnabled ? "" : "checkmark") { player.eqEnabled = false }
+    off.selected = !player.eqEnabled
+    var sub: [AppMenuItem] = [
+        AppMenuItem(title: "Edit Equalizer…", systemImage: "slider.vertical.3") {
+            // Let the menu's dismiss animation finish before the sheet comes up.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                NotificationCenter.default.post(name: .openEqualizerFX, object: nil)
+            }
+        },
+        .divider(),
+        off,
+        row("Auto", gains: EQ.auto(forGenre: genre ?? "").gains, title: EQ.label("Auto", genre: genre)),
+        row("Flat", gains: EQ.flat.gains),
+        .divider()
+    ]
+    sub += EQ.styles.map { row($0.name, gains: $0.gains) }
+    var classics = AppMenuItem(title: "Classic Sounds", systemImage: "") {}
+    classics.submenu = EQ.classicList.map { row($0.name, gains: $0.gains) }
+    classics.selected = EQ.classicList.contains { $0.name == active }
+    sub.append(classics)
+    if active == "Custom" || active == "Album" {
+        var mine = AppMenuItem(title: active == "Album" ? "This Album’s Curve" : "Your Curve", systemImage: "checkmark") {}
+        mine.selected = true
+        sub.append(mine)
+    }
+    if player.current?.albumID != nil {
+        let kept = player.albumEQ != nil
+        var keep = AppMenuItem(title: "Keep for This Album", systemImage: kept ? "checkmark" : "") {
+            player.keepEQForAlbum(!kept)
+        }
+        keep.selected = kept
+        sub += [.divider(), keep]
+    }
+
+    let shown: String = switch player.eqActivePreset {
+    case "Custom": "Your Curve"
+    case "Album": "This Album"
+    case let name: EQ.label(name, genre: genre)
+    }
+    let label = player.eqEnabled ? "Equalizer: \(shown)" : "Equalizer"
+    var item = AppMenuItem(title: label, systemImage: "slider.vertical.3") {}
+    item.selected = player.eqEnabled
+    item.submenu = sub
+    return item
 }
 
 /// Snapshot of the Slowed + Reverb settings, so hovering a row can audition it and leaving the
@@ -334,9 +421,8 @@ func nowPlayingTrackMenuItems(for track: Track, state: AppState, player: PlayerE
                                  systemImage: album.isFavourite ? "heart.slash" : "heart") { state.toggleFavourite(album.id) })
         items.append(.divider())
         items.append(AppMenuItem(title: "Go to Album", systemImage: "square.stack") {
-            if player.expanded { withAnimation(.easeInOut(duration: 0.2)) { player.expanded = false } }
-            if state.queueOpen { withAnimation(.easeInOut(duration: 0.2)) { state.queueOpen = false } }
-            withAnimation(.easeInOut(duration: 0.2)) { state.openedAlbumID = album.id }
+            // Closes Now Playing / Up Next; Back reopens them.
+            withAnimation(.easeInOut(duration: 0.2)) { state.openAlbum(album.id, player: player) }
         })
     } else if let np = state.nowPlayingAlbum, np.source == .bandcamp,
               state.libraryAlbum(forBandcampURL: np.bandcampItemURL) == nil,
@@ -356,7 +442,7 @@ func nowPlayingTrackMenuItems(for track: Track, state: AppState, player: PlayerE
 
 /// The full-screen player's right-click menu (First Listen): the playing track's
 /// actions — or, before anything plays, the shown album's — plus the effects rows. Without the
-/// album fallback, a not-yet-started player offered only "Art Mode".
+/// album fallback, a not-yet-started player offered almost nothing.
 @MainActor
 func playerScreenMenuItems(track: Track?, album: Album?, state: AppState, player: PlayerEngine) -> [AppMenuItem] {
     if let track { return nowPlayingTrackMenuItems(for: track, state: state, player: player, includeEffects: true) }

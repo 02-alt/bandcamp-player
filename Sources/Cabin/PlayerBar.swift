@@ -104,9 +104,7 @@ struct PlayerBar: View {
             if idling {
                 // Nothing loaded: a quiet Cabin mark holds the disc's place (like Apple Music's logo).
                 Circle().fill(p.text.opacity(0.06)).frame(width: 40, height: 40)
-                    // Thinner than the icon's stroke so the grooves stay apart at this size.
-                    .overlay(CabinMark().stroke(p.muted, style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
-                        .overlay(CabinMark.dot.fill(p.muted)).frame(width: 26, height: 26))
+                    .overlay(CabinMark())
                     .accessibilityHidden(true)
                     .transition(.opacity)
             } else {
@@ -239,24 +237,67 @@ struct PlayerBar: View {
     }
 }
 
-/// Cabin's mark (the app icon's grooves): three concentric arcs open to the right, drawn on the
-/// icon's 1024 grid and scaled to the frame; `dot` is the spindle.
-struct CabinMark: Shape {
-    func path(in rect: CGRect) -> Path {
-        let k = min(rect.width, rect.height) / 1024
-        let c = CGPoint(x: rect.midX, y: rect.midY)
-        var path = Path()
-        for r in [372.0, 272.0, 172.0] {
-            path.addRelativeArc(center: c, radius: r * k, startAngle: .degrees(52), delta: .degrees(256))
+/// Cabin's mark: five record grooves cut into a C, one per stripe of the app icon, outermost
+/// red to innermost indigo (the icon's top-to-bottom order). Built for the player's 40 pt idle
+/// circle and snapped to whole pixels so every groove stays crisp: at 2× a 2.5 pt pitch and
+/// 1.5 pt stroke (5 px / 3 px), at 1× a 2 px pitch and 1 px stroke on half-pixel radii. Nudged
+/// 1 pt right because the open C carries its weight on the left.
+/// QA hook: CABIN_MARKDUMP=<dir> writes the idle disc (40 pt well + mark) on the bar's dark glass
+/// tone at 1× and 2× (mark-1x.png, mark-2x.png), each scale drawing its own groove geometry.
+@MainActor enum CabinMarkDump {
+    static func runIfRequested() {
+        guard let dir = ProcessInfo.processInfo.environment["CABIN_MARKDUMP"] else { return }
+        let p = Palette(scheme: .dark)
+        for s in [1.0, 2.0] {
+            let view = ZStack {
+                Color(white: 0.16)
+                Circle().fill(p.text.opacity(0.06)).frame(width: 40, height: 40).overlay(CabinMark())
+            }
+            .frame(width: 56, height: 56)
+            .environment(\.palette, p)
+            .environment(\.displayScale, s)
+            let r = ImageRenderer(content: view)
+            r.scale = s
+            guard let cg = r.cgImage else { continue }
+            let rep = NSBitmapImageRep(cgImage: cg)
+            try? rep.representation(using: .png, properties: [:])?
+                .write(to: URL(fileURLWithPath: dir).appendingPathComponent("mark-\(Int(s))x.png"))
         }
-        return path
+    }
+}
+
+struct CabinMark: View {
+    @Environment(\.displayScale) private var scale
+    @Environment(\.palette) private var p
+
+    /// Grooves, innermost first.
+    static let grooves = 5
+
+    /// The app icon's five grooves as a C, all in the bar's secondary-glyph grey (`p.muted`, like
+    /// the transport's other quiet glyphs) — one tone reads as a clean mark from across the room.
+    var body: some View {
+        ZStack {
+            ForEach(0..<Self.grooves, id: \.self) { ring in
+                Groove(ring: ring, retina: scale >= 2)
+                    .stroke(p.muted, style: StrokeStyle(lineWidth: scale >= 2 ? 1.5 : 1, lineCap: .round))
+            }
+        }
+        .frame(width: 28, height: 28)
+        .offset(x: 1)
     }
 
-    static let dot = SpindleDot()
-    struct SpindleDot: Shape {
+    /// One groove: an arc open to the right (a 108° mouth, so even the inner C reads), ring 0
+    /// innermost. Radii in a 28 pt frame: 3, 5.5, 8, 10.5, 13 pt (2×) or 4.5 … 12.5 pt (1×).
+    struct Groove: Shape {
+        let ring: Int
+        var retina = true
         func path(in rect: CGRect) -> Path {
-            let r = 44 * min(rect.width, rect.height) / 1024
-            return Path(ellipseIn: CGRect(x: rect.midX - r, y: rect.midY - r, width: 2 * r, height: 2 * r))
+            let unit = min(rect.width, rect.height) / 28
+            let mouth = Angle.degrees(54)
+            var path = Path()
+            path.addArc(center: CGPoint(x: rect.midX, y: rect.midY), radius: (retina ? 3 + 2.5 * CGFloat(ring) : 4.5 + 2 * CGFloat(ring)) * unit,
+                        startAngle: mouth, endAngle: -mouth, clockwise: false)
+            return path
         }
     }
 }

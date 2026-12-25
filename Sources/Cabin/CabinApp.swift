@@ -150,17 +150,42 @@ struct CabinApp: App {
                     player.currentGenre = { [weak state] in state?.nowPlayingAlbum?.genre }
                     if player.vinylCrackle { player.applyCrackle() }
                     // Screenshot/QA hook: CABIN_NP=1 starts the first album (or CABIN_ALBUM=<title>) and
-                    // opens Now Playing; CABIN_NP=art opens Art mode instead, CABIN_NP=bar leaves it docked.
+                    // opens Now Playing; CABIN_NP=bar leaves it docked.
                     let env = ProcessInfo.processInfo.environment
+                    // CABIN_FLIP=<seconds>: flip Light/Dark once after that delay, without saving the
+                    // choice — to check every control follows a live appearance switch.
+                    if AppState.lightModeEnabled, let d = env["CABIN_FLIP"].flatMap(Double.init) {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + d) {
+                            withAnimation(.easeInOut(duration: 0.25)) { state.scheme = state.scheme == .dark ? .light : .dark }
+                        }
+                    }
+                    // CABIN_ALERT=1: a plain system alert as a sheet (default button + Cancel), to check
+                    // the accent AppKit gives system controls.
+                    if env["CABIN_ALERT"] == "1" {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                            if let c = NSColor.controlAccentColor.usingColorSpace(.sRGB) {
+                                FileHandle.standardError.write(String(format: "CABIN_ALERT accent sRGB %.3f %.3f %.3f\n",
+                                    c.redComponent, c.greenComponent, c.blueComponent).data(using: .utf8)!)
+                            }
+                            let alert = NSAlert()
+                            alert.messageText = "Sync Bandcamp now?"
+                            alert.informativeText = "Your library updates in the background."
+                            alert.addButton(withTitle: "Sync")
+                            alert.addButton(withTitle: "Cancel")
+                            NSApp.activate(ignoringOtherApps: true)   // an inactive window greys the default button
+                            if let w = NSApp.mainWindow ?? NSApp.windows.first { alert.beginSheetModal(for: w) }
+                        }
+                    }
                     // CABIN_TINT=<title>: that album is "now playing", without sound, to check the cover colours.
                     if let t = env["CABIN_TINT"]?.lowercased(), let a = state.albums.first(where: { $0.title.lowercased().contains(t) }) { state.nowPlayingAlbumID = a.id }
+                    CabinMarkDump.runIfRequested()   // QA: CABIN_MARKDUMP=<dir>
                     if let np = env["CABIN_NP"],
                        let a = env["CABIN_ALBUM"].flatMap({ w in state.albums.first { $0.title.lowercased().contains(w.lowercased()) } })
                             ?? state.albums.first {
                         state.play(a, on: player)
                         // …and brings it to the front of the crate, so the playing mark shows.
                         if let i = state.visibleAlbums.firstIndex(where: { $0.id == a.id }) { state.front = i }
-                        if np == "art" { player.artMode = true } else if np != "bar" { player.expanded = true }
+                        if np != "bar" { player.expanded = true }
                         // Paused, so screenshots stay silent (volume would persist to the real app).
                         for delay in [0.4, 1.5, 3.0] {
                             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { if player.isPlaying { player.toggle() } }
@@ -237,6 +262,16 @@ struct CabinApp: App {
                     // QA hook: CABIN_CREDIT=<name> opens that person's credit profile.
                     if let c = ProcessInfo.processInfo.environment["CABIN_CREDIT"] {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { state.openedCreditPerson = CreditNames.key(c) }
+                    }
+                    // QA hook: CABIN_BACKTEST=<s> — from wherever the other hooks left the window (e.g.
+                    // CABIN_NP=1 CABIN_PANEL=credits), open a credit profile at <s> and press Back 4 s later.
+                    if let d = ProcessInfo.processInfo.environment["CABIN_BACKTEST"].flatMap(Double.init) {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + d) {
+                            let key = CreditIndex.shared.people.keys.sorted().first
+                                ?? CreditNames.key(ProcessInfo.processInfo.environment["CABIN_CREDIT"] ?? "")
+                            state.openCreditProfile(key, player: player)
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { state.goBack(player: player) }
+                        }
                     }
                     // QA hook: CABIN_MINI=1 opens the mini player a moment after launch.
                     if ProcessInfo.processInfo.environment["CABIN_MINI"] == "1" {
@@ -685,19 +720,42 @@ final class AppState: ObservableObject {
     /// Measured height of the docked player bar, so screens that scroll behind it (the album
     /// tracklist) know how much bottom clearance to add. 0 while the bar is hidden.
     @Published var playerBarHeight: CGFloat = 0
+    /// Light ("white" / Plaster) mode is off pending its redesign: the app always runs dark,
+    /// whatever macOS or the saved choice says, and Settings hides the picker. The light palette and
+    /// the picker stay in place — flip this to bring them back.
+    static let lightModeEnabled = false
     /// Light / Dark / follow macOS. Persisted; Dark stays the default look for a fresh install.
     enum AppearanceMode: String, CaseIterable { case system, light, dark }
-    @Published var appearanceMode: AppearanceMode =
-        AppearanceMode(rawValue: UserDefaults.standard.string(forKey: "cabin.appearance") ?? "") ?? .dark {
+    /// The saved choice, or Dark while light mode is off (a saved Light / Auto is ignored, not erased).
+    private static var savedAppearance: AppearanceMode {
+        guard lightModeEnabled else { return .dark }
+        return AppearanceMode(rawValue: UserDefaults.standard.string(forKey: "cabin.appearance") ?? "") ?? .dark
+    }
+    @Published var appearanceMode: AppearanceMode = AppState.savedAppearance {
         didSet {
+            guard Self.lightModeEnabled || appearanceMode == .dark else { appearanceMode = .dark; return }
             UserDefaults.standard.set(appearanceMode.rawValue, forKey: "cabin.appearance")
             withAnimation(.easeInOut(duration: 0.25)) { resolveScheme() }
+            applyAppAppearance()   // Light ⇄ Auto can leave `scheme` unchanged
         }
     }
     /// The concrete scheme in effect (what `Palette` is built from) — `appearanceMode` resolved
     /// against the system setting.
-    @Published var scheme: ColorScheme = AppState.resolvedScheme(
-        AppearanceMode(rawValue: UserDefaults.standard.string(forKey: "cabin.appearance") ?? "") ?? .dark)
+    @Published var scheme: ColorScheme = AppState.resolvedScheme(AppState.savedAppearance) {
+        didSet {
+            guard Self.lightModeEnabled || scheme == .dark else { scheme = .dark; return }
+            applyAppAppearance()
+        }
+    }
+    /// The app-wide AppKit appearance, kept in step with `scheme`. `.preferredColorScheme` only
+    /// reaches the main window; everything in its own window — the menu-bar dropdown, the mini
+    /// player, context menus, popovers, alerts — resolved against macOS's setting instead, so
+    /// choosing Light on a Dark Mac drew Light-palette ink on dark glass there. Auto hands it back
+    /// to macOS (nil), which then also follows Auto at sunset by itself.
+    func applyAppAppearance() {
+        NSApplication.shared.appearance = appearanceMode == .system
+            ? nil : NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+    }
     private static func resolvedScheme(_ mode: AppearanceMode) -> ColorScheme {
         switch mode {
         case .light: return .light
@@ -792,8 +850,11 @@ final class AppState: ObservableObject {
     enum SyncState: Equatable { case idle, syncing, done(Int), failed(String) }
     @Published var showLogin = false
     @Published var showWhatsNew = false
-    /// The Slowed + Reverb sliders sheet (opened from the right-click "Customise…" row).
-    @Published var showSlowedReverbPanel = false
+    /// The Effects panel sheet (right-click "Customise…" / "Edit Equalizer…").
+    /// QA hook: CABIN_FX=eq opens the Effects panel on its Equalizer page at launch.
+    @Published var showSlowedReverbPanel = ProcessInfo.processInfo.environment["CABIN_FX"] != nil
+    /// The Effects panel's page (Slowed + Reverb or Equalizer).
+    @Published var fxPanelPage: FXPanelPage = ProcessInfo.processInfo.environment["CABIN_FX"] == "eq" ? .equalizer : .slowed
     /// The full-window "new album" reveal overlay.
     @Published var showNewAlbumReveal = false {
         didSet { if showNewAlbumReveal && !oldValue { firstListenAutoplayed = nil } }   // a fresh unbox may autoplay again
@@ -924,6 +985,7 @@ final class AppState: ObservableObject {
     init() {
         BandcampStream.identity = identity   // didSet doesn't fire for the initial value
         observeSystemAppearance()
+        applyAppAppearance()
         // Demo: force the fresh-install state (no library, not connected) without touching real data.
         if ProcessInfo.processInfo.environment["CABIN_DEMO_EMPTY"] == "1" {
             identity = nil
@@ -2576,6 +2638,49 @@ final class AppState: ObservableObject {
         persistPlaylists()
     }
 
+    /// Every month / year you've actually listened in (most recent first), plus the current period
+    /// so the "Best of" menus are never empty on a fresh library. Months are (year, month).
+    func bestOfPeriods() -> (months: [(year: Int, month: Int)], years: [Int]) {
+        let cal = Calendar.current
+        var monthKeys = Set<Int>()   // year * 100 + month
+        var yearKeys = Set<Int>()
+        for e in HistoryStore.load() where e.isRealListen {
+            let c = cal.dateComponents([.year, .month], from: e.date)
+            if let y = c.year, let m = c.month { monthKeys.insert(y * 100 + m); yearKeys.insert(y) }
+        }
+        let nowC = cal.dateComponents([.year, .month], from: Date())
+        if let y = nowC.year, let m = nowC.month { monthKeys.insert(y * 100 + m); yearKeys.insert(y) }
+        return (monthKeys.sorted(by: >).map { (year: $0 / 100, month: $0 % 100) }, yearKeys.sorted(by: >))
+    }
+
+    /// New playlist / set from the toolbar's + on the Playlists tab: opens it, name ready to type.
+    func createPlaylistAndOpen(set: Bool) {
+        let pl = set ? createSet() : createPlaylist()
+        selectedPlaylistID = pl.id
+        renamingPlaylistID = pl.id
+    }
+
+    /// Save a set's card background (Edit Cover › Background). The default (Dusk) is stored as nil.
+    /// Liked Albums is virtual, so its choice lives in the defaults (the iPhone uses the same key).
+    func setSetBackdrop(_ id: UUID, _ backdrop: SetBackdrop) {
+        if id == Self.likedAlbumsID {
+            UserDefaults.standard.set(backdrop.rawValue, forKey: "cabin.likedAlbumsBackground")
+            objectWillChange.send()
+            return
+        }
+        guard let i = playlists.firstIndex(where: { $0.id == id }) else { return }
+        playlists[i].setBackground = backdrop == .standard ? nil : backdrop.rawValue
+        persistPlaylists()
+    }
+
+    /// The background a set's card shows.
+    func setBackdrop(of pl: Playlist) -> SetBackdrop {
+        if pl.id == Self.likedAlbumsID {
+            return SetBackdrop.resolve(UserDefaults.standard.string(forKey: "cabin.likedAlbumsBackground"))
+        }
+        return SetBackdrop.resolve(playlists.first { $0.id == pl.id }?.setBackground ?? pl.setBackground)
+    }
+
     // MARK: Smart playlists
 
     /// Create (or re-select, if it already exists) an auto-generated playlist for a rule,
@@ -2852,6 +2957,7 @@ final class AppState: ObservableObject {
     }
 
     func toggleScheme() {
+        guard Self.lightModeEnabled else { return }
         appearanceMode = (scheme == .dark) ? .light : .dark
     }
 
@@ -3378,9 +3484,7 @@ final class AppState: ObservableObject {
 
     /// Close the friends drawer and open an owned album's detail page.
     func goToLibraryAlbum(_ id: UUID) {
-        friendsOpen = false
-        openedFriend = nil
-        openedAlbumID = id
+        openAlbum(id)   // closes the drawer; Back reopens it on the same friend
     }
 
     /// Followed friends who own this album (empty when unknown / not built yet). O(1) — reads the

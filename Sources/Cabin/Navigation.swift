@@ -33,6 +33,20 @@ struct ExternalAlbum: Equatable, @unchecked Sendable {
     static func == (a: Self, b: Self) -> Bool { a.album.id == b.album.id && a.note == b.note }
 }
 
+/// What covered the library when a page was opened from it — Now Playing (with its open panel),
+/// First Listen, search, Up Next, the friends drawer or the map. Those close so the page shows;
+/// Back puts them back, so you land where you clicked, not on the main feed.
+struct DetailOrigin: Equatable, Sendable {
+    var nowPlaying = false
+    var firstListen: UUID? = nil
+    var search: String? = nil      // search was open, with this query
+    var queue = false
+    var friends = false
+    var friend: Friend? = nil
+    var map = false
+    var isEmpty: Bool { self == DetailOrigin() }
+}
+
 /// The pages stacked over the library, bottom → top. Only the top one is visible and
 /// interactive; the ones beneath stay alive (scroll position, loaded data) for Back.
 ///
@@ -42,6 +56,8 @@ struct DetailStack: Equatable, Sendable {
     struct Entry: Equatable, Identifiable, Sendable {
         let id: UUID
         var page: DetailPage
+        /// Where Back returns once this page closes (nil: just the page beneath).
+        var origin: DetailOrigin? = nil
     }
 
     private(set) var entries: [Entry] = []
@@ -54,17 +70,22 @@ struct DetailStack: Equatable, Sendable {
     /// album while an album is on top *replaces* it (stepping between albums doesn't build up a
     /// pile of pages to Back through).
     /// `id` puts back a page that was on its way out (see AlbumFlight) as the same page.
-    mutating func push(_ page: DetailPage, id: UUID? = nil) {
+    /// `origin` is what the page covered (see DetailOrigin); a replaced album keeps the old one.
+    mutating func push(_ page: DetailPage, id: UUID? = nil, origin: DetailOrigin? = nil) {
         guard page != top else { return }
+        let origin = origin.flatMap { $0.isEmpty ? nil : $0 }
         if case .album = page, case .album = top {
-            entries[entries.count - 1] = Entry(id: UUID(), page: page)
+            entries[entries.count - 1] = Entry(id: UUID(), page: page, origin: origin ?? entries.last?.origin)
         } else {
-            entries.append(Entry(id: id ?? UUID(), page: page))
+            entries.append(Entry(id: id ?? UUID(), page: page, origin: origin))
         }
     }
 
     /// Back: close the page on top.
     mutating func pop() { if !entries.isEmpty { entries.removeLast() } }
+
+    /// Where Back from the top page returns to, beyond the page beneath.
+    var topOrigin: DetailOrigin? { entries.last?.origin }
 
     /// Close the top-most page of a kind (wherever it sits).
     mutating func removeLast(_ kind: DetailPage.Kind) {
@@ -137,19 +158,21 @@ extension AppState {
     /// Open the read-only detail page for an unowned album (wishlist / friend's pick), on top of
     /// whatever page you're on (Back returns to it).
     func openExternalAlbum(_ album: Album, note: String = "In your wishlist") {
+        let origin = currentOrigin()
         searchOpen = false
         friendsOpen = false
         openedFriend = nil
-        detail.push(.external(ExternalAlbum(album: album, note: note)))
+        detail.push(.external(ExternalAlbum(album: album, note: note)), origin: origin)
     }
 
     /// Open the artist page for a display name, on top of the page you're on (Back returns to it).
     func openArtist(_ name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        let origin = currentOrigin()
         friendsOpen = false
         openedFriend = nil
-        detail.push(.artist(trimmed))
+        detail.push(.artist(trimmed), origin: origin)
     }
 
     /// The credit profile on top (a person's credits across the library), by normalised name.
@@ -160,14 +183,103 @@ extension AppState {
     /// Open a credit profile from anywhere a credited name shows — closes the full-screen player
     /// layers and any credits sheet so the page is visible.
     func openCreditProfile(_ key: String, player: PlayerEngine) {
+        let origin = currentOrigin(player: player)
         if player.expanded { player.expanded = false }
-        if player.artMode { player.artMode = false }
         firstListenAlbum = nil
         if showNewAlbumReveal { showNewAlbumReveal = false; unboxAlbums = [] }
         queueOpen = false; searchOpen = false; paletteOpen = false
-        detail.push(.credit(key))
+        detail.push(.credit(key), origin: origin)
+    }
+
+    /// Open an owned album's page from over the library (Now Playing, Up Next, search, friends),
+    /// closing what covers it; Back brings that back.
+    func openAlbum(_ id: UUID, player: PlayerEngine? = nil) {
+        let origin = currentOrigin(player: player)
+        if let player {
+            if player.expanded { player.expanded = false }
+        }
+        firstListenAlbum = nil
+        queueOpen = false
+        friendsOpen = false
+        openedFriend = nil
+        detail.push(.album(id), id: reopeningEntry(id), origin: origin)
+    }
+
+    /// What's over the library right now (nil: nothing). `player` adds Now Playing.
+    func currentOrigin(player: PlayerEngine? = nil) -> DetailOrigin? {
+        var o = DetailOrigin()
+        if let player { o.nowPlaying = player.expanded }
+        o.firstListen = firstListenAlbum?.id
+        if searchOpen { o.search = searchQuery }
+        o.queue = queueOpen
+        o.friends = friendsOpen
+        o.friend = friendsOpen ? openedFriend : nil
+        o.map = mapOpen
+        return o.isEmpty ? nil : o
+    }
+
+    /// Back: close the top page and put back whatever it was opened from.
+    func goBack(player: PlayerEngine) {
+        guard let origin = detail.topOrigin else { detail.pop(); return }
+        // Put the layers back first, so the page closes underneath them.
+        if let q = origin.search { searchOpen = true; searchQuery = q }
+        if origin.queue { queueOpen = true }
+        if origin.friends { friendsOpen = true; openedFriend = origin.friend }
+        if let id = origin.firstListen, let a = album(id: id) { firstListenAlbum = a }
+        if origin.nowPlaying { NowPlayingMemory.restorePending = true; player.expanded = true }
+        if origin.map { mapOpen = true }
+        detail.pop()
     }
 
     /// A full-page detail is up: an album, artist, unowned album or credit profile.
     var anyDetailOpen: Bool { !detail.isEmpty }
+}
+
+// MARK: - Now Playing, as you left it
+
+/// Now Playing's side panels and scroll offsets, kept across the page you opened from it (a
+/// credited name → their profile) so Back reopens it exactly as it was. The screen is rebuilt
+/// when it comes back, so its own @State can't carry this.
+@MainActor enum NowPlayingMemory {
+    /// Set by Back just before Now Playing reopens; the screen applies `panels` / `offsets`.
+    static var restorePending = false
+    static var panels: Panels? = nil
+    static var offsets: [String: CGFloat] = [:]
+
+    struct Panels {
+        var open: String?          // the small player's side panel
+        var landscape: String      // the two-column layout's right-hand tab
+        var editorial: String      // the editorial layout's lower section
+        var notesTab: String
+        var showNotes: Bool
+        var showLyrics: Bool
+    }
+}
+
+/// Remembers a Now Playing scroll view's offset under `key` and puts it back when Back reopens
+/// Now Playing (macOS 15+; earlier systems open at the top).
+struct RememberedNowPlayingScroll: ViewModifier {
+    let key: String
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) { Remembering(key: key, content: content) } else { content }
+    }
+
+    @available(macOS 15.0, *)
+    private struct Remembering<C: View>: View {
+        let key: String
+        let content: C
+        @State private var position = ScrollPosition(edge: .top)
+        var body: some View {
+            content
+                .scrollPosition($position)
+                .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y }) { _, y in
+                    NowPlayingMemory.offsets[key] = y
+                }
+                .onAppear {
+                    guard NowPlayingMemory.restorePending, let y = NowPlayingMemory.offsets[key], y > 0 else { return }
+                    // After the panel's content has laid out, or the offset clamps to nothing.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { position.scrollTo(y: y) }
+                }
+        }
+    }
 }

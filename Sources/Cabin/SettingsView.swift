@@ -94,6 +94,8 @@ struct SettingsView: View {
                     // Profile, recap link and Listening Stats live in the header's profile drawer now.
                 // Appearance — visual theme picker.
                 card("Appearance", icon: "paintbrush") {
+                    // Light / Auto are off pending the light-mode redesign (AppState.lightModeEnabled).
+                    if AppState.lightModeEnabled {
                     HStack(spacing: Space.s3) {
                         choiceTile(title: "Light", subtitle: "Always light", selected: state.appearanceMode == .light) {
                             themePreview(.light)
@@ -106,6 +108,7 @@ struct SettingsView: View {
                         } action: { state.appearanceMode = .system }
                     }
                     Divider().overlay(p.edgeSoft)
+                    }
                     toggleRow("Ambient cover theming", isOn: $ambientTheming)
                     note("Tints the background glow with a colour pulled from the now-playing cover, in the app and on share cards.")
                 }
@@ -225,16 +228,26 @@ struct SettingsView: View {
                     EQEditor(gains: player.eqGains) { band, db in player.setEQBand(band, db) }
                         .padding(.top, Space.s3)
                         .opacity(player.eqEnabled ? 1 : 0.45)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            eqPresetButton("Auto")
-                            ForEach(EQ.presets) { eqPresetButton($0.name) }
-                            if player.eqPresetName == "Custom" { eqPresetButton("Custom") }
+                    // Same state as the Effects panel's Equalizer page and the right-click Equalizer
+                    // menu: while the playing album keeps its own EQ, the picker edits that album's choice.
+                    row("Preset") {
+                        Picker("Preset", selection: Binding(get: { player.eqActivePreset },
+                                                            set: { name in withAnimation(.easeInOut(duration: 0.2)) { player.selectEQPreset(name) } })) {
+                            Text("Auto").tag("Auto")
+                            Text("Flat").tag("Flat")
+                            Section("By genre") { ForEach(EQ.styles) { Text($0.name).tag($0.name) } }
+                            Section("Classic sounds") { ForEach(EQ.classicList) { Text($0.name).tag($0.name) } }
+                            if player.albumEQ != nil { Text("This album’s curve").tag("Album") } else { Text("Custom").tag("Custom") }
                         }
-                        .padding(.vertical, 2)
+                        .labelsHidden().fixedSize()
+                        .accessibilityLabel("EQ preset")
                     }
                     .padding(.top, Space.s2)
-                    note("Drag a band to fine-tune (saved as Custom). Auto follows each album's genre; off leaves the audio untouched.")
+                    if player.albumEQ != nil {
+                        toggleRow("Keep for this album", isOn: Binding(get: { player.albumEQ != nil },
+                                                                      set: { player.keepEQForAlbum($0) }))
+                    }
+                    note("Drag a band to fine-tune (saved as Custom). Auto follows each album's genre; off leaves the audio untouched. The full Equalizer, with presets you can hear first, is in the player's right-click menu › Equalizer.")
                 }
 
                 // Room & vinyl DSP
@@ -494,7 +507,7 @@ struct SettingsView: View {
                     if tab == .about {
                 // About
                 card("About", icon: "info.circle") {
-                    row("Cabin") {
+                    row(WhatsNew.productTitle) {
                         HStack(spacing: Space.s3) {
                             Text("v\(appVersion) · macOS").font(.uiCallout).foregroundStyle(p.muted)
                             #if !APPSTORE
@@ -1011,18 +1024,6 @@ struct SettingsView: View {
                 }
             }
         }
-    }
-
-    private func eqPresetButton(_ name: String) -> some View {
-        let on = player.eqPresetName == name
-        return Button {
-            withAnimation(.easeInOut(duration: 0.2)) { player.eqPresetName = name }
-        } label: {
-            Text(name).font(.uiCallout.weight(.semibold))
-        }
-        .modifier(GlassButton(prominent: on))
-        .accessibilityLabel("EQ preset: \(name)")
-        .accessibilityAddTraits(on ? [.isSelected] : [])
     }
 
     private func roomPresetButton(_ name: String) -> some View {

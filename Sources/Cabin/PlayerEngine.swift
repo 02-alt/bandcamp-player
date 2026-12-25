@@ -84,8 +84,6 @@ final class PlayerEngine: ObservableObject {
     }
     /// Whether the full-window Now Playing screen is showing.
     @Published var expanded = false
-    /// Whether the fullscreen "art mode" (screensaver-style cover display) is showing.
-    @Published var artMode = false
 
     // MARK: Slowed + Reverb (DJ mode — varispeed speed + separate pitch shift + reverb tail)
     /// When on, local tracks play via the varispeed engine so `speed` bends tempo *and*
@@ -180,7 +178,33 @@ final class PlayerEngine: ObservableObject {
         } else { refreshDSP() }
     }
     /// Anything to process at all? If not, the track plays without our tap.
-    private var dspActive: Bool { eqActive || roomActive || crackle != nil }
+    /// An enabled EQ keeps its tap even while flat: going Flat → a boost then just pushes new
+    /// coefficients (no re-cue hiccup on the first drag).
+    private var dspActive: Bool { eqEnabled || eqPageOpen || eqPreviewGains != nil || roomActive || crackle != nil }
+
+    // MARK: Hear it (Effects › Equalizer): audition a band
+
+    /// The Equalizer page is up: keep the tap on so auditions and the on/off switch (compare with
+    /// the original) are coefficient pushes, never a re-cue. Opening it with the EQ and every effect
+    /// off attaches the tap once; closing it leaves the tap until the next song.
+    var eqPageOpen = false {
+        didSet {
+            guard eqPageOpen != oldValue else { return }
+            if eqPageOpen { refreshDSP() } else { eqAudition = nil }
+        }
+    }
+    /// While set, this band is lifted (+9 dB over the curve, at least +9) so you hear what it does.
+    var eqAudition: Int? { didSet { if eqAudition != oldValue { refreshDSP() } } }
+
+    /// Hovering a preset in the right-click Equalizer menu plays it without choosing it.
+    var eqPreviewGains: [Float]? { didSet { if eqPreviewGains != oldValue { refreshDSP() } } }
+
+    /// The gains the tap actually plays: the curve (flat when off) or a hovered preset, plus an audition.
+    private var liveEQGains: [Float] {
+        var g = eqPreviewGains ?? (eqActive ? eqGains : EQ.flat.gains)
+        if let b = eqAudition, g.indices.contains(b) { g[b] = min(12, max(g[b] + 9, 9)) }
+        return g
+    }
 
     /// The user's hand-tuned band gains (dB), used when the preset is "Custom".
     @Published var eqCustomGains: [Float] = PlayerEngine.loadCustomGains()
@@ -198,23 +222,115 @@ final class PlayerEngine: ObservableObject {
         return saved.count == EQ.bands.count ? saved : EQ.flat.gains
     }
 
-    /// The band gains actually in effect for the current preset.
+    /// The band gains actually in effect: the playing album's kept EQ if it has one, else the
+    /// global preset.
     var eqGains: [Float] {
-        switch eqPresetName {
+        if let a = albumEQ { return a.preset == "Album" ? a.gains : gains(forPreset: a.preset) }
+        return gains(forPreset: eqPresetName)
+    }
+
+    private func gains(forPreset name: String) -> [Float] {
+        switch name {
         case "Auto":   return EQ.auto(forGenre: currentGenre?() ?? "").gains
         case "Custom": return eqCustomGains
-        default:       return EQ.preset(named: eqPresetName).gains
+        default:       return EQ.preset(named: name).gains
         }
     }
 
-    /// Drag a single band — switches to the "Custom" preset (seeded from the current curve),
-    /// enables the EQ, and updates the sound live without re-cueing.
+    // MARK: Per-album EQ ("Keep for this album")
+
+    /// The playing album's kept EQ, loaded when one of its songs starts. nil = the global preset.
+    @Published private(set) var albumEQ: AlbumEQ?
+    private var albumEQKey: String?
+    private var albumEQs: [String: AlbumEQ] = {
+        guard let d = UserDefaults.standard.data(forKey: "cabin.eqAlbums"),
+              let m = try? JSONDecoder().decode([String: AlbumEQ].self, from: d) else { return [:] }
+        return m
+    }()
+    private var currentAlbumKey: String? { current?.albumID?.uuidString }
+
+    /// The preset in effect right now: the album's ("Album" = its own curve) or the global one.
+    var eqActivePreset: String { albumEQ?.preset ?? eqPresetName }
+
+    /// Pick a preset. With an album EQ kept, the album remembers it; otherwise it's the global one.
+    /// "Album" keeps the current curve as this album's own. `enable` turns the EQ on (the Equalizer
+    /// page and the menu do; Settings has its own switch).
+    func selectEQPreset(_ name: String, enable: Bool = false) {
+        if enable, !eqEnabled { eqEnabled = true }
+        if name == "Album" {
+            if albumEQ == nil { keepEQForAlbum(true) }
+            if let a = albumEQ, a.preset != "Album" { storeAlbumEQ(AlbumEQ(preset: "Album", gains: eqGains)) }
+        } else if albumEQ != nil {
+            storeAlbumEQ(AlbumEQ(preset: name, gains: albumEQ?.gains ?? eqGains))
+        } else if eqPresetName != name {
+            eqPresetName = name
+        }
+    }
+
+    /// "Keep for this album": on saves the current curve for the playing album (restored whenever
+    /// it plays); off forgets it and the album goes back to the global preset.
+    func keepEQForAlbum(_ on: Bool) {
+        guard let key = currentAlbumKey else { return }
+        if on {
+            let a = AlbumEQ(preset: eqActivePreset == "Custom" ? "Album" : eqActivePreset, gains: eqGains)
+            albumEQKey = key
+            if !eqEnabled { eqEnabled = true }
+            storeAlbumEQ(a)
+        } else {
+            albumEQs[key] = nil
+            persistAlbumEQs()
+            albumEQ = nil
+            refreshDSP()
+        }
+    }
+
+    private func storeAlbumEQ(_ a: AlbumEQ) {
+        guard let key = albumEQKey ?? currentAlbumKey else { return }
+        albumEQKey = key
+        albumEQ = a
+        albumEQs[key] = a
+        persistAlbumEQs()
+        refreshDSP()
+    }
+
+    private func persistAlbumEQs() {
+        if let d = try? JSONEncoder().encode(albumEQs) { UserDefaults.standard.set(d, forKey: "cabin.eqAlbums") }
+    }
+
+    /// A song is starting: load its album's kept EQ (or drop the last album's). Returns whether it
+    /// changed; callers that don't build a fresh tap right after refresh the DSP themselves.
+    @discardableResult
+    private func syncAlbumEQ() -> Bool {
+        let key = currentAlbumKey
+        albumEQKey = key
+        let next = key.flatMap { albumEQs[$0] }
+        guard next != albumEQ else { return false }
+        albumEQ = next
+        return true
+    }
+
+    /// Drag a single band — switches to "Custom" (seeded from the current curve), enables the
+    /// EQ, and updates the sound live without re-cueing. With an album EQ kept, the album's own
+    /// curve is edited instead.
     func setEQBand(_ index: Int, _ db: Float) {
-        if eqPresetName != "Custom" { eqCustomGains = eqGains }   // seed from the shown curve
-        guard eqCustomGains.indices.contains(index) else { return }
-        eqCustomGains[index] = max(-12, min(12, db))
-        UserDefaults.standard.set(eqCustomGains.map { String($0) }.joined(separator: ","), forKey: "cabin.eqCustom")
+        guard EQ.bands.indices.contains(index) else { return }
+        var g = eqGains
+        g[index] = db
+        setEQGains(g)
+    }
+
+    /// Set the whole curve at once: one DSP refresh, not ten. Goes to the album's own curve when
+    /// it keeps one, else to the global "Custom".
+    func setEQGains(_ gains: [Float]) {
+        guard gains.count == EQ.bands.count else { return }
+        let g = gains.map { max(-12, min(12, $0)) }
         if !eqEnabled { eqEnabled = true }                       // hear it immediately
+        if albumEQ != nil {
+            storeAlbumEQ(AlbumEQ(preset: "Album", gains: g))
+            return
+        }
+        eqCustomGains = g
+        UserDefaults.standard.set(g.map { String($0) }.joined(separator: ","), forKey: "cabin.eqCustom")
         if eqPresetName != "Custom" { eqPresetName = "Custom" }  // didSet → refreshDSP
         else { refreshDSP() }
     }
@@ -232,7 +348,7 @@ final class PlayerEngine: ObservableObject {
     /// item begins playing is ignored (this is why FX was silent on instant-start local files).
     private func prepareDSP(for item: AVPlayerItem) -> DSPAttach {
         guard dspActive else { return .none }
-        let eq = AudioEQ(gains: eqActive ? eqGains : EQ.flat.gains,
+        let eq = AudioEQ(gains: liveEQGains,
                          room: roomActive ? currentRoom : Room.off, amount: roomMix)
         eq.setCrackle(crackle)
         activeEQs.removeAll { $0.eq == nil }   // drop drained decks so this can't grow unbounded
@@ -255,7 +371,7 @@ final class PlayerEngine: ObservableObject {
         applyDSPToVari()
         let want = dspActive
         if want == eqAttached {
-            let g = eqActive ? eqGains : EQ.flat.gains
+            let g = liveEQGains
             let r = roomActive ? currentRoom : Room.off
             let m = roomMix
             activeEQs.removeAll { $0.eq == nil }
@@ -274,7 +390,7 @@ final class PlayerEngine: ObservableObject {
     /// Room & vinyl and EQ settings keep working once Slowed + Reverb takes over a track.
     private func applyDSPToVari() {
         guard let dsp = vari.dsp else { return }
-        dsp.setGains(eqActive ? eqGains : EQ.flat.gains)
+        dsp.setGains(liveEQGains)
         dsp.setRoom(roomActive ? currentRoom : Room.off)
         dsp.setAmount(roomMix)
         vari.crackle = crackle
@@ -597,6 +713,7 @@ final class PlayerEngine: ObservableObject {
 
         guard let track = current else { return }
         activeTrack = track
+        syncAlbumEQ()
         currentTime = start
         duration = 0
         isPlaying = true
@@ -888,6 +1005,7 @@ final class PlayerEngine: ObservableObject {
         isPlaying = true
         // Only a tap attached before deck B started is live; otherwise refreshDSP re-cues it.
         eqAttached = deckBTapLive
+        if syncAlbumEQ() { refreshDSP() }   // the new album keeps its own EQ (or drops the last one's)
         deckBTapLive = false
         if incoming.rate == 0 { incoming.play() }   // outgoing ended before deck B's tap was ready
         incoming.volume = Float(outVolume)
