@@ -170,12 +170,13 @@ struct ReceivedPresenter: ViewModifier {
     }
 }
 
-/// "Received": the albums that just came over from the Mac. It blooms in from the Dynamic Island in
-/// Cabin's Dusk sky, then settles on the hero album's own ambient background (Now Playing's), with
-/// one big square cover, Play and Done; the rest of the batch sits under it as thumbnails.
+/// "Received": the albums that just came over from the Mac. Cabin's Dusk sky blooms from the Dynamic
+/// Island, the hero cover comes out of the light and lands on the heavy tap, the rest follow, and the
+/// hero album's own ambient background (Now Playing's) swells in behind them.
 ///
-/// A layer effect can't draw UIKit-backed views (glass), so the 1.2 s bloom plays over a static
-/// copy of the screen, then the live one takes its place (they look the same).
+/// One live view from the first frame to the last: the bloom shader runs only on the backdrop layer
+/// (a bitmap), and the covers, text and glass buttons sit above it, moved by `ReceivedArrival`. No
+/// still → live handoff, so nothing can jump when the bloom ends.
 struct ReceivedView: View {
     let batch: ReceivedBatch
     @EnvironmentObject var state: AppState
@@ -188,11 +189,9 @@ struct ReceivedView: View {
     @State private var start: Date?
     @State private var settled = false
     /// Everything the screen draws, ready before the bloom starts so no frame waits on a decode:
-    /// the covers, the hero's wash, the ambient background rendered once, and the still copy the
-    /// bloom plays over.
+    /// the covers, the hero's wash and the ambient background rendered once.
     @State private var covers: [UUID: UIImage] = [:]
     @State private var background: UIImage?
-    @State private var still: UIImage?
     private let haptics = BloomHaptics()
 
     private var albums: [Album] {
@@ -200,17 +199,19 @@ struct ReceivedView: View {
         return batch.albumIDs.compactMap { id in state.albums.first { $0.id == id } }
     }
 
+    /// Thumbnails under the hero (the rest of the batch, at most 5).
+    private var thumbCount: Int { min(5, max(0, albums.count - 1)) }
+
     var body: some View {
         GeometryReader { g in
             let insets = g.safeAreaInsets
+            // The light comes out of the Dynamic Island (y ≈ 29.5), or the top edge without one.
+            let origin = CGPoint(x: g.size.width / 2, y: insets.top > 51 ? 29.5 : 0)
             Group {
-                if settled {
-                    screen(insets: insets, live: true)
-                } else if start != nil {
-                    TimelineView(.animation(paused: Self.freeze != nil)) { ctx in
-                        let t = Self.freeze ?? start.map { ctx.date.timeIntervalSince($0) } ?? 0
-                        let v = (reduceMotion ? BloomValues.reducedTimeline : BloomValues.timeline).value(time: t)
-                        stage(v, insets: insets, width: g.size.width)
+                if start != nil {
+                    TimelineView(.animation(paused: Self.freeze != nil || settled)) { ctx in
+                        let t = settled ? 60 : Self.freeze ?? start.map { ctx.date.timeIntervalSince($0) / Self.slow } ?? 0
+                        stage(t, insets: insets, origin: origin)
                     }
                 } else {
                     // Getting ready (a few frames): the app stays as it was.
@@ -218,59 +219,76 @@ struct ReceivedView: View {
                 }
             }
             .ignoresSafeArea()
-            .task { await play(insets: insets, size: g.size) }
+            .coordinateSpace(.named(ReceivedArrival.space))
+            .task { await play(size: g.size) }
         }
         .presentationBackground(.clear)
     }
 
     // MARK: The bloom
 
-    private func stage(_ v: BloomValues, insets: EdgeInsets, width: CGFloat) -> some View {
-        // The light comes out of the Dynamic Island (y ≈ 30), or the top edge without one.
-        let origin = CGPoint(x: width / 2, y: insets.top > 51 ? 30 : 0)
+    private func stage(_ t: Double, insets: EdgeInsets, origin: CGPoint) -> some View {
+        let v = (reduceMotion ? BloomValues.reducedTimeline : BloomValues.timeline).value(time: t)
+        let a = ReceivedArrival.at(t, thumbs: thumbCount, reduceMotion: reduceMotion)
         return ZStack {
-            // What was on screen: the app, dimmed (the light needs something to land on).
-            Color.black.opacity(0.55 * (reduceMotion ? min(1, v.cardOpacity * 3) : min(1, v.time / 0.3)))
-            Group {
-                // One bitmap per frame instead of the whole screen and its 140 pt blurs.
-                if let still { Image(uiImage: still).resizable() } else { screen(insets: insets, live: false) }
+            // The layer the light lands on: the app dimmed, then the hero's ambient background
+            // swelling in behind the covers. One bitmap, so the shader samples one texture.
+            ZStack {
+                Color.black.opacity(a.dim)
+                Group {
+                    if let background { Image(uiImage: background).resizable() } else { CabinBackground(album: albums.first).clipped() }
+                }
+                .scaleEffect(1.04 - 0.04 * a.backdrop)
+                .opacity(a.backdrop)
+                if reduceMotion {
+                    ProximityBloomReducedGlow(sky: Self.bloom.sky, opacity: v.glowOverlay)
+                }
             }
-            // Rounded while inset, square once it fills the screen.
-            .clipShape(.rect(cornerRadius: max(0, 48 * (1 - v.cardScale) / 0.4)))
-            .scaleEffect(v.cardScale, anchor: .top)
-            .blur(radius: v.cardBlur)
-            .opacity(v.cardOpacity)
-            if reduceMotion {
-                ProximityBloomReducedGlow(sky: .dusk, opacity: v.glowOverlay)
-            }
+            .clipped()
+            .proximityBloom(time: v.time, origin: origin, style: Self.bloom,
+                            parameters: .init(amplitude: 14, frequency: 15, decay: 7, speed: 1500, glow: 0.8),
+                            isEnabled: !reduceMotion)
+
+            ReceivedHero(albums: albums, covers: covers, macName: batch.macName, facts: batch.facts,
+                         arrival: a, origin: origin, open: open, play: playHero, done: { dismiss() })
+                .padding(.top, insets.top)
+                .padding(.bottom, max(insets.bottom, Space.s3))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .clipped()
-        .proximityBloom(time: v.time, origin: origin, sky: .dusk, isEnabled: !reduceMotion)
-        .allowsHitTesting(false)
+        .allowsHitTesting(settled)
     }
 
-    /// QA: CABIN_BLOOM_AT=<seconds> holds the bloom at that moment (screenshots).
-    private static let freeze = ProcessInfo.processInfo.environment["CABIN_BLOOM_AT"].flatMap(Double.init)
+    /// Sky Grain in Dusk (colours read from CabinCore `SetBackdrop`).
+    static let bloom: ProximityBloomStyle = .skyGrain(.dusk)
 
-    private func play(insets: EdgeInsets, size: CGSize) async {
+    #if DEBUG
+    /// Debug builds only. CABIN_BLOOM_AT=<seconds> holds the bloom at that moment (screenshots).
+    private static let freeze = ProcessInfo.processInfo.environment["CABIN_BLOOM_AT"].flatMap(Double.init)
+    /// Debug builds only. CABIN_BLOOM_SLOW=<factor> plays the bloom that many times slower (10 = Slow ×10).
+    static let slow = max(1, ProcessInfo.processInfo.environment["CABIN_BLOOM_SLOW"].flatMap(Double.init) ?? 1)
+    #else
+    private static let freeze: Double? = nil
+    static let slow: Double = 1
+    #endif
+
+    private func play(size: CGSize) async {
         guard start == nil else { return }
         if FrameLog.enabled { FrameLog.shared.start(seconds: 3) }
         // Decode, read and render everything first (the shader compiles meanwhile).
-        async let compiled: Void = reduceMotion ? () : ProximityBloom.precompile(size: size)
+        async let compiled: Void = reduceMotion ? () : ProximityBloom.precompile(size: size, style: Self.bloom)
         await preload(size: size)
         _ = await compiled
-        still = render(screen(insets: insets, live: false), size: size)
         haptics.prepare()
         start = .now
         if Self.freeze != nil { return }
-        haptics.play(reduceMotion: reduceMotion)
+        haptics.play(reduceMotion: reduceMotion, thumbs: thumbCount)
         let n = albums.count
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds(reduceMotion ? 0.05 : 0.6))
+            try? await Task.sleep(for: .seconds((reduceMotion ? 0.05 : 0.6) * Self.slow))
             AccessibilityNotification.Announcement(
                 "Received \(n == 1 ? "1 album" : "\(n) albums") from \(batch.macName)").post()
         }
-        try? await Task.sleep(for: .seconds(reduceMotion ? BloomValues.reducedDuration : BloomValues.duration))
+        try? await Task.sleep(for: .seconds((reduceMotion ? BloomValues.reducedDuration : BloomValues.duration) * Self.slow))
         settled = true
     }
 
@@ -302,23 +320,6 @@ struct ReceivedView: View {
         return r.uiImage
     }
 
-    // MARK: The screen
-
-    private func screen(insets: EdgeInsets, live: Bool) -> some View {
-        ReceivedHero(albums: albums, covers: covers, macName: batch.macName, facts: batch.facts, live: live,
-                     open: open, play: playHero, done: { dismiss() })
-            .padding(.top, insets.top)
-            .padding(.bottom, max(insets.bottom, Space.s3))
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background {
-                if let background {
-                    Image(uiImage: background).resizable()
-                } else {
-                    CabinBackground(album: albums.first).clipped()
-                }
-            }
-    }
-
     private func open(_ album: Album) {
         dismiss()
         // After the cover is gone, so the album opens in the tab underneath.
@@ -332,58 +333,137 @@ struct ReceivedView: View {
     }
 }
 
-/// The bloom, felt: a light tap as the edge starts to glow, soft taps rising through the ripple,
-/// and a success tap as the card settles. With Reduce Motion, only the last. UIKit feedback
-/// generators, so the system Haptics switch (and devices without a Taptic Engine) are respected.
+/// Where everything on the Received screen is at bloom time `t`. Pure functions of `t`, so a frozen
+/// or slowed clock shows exactly what plays.
+///
+/// - The hero cover leaves the Island at 0.08 s (critically damped, ω 9.2): ~95% home at 0.6 s,
+///   where the heavy tap lands, and still by 1.2 s.
+/// - The thumbnails follow once the hero is home, staggered 0.07 s from 0.5 s, rising into place just under the hero
+///   (not from the Island, so they never cross it); each lands on a soft tap.
+/// - The header and details fade in as the hero gets close; the glass buttons come last.
+struct ReceivedArrival {
+    static let space = "received"
+    static let heroStart = 0.08
+    static func thumbStart(_ i: Int) -> Double { 0.5 + 0.07 * Double(i) }
+    static let thumbOmega = 11.0
+    /// x ≈ 0.95 is where a critically damped move reads as landed (ωu ≈ 4.74).
+    static func landing(start: Double, omega: Double) -> Double { start + 4.74 / omega }
+
+    var hero: Double
+    var heroOpacity: Double
+    var thumbs: [Double]
+    var thumbOpacity: [Double]
+    var header: Double
+    var details: Double
+    var buttons: Double
+    var backdrop: Double
+    var dim: Double
+
+    static func at(_ t: Double, thumbs n: Int, reduceMotion: Bool) -> ReceivedArrival {
+        if reduceMotion {
+            // Cross-fade at rest: no position, scale or blur.
+            let f = BloomArrival.ramp(t, 0, 0.3)
+            return .init(hero: 1, heroOpacity: f, thumbs: Array(repeating: 1, count: n),
+                         thumbOpacity: Array(repeating: f, count: n), header: f, details: f,
+                         buttons: BloomArrival.ramp(t, 0.15, 0.45), backdrop: f, dim: 0.8 * f)
+        }
+        let h = BloomArrival.x(t, start: heroStart)
+        let th = (0..<n).map { BloomArrival.x(t, start: thumbStart($0), omega: thumbOmega) }
+        return .init(hero: h, heroOpacity: min(1, h / 0.4),            // opacity leads
+                     thumbs: th, thumbOpacity: th.map { min(1, $0 / 0.4) },
+                     header: BloomArrival.ramp(t, 0.3, 0.62),
+                     details: BloomArrival.ramp(t, 0.5, 0.85),
+                     buttons: BloomArrival.ramp(t, 0.85, 1.15),
+                     backdrop: BloomArrival.ramp(t, 0.3, 0.85),
+                     dim: 0.8 * BloomArrival.ramp(t, 0, 0.35))
+    }
+}
+
+/// Moves a view from the bloom origin (or `rise` pt below its place, with no origin) to where layout
+/// put it: position, scale (`from` → 1) and blur (24 pt → 0, gone by x 0.7) all from one progress `x`. The resting frame comes from
+/// `visualEffect`'s proxy (layout, before the effect), so the motion never feeds back into layout.
+private struct ArriveFromOrigin: ViewModifier {
+    var x: Double
+    var opacity: Double
+    var origin: CGPoint?
+    var rise: CGFloat = 0
+    var from: CGFloat
+
+    func body(content: Content) -> some View {
+        let x = self.x, origin = self.origin, rise = self.rise, from = self.from
+        content
+            .visualEffect { c, proxy in
+                let f = proxy.frame(in: .named(ReceivedArrival.space))
+                let k = CGFloat(1 - x)
+                let start = origin.map { CGPoint(x: $0.x - f.midX, y: $0.y - f.midY) } ?? CGPoint(x: 0, y: rise)
+                return c
+                    .scaleEffect(from + (1 - from) * CGFloat(x))
+                    .offset(x: start.x * k, y: start.y * k)
+            }
+            .blur(radius: 24 * max(0, 1 - x / 0.7))
+            .opacity(opacity)
+    }
+}
+
+/// The bloom, felt (the skill's haptics pattern, landing-synced): a light tap as the edge glows, soft
+/// taps rising while the hero cover travels, the heavy tap as it lands with the bloom peak (0.6 s), a
+/// soft tap per thumbnail landing, and success at the settle. With Reduce Motion, only the last.
+/// UIKit generators, all prepared before the bloom, so the system Haptics switch is respected.
 @MainActor
 final class BloomHaptics {
     private let light = UIImpactFeedbackGenerator(style: .light)
+    private let heavy = UIImpactFeedbackGenerator(style: .heavy)
     private let soft = UIImpactFeedbackGenerator(style: .soft)
     private let done = UINotificationFeedbackGenerator()
 
     func prepare() {
-        light.prepare(); soft.prepare(); done.prepare()
+        light.prepare(); heavy.prepare(); soft.prepare(); done.prepare()
     }
 
-    func play(reduceMotion: Bool) {
+    func play(reduceMotion: Bool, thumbs: Int) {
         let settle = reduceMotion ? BloomValues.reducedDuration : BloomValues.duration
         if !reduceMotion {
-            at(0.02) { self.light.impactOccurred(intensity: 0.5) }          // prime: the edge glows
-            // The ring launches at 0.6 s and spreads to ~1.0 s: five soft taps, swelling.
-            for (i, t) in [0.6, 0.68, 0.76, 0.84, 0.92].enumerated() {
-                at(t) { self.soft.impactOccurred(intensity: 0.3 + 0.12 * Double(i)) }
+            at(0.05) { self.light.impactOccurred(intensity: 0.3) }                 // edge glow
+            for (n, t) in [0.15, 0.25, 0.35, 0.45].enumerated() {                // the cover travels
+                at(t) { self.soft.impactOccurred(intensity: 0.25 + 0.1 * Double(n)) }
+            }
+            at(0.6) { self.heavy.impactOccurred(intensity: 1) }                   // hero lands, bloom peak
+            for i in 0..<min(thumbs, 3) {                                         // the rest land
+                let t = ReceivedArrival.landing(start: ReceivedArrival.thumbStart(i), omega: ReceivedArrival.thumbOmega)
+                at(t) { self.soft.impactOccurred(intensity: 0.4) }
             }
         }
-        at(settle) { self.done.notificationOccurred(.success) }                // the card lands
+        at(settle) { self.done.notificationOccurred(.success) }
     }
 
     private func at(_ seconds: Double, _ fire: @escaping @MainActor () -> Void) {
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds(seconds))
+            try? await Task.sleep(for: .seconds(seconds * ReceivedView.slow))
             fire()
         }
     }
 }
 
 /// One big square cover with its title, songs · format · size, Play and Done; the rest of the
-/// batch as a row of thumbnails.
+/// batch as a row of thumbnails. Its layout never changes during the arrival (everything moves by
+/// render effects), so the resting places are known from the first frame.
 private struct ReceivedHero: View {
     let albums: [Album]
     /// Decoded before the screen shows (drawn from the first frame).
     let covers: [UUID: UIImage]
     let macName: String
     let facts: [UUID: ReceivedFacts]
-    var live: Bool
+    var arrival: ReceivedArrival
+    var origin: CGPoint
     var open: (Album) -> Void
     var play: () -> Void
     var done: () -> Void
     @Environment(\.palette) private var p
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var landed = false
 
     var body: some View {
         VStack(spacing: 0) {
             header.padding(.top, Space.s5)
+                .opacity(arrival.header)
             Spacer(minLength: Space.s4)
             if let hero = albums.first {
                 Button { open(hero) } label: {
@@ -393,8 +473,8 @@ private struct ReceivedHero: View {
                         .shadow(color: .black.opacity(0.45), radius: 30, y: 18)
                 }
                 .buttonStyle(.plain)
+                .modifier(ArriveFromOrigin(x: arrival.hero, opacity: arrival.heroOpacity, origin: origin, from: 0.3))
                 .padding(.horizontal, Space.s6)
-                .scaleEffect(landed ? 1 : 0.94)
                 .accessibilityLabel("\(hero.title), \(hero.artist)")
                 .accessibilityHint("Opens the album")
                 VStack(spacing: 3) {
@@ -405,14 +485,12 @@ private struct ReceivedHero: View {
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, Space.s5)
                 .padding(.top, Space.s4)
+                .opacity(arrival.details)
+                .offset(y: 10 * (1 - arrival.details))
             }
             if albums.count > 1 { more.padding(.top, Space.s5) }
             Spacer(minLength: Space.s4)
             buttons
-        }
-        .onAppear {
-            guard live else { return }
-            withAnimation(reduceMotion ? nil : .spring(duration: 0.6, bounce: 0.25)) { landed = true }
         }
     }
 
@@ -442,12 +520,16 @@ private struct ReceivedHero: View {
     private var more: some View {
         VStack(spacing: Space.s2) {
             Text("and \(albums.count - 1) more").font(.uiSubheadline.weight(.semibold)).foregroundStyle(p.muted)
+                .opacity(arrival.details)
             HStack(spacing: Space.s2) {
-                ForEach(albums.dropFirst().prefix(5)) { a in
+                ForEach(Array(albums.dropFirst().prefix(5).enumerated()), id: \.element.id) { i, a in
                     Button { open(a) } label: {
                         AlbumArt(album: a, corner: 0, image: covers[a.id]).frame(width: 56, height: 56)
                     }
                     .buttonStyle(.plain)
+                    .modifier(ArriveFromOrigin(x: i < arrival.thumbs.count ? arrival.thumbs[i] : 1,
+                                               opacity: i < arrival.thumbOpacity.count ? arrival.thumbOpacity[i] : 1,
+                                               origin: nil, rise: 28, from: 0.6))
                     .accessibilityLabel("\(a.title), \(a.artist)")
                     .accessibilityHint("Opens the album")
                 }
@@ -455,8 +537,7 @@ private struct ReceivedHero: View {
         }
     }
 
-    /// System buttons. Glass can't be drawn inside the bloom, so they come in as it settles (their
-    /// room is kept, so nothing moves).
+    /// System buttons, last (glass draws live above the bloom layer).
     private var buttons: some View {
         HStack(spacing: Space.s3) {
             Button(action: play) {
@@ -473,8 +554,7 @@ private struct ReceivedHero: View {
         }
         .controlSize(.large)
         .padding(.horizontal, Space.s5)
-        .opacity(live ? 1 : 0)
-        .animation(.easeOut(duration: 0.3), value: live)
+        .opacity(arrival.buttons)
     }
 }
 #endif
