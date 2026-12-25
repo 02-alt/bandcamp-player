@@ -227,7 +227,15 @@ struct ProfileTab: View {
     // MARK: Links
 
     private var links: some View {
-        // The root closes this sheet, then opens the map (two covers can't stack).
+        VStack(spacing: Space.s3) {
+            // "On your Mac" lives here (the Library card shows only the first time).
+            OnYourMacProfileRow()
+            // The root closes this sheet, then opens the map (two covers can't stack).
+            musicMap
+        }
+    }
+
+    private var musicMap: some View {
         Button { state.showCollectionMap = true } label: {
             Label("Music Map", systemImage: "map")
                 .font(.uiCallout.weight(.semibold))

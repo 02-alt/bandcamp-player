@@ -30,22 +30,30 @@ struct LibraryView: View {
     @StateObject private var pull = CratePull()
     @ObservedObject private var transfer = MacTransfer.shared
     @Environment(\.scenePhase) private var scenePhase
-    /// The Mac's library page, pushed from the "On your Mac" section.
+    /// The Mac's library page, pushed from the first-time "On your Mac" card.
     @State private var macOpen = false
+    /// The card has done its job (opened once, or hidden): "On your Mac" is in Profile now.
+    @AppStorage("transfer.cardRetired") private var cardRetired = false
 
     var body: some View {
         LibraryWheel(coverNS: coverNS)
             .environmentObject(pull)
-            // "On your Mac": a section at the top of Library, over the crate.
+            // "On your Mac", first time only: a card at the top of Library, over the crate. Its
+            // home is the Profile sheet; the card goes for good once opened (or hidden).
             .safeAreaInset(edge: .top, spacing: 0) {
-                if OnYourMacSection.isVisible(transfer, libraryEmpty: state.albums.isEmpty) {
-                    OnYourMacSection(open: $macOpen)
+                if OnYourMacSection.isVisible(transfer, libraryEmpty: state.albums.isEmpty, retired: cardRetired) {
+                    OnYourMacSection(open: $macOpen) {
+                        withAnimation(.easeOut(duration: 0.25)) { OnYourMacCard.retire() }
+                    }
+                    .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
+            .animation(.easeOut(duration: 0.25), value: cardRetired)
             .navigationDestination(isPresented: $macOpen) { OnYourMacPage() }
             // QA: CABIN_ONMAC=section shows the section, =open also opens the page, =mock opens it on mock data.
             .task {
                 guard let hook = ProcessInfo.processInfo.environment["CABIN_ONMAC"] else { return }
+                if hook == "section" { UserDefaults.standard.removeObject(forKey: "transfer.cardRetired") }
                 transfer.enabled = true
                 if hook != "section" {
                     try? await Task.sleep(for: .seconds(1))

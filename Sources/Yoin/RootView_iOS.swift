@@ -1,5 +1,6 @@
 #if os(iOS)
 import SwiftUI
+import TipKit
 
 /// Native iOS shell. A `TabView` — Library (the crate) · Playlists · Wishlist, plus the round Search
 /// button beside them (your library as a cover grid, searchable) — each in its own `NavigationStack`, with album, artist and credit pages
@@ -36,6 +37,8 @@ struct RootView_iOS: View {
     /// The Profile | Friends sheet behind the profile-photo toolbar button (and its open half).
     @State private var peopleShown = false
     @State private var peopleTab: PeopleTab = .profile
+    /// "On your Mac now lives in your Profile", once, after the Library card is gone.
+    private let macTip = OnYourMacMovedTip()
     /// The artist page pushed on a tab's stack (Now Playing, credit, wishlist and friend album pages
     /// ask for it through `state.openedArtist`).
     @State private var artistRoute: ArtistRoute?
@@ -517,6 +520,20 @@ struct RootView_iOS: View {
         }
     }
 
+    /// The Library's profile button also carries the one-time "On your Mac moved here" tip (one
+    /// anchor only, so the tip can't show on two tabs).
+    @ToolbarContentBuilder
+    private var libraryProfileToolbarItem: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            ProfilePhotoButton {
+                macTip.invalidate(reason: .actionPerformed)
+                peopleShown = true
+            }
+            .popoverTip(macTip, arrowEdge: .top)
+            .tint(pal.text)
+        }
+    }
+
     /// This tab's artist push: only the tab that asked for the artist shows it.
     private func artistBinding(_ t: TabID) -> Binding<ArtistRoute?> {
         Binding(get: { artistRoute?.tab == t ? artistRoute : nil },
@@ -561,7 +578,7 @@ struct RootView_iOS: View {
                                         LibraryFilterMenu().environment(\.palette, p)
                                     }
                                 }
-                                profileToolbarItem
+                                libraryProfileToolbarItem
                                 connectToolbarItem
                             }
                             .albumDetailDestination(p, ns: zoomNS)
