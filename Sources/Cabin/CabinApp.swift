@@ -70,8 +70,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        // While the mini player is up we hide the main window on purpose — don't quit.
-        !MainActor.assumeIsolated { MiniPlayerController.shared.isOpen }
+        // While the mini player is up we hide the main window on purpose — don't quit. Same while
+        // sharing with "Keep sharing from the menu bar" on: the iPhone still needs the library.
+        !(MainActor.assumeIsolated { MiniPlayerController.shared.isOpen } || TransferHost.keepsRunningInMenuBar)
     }
 }
 
@@ -250,6 +251,7 @@ struct CabinApp: App {
                     }
                     TransferHost.shared.configure(state: state)
                     TransferHost.shared.apply()   // Settings › iPhone › Share library with iPhone
+                    QASnapshot.startIfRequested()
                     QAScrollBench.startIfRequested()
                     QAFlightBench.startIfRequested(state)
                     state.runActivityDemoIfRequested()

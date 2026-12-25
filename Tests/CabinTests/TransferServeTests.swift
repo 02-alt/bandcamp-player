@@ -64,3 +64,22 @@ final class TransferServeTests: XCTestCase {
         XCTAssertFalse(s.isHeld)
     }
 }
+
+/// "Keep sharing from the menu bar": on by default, but only while sharing is on.
+final class TransferKeepRunningTests: XCTestCase {
+    func testKeepsRunningOnlyWhileSharingAndDefaultsOn() {
+        let d = UserDefaults.standard
+        let saved = (d.object(forKey: TransferHost.enabledKey), d.object(forKey: TransferHost.keepInMenuBarKey))
+        defer {
+            d.set(saved.0, forKey: TransferHost.enabledKey)
+            d.set(saved.1, forKey: TransferHost.keepInMenuBarKey)
+        }
+        d.removeObject(forKey: TransferHost.keepInMenuBarKey)
+        d.set(false, forKey: TransferHost.enabledKey)
+        XCTAssertFalse(TransferHost.keepsRunningInMenuBar)
+        d.set(true, forKey: TransferHost.enabledKey)
+        XCTAssertTrue(TransferHost.keepsRunningInMenuBar, "on by default once sharing is on")
+        d.set(false, forKey: TransferHost.keepInMenuBarKey)
+        XCTAssertFalse(TransferHost.keepsRunningInMenuBar)
+    }
+}

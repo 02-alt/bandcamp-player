@@ -57,11 +57,13 @@ var args = Array(CommandLine.arguments.dropFirst())
 }
 let infoPath = option("--info")
 var host = option("--host"), port = option("--port").flatMap(UInt16.init), serverID = option("--id").flatMap(UUID.init)
+var pairPort: UInt16?
 let outDir = option("--out").map { URL(fileURLWithPath: $0) } ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
 if let infoPath, let d = try? Data(contentsOf: URL(fileURLWithPath: infoPath)),
    let info = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
     host = host ?? "127.0.0.1"
     port = port ?? (info["port"] as? Int).map { UInt16($0) }
+    pairPort = (info["pairPort"] as? Int).map { UInt16($0) }
     serverID = serverID ?? (info["id"] as? String).flatMap(UUID.init)
 }
 let command = args.first ?? "help"
@@ -98,7 +100,7 @@ func browse(_ type: String, seconds: Double) async -> [Found] {
 
 /// The Mac to talk to: --host/--port/--id (or --info), else the first one Bonjour finds.
 @MainActor func target(_ type: String) async -> (NWEndpoint, UUID) {
-    if let host, let port {
+    if let host, let port = (type == TransferTLS.pairingServiceType ? pairPort ?? port : port) {
         guard let serverID else { fail("--id (the Mac's transfer id) is needed with --host/--port") }
         return (.hostPort(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!), serverID)
     }
