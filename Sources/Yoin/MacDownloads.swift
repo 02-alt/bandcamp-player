@@ -40,6 +40,7 @@ final class MacDownloads: ObservableObject {
     /// The phone's albums finished in the current batch, for the one "Received" moment.
     private var batchAdded: [UUID] = []
     private var batchMac = ""
+    private var batchFacts: [UUID: ReceivedFacts] = [:]
     /// A finished batch, waiting for the root to show "Received" (it clears this).
     @Published var received: ReceivedBatch?
 
@@ -129,7 +130,12 @@ final class MacDownloads: ObservableObject {
             try Task.checkCancellation()
             let local = try install(download, for: job)
             update(job.id) { $0.phase = .done; $0.received = $0.total }
-            if let local, !batchAdded.contains(local) { batchAdded.append(local) }
+            if let local, !batchAdded.contains(local) {
+                batchAdded.append(local)
+                if let album = state?.albums.first(where: { $0.id == local }) {
+                    batchFacts[local] = ReceivedFacts.read(album, bytes: job.total)
+                }
+            }
             batchMac = job.mac.name
         } catch is CancellationError {
             // Paused or cancelled: its phase is already set.
@@ -190,8 +196,10 @@ final class MacDownloads: ObservableObject {
     /// One "Received" moment per batch (the whole selection), not one per album.
     private func finishBatch() {
         guard !batchAdded.isEmpty else { return }
-        received = ReceivedBatch(albumIDs: batchAdded, macName: batchMac.isEmpty ? "your Mac" : batchMac)
+        received = ReceivedBatch(albumIDs: batchAdded, macName: batchMac.isEmpty ? "your Mac" : batchMac,
+                                 facts: batchFacts)
         batchAdded = []
+        batchFacts = [:]
     }
 
     static func staging(for album: UUID) -> URL {
