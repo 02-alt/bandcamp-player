@@ -10,8 +10,12 @@ import os
 final class LiveMacLibraryService: MacLibraryService, @unchecked Sendable {
     let trust: TransferTrust
     private let lock = NSLock()
-    /// The connection the page browses on (manifest, covers), per Mac.
+    /// The connection the page browses on (manifest, covers), per Mac. `TransferClient` runs one
+    /// request at a time, so covers asked for by many cells at once queue on `gate`.
     private var browseClient: (mac: UUID, client: TransferClient)?
+    private let gate = RequestGate()
+    /// The last manifest per Mac: matching and downloads need the full entries.
+    private var manifests: [UUID: LibraryManifest] = [:]
 
     init(trust: TransferTrust = TransferTrust()) {
         self.trust = trust
@@ -58,6 +62,66 @@ final class LiveMacLibraryService: MacLibraryService, @unchecked Sendable {
             if Self.isTrustFailure(error) { throw MacTransferError.wrongCode }
             throw MacTransferError.unreachable
         }
+    }
+
+    // MARK: Browse
+
+    private func client(for mac: NearbyMac) throws -> TransferClient {
+        guard let c = lock.withLock({ browseClient?.mac == mac.id ? browseClient?.client : nil }) else {
+            throw MacTransferError.unreachable
+        }
+        return c
+    }
+
+    func manifest(of mac: UUID) -> LibraryManifest? { lock.withLock { manifests[mac] } }
+
+    func library(of mac: NearbyMac) async throws -> MacLibrary {
+        let client = try client(for: mac)
+        let manifest: LibraryManifest
+        do { manifest = try await gate.run { try await client.manifest() } } catch { throw MacTransferError.unreachable }
+        lock.withLock { manifests[mac.id] = manifest }
+        return Self.library(from: manifest)
+    }
+
+    func cover(of album: UUID, from mac: NearbyMac) async throws -> Data {
+        let client = try client(for: mac)
+        return try await gate.run { try await client.cover(album: album) }
+    }
+
+    func matches(on mac: NearbyMac, local: [LocalAlbumInfo]) -> [UUID: MacAlbumMatch] {
+        let entries = manifest(of: mac.id)?.albums ?? []
+        let matcher = AlbumMatcher(local: local.map {
+            LocalAlbumRef(id: $0.id, dedupeKey: $0.dedupeKey, hasFiles: $0.hasFiles, receivedContentHash: $0.receivedContentHash)
+        })
+        var out: [UUID: MacAlbumMatch] = [:]
+        for entry in entries {
+            let state: MacAlbumState = switch matcher.state(of: entry) {
+            case .get: .get
+            case .onDevice: .onPhone
+            case .streamingOnly: .streamingOnly
+            case .newer: .newer
+            case .unavailable: .unavailable
+            }
+            out[entry.id] = MacAlbumMatch(state: state, localID: matcher.match(entry)?.id)
+        }
+        return out
+    }
+
+    /// The page's view of a manifest. The year, Bandcamp cover and placeholder greys come from the
+    /// album's own metadata (the Mac's album JSON).
+    static func library(from m: LibraryManifest) -> MacLibrary {
+        let albums = m.albums.map { e in
+            let meta = CloudSync.decodeAlbum(e.metadata)
+            return MacAlbum(id: e.id, title: e.title, artist: e.artist, year: meta?.year ?? "",
+                            isBandcamp: e.source == .bandcamp, artworkURL: meta?.artworkURL,
+                            hasInlineCover: e.cover != nil, fileCount: e.files.count, totalBytes: e.totalBytes,
+                            g0: meta?.g0 ?? 0.3, g1: meta?.g1 ?? 0.1)
+        }
+        let playlists = m.playlists.map {
+            MacPlaylist(id: $0.id, name: $0.name, isSet: $0.kind == .set, isSmart: $0.isSmart,
+                        itemCount: $0.itemCount, albumIDs: $0.albumIDs)
+        }
+        return MacLibrary(albums: albums, playlists: playlists)
     }
 
     /// Whether the Mac turned the keys down rather than being out of reach. The Mac is on Bonjour
@@ -114,6 +178,22 @@ enum TransferLog {
     static func error(_ message: String) {
         logger.error("\(message, privacy: .public)")
         FileHandle.standardError.write(Data("[transfer] ERROR \(message)\n".utf8))
+    }
+}
+
+/// One request at a time on a connection, in arrival order.
+actor RequestGate {
+    private var busy = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func run<T: Sendable>(_ body: @Sendable () async throws -> T) async throws -> T {
+        while busy { await withCheckedContinuation { waiters.append($0) } }
+        busy = true
+        defer {
+            busy = false
+            if !waiters.isEmpty { waiters.removeFirst().resume() }
+        }
+        return try await body()
     }
 }
 

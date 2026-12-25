@@ -186,15 +186,4 @@ private struct MacFoundView: View {
     }
 }
 
-/// The Mac's library. Browsing comes in the next step (the manifest, the four states).
-struct MacLibraryView: View {
-    let mac: NearbyMac
-    var body: some View {
-        ContentUnavailableView {
-            Label(mac.name, systemImage: "laptopcomputer")
-        } description: {
-            Text("Connected.")
-        }
-    }
-}
 #endif
