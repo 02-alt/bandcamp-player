@@ -135,6 +135,12 @@ $ICON_NAME_KEY
     <key>LSApplicationCategoryType</key> <string>public.app-category.music</string>
     <key>NSAppleScriptEnabled</key>     <true/>
     <key>OSAScriptingDefinition</key>   <string>Cabin.sdef</string>
+    <key>NSLocalNetworkUsageDescription</key> <string>Cabin shares your library with Cabin on your iPhone over Wi-Fi.</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_cabin-sync._tcp</string>
+        <string>_cabin-pair._tcp</string>
+    </array>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>

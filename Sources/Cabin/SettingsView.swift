@@ -32,6 +32,8 @@ struct SettingsView: View {
     @AppStorage("tripBudget") private var tripBudget = 40
     @AppStorage("cloudSyncImports") private var cloudSyncImports = false
     @AppStorage("cabin.statsSync") private var statsSync = true
+    @AppStorage(TransferHost.enabledKey) private var transferSharing = false
+    @ObservedObject private var transferHost = TransferHost.shared
 
     // Restore-removed picker
     @State private var showRestoreSheet = false
@@ -47,13 +49,14 @@ struct SettingsView: View {
     @State private var tripAllCandidates: [Album] = []
 
     private enum SettingsTab: String, CaseIterable, Identifiable {
-        case general, playback, library, accessibility, about
+        case general, playback, library, iphone, accessibility, about
         var id: String { rawValue }
         var label: String {
             switch self {
             case .general:       "General"
             case .playback:      "Playback"
             case .library:       "Library"
+            case .iphone:        "iPhone"
             case .accessibility: "Accessibility"
             case .about:         "About"
             }
@@ -63,6 +66,7 @@ struct SettingsView: View {
             case .general:       "slider.horizontal.3"
             case .playback:      "play.circle"
             case .library:       "music.note.list"
+            case .iphone:        "iphone"
             case .accessibility: "accessibility"
             case .about:         "info.circle"
             }
@@ -288,6 +292,8 @@ struct SettingsView: View {
                 }
 
                     }   // end Playback
+
+                    if tab == .iphone { iPhoneTab }
 
                     if tab == .library {
                 // Bandcamp
@@ -555,12 +561,31 @@ struct SettingsView: View {
             .dissolveTop()   // under the tabs
             .runsUnderPlayer()
         }
+        .onChange(of: transferSharing) { _, _ in transferHost.apply() }
         .sheet(isPresented: $showRestoreSheet) {
             RestoreRemovedSheet(onDone: { showRestoreSheet = false })
                 .environmentObject(state)
         }
         .sheet(isPresented: $state.cloudSendOpen) {
             CloudSendView().environmentObject(state).environment(\.palette, p)
+        }
+    }
+
+    // MARK: iPhone (Wi-Fi transfer)
+
+    @ViewBuilder private var iPhoneTab: some View {
+        card("Wi-Fi", icon: "wifi") {
+            toggleRow("Share library with iPhone", isOn: $transferSharing)
+            note(transferStatusNote)
+        }
+    }
+
+    private var transferStatusNote: String {
+        switch transferHost.status {
+        case .off: "Lets Cabin on your iPhone browse this Mac's library and download albums over Wi-Fi. Cabin needs to be open on this Mac."
+        case .starting: "Starting…"
+        case .sharing: "Sharing over Wi-Fi. Open Cabin on your iPhone to see this Mac."
+        case .failed(let why): "Couldn't start sharing: \(why)"
         }
     }
 
