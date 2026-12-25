@@ -6,13 +6,10 @@ import CabinCore
 // (ProximityBloom.metal) plus SwiftUI tracks for the card, all from one 1.2 s timeline.
 // Timings follow Apple's NameDrop clip. Sky wash + film grain only: no ring, trace or trail.
 
-/// Every animated value in the bloom, sampled from `BloomValues.timeline` at a time.
+/// The bloom's clock, sampled from `BloomValues.timeline`. The content that arrives (the Received
+/// covers) isn't a keyframe track: it follows `BloomArrival`, a critically damped spring on this clock.
 struct BloomValues: Sendable {
     var time: Double = 0            // shader clock, seconds (0 → 1.2)
-    var wallpaperBlur: Double = 0   // what was on screen before
-    var cardOpacity: Double = 0
-    var cardBlur: Double = 24
-    var cardScale: Double = 0.6     // grows from the bloom origin
     var glowOverlay: Double = 0     // Reduce Motion only
 
     static let duration: Double = 1.2
@@ -21,38 +18,15 @@ struct BloomValues: Sendable {
     @KeyframesBuilder<BloomValues>
     static var keyframes: some Keyframes<BloomValues> {
         KeyframeTrack(\.time) { LinearKeyframe(duration, duration: duration) }
-        KeyframeTrack(\.wallpaperBlur) {
-            LinearKeyframe(0, duration: 0.65)   // after the wash peaks, so it stays visible
-            CubicKeyframe(14, duration: 0.2)
-        }
-        KeyframeTrack(\.cardOpacity) {
-            LinearKeyframe(0, duration: 0.75)
-            CubicKeyframe(1, duration: 0.2)
-        }
-        KeyframeTrack(\.cardBlur) {
-            LinearKeyframe(24, duration: 0.75)
-            CubicKeyframe(0, duration: 0.45)
-        }
-        KeyframeTrack(\.cardScale) {
-            LinearKeyframe(0.6, duration: 0.75)
-            SpringKeyframe(1, duration: 0.45, spring: .init(duration: 0.5, bounce: 0.15))
-        }
     }
 
-    /// Reduce Motion: no distortion, grain or scale. A short sky glow fade and a card cross-fade.
+    /// Reduce Motion: no distortion or grain, a short sky glow fade (content cross-fades).
     @KeyframesBuilder<BloomValues>
     static var reducedKeyframes: some Keyframes<BloomValues> {
-        KeyframeTrack(\.cardScale) { MoveKeyframe(1) }
-        KeyframeTrack(\.cardBlur) { MoveKeyframe(0) }
         KeyframeTrack(\.glowOverlay) {
             CubicKeyframe(0.55, duration: 0.15)
             CubicKeyframe(0, duration: 0.3)
         }
-        KeyframeTrack(\.cardOpacity) {
-            LinearKeyframe(0, duration: 0.1)
-            CubicKeyframe(1, duration: 0.3)
-        }
-        KeyframeTrack(\.wallpaperBlur) { CubicKeyframe(14, duration: 0.3) }
     }
 
     // Computed: KeyframeTimeline isn't Sendable, so it can't be a static let in Swift 6.
@@ -61,6 +35,24 @@ struct BloomValues: Sendable {
     }
     static var reducedTimeline: KeyframeTimeline<BloomValues> {
         KeyframeTimeline(initialValue: BloomValues()) { reducedKeyframes }
+    }
+}
+
+/// Content arriving from the bloom origin (the skill's Arrival pattern): a critically damped spring,
+/// `x = 1 − (1 + ωu)·e^(−ωu)` (surface-morph's, ω 9.2), released at `start`. It leaves at zero speed,
+/// never overshoots and is continuous at every t, so nothing pops when the bloom ends.
+enum BloomArrival {
+    static let omega = 9.2
+
+    static func x(_ t: Double, start: Double, omega: Double = omega) -> Double {
+        let u = max(0, t - start)
+        return 1 - (1 + omega * u) * exp(-omega * u)
+    }
+
+    /// 0 → 1 between `a` and `b`, eased (for fades on the same clock).
+    static func ramp(_ t: Double, _ a: Double, _ b: Double) -> Double {
+        let u = min(1, max(0, (t - a) / (b - a)))
+        return u * u * (3 - 2 * u)
     }
 }
 
