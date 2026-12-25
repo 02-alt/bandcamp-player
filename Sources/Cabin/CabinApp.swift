@@ -248,6 +248,7 @@ struct CabinApp: App {
                             }
                         }
                     }
+                    TransferHost.shared.configure(state: state)
                     TransferHost.shared.apply()   // Settings › iPhone › Share library with iPhone
                     QAScrollBench.startIfRequested()
                     QAFlightBench.startIfRequested(state)
