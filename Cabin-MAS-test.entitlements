@@ -5,6 +5,8 @@
     <!-- Local sandbox smoke test (make-mas.sh, test mode): the store entitlements minus the
          restricted iCloud keys, so it runs ad-hoc signed without a provisioning profile. -->
     <key>com.apple.security.app-sandbox</key>              <true/>
+    <!-- Mac → iPhone transfer: the library listener the iPhone connects to. -->
+    <key>com.apple.security.network.server</key>          <true/>
     <key>com.apple.security.network.client</key>           <true/>
     <key>com.apple.security.assets.music.read-write</key>  <true/>
     <key>com.apple.security.files.user-selected.read-write</key> <true/>

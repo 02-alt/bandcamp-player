@@ -24,5 +24,13 @@
     </array>
     <!-- Developer ID builds only talk to the Production CloudKit environment. -->
     <key>com.apple.developer.icloud-container-environment</key> <string>Production</string>
+    <!-- Mac → iPhone transfer: pairing keys (data-protection keychain) and the iCloud-synced
+         same-account secret shared with the iPhone app. Own group first so the default group
+         stays com.cabin.player. Covered by the profiles' JLR4F273N8.* wildcard. -->
+    <key>keychain-access-groups</key>
+    <array>
+        <string>JLR4F273N8.com.cabin.player</string>
+        <string>JLR4F273N8.com.cabin.transfer</string>
+    </array>
 </dict>
 </plist>

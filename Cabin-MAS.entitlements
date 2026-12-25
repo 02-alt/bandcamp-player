@@ -5,6 +5,8 @@
     <!-- Mac App Store build (make-mas.sh). The App Sandbox is mandatory on the store. -->
     <key>com.apple.security.app-sandbox</key>              <true/>
     <!-- Bandcamp, lyrics/credits/bio/map/show lookups, streaming. -->
+    <!-- Mac → iPhone transfer: the library listener the iPhone connects to. -->
+    <key>com.apple.security.network.server</key>          <true/>
     <key>com.apple.security.network.client</key>           <true/>
     <!-- The library lives in ~/Music/Vinyl; Apple Music imports read from ~/Music. -->
     <key>com.apple.security.assets.music.read-write</key>  <true/>
@@ -24,5 +26,13 @@
         <string>CloudKit</string>
     </array>
     <key>com.apple.developer.icloud-container-environment</key> <string>Production</string>
+    <!-- Mac → iPhone transfer: pairing keys (data-protection keychain) and the iCloud-synced
+         same-account secret shared with the iPhone app. Own group first so the default group
+         stays com.cabin.player. Covered by the profiles' JLR4F273N8.* wildcard. -->
+    <key>keychain-access-groups</key>
+    <array>
+        <string>JLR4F273N8.com.cabin.player</string>
+        <string>JLR4F273N8.com.cabin.transfer</string>
+    </array>
 </dict>
 </plist>
