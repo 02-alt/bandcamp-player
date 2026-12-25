@@ -20,6 +20,11 @@ struct MacLibraryView: View {
     @State private var selecting = false
     @State private var selection: Set<UUID> = []
     @State private var width: CGFloat = 0
+    @State private var transfersOpen = false
+    /// The grid's order, fixed when the library loads (what you can get first), so a cover
+    /// doesn't jump away the moment its album arrives.
+    @State private var order: [UUID: Int] = [:]
+    @ObservedObject private var downloads = MacDownloads.shared
 
     var body: some View {
         Group {
@@ -40,9 +45,26 @@ struct MacLibraryView: View {
                 content(transfer.library ?? MacLibrary(albums: [], playlists: []))
             }
         }
-        .task(id: mac.id) { await transfer.loadLibrary(local: state.albums) }
+        .task(id: mac.id) {
+            await transfer.loadLibrary(local: state.albums)
+            fixOrder()
+            // QA: CABIN_ONMAC_GET=n downloads the first n albums the phone doesn't have;
+            // CABIN_ONMAC_TRANSFERS=1 then opens Transfers.
+            let env = ProcessInfo.processInfo.environment
+            if let n = env["CABIN_ONMAC_GET"].flatMap(Int.init), let lib = transfer.library {
+                transfer.download(Array(filtered(lib.albums).filter { transfer.state(of: $0).isDownloadable }.prefix(n)))
+                if env["CABIN_ONMAC_TRANSFERS"] != nil {
+                    try? await Task.sleep(for: .seconds(2))
+                    transfersOpen = true
+                }
+            }
+        }
         .onChange(of: libraryShape) { _, _ in transfer.refreshMatches(local: state.albums) }
+        .sheet(isPresented: $transfersOpen) { MacTransfersSheet().environment(\.palette, p) }
         .toolbar {
+            if !downloads.jobs.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) { MacTransfersButton(open: $transfersOpen) }
+            }
             if section == .albums, transfer.library != nil {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(selecting ? "Done" : "Select") {
@@ -100,7 +122,10 @@ struct MacLibraryView: View {
             .padding(.bottom, Space.s6)
         }
         .scrollIndicators(.hidden)
-        .refreshable { await transfer.loadLibrary(local: state.albums) }
+        .refreshable {
+            await transfer.loadLibrary(local: state.albums)
+            fixOrder()
+        }
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Your Mac’s library")
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if selecting { selectionBar(library) }
@@ -114,10 +139,15 @@ struct MacLibraryView: View {
         let q = query.trimmingCharacters(in: .whitespaces)
         let hits = q.isEmpty ? albums
             : albums.filter { $0.title.localizedCaseInsensitiveContains(q) || $0.artist.localizedCaseInsensitiveContains(q) }
+        return hits.sorted { (order[$0.id] ?? .max) < (order[$1.id] ?? .max) }
+    }
+
+    private func fixOrder() {
+        guard let lib = transfer.library else { return }
         let rank: (MacAlbumState) -> Int = { $0.isDownloadable ? 0 : $0 == .onPhone ? 1 : 2 }
-        return hits.enumerated()
+        let sorted = lib.albums.enumerated()
             .sorted { (rank(transfer.state(of: $0.element)), $0.offset) < (rank(transfer.state(of: $1.element)), $1.offset) }
-            .map(\.element)
+        order = Dictionary(uniqueKeysWithValues: sorted.enumerated().map { ($0.element.element.id, $0.offset) })
     }
 
     private func summary(_ library: MacLibrary) -> String {
@@ -154,6 +184,10 @@ struct MacLibraryView: View {
         if selecting {
             guard st.isDownloadable else { return }
             if !selection.insert(album.id).inserted { selection.remove(album.id) }
+            return
+        }
+        if let job = downloads.job(album.id), job.phase != .done {
+            transfersOpen = true   // already coming: show where it's at
             return
         }
         switch st {
@@ -254,8 +288,12 @@ struct MacCoverCell: View {
     var selecting = false
     var selected = false
     @ObservedObject var transfer = MacTransfer.shared
+    @ObservedObject var downloads = MacDownloads.shared
     @Environment(\.palette) private var p
     @State private var cover: Data?
+
+    /// Its download, while one is under way.
+    private var job: MacDownloads.Job? { downloads.job(album.id).flatMap { $0.phase == .done ? nil : $0 } }
 
     var body: some View {
         GridCover(album: album.preview(cover: cover), subtitle: subtitle) {
@@ -266,7 +304,15 @@ struct MacCoverCell: View {
     }
 
     private var subtitle: String {
-        switch state {
+        if let job {
+            switch job.phase {
+            case .waiting: return "Waiting…"
+            case .paused: return "Paused"
+            case .failed: return "Couldn’t download"
+            default: return "\(MacLibraryView.size(job.received)) of \(MacLibraryView.size(job.total))"
+            }
+        }
+        return switch state {
         case .streamingOnly: "Streaming only"
         case .newer: "Newer on Mac"
         case .unavailable: "Not downloaded on Mac"
@@ -275,7 +321,9 @@ struct MacCoverCell: View {
     }
 
     @ViewBuilder private var badge: some View {
-        if selecting {
+        if let job, !selecting {
+            MacDownloadRing(job: job)
+        } else if selecting {
             if state.isDownloadable {
                 Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 24, weight: .regular))

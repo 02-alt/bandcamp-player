@@ -134,23 +134,59 @@ extension AppState {
     /// Merge an unpacked album: a copy you already have isn't added twice; a streaming-only
     /// Bandcamp album gets the files (it becomes downloaded, same entry).
     private func addIncomingAlbum(_ incoming: Album) {
-        let match = albums.firstIndex { $0.id == incoming.id }
+        switch mergeIncomingAlbum(incoming) {
+        case .duplicate(let title): showNotice("“\(title)” is already in your Library")
+        case .added, .attached, .replaced:
+            Haptics.success()
+            showNotice("Added “\(incoming.title)” to your Library")
+        }
+    }
+
+    enum IncomingMerge: Equatable {
+        /// A new album in the library.
+        case added
+        /// Files attached to an album that had none (a streaming-only Bandcamp album).
+        case attached
+        /// Newer files replaced the album's older ones.
+        case replaced
+        /// Already here with files; the incoming files were discarded.
+        case duplicate(title: String)
+    }
+
+    /// Put an album that arrived with its files (AirDrop archive, Wi-Fi from the Mac) into the
+    /// library, without notices. Matches `target` (the transfer matcher's pick), else the same id,
+    /// else the same `dedupeKey`. `replacingFiles` swaps an existing copy's files for these
+    /// ("Newer on Mac") and deletes the old ones.
+    @discardableResult
+    func mergeIncomingAlbum(_ incoming: Album, into target: UUID? = nil, replacingFiles: Bool = false) -> IncomingMerge {
+        let match = target.flatMap { t in albums.firstIndex { $0.id == t } }
+            ?? albums.firstIndex { $0.id == incoming.id }
             ?? albums.firstIndex { $0.dedupeKey == incoming.dedupeKey }
+        let result: IncomingMerge
         if let i = match {
-            if albums[i].hasLocalFiles || albums[i].url != nil {
+            let hasFiles = albums[i].hasLocalFiles || albums[i].url != nil
+            if hasFiles && !replacingFiles {
                 Self.discardFiles(of: incoming)
-                showNotice("“\(albums[i].title)” is already in your Library")
-                return
+                return .duplicate(title: albums[i].title)
             }
-            albums[i].localTracks = incoming.localTracks ?? incoming.url.map { [$0] }
+            if hasFiles { Self.removeFiles(of: albums[i]) }
+            if albums[i].source == .bandcamp {
+                // A Bandcamp album keeps its entry and stream links; the files make it offline.
+                albums[i].localTracks = incoming.localTracks ?? incoming.url.map { [$0] }
+                albums[i].url = nil
+            } else {
+                albums[i].url = incoming.url
+                albums[i].localTracks = incoming.localTracks
+            }
             if albums[i].artworkData == nil { albums[i].artworkData = incoming.artworkData }
+            result = hasFiles ? .replaced : .attached
         } else {
             albums.insert(incoming, at: 0)
             front = 0
+            result = .added
         }
         persist()
-        Haptics.success()
-        showNotice("Added “\(incoming.title)” to your Library")
+        return result
     }
 
     /// Copy a file that may be in place elsewhere (iCloud Drive, another app's folder) under a
@@ -182,7 +218,20 @@ extension AppState {
         }
     }
 
-    nonisolated private static func discardFiles(of album: Album) {
+    /// Delete an existing album's own files, and their folder once it's empty. (Never the whole
+    /// folder: single imports share Vinyl/Imports.)
+    nonisolated static func removeFiles(of album: Album) {
+        let fm = FileManager.default
+        let files = album.localTracks ?? album.url.map { [$0] } ?? []
+        for f in files { try? fm.removeItem(at: f) }
+        for dir in Set(files.map { $0.deletingLastPathComponent() })
+        where (try? fm.contentsOfDirectory(atPath: dir.path))?.isEmpty == true {
+            try? fm.removeItem(at: dir)
+        }
+    }
+
+    /// Delete an incoming album's folder (it was unpacked into a folder of its own).
+    nonisolated static func discardFiles(of album: Album) {
         let files = album.localTracks ?? album.url.map { [$0] } ?? []
         guard let folder = files.first?.deletingLastPathComponent() else { return }
         try? FileManager.default.removeItem(at: folder)

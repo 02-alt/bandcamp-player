@@ -10,12 +10,13 @@ import SwiftUI
 struct OnYourMacSection: View {
     @EnvironmentObject var state: AppState
     @ObservedObject var transfer = MacTransfer.shared
+    @ObservedObject private var downloads = MacDownloads.shared
     @Environment(\.palette) private var p
     @Environment(\.pageMargin) private var pageMargin
     @Binding var open: Bool
 
     static func isVisible(_ transfer: MacTransfer, libraryEmpty: Bool) -> Bool {
-        transfer.enabled || libraryEmpty || !transfer.macs.isEmpty
+        transfer.enabled || libraryEmpty || !transfer.macs.isEmpty || MacDownloads.shared.activeCount > 0
     }
 
     var body: some View {
@@ -61,6 +62,11 @@ struct OnYourMacSection: View {
     }
 
     private var subtitle: String {
+        let downloads = MacDownloads.shared
+        if downloads.activeCount > 0 {
+            let n = downloads.activeCount
+            return "Downloading \(n == 1 ? "1 album" : "\(n) albums") · \(Int(downloads.overall.fraction * 100))%"
+        }
         if let mac = transfer.mac { return mac.name }
         switch transfer.discovery {
         case .idle: return "Get albums from your Mac"
@@ -93,7 +99,11 @@ struct OnYourMacPage: View {
         .cabinPage()
         .navigationTitle(transfer.mac?.name ?? "On your Mac")
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { transfer.enabled = true; transfer.start() }
+        .onAppear {
+            transfer.enabled = true
+            transfer.start()
+            MacDownloads.shared.state = state
+        }
     }
 }
 

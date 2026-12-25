@@ -156,13 +156,15 @@ final class MacTransfer: ObservableObject {
     /// Re-match after the phone's library changed (an album arrived, a sync).
     func refreshMatches(local: [Album]) {
         guard let mac, library != nil else { return }
-        let infos = local.map { Self.localInfo($0) }
+        let receipts = TransferReceipts.all()
+        let infos = local.map { Self.localInfo($0, receivedContentHash: receipts[$0.id]) }
         let new = service.matches(on: mac, local: infos)
         if new != matches { matches = new }
     }
 
-    static func localInfo(_ a: Album) -> LocalAlbumInfo {
-        LocalAlbumInfo(id: a.id, dedupeKey: a.dedupeKey, hasFiles: a.hasLocalFiles || a.url != nil, receivedContentHash: nil)
+    static func localInfo(_ a: Album, receivedContentHash: String?) -> LocalAlbumInfo {
+        LocalAlbumInfo(id: a.id, dedupeKey: a.dedupeKey, hasFiles: a.hasLocalFiles || a.url != nil,
+                       receivedContentHash: receivedContentHash)
     }
 
     func state(of album: MacAlbum) -> MacAlbumState { matches[album.id]?.state ?? (album.fileCount > 0 ? .get : .unavailable) }
@@ -176,8 +178,11 @@ final class MacTransfer: ObservableObject {
         return data
     }
 
-    /// Download albums from the Mac (the queue arrives with the download engine).
-    func download(_ albums: [MacAlbum]) {}
+    /// Queue albums for download (`MacDownloads`), skipping what's already here.
+    func download(_ albums: [MacAlbum]) {
+        guard let mac else { return }
+        MacDownloads.shared.enqueue(albums, from: mac, matches: matches)
+    }
 
     // MARK: Trust
 
