@@ -78,7 +78,22 @@ final class LiveMacLibraryService: MacLibraryService, @unchecked Sendable {
     func library(of mac: NearbyMac) async throws -> MacLibrary {
         let client = try client(for: mac)
         let manifest: LibraryManifest
-        do { manifest = try await gate.run { try await client.manifest() } } catch { throw MacTransferError.unreachable }
+        do {
+            manifest = try await gate.run { try await client.manifest() }
+        } catch {
+            if Self.isOversizedFrame(error) {
+                TransferLog.error("manifest dropped: a frame over the \(TransferFrameHeader.maxControlLength >> 20) MB control cap (EBADMSG)")
+            } else {
+                TransferLog.error("manifest failed: \(String(reflecting: error))")
+            }
+            // A failed frame kills the connection: drop it so the retry connects afresh.
+            lock.withLock { if browseClient?.client === client { browseClient = nil } }
+            client.close()
+            if Self.isTrustFailure(error) { throw MacTransferError.notTrusted }
+            if Self.isOversizedFrame(error) { throw MacTransferError.listingTooLarge }
+            throw MacTransferError.failed(error.localizedDescription)
+        }
+        TransferLog.info("manifest: \(manifest.albums.count) albums, \(manifest.playlists.count) playlists")
         lock.withLock { manifests[mac.id] = manifest }
         return Self.library(from: manifest)
     }
@@ -107,6 +122,85 @@ final class LiveMacLibraryService: MacLibraryService, @unchecked Sendable {
         return out
     }
 
+    // MARK: Download
+
+    func download(_ album: UUID, from mac: NearbyMac, into folder: URL,
+                  progress: @escaping @Sendable (Int64, Int64) -> Void) async throws -> MacDownload {
+        guard let entry = manifest(of: mac.id)?.album(album), entry.isTransferable else { throw MacTransferError.unreachable }
+        let keys = trust.clientKeys(server: mac.id)
+        guard !keys.isEmpty else { throw MacTransferError.unreachable }
+        let client: TransferClient
+        do {
+            client = try await TransferClient.connect(to: mac.endpoint, keys: keys, me: me)
+        } catch {
+            TransferLog.error("download connect failed: \(String(reflecting: error))")
+            throw Self.isTrustFailure(error) ? MacTransferError.notTrusted : MacTransferError.unreachable
+        }
+        defer { client.close() }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+        // Closing the connection is what stops a transfer in flight (a receive doesn't watch
+        // for task cancellation); the partial stays for the next attempt.
+        return try await withTaskCancellationHandler {
+            let total = entry.totalBytes
+            var done: Int64 = 0
+            var urls: [URL] = []
+            for file in entry.files {
+                try Task.checkCancellation()
+                let dest = folder.appendingPathComponent(Self.safeName(file.name, index: file.index))
+                if Self.isComplete(dest, size: file.size) {
+                    // Finished by an earlier attempt (moved into place only after its hash checked).
+                } else {
+                    let base = done
+                    do {
+                        try await client.download(album: entry.id, fileIndex: file.index, to: dest) { received, _ in
+                            progress(base + received, total)
+                        }
+                    } catch {
+                        TransferLog.error("download \(entry.title) file \(file.index) failed: \(String(reflecting: error))")
+                        throw error
+                    }
+                }
+                done += file.size
+                progress(done, total)
+                urls.append(dest)
+            }
+            let cover = entry.cover == nil ? nil : try? await client.cover(album: entry.id)
+            let album = try Self.album(from: entry, artwork: cover, files: urls)
+            return MacDownload(album: album, folder: folder, contentHash: entry.contentHash)
+        } onCancel: {
+            client.close()
+        }
+    }
+
+    private static func isComplete(_ url: URL, size: Int64) -> Bool {
+        ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value == size
+    }
+
+    /// The Mac's file name, as a plain name inside the folder (never a path).
+    private static func safeName(_ name: String, index: Int) -> String {
+        let plain = (name as NSString).lastPathComponent
+        return plain.isEmpty || plain.hasPrefix(".") ? String(format: "%02d.audio", index + 1) : plain
+    }
+
+    /// The album rebuilt around the downloaded files, keeping the Mac's id. The two apps' album
+    /// shapes can drift, so a strict decode falls back to the fields every version has.
+    private static func album(from entry: AlbumEntry, artwork: Data?, files: [URL]) throws -> Album {
+        var album: Album
+        if let a = try? PortableAlbumCodec.decode(Album.self, metadata: entry.metadata, artwork: artwork,
+                                                  files: files, singleFile: entry.singleFile) {
+            album = a
+        } else if var a = CloudSync.decodeAlbum(entry.metadata) {
+            if let artwork { a.artworkData = artwork }
+            PortableAlbumCodec.attach(files, singleFile: entry.singleFile, to: &a)
+            album = a
+        } else {
+            throw MacTransferError.unreachable
+        }
+        album.id = entry.id
+        return album
+    }
+
     /// The page's view of a manifest. The year, Bandcamp cover and placeholder greys come from the
     /// album's own metadata (the Mac's album JSON).
     static func library(from m: LibraryManifest) -> MacLibrary {
@@ -129,6 +223,14 @@ final class LiveMacLibraryService: MacLibraryService, @unchecked Sendable {
     /// doesn't know shows up as a TLS alert or as the Mac resetting the connection (POSIX
     /// ECONNRESET), depending on timing. Either way the answer is the pairing code, never a
     /// dead end.
+    /// The framer fails the connection with EBADMSG when a frame header announces more than the
+    /// cap (or garbage): in practice, a manifest over 32 MB.
+    static func isOversizedFrame(_ error: Error) -> Bool {
+        if let nw = error as? NWError, case .posix(.EBADMSG) = nw { return true }
+        if let posix = error as? POSIXError, posix.code == .EBADMSG { return true }
+        return (error as NSError).domain == NSPOSIXErrorDomain && (error as NSError).code == Int(EBADMSG)
+    }
+
     static func isTrustFailure(_ error: Error) -> Bool {
         switch error {
         case let failure as TransferFailure:

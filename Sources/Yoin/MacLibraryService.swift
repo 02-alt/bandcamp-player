@@ -33,6 +33,22 @@ protocol MacLibraryService: AnyObject, Sendable {
     /// album for the ones it has (CabinCore's `AlbumMatcher`: Bandcamp key, UUID, earlier
     /// transfer, title+artist).
     func matches(on mac: NearbyMac, local: [LocalAlbumInfo]) -> [UUID: MacAlbumMatch]
+
+    /// Download an album's files (and cover) into `folder`, on a connection of its own. Each file
+    /// goes to `<name>.partial` and only moves into place once its SHA-256 matches, so calling it
+    /// again after a pause, a dropped connection or a relaunch resumes where it stopped.
+    /// Cancelling the task stops it and keeps the partials.
+    func download(_ album: UUID, from mac: NearbyMac, into folder: URL,
+                  progress: @escaping @Sendable (_ received: Int64, _ total: Int64) -> Void) async throws -> MacDownload
+}
+
+/// An album downloaded into its staging folder, ready to merge into the library.
+struct MacDownload: Sendable {
+    /// The album, its files pointing into the staging folder.
+    var album: Album
+    var folder: URL
+    /// The Mac's content hash, kept so a later change on the Mac shows as Newer on Mac.
+    var contentHash: String
 }
 
 /// One of the Mac's albums, as the page shows it.
@@ -124,12 +140,21 @@ enum MacTransferError: LocalizedError, Equatable {
     /// The Mac isn't showing a code (Settings › iPhone › Pair iPhone).
     case pairingClosed
     case unreachable
+    /// The Mac turned this phone down mid-session (it was removed on the Mac): pair again.
+    case notTrusted
+    /// The Mac's library listing came in over the 32 MB frame cap (an older Cabin on the Mac).
+    case listingTooLarge
+    /// The Mac answered, but not with what was asked (the detail is for the logs and the page).
+    case failed(String)
 
     var errorDescription: String? {
         switch self {
         case .wrongCode: "That code didn’t work. Check the code on your Mac and try again."
         case .pairingClosed: "Your Mac isn’t showing a code. On your Mac, open Settings › iPhone and choose Pair iPhone."
         case .unreachable: "Can’t reach your Mac. Make sure Cabin is open on it and both are on the same Wi-Fi."
+        case .notTrusted: "Your Mac doesn’t trust this iPhone anymore. Pair again with the code on your Mac."
+        case .listingTooLarge: "Your Mac’s library listing is too large for this iPhone to read. Update Cabin on your Mac, then try again."
+        case .failed(let detail): "Your Mac couldn’t send its library. (\(detail))"
         }
     }
 }
@@ -222,5 +247,35 @@ final class MockMacLibraryService: MacLibraryService, @unchecked Sendable {
         }
         return out
     }
+
+    /// A few seconds of progress, then real (silent) files, so the merge runs for real.
+    func download(_ album: UUID, from mac: NearbyMac, into folder: URL,
+                  progress: @escaping @Sendable (Int64, Int64) -> Void) async throws -> MacDownload {
+        guard let entry = lock.withLock({ lastLibrary?.album(album) }) else { throw MacTransferError.unreachable }
+        let total = entry.totalBytes
+        let steps = 40
+        for i in 1...steps {
+            try await Task.sleep(for: .milliseconds(Int(ProcessInfo.processInfo.environment["CABIN_ONMAC_STEP_MS"] ?? "100") ?? 100))
+            progress(total * Int64(i) / Int64(steps), total)
+        }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let files = (1...min(3, max(1, entry.fileCount))).map { folder.appendingPathComponent(String(format: "%02d Track.wav", $0)) }
+        for f in files { try Self.silentWAV.write(to: f) }
+        var a = entry.preview(cover: nil)
+        a.localTracks = files
+        return MacDownload(album: a, folder: folder, contentHash: "mock-\(album)")
+    }
+
+    /// One second of 8 kHz mono silence.
+    private static let silentWAV: Data = {
+        let rate: UInt32 = 8000, samples = 8000
+        var d = Data("RIFF".utf8)
+        func le<T: FixedWidthInteger>(_ v: T) { withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) } }
+        le(UInt32(36 + samples * 2)); d.append(contentsOf: Array("WAVEfmt ".utf8))
+        le(UInt32(16)); le(UInt16(1)); le(UInt16(1)); le(rate); le(rate * 2); le(UInt16(2)); le(UInt16(16))
+        d.append(contentsOf: Array("data".utf8)); le(UInt32(samples * 2))
+        d.append(Data(count: samples * 2))
+        return d
+    }()
 }
 #endif
