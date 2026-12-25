@@ -37,8 +37,11 @@ final class MacDownloads: ObservableObject {
 
     @Published private(set) var jobs: [Job] = []
     private var running: (id: UUID, task: Task<Void, Never>)?
-    /// Albums finished in the current batch, for the one summary notice.
-    private var batchAdded: [String] = []
+    /// The phone's albums finished in the current batch, for the one "Received" moment.
+    private var batchAdded: [UUID] = []
+    private var batchMac = ""
+    /// A finished batch, waiting for the root to show "Received" (it clears this).
+    @Published var received: ReceivedBatch?
 
     weak var state: AppState?
     private let service: any MacLibraryService
@@ -124,9 +127,10 @@ final class MacDownloads: ObservableObject {
                 Task { @MainActor [weak self] in self?.progress(job.id, received, total) }
             }
             try Task.checkCancellation()
-            try install(download, for: job)
+            let local = try install(download, for: job)
             update(job.id) { $0.phase = .done; $0.received = $0.total }
-            batchAdded.append(job.album.title)
+            if let local, !batchAdded.contains(local) { batchAdded.append(local) }
+            batchMac = job.mac.name
         } catch is CancellationError {
             // Paused or cancelled: its phase is already set.
         } catch {
@@ -153,8 +157,10 @@ final class MacDownloads: ObservableObject {
 
     // MARK: Into the library
 
-    /// Move the finished folder into the library in one rename, then merge the album.
-    private func install(_ download: MacDownload, for job: Job) throws {
+    /// Move the finished folder into the library in one rename, then merge the album. Returns the
+    /// phone's album it landed on (nil if it was already here with its files).
+    @discardableResult
+    private func install(_ download: MacDownload, for job: Job) throws -> UUID? {
         guard let state else { throw MacTransferError.unreachable }
         let fm = FileManager.default
         let library = AppState.libraryFolder
@@ -173,19 +179,19 @@ final class MacDownloads: ObservableObject {
         album.url = album.url.map(repoint)
         album.localTracks = album.localTracks?.map(repoint)
 
-        state.mergeIncomingAlbum(album, into: job.target, replacingFiles: job.replacing)
+        let merge = state.mergeIncomingAlbum(album, into: job.target, replacingFiles: job.replacing)
         TransferReceipts.record(download.contentHash, for: job.target ?? album.id)
         MacTransfer.shared.refreshMatches(local: state.albums)
+        if case .duplicate = merge { return nil }
+        return [job.target, album.id].compactMap { $0 }.first { id in state.albums.contains { $0.id == id } }
+            ?? state.albums.first { $0.dedupeKey == album.dedupeKey }?.id
     }
 
-    /// One notice and one haptic per batch, not one per album.
+    /// One "Received" moment per batch (the whole selection), not one per album.
     private func finishBatch() {
-        guard !batchAdded.isEmpty, let state else { return }
-        let names = batchAdded
+        guard !batchAdded.isEmpty else { return }
+        received = ReceivedBatch(albumIDs: batchAdded, macName: batchMac.isEmpty ? "your Mac" : batchMac)
         batchAdded = []
-        Haptics.success()
-        state.showNotice(names.count == 1 ? "Added “\(names[0])” from your Mac"
-                                          : "Added \(names.count) albums from your Mac")
     }
 
     static func staging(for album: UUID) -> URL {

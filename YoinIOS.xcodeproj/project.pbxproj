@@ -67,6 +67,9 @@
 		XFERMLVW00000000000000BF /* MacLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = XFERMLVW00000000000000FR /* MacLibraryView.swift */; };
 		XFERMDLQ00000000000000BF /* MacDownloads.swift in Sources */ = {isa = PBXBuildFile; fileRef = XFERMDLQ00000000000000FR /* MacDownloads.swift */; };
 		XFERMDLV00000000000000BF /* MacDownloadsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = XFERMDLV00000000000000FR /* MacDownloadsView.swift */; };
+		XFERRCVBLM000000000000BF /* ProximityBloom.swift in Sources */ = {isa = PBXBuildFile; fileRef = XFERRCVBLM000000000000FR /* ProximityBloom.swift */; };
+		XFERRCVVW0000000000000BF /* ReceivedView.swift in Sources */ = {isa = PBXBuildFile; fileRef = XFERRCVVW0000000000000FR /* ReceivedView.swift */; };
+		XFERRCVMTL000000000000BF /* ProximityBloom.metal in Sources */ = {isa = PBXBuildFile; fileRef = XFERRCVMTL000000000000FR /* ProximityBloom.metal */; };
 		CA81A1B0C0DE0000000000B1 /* AlbumArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA81A1B0C0DE0000000000F1 /* AlbumArchive.swift */; };
 		A1A1A1A1A1A1A1A1A1A1A1F2 /* UnboxRevealiOS.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1B1F2 /* UnboxRevealiOS.swift */; };
 		A1A1A1A1A1A1A1A1A1A1A1F1 /* AudioEQ.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1B1F1 /* AudioEQ.swift */; };
@@ -121,6 +124,9 @@
 		XFERMLVW00000000000000FR /* MacLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacLibraryView.swift; sourceTree = "<group>"; };
 		XFERMDLQ00000000000000FR /* MacDownloads.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacDownloads.swift; sourceTree = "<group>"; };
 		XFERMDLV00000000000000FR /* MacDownloadsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacDownloadsView.swift; sourceTree = "<group>"; };
+		XFERRCVBLM000000000000FR /* ProximityBloom.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProximityBloom.swift; sourceTree = "<group>"; };
+		XFERRCVVW0000000000000FR /* ReceivedView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReceivedView.swift; sourceTree = "<group>"; };
+		XFERRCVMTL000000000000FR /* ProximityBloom.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = ProximityBloom.metal; sourceTree = "<group>"; };
 		CA81A1B0C0DE0000000000F1 /* AlbumArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlbumArchive.swift; sourceTree = "<group>"; };
 		B1B1B1B1B1B1B1B1B1B1B1F2 /* UnboxRevealiOS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnboxRevealiOS.swift; sourceTree = "<group>"; };
 		B1B1B1B1B1B1B1B1B1B1B1F1 /* AudioEQ.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioEQ.swift; sourceTree = "<group>"; };
@@ -276,6 +282,9 @@
 				B1B1B1B1B1B1B1B1B1B1C0DE /* ShareCard.swift */,
 				B1B1B1B1B1B1B1B1B1B1B1F2 /* UnboxRevealiOS.swift */,
 				CA81A1B0C0DE0000000000F1 /* AlbumArchive.swift */,
+				XFERRCVMTL000000000000FR /* ProximityBloom.metal */,
+				XFERRCVVW0000000000000FR /* ReceivedView.swift */,
+				XFERRCVBLM000000000000FR /* ProximityBloom.swift */,
 				XFERMDLV00000000000000FR /* MacDownloadsView.swift */,
 				XFERMDLQ00000000000000FR /* MacDownloads.swift */,
 				XFERMLVW00000000000000FR /* MacLibraryView.swift */,
@@ -396,6 +405,9 @@
 				A1A1A1A1A1A1A1A1A1A1C0DE /* ShareCard.swift in Sources */,
 				A1A1A1A1A1A1A1A1A1A1A1F2 /* UnboxRevealiOS.swift in Sources */,
 				CA81A1B0C0DE0000000000B1 /* AlbumArchive.swift in Sources */,
+				XFERRCVMTL000000000000BF /* ProximityBloom.metal in Sources */,
+				XFERRCVVW0000000000000BF /* ReceivedView.swift in Sources */,
+				XFERRCVBLM000000000000BF /* ProximityBloom.swift in Sources */,
 				XFERMDLV00000000000000BF /* MacDownloadsView.swift in Sources */,
 				XFERMDLQ00000000000000BF /* MacDownloads.swift in Sources */,
 				XFERMLVW00000000000000BF /* MacLibraryView.swift in Sources */,

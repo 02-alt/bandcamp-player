@@ -60,6 +60,8 @@ struct RootView_iOS: View {
         .dynamicTypeSize(...DynamicTypeSize.accessibility3)
         // QA hook: YOIN_TYPESIZE=xLarge | xxxLarge | accessibility1… forces a text size (screenshots).
         .modifier(QATypeSize())
+        // "Received": albums from the Mac, once the whole batch is in.
+        .modifier(ReceivedPresenter(p: p))
         .sheet(isPresented: $state.queueOpen) {
             QueueView().environment(\.palette, p)
         }
