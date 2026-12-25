@@ -1,0 +1,140 @@
+#if os(iOS)
+import CabinCore
+import Foundation
+import Network
+
+// "On your Mac": the iPhone finds Cabin on a Mac on the same Wi-Fi (Bonjour `_cabin-sync._tcp`),
+// browses its library and downloads albums over TLS-PSK (CabinCore's Transfer, behind
+// `MacLibraryService`). The TXT record keys match the Mac's `TransferHost`.
+
+/// A Mac sharing its library, as Bonjour sees it.
+struct NearbyMac: Identifiable, Hashable {
+    /// The Mac's random transfer id (TXT `id`), the key its trust is stored under.
+    let id: UUID
+    var name: String
+    var endpoint: NWEndpoint
+}
+
+/// The TXT record keys the Mac's listener advertises: only its transfer id and a display name.
+enum TransferTXT {
+    static let id = "id"
+    static let name = "name"
+
+    /// The Mac's id and name from a browse result; nil when it isn't a Cabin listener.
+    static func parse(_ result: NWBrowser.Result) -> (id: UUID, name: String)? {
+        guard case .bonjour(let txt) = result.metadata, let raw = txt[id], let uuid = UUID(uuidString: raw) else { return nil }
+        var fallback = ""
+        if case .service(let service, _, _, _) = result.endpoint { fallback = service }
+        let shown = txt[name].flatMap { $0.isEmpty ? nil : $0 } ?? fallback
+        return (uuid, shown.isEmpty ? "Mac" : shown)
+    }
+}
+
+/// Finds Macs sharing their library and owns everything "On your Mac" does. One per app.
+///
+/// Browsing triggers the system Local Network prompt, so it only runs once the person has asked
+/// for it (tapped "On your Mac") or this account already shares with a Mac (the iCloud Keychain
+/// secret exists, or a Mac was paired by code). Until then the section is a quiet entry point.
+@MainActor
+final class MacTransfer: ObservableObject {
+    static let shared = MacTransfer()
+
+    enum Discovery: Equatable {
+        case idle
+        case searching
+        /// Local Network access was turned off for Cabin in Settings.
+        case denied
+        case failed(String)
+    }
+
+    @Published private(set) var discovery: Discovery = .idle
+    /// Macs found right now, by name.
+    @Published private(set) var macs: [NearbyMac] = []
+
+    /// The person turned "On your Mac" on (or this account already shares with a Mac).
+    @Published var enabled: Bool {
+        didSet {
+            UserDefaults.standard.set(enabled, forKey: Self.enabledKey)
+            if enabled { start() } else { stop() }
+        }
+    }
+    private static let enabledKey = "transfer.onYourMac"
+
+    private var browser: NWBrowser?
+    private let queue = DispatchQueue(label: "cabin.transfer.browser")
+
+    let service: any MacLibraryService
+
+    private init(service: any MacLibraryService = MacLibraryServices.current) {
+        self.service = service
+        let stored = UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool
+        enabled = stored ?? service.accountAlreadyShares()
+    }
+
+    /// The first (and almost always only) Mac found.
+    var mac: NearbyMac? { macs.first }
+
+    // MARK: Browsing
+
+    /// Start looking, if the person asked for it. Safe to call repeatedly (scene became active).
+    func start() {
+        guard enabled, browser == nil else { return }
+        if MacLibraryServices.isMock {   // QA: a Mac "found" without touching the network
+            discovery = .searching
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.update([MockMacLibraryService.mac]) }
+            return
+        }
+        let params = NWParameters()
+        params.includePeerToPeer = true
+        let browser = NWBrowser(for: .bonjourWithTXTRecord(type: TransferTLS.serviceType, domain: nil), using: params)
+        browser.stateUpdateHandler = { [weak self] state in
+            Task { @MainActor in self?.browserState(state) }
+        }
+        browser.browseResultsChangedHandler = { [weak self] results, _ in
+            let found = results.compactMap { r in TransferTXT.parse(r).map { NearbyMac(id: $0.id, name: $0.name, endpoint: r.endpoint) } }
+            Task { @MainActor in self?.update(found) }
+        }
+        self.browser = browser
+        discovery = .searching
+        browser.start(queue: queue)
+    }
+
+    /// Stop looking (the app went to the background, or the section was turned off).
+    func stop() {
+        browser?.cancel()
+        browser = nil
+        macs = []
+        discovery = .idle
+    }
+
+    private func browserState(_ state: NWBrowser.State) {
+        switch state {
+        case .ready:
+            if discovery != .searching { discovery = .searching }
+        case .waiting(let error), .failed(let error):
+            if case .dns(let code) = error, code == DNSServiceErrorType(kDNSServiceErr_PolicyDenied) {
+                discovery = .denied
+            } else {
+                discovery = .failed(error.localizedDescription)
+            }
+            if case .failed = state {
+                // A failed browser never recovers; the next `start()` makes a new one.
+                browser?.cancel()
+                browser = nil
+            }
+        case .cancelled, .setup:
+            break
+        @unknown default:
+            break
+        }
+    }
+
+    private func update(_ found: [NearbyMac]) {
+        // One entry per Mac (a Mac on Wi-Fi and peer-to-peer shows up twice).
+        var seen = Set<UUID>()
+        let unique = found.filter { seen.insert($0.id).inserted }.sorted { $0.name < $1.name }
+        if unique != macs { macs = unique }
+        if discovery == .denied || discovery == .idle { discovery = .searching }
+    }
+}
+#endif

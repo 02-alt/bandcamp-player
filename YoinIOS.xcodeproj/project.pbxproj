@@ -58,6 +58,11 @@
 		A1A1A1A1A1A1A1A1A1A1A107 /* FriendsViewiOS.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1B107 /* FriendsViewiOS.swift */; };
 		A1A1A1A1A1A1A1A1A1A1A1F3 /* FirstListeniOS.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1B1F3 /* FirstListeniOS.swift */; };
 		A1A1A1A1A1A1A1A1A1A1C0DE /* ShareCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1C0DE /* ShareCard.swift */; };
+		XFERMACT00000000000000BF /* MacTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = XFERMACT00000000000000FR /* MacTransfer.swift */; };
+		XFERONYM00000000000000BF /* OnYourMacView.swift in Sources */ = {isa = PBXBuildFile; fileRef = XFERONYM00000000000000FR /* OnYourMacView.swift */; };
+		XFERMLSV00000000000000BF /* MacLibraryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = XFERMLSV00000000000000FR /* MacLibraryService.swift */; };
+		XFERLIVE00000000000000BF /* MacLibraryLive.swift in Sources */ = {isa = PBXBuildFile; fileRef = XFERLIVE00000000000000FR /* MacLibraryLive.swift */; };
+		XFERCONF00000000000000BF /* TransferConformance.swift in Sources */ = {isa = PBXBuildFile; fileRef = XFERCONF00000000000000FR /* TransferConformance.swift */; };
 		CA81A1B0C0DE0000000000B1 /* AlbumArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA81A1B0C0DE0000000000F1 /* AlbumArchive.swift */; };
 		A1A1A1A1A1A1A1A1A1A1A1F2 /* UnboxRevealiOS.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1B1F2 /* UnboxRevealiOS.swift */; };
 		A1A1A1A1A1A1A1A1A1A1A1F1 /* AudioEQ.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1B1F1 /* AudioEQ.swift */; };
@@ -103,6 +108,11 @@
 		B1B1B1B1B1B1B1B1B1B1B107 /* FriendsViewiOS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FriendsViewiOS.swift; sourceTree = "<group>"; };
 		B1B1B1B1B1B1B1B1B1B1B1F3 /* FirstListeniOS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirstListeniOS.swift; sourceTree = "<group>"; };
 		B1B1B1B1B1B1B1B1B1B1C0DE /* ShareCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareCard.swift; sourceTree = "<group>"; };
+		XFERMACT00000000000000FR /* MacTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacTransfer.swift; sourceTree = "<group>"; };
+		XFERONYM00000000000000FR /* OnYourMacView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnYourMacView.swift; sourceTree = "<group>"; };
+		XFERMLSV00000000000000FR /* MacLibraryService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacLibraryService.swift; sourceTree = "<group>"; };
+		XFERLIVE00000000000000FR /* MacLibraryLive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacLibraryLive.swift; sourceTree = "<group>"; };
+		XFERCONF00000000000000FR /* TransferConformance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferConformance.swift; sourceTree = "<group>"; };
 		CA81A1B0C0DE0000000000F1 /* AlbumArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlbumArchive.swift; sourceTree = "<group>"; };
 		B1B1B1B1B1B1B1B1B1B1B1F2 /* UnboxRevealiOS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnboxRevealiOS.swift; sourceTree = "<group>"; };
 		B1B1B1B1B1B1B1B1B1B1B1F1 /* AudioEQ.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioEQ.swift; sourceTree = "<group>"; };
@@ -258,6 +268,11 @@
 				B1B1B1B1B1B1B1B1B1B1C0DE /* ShareCard.swift */,
 				B1B1B1B1B1B1B1B1B1B1B1F2 /* UnboxRevealiOS.swift */,
 				CA81A1B0C0DE0000000000F1 /* AlbumArchive.swift */,
+				XFERCONF00000000000000FR /* TransferConformance.swift */,
+				XFERLIVE00000000000000FR /* MacLibraryLive.swift */,
+				XFERMLSV00000000000000FR /* MacLibraryService.swift */,
+				XFERONYM00000000000000FR /* OnYourMacView.swift */,
+				XFERMACT00000000000000FR /* MacTransfer.swift */,
 				B1B1B1B1B1B1B1B1B1B1B1F1 /* AudioEQ.swift */,
 				ALBUMTHEME0000000000FR01 /* AlbumTheme.swift */,
 				OILSLICKMETAL0000000FR01 /* OilSlick.metal */,
@@ -369,6 +384,11 @@
 				A1A1A1A1A1A1A1A1A1A1C0DE /* ShareCard.swift in Sources */,
 				A1A1A1A1A1A1A1A1A1A1A1F2 /* UnboxRevealiOS.swift in Sources */,
 				CA81A1B0C0DE0000000000B1 /* AlbumArchive.swift in Sources */,
+				XFERCONF00000000000000BF /* TransferConformance.swift in Sources */,
+				XFERLIVE00000000000000BF /* MacLibraryLive.swift in Sources */,
+				XFERMLSV00000000000000BF /* MacLibraryService.swift in Sources */,
+				XFERONYM00000000000000BF /* OnYourMacView.swift in Sources */,
+				XFERMACT00000000000000BF /* MacTransfer.swift in Sources */,
 				A1A1A1A1A1A1A1A1A1A1A1F1 /* AudioEQ.swift in Sources */,
 				ALBUMTHEME0000000000BF01 /* AlbumTheme.swift in Sources */,
 				OILSLICKMETAL0000000BF01 /* OilSlick.metal in Sources */,

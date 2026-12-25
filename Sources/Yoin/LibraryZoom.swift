@@ -28,10 +28,34 @@ struct LibraryView: View {
     /// The album pages' zoom namespace (shared with the tab's navigation destination).
     var coverNS: Namespace.ID
     @StateObject private var pull = CratePull()
+    @ObservedObject private var transfer = MacTransfer.shared
+    @Environment(\.scenePhase) private var scenePhase
+    /// The Mac's library page, pushed from the "On your Mac" section.
+    @State private var macOpen = false
 
     var body: some View {
         LibraryWheel(coverNS: coverNS)
             .environmentObject(pull)
+            // "On your Mac": a section at the top of Library, over the crate.
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if OnYourMacSection.isVisible(transfer, libraryEmpty: state.albums.isEmpty) {
+                    OnYourMacSection(open: $macOpen)
+                }
+            }
+            .navigationDestination(isPresented: $macOpen) { OnYourMacPage() }
+            // QA: CABIN_ONMAC=section shows the section, =open also opens the page, =mock opens it on mock data.
+            .task {
+                guard let hook = ProcessInfo.processInfo.environment["CABIN_ONMAC"] else { return }
+                transfer.enabled = true
+                if hook != "section" {
+                    try? await Task.sleep(for: .seconds(1))
+                    macOpen = true
+                }
+            }
+            // Look for the Mac only while Cabin is on screen.
+            .onChange(of: scenePhase, initial: true) { _, phase in
+                if phase == .active { transfer.start() } else if phase == .background { transfer.stop() }
+            }
             .toolbar {
                 if !state.albums.isEmpty {
                     ToolbarItem(placement: .topBarLeading) { LibrarySortMenu(showsCrateStyle: true) }
