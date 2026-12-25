@@ -78,7 +78,22 @@ final class LiveMacLibraryService: MacLibraryService, @unchecked Sendable {
     func library(of mac: NearbyMac) async throws -> MacLibrary {
         let client = try client(for: mac)
         let manifest: LibraryManifest
-        do { manifest = try await gate.run { try await client.manifest() } } catch { throw MacTransferError.unreachable }
+        do {
+            manifest = try await gate.run { try await client.manifest() }
+        } catch {
+            if Self.isOversizedFrame(error) {
+                TransferLog.error("manifest dropped: a frame over the \(TransferFrameHeader.maxControlLength >> 20) MB control cap (EBADMSG)")
+            } else {
+                TransferLog.error("manifest failed: \(String(reflecting: error))")
+            }
+            // A failed frame kills the connection: drop it so the retry connects afresh.
+            lock.withLock { if browseClient?.client === client { browseClient = nil } }
+            client.close()
+            if Self.isTrustFailure(error) { throw MacTransferError.notTrusted }
+            if Self.isOversizedFrame(error) { throw MacTransferError.listingTooLarge }
+            throw MacTransferError.failed(error.localizedDescription)
+        }
+        TransferLog.info("manifest: \(manifest.albums.count) albums, \(manifest.playlists.count) playlists")
         lock.withLock { manifests[mac.id] = manifest }
         return Self.library(from: manifest)
     }
@@ -115,7 +130,12 @@ final class LiveMacLibraryService: MacLibraryService, @unchecked Sendable {
         let keys = trust.clientKeys(server: mac.id)
         guard !keys.isEmpty else { throw MacTransferError.unreachable }
         let client: TransferClient
-        do { client = try await TransferClient.connect(to: mac.endpoint, keys: keys, me: me) } catch { throw MacTransferError.unreachable }
+        do {
+            client = try await TransferClient.connect(to: mac.endpoint, keys: keys, me: me)
+        } catch {
+            TransferLog.error("download connect failed: \(String(reflecting: error))")
+            throw Self.isTrustFailure(error) ? MacTransferError.notTrusted : MacTransferError.unreachable
+        }
         defer { client.close() }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
@@ -132,8 +152,13 @@ final class LiveMacLibraryService: MacLibraryService, @unchecked Sendable {
                     // Finished by an earlier attempt (moved into place only after its hash checked).
                 } else {
                     let base = done
-                    try await client.download(album: entry.id, fileIndex: file.index, to: dest) { received, _ in
-                        progress(base + received, total)
+                    do {
+                        try await client.download(album: entry.id, fileIndex: file.index, to: dest) { received, _ in
+                            progress(base + received, total)
+                        }
+                    } catch {
+                        TransferLog.error("download \(entry.title) file \(file.index) failed: \(String(reflecting: error))")
+                        throw error
                     }
                 }
                 done += file.size
@@ -198,6 +223,14 @@ final class LiveMacLibraryService: MacLibraryService, @unchecked Sendable {
     /// doesn't know shows up as a TLS alert or as the Mac resetting the connection (POSIX
     /// ECONNRESET), depending on timing. Either way the answer is the pairing code, never a
     /// dead end.
+    /// The framer fails the connection with EBADMSG when a frame header announces more than the
+    /// cap (or garbage): in practice, a manifest over 32 MB.
+    static func isOversizedFrame(_ error: Error) -> Bool {
+        if let nw = error as? NWError, case .posix(.EBADMSG) = nw { return true }
+        if let posix = error as? POSIXError, posix.code == .EBADMSG { return true }
+        return (error as NSError).domain == NSPOSIXErrorDomain && (error as NSError).code == Int(EBADMSG)
+    }
+
     static func isTrustFailure(_ error: Error) -> Bool {
         switch error {
         case let failure as TransferFailure:

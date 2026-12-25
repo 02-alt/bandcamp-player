@@ -140,12 +140,21 @@ enum MacTransferError: LocalizedError, Equatable {
     /// The Mac isn't showing a code (Settings › iPhone › Pair iPhone).
     case pairingClosed
     case unreachable
+    /// The Mac turned this phone down mid-session (it was removed on the Mac): pair again.
+    case notTrusted
+    /// The Mac's library listing came in over the 32 MB frame cap (an older Cabin on the Mac).
+    case listingTooLarge
+    /// The Mac answered, but not with what was asked (the detail is for the logs and the page).
+    case failed(String)
 
     var errorDescription: String? {
         switch self {
         case .wrongCode: "That code didn’t work. Check the code on your Mac and try again."
         case .pairingClosed: "Your Mac isn’t showing a code. On your Mac, open Settings › iPhone and choose Pair iPhone."
         case .unreachable: "Can’t reach your Mac. Make sure Cabin is open on it and both are on the same Wi-Fi."
+        case .notTrusted: "Your Mac doesn’t trust this iPhone anymore. Pair again with the code on your Mac."
+        case .listingTooLarge: "Your Mac’s library listing is too large for this iPhone to read. Update Cabin on your Mac, then try again."
+        case .failed(let detail): "Your Mac couldn’t send its library. (\(detail))"
         }
     }
 }

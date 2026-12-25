@@ -38,7 +38,7 @@ struct MacLibraryView: View {
                 } description: {
                     Text(message)
                 } actions: {
-                    Button("Try Again") { Task { await transfer.loadLibrary(local: state.albums) } }
+                    Button("Try Again") { Task { await transfer.retryLibrary(local: state.albums) } }
                         .buttonStyle(.glass).tint(p.text)
                 }
             default:

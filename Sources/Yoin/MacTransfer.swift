@@ -148,9 +148,20 @@ final class MacTransfer: ObservableObject {
             library = lib
             libraryLoad = .loaded
             refreshMatches(local: local)
+        } catch MacTransferError.notTrusted {
+            libraryLoad = .idle
+            session = .needsCode   // the page opens the code sheet
         } catch {
             libraryLoad = .failed(error.localizedDescription)
         }
+    }
+
+    /// Try again after the library failed: the connection is gone, so connect afresh, then load.
+    func retryLibrary(local: [Album]) async {
+        libraryLoad = .idle
+        session = .idle
+        await connect()
+        if session == .connected { await loadLibrary(local: local) }
     }
 
     /// Re-match after the phone's library changed (an album arrived, a sync).
