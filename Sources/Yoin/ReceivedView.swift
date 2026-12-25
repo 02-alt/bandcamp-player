@@ -50,6 +50,47 @@ struct ReceivedBatch: Identifiable, Equatable {
     static func == (a: Self, b: Self) -> Bool { a.id == b.id }
 }
 
+/// QA: CABIN_FRAMELOG=1 logs frame pacing over the Received entrance (CADisplayLink), as
+/// "[frames] …" on stderr: frames, hitches (a frame late by more than half an interval), worst.
+@MainActor
+final class FrameLog: NSObject {
+    static let enabled = ProcessInfo.processInfo.environment["CABIN_FRAMELOG"] != nil
+    static let shared = FrameLog()
+    private var link: CADisplayLink?
+    private var last: CFTimeInterval = 0
+    private var end: CFTimeInterval = 0
+    private var frames = 0, hitches = 0, missed = 0
+    private var worst: CFTimeInterval = 0
+
+    func start(seconds: Double) {
+        link?.invalidate()
+        frames = 0; hitches = 0; missed = 0; worst = 0; last = 0
+        end = CACurrentMediaTime() + seconds
+        let l = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        l.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+        l.add(to: .main, forMode: .common)
+        link = l
+    }
+
+    @objc private func tick(_ l: CADisplayLink) {
+        let expected = l.targetTimestamp - l.timestamp
+        if last > 0 {
+            let dt = l.timestamp - last
+            frames += 1
+            worst = max(worst, dt)
+            if dt > expected * 1.5 { hitches += 1; missed += max(1, Int((dt / expected).rounded()) - 1) }
+        }
+        last = l.timestamp
+        if l.timestamp >= end {
+            l.invalidate(); link = nil
+            let line = String(format: "[frames] %d frames, %d hitches, %d missed, worst %.1f ms, interval %.1f ms\n",
+                              frames, hitches, missed, worst * 1000, expected * 1000)
+            FileHandle.standardError.write(Data(line.utf8))
+            print(line, terminator: "")
+        }
+    }
+}
+
 /// The SF Symbol for the Mac, from its name (the TXT record doesn't carry the model yet).
 enum MacSymbol {
     static func name(for mac: String) -> String {
@@ -66,6 +107,7 @@ enum MacSymbol {
 /// Presents the "Received" screen once a batch from the Mac is done. Applied once, at the root.
 struct ReceivedPresenter: ViewModifier {
     var p: Palette
+    @EnvironmentObject private var state: AppState
     @ObservedObject private var downloads = MacDownloads.shared
     @State private var shown: ReceivedBatch?
 
@@ -83,6 +125,15 @@ struct ReceivedPresenter: ViewModifier {
             // for those albums without a transfer.
             .task {
                 let env = ProcessInfo.processInfo.environment
+                // QA on a device: CABIN_RECEIVED_LOCAL=n shows Received for the first n albums
+                // already on this iPhone.
+                if let n = env["CABIN_RECEIVED_LOCAL"].flatMap(Int.init) {
+                    try? await Task.sleep(for: .seconds(3))
+                    let local = state.albums.filter { $0.localTracks?.isEmpty == false }.prefix(n)
+                    guard !local.isEmpty else { return }
+                    present(ReceivedBatch(albumIDs: local.map(\.id), macName: "Mp02’s Mac mini"))
+                    return
+                }
                 guard let path = env["CABIN_RECEIVED_FILE"],
                       let batch = Self.previewBatch(path, count: env["CABIN_RECEIVED_N"].flatMap(Int.init) ?? 1)
                 else { return }
@@ -132,9 +183,17 @@ struct ReceivedView: View {
     @Environment(\.palette) private var p
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.colorScheme) private var colorScheme
     @State private var start: Date?
     @State private var settled = false
-    @State private var bloomFired = 0
+    /// Everything the screen draws, ready before the bloom starts so no frame waits on a decode:
+    /// the covers, the hero's wash, the ambient background rendered once, and the still copy the
+    /// bloom plays over.
+    @State private var covers: [UUID: UIImage] = [:]
+    @State private var background: UIImage?
+    @State private var still: UIImage?
+    private let haptics = BloomHaptics()
 
     private var albums: [Album] {
         if !batch.previewAlbums.isEmpty { return batch.previewAlbums }
@@ -147,19 +206,21 @@ struct ReceivedView: View {
             Group {
                 if settled {
                     screen(insets: insets, live: true)
-                } else {
-                    TimelineView(.animation(paused: start == nil || Self.freeze != nil)) { ctx in
+                } else if start != nil {
+                    TimelineView(.animation(paused: Self.freeze != nil)) { ctx in
                         let t = Self.freeze ?? start.map { ctx.date.timeIntervalSince($0) } ?? 0
                         let v = (reduceMotion ? BloomValues.reducedTimeline : BloomValues.timeline).value(time: t)
                         stage(v, insets: insets, width: g.size.width)
                     }
+                } else {
+                    // Getting ready (a few frames): the app stays as it was.
+                    Color.clear
                 }
             }
             .ignoresSafeArea()
+            .task { await play(insets: insets, size: g.size) }
         }
         .presentationBackground(.clear)
-        .sensoryFeedback(.impact(weight: .heavy, intensity: 1), trigger: bloomFired)
-        .task { await play() }
     }
 
     // MARK: The bloom
@@ -170,12 +231,15 @@ struct ReceivedView: View {
         return ZStack {
             // What was on screen: the app, dimmed (the light needs something to land on).
             Color.black.opacity(0.55 * (reduceMotion ? min(1, v.cardOpacity * 3) : min(1, v.time / 0.3)))
-            screen(insets: insets, live: false)
-                // Rounded while inset, square once it fills the screen.
-                .clipShape(.rect(cornerRadius: max(0, 48 * (1 - v.cardScale) / 0.4)))
-                .scaleEffect(v.cardScale, anchor: .top)
-                .blur(radius: v.cardBlur)
-                .opacity(v.cardOpacity)
+            Group {
+                // One bitmap per frame instead of the whole screen and its 140 pt blurs.
+                if let still { Image(uiImage: still).resizable() } else { screen(insets: insets, live: false) }
+            }
+            // Rounded while inset, square once it fills the screen.
+            .clipShape(.rect(cornerRadius: max(0, 48 * (1 - v.cardScale) / 0.4)))
+            .scaleEffect(v.cardScale, anchor: .top)
+            .blur(radius: v.cardBlur)
+            .opacity(v.cardOpacity)
             if reduceMotion {
                 ProximityBloomReducedGlow(sky: .dusk, opacity: v.glowOverlay)
             }
@@ -188,14 +252,21 @@ struct ReceivedView: View {
     /// QA: CABIN_BLOOM_AT=<seconds> holds the bloom at that moment (screenshots).
     private static let freeze = ProcessInfo.processInfo.environment["CABIN_BLOOM_AT"].flatMap(Double.init)
 
-    private func play() async {
-        if Self.freeze != nil { start = .now; return }
-        if !reduceMotion { await ProximityBloom.precompile(size: UIScreen.main.bounds.size) }
+    private func play(insets: EdgeInsets, size: CGSize) async {
+        guard start == nil else { return }
+        if FrameLog.enabled { FrameLog.shared.start(seconds: 3) }
+        // Decode, read and render everything first (the shader compiles meanwhile).
+        async let compiled: Void = reduceMotion ? () : ProximityBloom.precompile(size: size)
+        await preload(size: size)
+        _ = await compiled
+        still = render(screen(insets: insets, live: false), size: size)
+        haptics.prepare()
         start = .now
+        if Self.freeze != nil { return }
+        haptics.play(reduceMotion: reduceMotion)
         let n = albums.count
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(reduceMotion ? 0.05 : 0.6))
-            bloomFired += 1   // the haptic lands on the bloom frame
             AccessibilityNotification.Announcement(
                 "Received \(n == 1 ? "1 album" : "\(n) albums") from \(batch.macName)").post()
         }
@@ -203,16 +274,49 @@ struct ReceivedView: View {
         settled = true
     }
 
+    /// The covers at the sizes they show, the hero's wash, then the ambient background, once.
+    private func preload(size: CGSize) async {
+        let list = albums
+        guard let hero = list.first else { return }
+        var images: [UUID: UIImage] = [:]
+        for (i, a) in list.prefix(6).enumerated() {
+            let px = ArtworkCache.bucket(forPoints: i == 0 ? 320 : 56, scale: displayScale)
+            var img: UIImage?
+            if let d = a.artworkData { img = await ArtworkCache.embedded(id: a.id, data: d, maxPixel: px) }
+            else if let u = a.artworkURL { img = await ArtworkCache.remote(u, maxPixel: px) }
+            if let img { images[a.id] = img }
+        }
+        covers = images
+        let wash = await CoverWash.load(hero)
+        // Now Playing's ambient background, from the hero album's cover, drawn once.
+        let art = images[hero.id]
+        background = render(CabinBackground(album: hero, wash: wash, art: art).clipped(), size: size)
+    }
+
+    private func render(_ view: some View, size: CGSize) -> UIImage? {
+        let r = ImageRenderer(content: view.frame(width: size.width, height: size.height)
+            .environmentObject(state).environmentObject(player).environment(\.palette, p)
+            .environment(\.colorScheme, colorScheme))
+        r.scale = displayScale
+        r.isOpaque = true
+        return r.uiImage
+    }
+
     // MARK: The screen
 
     private func screen(insets: EdgeInsets, live: Bool) -> some View {
-        ReceivedHero(albums: albums, macName: batch.macName, facts: batch.facts, live: live,
+        ReceivedHero(albums: albums, covers: covers, macName: batch.macName, facts: batch.facts, live: live,
                      open: open, play: playHero, done: { dismiss() })
             .padding(.top, insets.top)
             .padding(.bottom, max(insets.bottom, Space.s3))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            // Now Playing's ambient background, from the hero album's cover.
-            .background { CabinBackground(album: albums.first).clipped() }
+            .background {
+                if let background {
+                    Image(uiImage: background).resizable()
+                } else {
+                    CabinBackground(album: albums.first).clipped()
+                }
+            }
     }
 
     private func open(_ album: Album) {
@@ -228,10 +332,45 @@ struct ReceivedView: View {
     }
 }
 
+/// The bloom, felt: a light tap as the edge starts to glow, soft taps rising through the ripple,
+/// and a success tap as the card settles. With Reduce Motion, only the last. UIKit feedback
+/// generators, so the system Haptics switch (and devices without a Taptic Engine) are respected.
+@MainActor
+final class BloomHaptics {
+    private let light = UIImpactFeedbackGenerator(style: .light)
+    private let soft = UIImpactFeedbackGenerator(style: .soft)
+    private let done = UINotificationFeedbackGenerator()
+
+    func prepare() {
+        light.prepare(); soft.prepare(); done.prepare()
+    }
+
+    func play(reduceMotion: Bool) {
+        let settle = reduceMotion ? BloomValues.reducedDuration : BloomValues.duration
+        if !reduceMotion {
+            at(0.02) { self.light.impactOccurred(intensity: 0.5) }          // prime: the edge glows
+            // The ring launches at 0.6 s and spreads to ~1.0 s: five soft taps, swelling.
+            for (i, t) in [0.6, 0.68, 0.76, 0.84, 0.92].enumerated() {
+                at(t) { self.soft.impactOccurred(intensity: 0.3 + 0.12 * Double(i)) }
+            }
+        }
+        at(settle) { self.done.notificationOccurred(.success) }                // the card lands
+    }
+
+    private func at(_ seconds: Double, _ fire: @escaping @MainActor () -> Void) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(seconds))
+            fire()
+        }
+    }
+}
+
 /// One big square cover with its title, songs · format · size, Play and Done; the rest of the
 /// batch as a row of thumbnails.
 private struct ReceivedHero: View {
     let albums: [Album]
+    /// Decoded before the screen shows (drawn from the first frame).
+    let covers: [UUID: UIImage]
     let macName: String
     let facts: [UUID: ReceivedFacts]
     var live: Bool
@@ -248,7 +387,7 @@ private struct ReceivedHero: View {
             Spacer(minLength: Space.s4)
             if let hero = albums.first {
                 Button { open(hero) } label: {
-                    AlbumArt(album: hero, corner: 0)
+                    AlbumArt(album: hero, corner: 0, image: covers[hero.id])
                         .aspectRatio(1, contentMode: .fit)
                         .frame(maxWidth: 320)
                         .shadow(color: .black.opacity(0.45), radius: 30, y: 18)
@@ -306,7 +445,7 @@ private struct ReceivedHero: View {
             HStack(spacing: Space.s2) {
                 ForEach(albums.dropFirst().prefix(5)) { a in
                     Button { open(a) } label: {
-                        AlbumArt(album: a, corner: 0).frame(width: 56, height: 56)
+                        AlbumArt(album: a, corner: 0, image: covers[a.id]).frame(width: 56, height: 56)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("\(a.title), \(a.artist)")

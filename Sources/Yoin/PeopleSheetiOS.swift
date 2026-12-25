@@ -120,23 +120,30 @@ struct ProfileTab: View {
 
     // MARK: Header
 
+    /// You, as one row across the width (like the account row at the top of iOS Settings): photo,
+    /// name over the album count, and a chevron; the whole row opens Edit Profile.
     private var header: some View {
-        VStack(spacing: Space.s2) {
-            avatar
-            Text(state.profile.hasName ? state.profile.name : "Your name")
-                .font(.uiTitle2.weight(.bold)).kerning(-0.3)
-                .foregroundStyle(state.profile.hasName ? p.text : p.muted2)
-                .lineLimit(1)
-            Text(state.albums.count == 1 ? "1 album" : "\(state.albums.count) albums")
-                .font(.uiCallout).foregroundStyle(p.muted)
-            NavigationLink { ProfileDetailView() } label: {
-                Text("Edit Profile").font(.uiCallout.weight(.semibold))
-                    .padding(.horizontal, Space.s2)
+        NavigationLink { ProfileDetailView() } label: {
+            HStack(spacing: Space.s3) {
+                avatar
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(state.profile.hasName ? state.profile.name : "Your name")
+                        .font(.uiTitle3.weight(.semibold))
+                        .foregroundStyle(state.profile.hasName ? p.text : p.muted2)
+                        .lineLimit(1)
+                    Text(state.albums.count == 1 ? "1 album" : "\(state.albums.count) albums")
+                        .font(.uiSubheadline).foregroundStyle(p.muted)
+                }
+                Spacer(minLength: Space.s2)
+                Image(systemName: "chevron.right")
+                    .font(.uiSubheadline.weight(.semibold)).foregroundStyle(p.muted2)
             }
-            .buttonStyle(.glass).tint(p.text)
-            .padding(.top, Space.s1)
+            .padding(Space.s3)
+            .contentShape(.rect(cornerRadius: Radius.sm))
+            .cardSurface(Radius.sm)
         }
-        .frame(maxWidth: .infinity)
+        .buttonStyle(RowPressStyle())
+        .accessibilityHint("Edit Profile")
     }
 
     private var avatar: some View {
@@ -145,11 +152,11 @@ struct ProfileTab: View {
             if let img = state.profile.avatarImage {
                 Image(platformImage: img).resizable().scaledToFill().clipShape(Circle())
             } else {
-                Image(systemName: "person.fill").scaledFont(32).foregroundStyle(p.muted2)
+                Image(systemName: "person.fill").scaledFont(26).foregroundStyle(p.muted2)
             }
             Circle().strokeBorder(p.edgeSoft, lineWidth: 1)
         }
-        .frame(width: 88, height: 88)
+        .frame(width: 68, height: 68)
         .accessibilityHidden(true)
     }
 
