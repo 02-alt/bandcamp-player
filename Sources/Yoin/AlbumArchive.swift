@@ -1,0 +1,191 @@
+#if os(iOS)
+import Foundation
+import UniformTypeIdentifiers
+#if canImport(ZIPFoundation)
+import ZIPFoundation
+#endif
+
+extension UTType {
+    /// One Cabin album in a single flat file (`.cabinalbum`), declared and owned by the app so an
+    /// AirDropped album opens in Cabin rather than landing in Files.
+    static let cabinAlbum = UTType(exportedAs: "com.cabin.album")
+}
+
+/// A `.cabinalbum` file: an uncompressed zip (FLAC doesn't shrink further) holding
+///
+///     manifest.json   { "version": 1, "album": <portable Album>, "files": [...], "cover": "cover.jpg" }
+///     cover.jpg       optional
+///     <audio files>   in play order, as listed in "files"
+///
+/// The album is the same portable shape the CloudKit sync sends: file URLs stripped, UUID kept.
+/// The type doesn't conform to `public.zip-archive`, so Files can't claim it.
+enum AlbumArchive {
+    static let manifestName = "manifest.json"
+    static let currentVersion = 1
+
+    struct Manifest: Decodable {
+        var version: Int
+        var files: [String]
+        var cover: String?
+    }
+
+    enum ArchiveError: Error { case unreadable, badManifest, noAudio }
+
+    /// Unpack an archive into a new album folder under `library`. Returns the album, its files
+    /// pointing at their new home. Runs off the main actor (large audio files).
+    nonisolated static func unpack(_ archive: URL, into library: URL) throws -> Album {
+        let fm = FileManager.default
+        let staging = fm.temporaryDirectory.appendingPathComponent("AlbumArchive-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: staging) }
+        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+        #if canImport(ZIPFoundation)
+        do { try fm.unzipItem(at: archive, to: staging) } catch { throw ArchiveError.unreadable }
+        #else
+        throw ArchiveError.unreadable
+        #endif
+
+        guard let data = try? Data(contentsOf: staging.appendingPathComponent(manifestName)),
+              let manifest = try? JSONDecoder().decode(Manifest.self, from: data),
+              manifest.version <= currentVersion,
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let albumJSON = object["album"],
+              let albumBlob = try? JSONSerialization.data(withJSONObject: albumJSON),
+              var album = CloudSync.decodeAlbum(albumBlob)
+        else { throw ArchiveError.badManifest }
+
+        // Names come from the file: keep only plain names inside the staging folder, so a
+        // crafted manifest can never reach outside it ("../../library.json").
+        func member(_ name: String) -> URL? {
+            let plain = (name as NSString).lastPathComponent
+            guard !plain.isEmpty, !plain.hasPrefix("."), plain == name else { return nil }
+            let url = staging.appendingPathComponent(plain)
+            return fm.fileExists(atPath: url.path) ? url : nil
+        }
+        let audio = manifest.files.compactMap(member)
+            .filter { AppState.audioExtensions.contains($0.pathExtension.lowercased()) }
+        guard !audio.isEmpty else { throw ArchiveError.noAudio }
+
+        if let cover = manifest.cover.flatMap(member), let d = try? Data(contentsOf: cover) {
+            album.artworkData = d
+        }
+
+        let folderName = "\(album.artist) - \(album.title)".replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+        let dest = AppState.uniqueDir(library, named: folderName)
+        try fm.createDirectory(at: dest, withIntermediateDirectories: true)
+        var moved: [URL] = []
+        for src in audio {
+            let d = dest.appendingPathComponent(src.lastPathComponent)
+            try fm.moveItem(at: src, to: d)
+            moved.append(d)
+        }
+
+        album.source = .local
+        if moved.count == 1 {
+            album.url = moved[0]
+            album.localTracks = nil
+        } else {
+            album.url = nil
+            album.localTracks = moved
+        }
+        return album
+    }
+}
+
+extension AppState {
+    /// An album file opened from outside the app (AirDrop, Files, Share sheet): copy it out,
+    /// unpack it into the library, delete the incoming copy and confirm.
+    ///
+    /// AirDrop and Share-sheet files arrive as a system copy in our Inbox. With
+    /// `LSSupportsOpeningDocumentsInPlace` on (the library stays visible in Files), a file tapped
+    /// in Files arrives in place instead: a security-scoped URL to the user's own file, which is
+    /// read under coordination (it may be an iCloud placeholder) and never deleted.
+    func openIncomingAlbum(_ url: URL) {
+        guard UTType(filenameExtension: url.pathExtension)?.conforms(to: .cabinAlbum) == true else { return }
+        Task { @MainActor in
+            let library = Self.libraryFolder
+            let result: Result<Album, Error> = await Task.detached(priority: .userInitiated) {
+                let fm = FileManager.default
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                let local = fm.temporaryDirectory.appendingPathComponent("Incoming-\(UUID().uuidString).cabinalbum")
+                defer {
+                    try? fm.removeItem(at: local)
+                    if Self.isSystemInboxCopy(url) { Self.removeIncoming(url) }
+                }
+                do {
+                    try Self.coordinatedCopy(url, to: local)
+                    return .success(try AlbumArchive.unpack(local, into: library))
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+
+            switch result {
+            case .success(let album):
+                addIncomingAlbum(album)
+            case .failure(let error):
+                NSLog("openIncomingAlbum failed: \(error)")
+                showNotice("Couldn't add this album.")
+            }
+        }
+    }
+
+    /// Merge an unpacked album: a copy you already have isn't added twice; a streaming-only
+    /// Bandcamp album gets the files (it becomes downloaded, same entry).
+    private func addIncomingAlbum(_ incoming: Album) {
+        let match = albums.firstIndex { $0.id == incoming.id }
+            ?? albums.firstIndex { $0.dedupeKey == incoming.dedupeKey }
+        if let i = match {
+            if albums[i].hasLocalFiles || albums[i].url != nil {
+                Self.discardFiles(of: incoming)
+                showNotice("“\(albums[i].title)” is already in your Library")
+                return
+            }
+            albums[i].localTracks = incoming.localTracks ?? incoming.url.map { [$0] }
+            if albums[i].artworkData == nil { albums[i].artworkData = incoming.artworkData }
+        } else {
+            albums.insert(incoming, at: 0)
+            front = 0
+        }
+        persist()
+        Haptics.success()
+        showNotice("Added “\(incoming.title)” to your Library")
+    }
+
+    /// Copy a file that may be in place elsewhere (iCloud Drive, another app's folder) under a
+    /// file coordinator, which also downloads an iCloud placeholder first.
+    nonisolated private static func coordinatedCopy(_ url: URL, to dest: URL) throws {
+        var coordinationError: NSError?
+        var copyError: Error?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { readable in
+            do { try FileManager.default.copyItem(at: readable, to: dest) } catch { copyError = error }
+        }
+        if let e = coordinationError ?? copyError { throw e }
+    }
+
+    /// Whether `url` is the system's own copy in our container's Inbox (AirDrop, Share sheet,
+    /// Open In) rather than the user's file opened in place — only that copy is ours to delete.
+    nonisolated private static func isSystemInboxCopy(_ url: URL) -> Bool {
+        let home = URL(fileURLWithPath: NSHomeDirectory()).resolvingSymlinksInPath().path + "/"
+        let file = url.resolvingSymlinksInPath()
+        return file.path.hasPrefix(home) && file.deletingLastPathComponent().lastPathComponent.hasSuffix("Inbox")
+    }
+
+    /// Delete the system's incoming copy, and its Inbox folder once empty, so nothing is left in Files.
+    nonisolated private static func removeIncoming(_ url: URL) {
+        let fm = FileManager.default
+        try? fm.removeItem(at: url)
+        let parent = url.deletingLastPathComponent()
+        if (try? fm.contentsOfDirectory(atPath: parent.path))?.isEmpty == true {
+            try? fm.removeItem(at: parent)
+        }
+    }
+
+    nonisolated private static func discardFiles(of album: Album) {
+        let files = album.localTracks ?? album.url.map { [$0] } ?? []
+        guard let folder = files.first?.deletingLastPathComponent() else { return }
+        try? FileManager.default.removeItem(at: folder)
+    }
+}
+#endif
