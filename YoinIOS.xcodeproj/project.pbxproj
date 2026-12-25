@@ -63,6 +63,7 @@
 		XFERMLSV00000000000000BF /* MacLibraryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = XFERMLSV00000000000000FR /* MacLibraryService.swift */; };
 		XFERLIVE00000000000000BF /* MacLibraryLive.swift in Sources */ = {isa = PBXBuildFile; fileRef = XFERLIVE00000000000000FR /* MacLibraryLive.swift */; };
 		XFERCONF00000000000000BF /* TransferConformance.swift in Sources */ = {isa = PBXBuildFile; fileRef = XFERCONF00000000000000FR /* TransferConformance.swift */; };
+		XFERPAIR00000000000000BF /* PairMacSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = XFERPAIR00000000000000FR /* PairMacSheet.swift */; };
 		CA81A1B0C0DE0000000000B1 /* AlbumArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA81A1B0C0DE0000000000F1 /* AlbumArchive.swift */; };
 		A1A1A1A1A1A1A1A1A1A1A1F2 /* UnboxRevealiOS.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1B1F2 /* UnboxRevealiOS.swift */; };
 		A1A1A1A1A1A1A1A1A1A1A1F1 /* AudioEQ.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1B1F1 /* AudioEQ.swift */; };
@@ -113,6 +114,7 @@
 		XFERMLSV00000000000000FR /* MacLibraryService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacLibraryService.swift; sourceTree = "<group>"; };
 		XFERLIVE00000000000000FR /* MacLibraryLive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacLibraryLive.swift; sourceTree = "<group>"; };
 		XFERCONF00000000000000FR /* TransferConformance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferConformance.swift; sourceTree = "<group>"; };
+		XFERPAIR00000000000000FR /* PairMacSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairMacSheet.swift; sourceTree = "<group>"; };
 		CA81A1B0C0DE0000000000F1 /* AlbumArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlbumArchive.swift; sourceTree = "<group>"; };
 		B1B1B1B1B1B1B1B1B1B1B1F2 /* UnboxRevealiOS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnboxRevealiOS.swift; sourceTree = "<group>"; };
 		B1B1B1B1B1B1B1B1B1B1B1F1 /* AudioEQ.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioEQ.swift; sourceTree = "<group>"; };
@@ -270,6 +272,7 @@
 				CA81A1B0C0DE0000000000F1 /* AlbumArchive.swift */,
 				XFERCONF00000000000000FR /* TransferConformance.swift */,
 				XFERLIVE00000000000000FR /* MacLibraryLive.swift */,
+				XFERPAIR00000000000000FR /* PairMacSheet.swift */,
 				XFERMLSV00000000000000FR /* MacLibraryService.swift */,
 				XFERONYM00000000000000FR /* OnYourMacView.swift */,
 				XFERMACT00000000000000FR /* MacTransfer.swift */,
@@ -386,6 +389,7 @@
 				CA81A1B0C0DE0000000000B1 /* AlbumArchive.swift in Sources */,
 				XFERCONF00000000000000BF /* TransferConformance.swift in Sources */,
 				XFERLIVE00000000000000BF /* MacLibraryLive.swift in Sources */,
+				XFERPAIR00000000000000BF /* PairMacSheet.swift in Sources */,
 				XFERMLSV00000000000000BF /* MacLibraryService.swift in Sources */,
 				XFERONYM00000000000000BF /* OnYourMacView.swift in Sources */,
 				XFERMACT00000000000000BF /* MacTransfer.swift in Sources */,

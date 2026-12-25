@@ -133,16 +133,67 @@ struct OnYourMacEmptyView: View {
     }
 }
 
-/// A Mac was found. Browsing its library comes with the connection (pairing, then the manifest).
+/// A Mac was found: connect (trusted straight away on the same Apple Account), ask for the code
+/// when it isn't trusted yet, then show its library.
 private struct MacFoundView: View {
     let mac: NearbyMac
+    @ObservedObject var transfer = MacTransfer.shared
     @Environment(\.palette) private var p
+    @State private var pairing = false
 
+    var body: some View {
+        Group {
+            switch transfer.session {
+            case .idle, .connecting:
+                VStack(spacing: Space.s3) {
+                    ProgressView().controlSize(.large).tint(p.muted)
+                    Text("Connecting to \(mac.name)…").font(.uiSubheadline).foregroundStyle(p.muted)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .needsCode:
+                ContentUnavailableView {
+                    Label("Pair with \(mac.name)", systemImage: "lock.laptopcomputer")
+                } description: {
+                    Text("On your Mac, open Cabin Settings › iPhone and choose Pair iPhone, then enter the code it shows.")
+                } actions: {
+                    Button("Enter Code") { pairing = true }
+                        .buttonStyle(.glassProminent)
+                        .tint(p.text)
+                        .foregroundStyle(p.accentInk)
+                }
+            case .connected:
+                MacLibraryView(mac: mac)
+            case .failed(let message):
+                ContentUnavailableView {
+                    Label("Can’t connect to \(mac.name)", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(message)
+                } actions: {
+                    Button("Try Again") { Task { await transfer.connect() } }
+                        .buttonStyle(.glass)
+                        .tint(p.text)
+                }
+            }
+        }
+        .task(id: mac.id) { await transfer.connect() }
+        // The first time, ask for the code straight away; after a cancel, the button is there.
+        .onChange(of: transfer.session, initial: true) { old, new in
+            if new == .needsCode, old != .needsCode { pairing = true }
+        }
+        .sheet(isPresented: $pairing) {
+            PairMacSheet(mac: mac).environment(\.palette, p)
+        }
+    }
+}
+
+/// The Mac's library. Browsing comes in the next step (the manifest, the four states).
+struct MacLibraryView: View {
+    let mac: NearbyMac
     var body: some View {
         ContentUnavailableView {
             Label(mac.name, systemImage: "laptopcomputer")
         } description: {
-            Text("Your Mac is sharing its library.")
+            Text("Connected.")
         }
     }
 }
