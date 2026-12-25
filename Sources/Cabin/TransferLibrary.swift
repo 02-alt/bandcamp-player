@@ -50,23 +50,16 @@ actor AppTransferLibrary: TransferLibrary {
         }
         self.files = files
         self.covers = covers
-        return (albums.map(Self.slim), playlists.map(Self.slim))
+        return (albums.map(Self.slim), playlists)
     }
 
     /// Drops Mac-only bulk from what goes in the manifest, which must fit one 32 MB control
-    /// frame: an album's edit `history` (revert snapshots), and the cover snapshot every
-    /// playlist track/album ref carries. The iPhone gets covers from the album entries.
+    /// frame: an album's edit `history` (revert snapshots). Playlist ref covers are stripped
+    /// by CabinCore's `LibraryManifestBuilder`.
     static func slim(_ album: Album) -> Album {
         var a = album
         a.history = []
         return a
-    }
-
-    static func slim(_ playlist: Playlist) -> Playlist {
-        var p = playlist
-        for i in p.tracks.indices { p.tracks[i].artworkData = nil }
-        for i in p.albumRefs.indices { p.albumRefs[i].artworkData = nil }
-        return p
     }
 
     /// Every audio file in the library, for warming the hash cache.
