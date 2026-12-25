@@ -58,6 +58,7 @@
 		A1A1A1A1A1A1A1A1A1A1A107 /* FriendsViewiOS.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1B107 /* FriendsViewiOS.swift */; };
 		A1A1A1A1A1A1A1A1A1A1A1F3 /* FirstListeniOS.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1B1F3 /* FirstListeniOS.swift */; };
 		A1A1A1A1A1A1A1A1A1A1C0DE /* ShareCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1C0DE /* ShareCard.swift */; };
+		CA81A1B0C0DE0000000000B1 /* AlbumArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA81A1B0C0DE0000000000F1 /* AlbumArchive.swift */; };
 		A1A1A1A1A1A1A1A1A1A1A1F2 /* UnboxRevealiOS.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1B1F2 /* UnboxRevealiOS.swift */; };
 		A1A1A1A1A1A1A1A1A1A1A1F1 /* AudioEQ.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1B1F1 /* AudioEQ.swift */; };
 		ALBUMTHEME0000000000BF01 /* AlbumTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = ALBUMTHEME0000000000FR01 /* AlbumTheme.swift */; };
@@ -102,6 +103,7 @@
 		B1B1B1B1B1B1B1B1B1B1B107 /* FriendsViewiOS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FriendsViewiOS.swift; sourceTree = "<group>"; };
 		B1B1B1B1B1B1B1B1B1B1B1F3 /* FirstListeniOS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirstListeniOS.swift; sourceTree = "<group>"; };
 		B1B1B1B1B1B1B1B1B1B1C0DE /* ShareCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareCard.swift; sourceTree = "<group>"; };
+		CA81A1B0C0DE0000000000F1 /* AlbumArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlbumArchive.swift; sourceTree = "<group>"; };
 		B1B1B1B1B1B1B1B1B1B1B1F2 /* UnboxRevealiOS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnboxRevealiOS.swift; sourceTree = "<group>"; };
 		B1B1B1B1B1B1B1B1B1B1B1F1 /* AudioEQ.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioEQ.swift; sourceTree = "<group>"; };
 		ALBUMTHEME0000000000FR01 /* AlbumTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlbumTheme.swift; sourceTree = "<group>"; };
@@ -255,6 +257,7 @@
 				B1B1B1B1B1B1B1B1B1B1B1F3 /* FirstListeniOS.swift */,
 				B1B1B1B1B1B1B1B1B1B1C0DE /* ShareCard.swift */,
 				B1B1B1B1B1B1B1B1B1B1B1F2 /* UnboxRevealiOS.swift */,
+				CA81A1B0C0DE0000000000F1 /* AlbumArchive.swift */,
 				B1B1B1B1B1B1B1B1B1B1B1F1 /* AudioEQ.swift */,
 				ALBUMTHEME0000000000FR01 /* AlbumTheme.swift */,
 				OILSLICKMETAL0000000FR01 /* OilSlick.metal */,
@@ -365,6 +368,7 @@
 				A1A1A1A1A1A1A1A1A1A1A1F3 /* FirstListeniOS.swift in Sources */,
 				A1A1A1A1A1A1A1A1A1A1C0DE /* ShareCard.swift in Sources */,
 				A1A1A1A1A1A1A1A1A1A1A1F2 /* UnboxRevealiOS.swift in Sources */,
+				CA81A1B0C0DE0000000000B1 /* AlbumArchive.swift in Sources */,
 				A1A1A1A1A1A1A1A1A1A1A1F1 /* AudioEQ.swift in Sources */,
 				ALBUMTHEME0000000000BF01 /* AlbumTheme.swift in Sources */,
 				OILSLICKMETAL0000000BF01 /* OilSlick.metal in Sources */,

@@ -116,6 +116,8 @@ struct YoinApp: App {
                 .environmentObject(player.clock)
                 .environmentObject(player.fx)
                 .preferredColorScheme(state.scheme)
+                // A .cabinalbum sent from the Mac (AirDrop, Files, Share sheet).
+                .onOpenURL { url in state.openIncomingAlbum(url) }
                 .onAppear {
                     // System Now Playing panel + remote controls (lock screen / Control Center).
                     NowPlayingCenter.shared.configure(player: player, state: state)
@@ -3130,7 +3132,7 @@ final class AppState: ObservableObject {
     }
 
     /// A library subfolder that doesn't collide with an existing one.
-    nonisolated private static func uniqueDir(_ parent: URL, named name: String) -> URL {
+    nonisolated static func uniqueDir(_ parent: URL, named name: String) -> URL {
         let fm = FileManager.default
         let base = safeName(name).isEmpty ? "Album" : safeName(name)
         var dir = parent.appendingPathComponent(base, isDirectory: true)
