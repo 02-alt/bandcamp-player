@@ -1592,6 +1592,8 @@ final class AppState: ObservableObject {
         do {
             let client = BandcampClient(identity: identity)
             let fanID = try await client.fanID()
+            // Shared recaps carry it, so the Mac files them under you in Friends.
+            UserDefaults.standard.set(fanID, forKey: RecapShare.ownFanIDKey)
             let items = try await client.collection(fanID: fanID)
 
             // Keep any already-downloaded files across a re-sync (matched by album page URL).

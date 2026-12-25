@@ -850,7 +850,9 @@ struct SettingsView: View {
         let recap = RecapBuilder.build(year: year, albums: state.albums)
         // Your name rides in the link only if you opt in (it may be a real name, and the link is
         // copied to a clipboard that syncs across devices).
-        guard let url = RecapShare.url(for: recap, name: shareWithName ? state.profile.name : "") else { return }
+        // The self-contained link (data in the URL, nothing uploaded — as the footer promises),
+        // on the same web page the recap's Share button and the Mac link to.
+        guard let url = RecapShare.offlineLink(for: recap, name: shareWithName ? state.profile.name : "") else { return }
         PlatformPasteboard.copy(url.absoluteString)
         withAnimation(.easeOut(duration: 0.15)) { shareCopied = true }
         Task {
