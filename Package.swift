@@ -41,6 +41,13 @@ let package = Package(
                               "-Xlinker", "-platform_version", "-Xlinker", "macos", "-Xlinker", "14.0", "-Xlinker", "26.0"])
             ]
         ),
+        // Test client for the Mac → iPhone transfer: browse, pair, list, get — checks a Mac's
+        // sharing without the iPhone. Not part of the app bundle.
+        .executableTarget(
+            name: "cabin-transfer",
+            dependencies: [.product(name: "CabinCore", package: "CabinCore")],
+            path: "Tools/cabin-transfer"
+        ),
         // Unit tests. `swift test` builds these; package.sh only builds the executable product,
         // so shipping is unaffected. Exercises the brittle Bandcamp response parsers through a
         // fixture-backed HTTP fake — the first tests in the project.

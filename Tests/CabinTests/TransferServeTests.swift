@@ -1,0 +1,66 @@
+import CryptoKit
+import Network
+import XCTest
+import CabinCore
+@testable import Cabin
+
+/// M2 over loopback: the app's library adapter behind CabinCore's server, pulled by the client
+/// the iPhone will use.
+final class TransferServeTests: XCTestCase {
+    @MainActor
+    func testServesManifestCoverAndFilesFromAppAlbums() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("serve-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let audio = Data((0..<1_500_000).map { UInt8(truncatingIfNeeded: $0 &* 13) })
+        let track = dir.appendingPathComponent("01 Song.flac")
+        try audio.write(to: track)
+
+        var imported = Album(title: "LP", artist: "A", year: "2024", format: "FLAC", lossless: true, g0: 0.2, g1: 0.1)
+        imported.localTracks = [track]
+        imported.artworkData = Data(repeating: 7, count: 2048)
+        var bandcamp = Album(title: "Stream", artist: "B", year: "2023", format: "MP3", lossless: false, g0: 0.2, g1: 0.1)
+        bandcamp.source = .bandcamp
+        bandcamp.bandcampItemURL = "https://b.bandcamp.com/album/stream"
+        let empty = Album(title: "Nothing", artist: "C", year: "", format: "", lossless: false, g0: 0, g1: 0)
+        let mix = Playlist(name: "Mix", tracks: [PlaylistTrack(albumID: imported.id, albumTitle: "LP", artist: "A", title: "Song", trackIndex: 0)])
+
+        let mac = TransferDevice(id: UUID(), name: "Mac")
+        let library = AppTransferLibrary(device: mac, hashes: FileHashCache()) {
+            Unchecked(value: ([imported, bandcamp, empty], [mix]))
+        }
+        let server = TransferServer(device: mac, library: library)
+        let key = TransferKey(identity: "dev.v1:test", secret: SymmetricKey(size: .bits256))
+        let listener = try TransferListener(keys: [key], loopbackOnly: true)
+        let port = try await listener.start { conn in Task { try? await server.serve(conn) } }
+        defer { listener.cancel() }
+
+        let client = try await TransferClient.connect(to: .hostPort(host: "127.0.0.1", port: port), keys: [key],
+                                                      me: TransferDevice(id: UUID(), name: "iPhone"))
+        let m = try await client.manifest()
+        XCTAssertEqual(Set(m.albums.map(\.id)), [imported.id, bandcamp.id], "imports with files + every Bandcamp album")
+        XCTAssertEqual(m.album(imported.id)?.files.map(\.name), ["01 Song.flac"])
+        XCTAssertEqual(m.album(bandcamp.id)?.isTransferable, false)
+        XCTAssertEqual(m.playlists.map(\.albumIDs), [[imported.id]])
+
+        let cover = try await client.cover(album: imported.id)
+        XCTAssertEqual(cover, imported.artworkData)
+        let dest = dir.appendingPathComponent("phone/01 Song.flac")
+        try await client.download(album: imported.id, fileIndex: 0, to: dest)
+        XCTAssertEqual(try Data(contentsOf: dest), audio)
+        client.close()
+    }
+
+    @MainActor
+    func testSleepAssertionSpansOverlappingTransfers() {
+        let s = TransferSleepAssertion()
+        s.begin(); s.begin()
+        XCTAssertTrue(s.isHeld)
+        s.end()
+        XCTAssertTrue(s.isHeld)
+        s.end()
+        XCTAssertFalse(s.isHeld)
+        s.end()
+        XCTAssertFalse(s.isHeld)
+    }
+}
