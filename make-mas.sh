@@ -9,6 +9,8 @@
 # The DMG / Sparkle build (make-dmg.sh) is untouched: same code, different flavor.
 set -euo pipefail
 cd "$(dirname "$0")"
+# CabinCore is a git submodule (github.com/02-alt/CabinCore): fetch it on a fresh clone/worktree.
+[ -f Packages/CabinCore/Package.swift ] || git submodule update --init Packages/CabinCore
 
 MODE="${1:-store}"
 CABIN_APPSTORE=1 ./package.sh release

@@ -12,6 +12,8 @@
 # Set SKIP_NOTARIZE=1 to sign + package only (quick local build).
 set -euo pipefail
 cd "$(dirname "$0")"
+# CabinCore is a git submodule (github.com/02-alt/CabinCore): fetch it on a fresh clone/worktree.
+[ -f Packages/CabinCore/Package.swift ] || git submodule update --init Packages/CabinCore
 
 IDENTITY="${SIGN_IDENTITY:-Developer ID Application}"
 NOTARY_PROFILE="${NOTARY_PROFILE:-yoin-notary}"

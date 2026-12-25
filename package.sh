@@ -2,6 +2,8 @@
 # Builds Cabin and packages it into a proper macOS .app bundle (with Dock/Finder icon).
 set -euo pipefail
 cd "$(dirname "$0")"
+# CabinCore is a git submodule (github.com/02-alt/CabinCore): fetch it on a fresh clone/worktree.
+[ -f Packages/CabinCore/Package.swift ] || git submodule update --init Packages/CabinCore
 
 APP="Cabin"
 SRC_ICON="Sources/Cabin/Resources/AppIcon.png"
