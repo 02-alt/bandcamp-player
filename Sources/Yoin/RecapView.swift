@@ -18,6 +18,10 @@ struct RecapView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var savedPlaylist = false
+    /// Building the share link / poster (Share shows a spinner meanwhile).
+    @State private var sharing = false
+    /// Settings' "Include my name when sharing" — off by default; the name rides in the link.
+    @AppStorage("cabin.shareIncludesName") private var shareWithName = false
     @State private var loadingMix = false
     /// Built on appear (and when the library / selected period changes), not every `body` pass.
     @State private var recap: Recap?
@@ -175,8 +179,19 @@ struct RecapView: View {
         ToolbarItem(placement: .principal) { scopePicker }
         ToolbarItem(placement: .topBarTrailing) {
             if let recap, !recap.isEmpty {
-                Button { sharePoster(recap) } label: { Image(systemName: "square.and.arrow.up") }
-                    .accessibilityLabel("Share recap poster")
+                // Tap shares the recap link (the same web page the Mac sends), with the poster as
+                // its preview; hold for the poster image on its own.
+                Menu {
+                    Button("Share Link", systemImage: "link") { shareLink(recap) }
+                    Button("Share Image", systemImage: "photo") { sharePoster(recap) }
+                } label: {
+                    if sharing { ProgressView() } else { Image(systemName: "square.and.arrow.up") }
+                } primaryAction: {
+                    shareLink(recap)
+                }
+                .disabled(sharing)
+                .accessibilityLabel("Share recap")
+                .accessibilityHint("Shares a link to your recap page. Hold for more options.")
             }
         }
     }
@@ -1169,31 +1184,52 @@ struct RecapView: View {
     }
 
     /// Render the recap as a PNG poster and hand it to the system share sheet.
-    /// Covers load asynchronously, but `ImageRenderer` draws in one pass — so fetch the poster's
-    /// artwork first and hand it in.
     @MainActor private func sharePoster(_ recap: Recap) {
         Task { @MainActor in
-            var images: [String: PlatformImage] = [:]
-            await withTaskGroup(of: (String, PlatformImage?).self) { group in
-                for it in recap.items.prefix(RecapPoster.maxCovers) {
-                    group.addTask { (it.id, await RecapCover.loadImage(it, maxPixel: 480)) }
-                }
-                for await (id, img) in group { if let img { images[id] = img } }
-            }
-            renderPoster(recap, images: images)
+            guard let data = await posterPNG(recap) else { return }
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("cabin-recap-\(recap.periodName.replacingOccurrences(of: " ", with: "-")).png")
+            do { try data.write(to: url, options: .atomic) } catch { return }
+            PlatformShare.present([url])
         }
     }
 
-    @MainActor private func renderPoster(_ recap: Recap, images: [String: PlatformImage]) {
+    /// Share the recap *link* — the same web page the Mac's Share sends (short iCloud link, or the
+    /// self-contained one offline) — with the rendered poster as the share sheet's preview.
+    @MainActor private func shareLink(_ recap: Recap) {
+        guard !sharing else { return }
+        sharing = true
+        let name = shareWithName ? state.profile.name : ""
+        Task { @MainActor in
+            async let link = RecapShare.link(for: recap, name: name)
+            let png = await posterPNG(recap)
+            let url = await link
+            sharing = false
+            guard let url else { return }
+            #if canImport(UIKit)
+            let title = "My \(recap.periodName) on Cabin"
+            PlatformShare.present([RecapLinkItem(url: url, title: title, poster: png.flatMap { UIImage(data: $0) })])
+            #else
+            PlatformShare.present([url])
+            #endif
+        }
+    }
+
+    /// The recap poster as PNG. Covers load asynchronously, but `ImageRenderer` draws in one pass —
+    /// so fetch the poster's artwork first and hand it in.
+    @MainActor private func posterPNG(_ recap: Recap) async -> Data? {
+        var images: [String: PlatformImage] = [:]
+        await withTaskGroup(of: (String, PlatformImage?).self) { group in
+            for it in recap.items.prefix(RecapPoster.maxCovers) {
+                group.addTask { (it.id, await RecapCover.loadImage(it, maxPixel: 480)) }
+            }
+            for await (id, img) in group { if let img { images[id] = img } }
+        }
         let poster = RecapPoster(recap: recap, palette: p, profile: state.profile, images: images)
             .frame(width: RecapPoster.size.width, height: RecapPoster.size.height)
         let renderer = ImageRenderer(content: poster)
         renderer.scale = 2
-        guard let data = renderer.pngData() else { return }
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("cabin-recap-\(recap.periodName.replacingOccurrences(of: " ", with: "-")).png")
-        do { try data.write(to: url, options: .atomic) } catch { return }
-        PlatformShare.present([url])
+        return renderer.pngData()
     }
 
     private var empty: some View {
