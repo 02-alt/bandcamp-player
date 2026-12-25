@@ -2,6 +2,7 @@
 import CabinCore
 import Foundation
 import Network
+import os
 
 /// "On your Mac" on CabinCore's transfer: `TransferTrust` for keys (same Apple Account through
 /// iCloud Keychain, else a code pairing), `TransferClient` for the connection, `TransferPairing`
@@ -28,6 +29,7 @@ final class LiveMacLibraryService: MacLibraryService, @unchecked Sendable {
 
     func connect(to mac: NearbyMac) async throws -> MacConnection {
         let keys = trust.clientKeys(server: mac.id)
+        TransferLog.info("connect \(mac.name) [\(mac.id)] keys: \(keys.map(\.identity))")
         guard !keys.isEmpty else { return .needsCode }
         do {
             let client = try await TransferClient.connect(to: mac.endpoint, keys: keys, me: me)
@@ -36,13 +38,11 @@ final class LiveMacLibraryService: MacLibraryService, @unchecked Sendable {
                 return browseClient?.client
             }
             old?.close()
+            TransferLog.info("connected to \(client.server.name)")
             return .trusted
-        } catch let failure as TransferFailure where failure.code == .notTrusted {
-            return .needsCode
-        } catch TransferConnectionError.handshakeFailed(let why) where Self.isRefusal(why) {
-            // Every key was refused: not this Apple Account, and no (or a removed) pairing.
-            return .needsCode
         } catch {
+            TransferLog.error("connect failed: \(String(reflecting: error))")
+            if Self.isTrustFailure(error) { return .needsCode }
             throw MacTransferError.unreachable
         }
     }
@@ -50,18 +50,32 @@ final class LiveMacLibraryService: MacLibraryService, @unchecked Sendable {
     func pair(with mac: NearbyMac, code: String) async throws {
         let endpoint = try await Self.pairingEndpoint(of: mac.id)
         do {
-            _ = try await TransferPairing.pair(endpoint: endpoint, code: code, server: mac.id, me: me, store: trust.pairing)
-        } catch TransferConnectionError.handshakeFailed(let why) where Self.isRefusal(why) {
-            throw MacTransferError.wrongCode   // the code is the TLS key: a wrong one fails the handshake
+            let device = try await TransferPairing.pair(endpoint: endpoint, code: code, server: mac.id, me: me, store: trust.pairing)
+            TransferLog.info("paired with \(device.name) [\(device.id)]")
         } catch {
+            TransferLog.error("pair failed: \(String(reflecting: error))")
+            // The code is the TLS key: a wrong one fails the handshake.
+            if Self.isTrustFailure(error) { throw MacTransferError.wrongCode }
             throw MacTransferError.unreachable
         }
     }
 
-    /// A TLS refusal (wrong key) rather than the Mac being out of reach (timeout, refused port).
-    private static func isRefusal(_ why: String) -> Bool {
-        let w = why.lowercased()
-        return !(w.contains("timed out") || w.contains("posix") || w.contains("refused") || w.contains("unreachable"))
+    /// Whether the Mac turned the keys down rather than being out of reach. The Mac is on Bonjour
+    /// right now, so a handshake that fails any way but a timeout is a refusal: a PSK the Mac
+    /// doesn't know shows up as a TLS alert or as the Mac resetting the connection (POSIX
+    /// ECONNRESET), depending on timing. Either way the answer is the pairing code, never a
+    /// dead end.
+    static func isTrustFailure(_ error: Error) -> Bool {
+        switch error {
+        case let failure as TransferFailure:
+            return failure.code == .notTrusted
+        case TransferConnectionError.handshakeFailed(let why):
+            return !why.lowercased().contains("timed out")
+        case TransferConnectionError.insecureCipherSuite:
+            return true
+        default:
+            return false
+        }
     }
 
     /// The Mac's pairing listener (up only while it shows a code), found by its TXT id.
@@ -86,6 +100,20 @@ final class LiveMacLibraryService: MacLibraryService, @unchecked Sendable {
                 gate.run { cont.resume(throwing: MacTransferError.pairingClosed) }
             }
         }
+    }
+}
+
+/// What the transfer did, in the unified log (subsystem com.cabin.transfer) and on stderr (so
+/// `devicectl device process launch --console` shows it during device tests).
+enum TransferLog {
+    private static let logger = Logger(subsystem: "com.cabin.transfer", category: "iphone")
+    static func info(_ message: String) {
+        logger.info("\(message, privacy: .public)")
+        FileHandle.standardError.write(Data("[transfer] \(message)\n".utf8))
+    }
+    static func error(_ message: String) {
+        logger.error("\(message, privacy: .public)")
+        FileHandle.standardError.write(Data("[transfer] ERROR \(message)\n".utf8))
     }
 }
 
