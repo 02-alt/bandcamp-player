@@ -108,11 +108,13 @@ struct ProfileTab: View {
             }
             .padding(.horizontal, pageMargin)
             .padding(.top, Space.s3)
-            .padding(.bottom, Space.s7 * 2)   // clear the mini-player pinned at the sheet's bottom
+            .padding(.bottom, Space.s5)
             .frame(maxWidth: 560)              // a readable column in the iPad form sheet
             .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.hidden)
+        // QA: CABIN_SCROLL_BOTTOM=1 opens Profile scrolled to the end (mini-player clearance).
+        .defaultScrollAnchor(ProcessInfo.processInfo.environment["CABIN_SCROLL_BOTTOM"] != nil ? .bottom : .top)
         .task { await loadMonth() }
     }
 
