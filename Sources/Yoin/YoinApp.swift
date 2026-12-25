@@ -3235,7 +3235,11 @@ final class AppState: ObservableObject {
             if let first = tracks.first {
                 let meta = await Self.loadMetadata(url: first)
                 if let idx = self.albums.firstIndex(where: { $0.id == album.id }) {
-                    if let a = meta.artist { self.albums[idx].artist = a }
+                    // The album and album-artist tags, not the folder name (Apple Music swaps
+                    // ":" for "_" and truncates) or track 1's artist (a "feat." guest, or one
+                    // artist of a compilation). Those stay only as fallbacks.
+                    if let t = meta.album { self.albums[idx].title = t }
+                    if let a = meta.albumArtist ?? meta.artist { self.albums[idx].artist = a }
                     if let art = meta.artwork { self.albums[idx].artworkData = art }
                     self.persist()
                 }
@@ -3244,7 +3248,10 @@ final class AppState: ObservableObject {
         }
     }
 
-    private struct TrackMeta { var title: String?; var artist: String?; var artwork: Data? }
+    private struct TrackMeta {
+        var title: String?; var artist: String?; var artwork: Data?
+        var album: String? = nil; var albumArtist: String? = nil
+    }
 
     private static func loadMetadata(url: URL) async -> TrackMeta {
         let asset = AVURLAsset(url: url)
@@ -3253,7 +3260,19 @@ final class AppState: ObservableObject {
             AVMetadataItem.metadataItems(from: items, withKey: key, keySpace: .common).first?.stringValue
         }
         let artwork = AVMetadataItem.metadataItems(from: items, withKey: AVMetadataKey.commonKeyArtwork, keySpace: .common).first?.dataValue
-        return TrackMeta(title: str(.commonKeyTitle), artist: str(.commonKeyArtist), artwork: artwork)
+        // Album artist: iTunes `aART` (.m4a) or ID3 `TPE2` (.mp3). Not in `.commonMetadata`.
+        var albumArtist: String?
+        if let iTunes = try? await asset.loadMetadata(for: .iTunesMetadata) {
+            albumArtist = AVMetadataItem.metadataItems(from: iTunes, filteredByIdentifier: .iTunesMetadataAlbumArtist).first?.stringValue
+        }
+        if albumArtist == nil, let id3 = try? await asset.loadMetadata(for: .id3Metadata) {
+            albumArtist = AVMetadataItem.metadataItems(from: id3, filteredByIdentifier: .id3MetadataBand).first?.stringValue
+        }
+        func clean(_ s: String?) -> String? {
+            s.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
+        }
+        return TrackMeta(title: str(.commonKeyTitle), artist: str(.commonKeyArtist), artwork: artwork,
+                         album: clean(str(.commonKeyAlbumName)), albumArtist: clean(albumArtist))
     }
 }
 
