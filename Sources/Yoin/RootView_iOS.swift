@@ -457,10 +457,16 @@ struct RootView_iOS: View {
         // A new queue can start at the same index (0 → 0): check on the track, too.
         .onChange(of: player.current?.id) { _, _ in state.radioTopUpIfNeeded(on: player) }
         .sheet(isPresented: $peopleShown) {
-            PeopleSheet(tab: $peopleTab, openRecap: openRecapFromSheet)
+            // The sheet covers the tab bar's mini-player, so pin one inside it too: under the
+            // sheet's NavigationStack, not over it. A safe-area inset outside the stack never
+            // reached the pages inside, so the bar hid the Profile buttons, scroll ends and
+            // pushed pages' bottom bars; stacked, nothing can sit behind it.
+            VStack(spacing: 0) {
+                PeopleSheet(tab: $peopleTab, openRecap: openRecapFromSheet)
+                pinnedMiniBar
+            }
                 .environment(\.palette, p)
-                // The sheet covers the tab bar's mini-player, so pin one inside it too.
-                .safeAreaInset(edge: .bottom) { pinnedMiniBar }
+                .cabinPage()
                 .preferredColorScheme(state.scheme)   // sheets don't inherit the app appearance — force it
         }
         // Opening an album from inside a sheet (a most-played row, a friend-album row) closes the
@@ -862,7 +868,8 @@ struct PinnedMiniPlayer: View {
     @EnvironmentObject var player: PlayerEngine
 
     var body: some View {
-        if player.current != nil {
+        // QA: CABIN_FAKE_MINI=1 shows the bar with nothing playing (layout screenshots).
+        if player.current != nil || ProcessInfo.processInfo.environment["CABIN_FAKE_MINI"] != nil {
             // Same shape as the native tab-bar accessory: a 48pt Liquid Glass capsule inset like
             // the tab bar.
             MiniNowPlayingBar()
