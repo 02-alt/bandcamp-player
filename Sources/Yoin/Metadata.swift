@@ -164,24 +164,39 @@ struct MetadataService {
 
     // MARK: Candidates for the manual picker
 
-    func candidates(query: String) async -> [MatchCandidate] {
+    /// `mbQuery` overrides the MusicBrainz query (a fielded one for auto-matching); the manual
+    /// picker leaves it nil and searches the free text everywhere.
+    func candidates(query: String, mbQuery: String? = nil) async -> [MatchCandidate] {
         async let itunes = itunesSearch(query)   // always: covers + clean names
         var creditsProvider: [MatchCandidate]
         switch MetadataPrefs.creditsSource {
         case .discogs:      creditsProvider = await discogsSearch(query)
-        case .musicbrainz:  creditsProvider = await musicbrainzSearch(query)
+        case .musicbrainz:  creditsProvider = await musicbrainzSearch(mbQuery ?? query)
         case .auto:         creditsProvider = token != nil ? await discogsSearch(query)
-                                                           : await musicbrainzSearch(query)
+                                                           : await musicbrainzSearch(mbQuery ?? query)
         }
         return creditsProvider + (await itunes)
     }
 
-    /// One-shot enrichment: pick the best candidate and resolve full details.
+    /// One-shot enrichment: the best candidate whose title AND artist agree with the album's own
+    /// tags (`AlbumMatch`), resolved into full details. No agreeing hit → nil, nothing applied.
     func enrich(artist: String?, title: String) async -> EnrichedMeta? {
-        let query = [artist, title].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
-        let list = await candidates(query: query)
-        guard let best = list.first else { return nil }
-        return await details(for: best)
+        guard let artist, AlbumMatch.isUsableArtist(artist), !title.isEmpty else { return nil }
+        let query = "\(artist) \(title)"
+        let list = await candidates(query: query,
+                                    mbQuery: AlbumMatch.musicBrainzQuery(title: title, artist: artist))
+        let agreeing = list.filter {
+            AlbumMatch.accepts(title: $0.title, artist: $0.artist, wantTitle: title, wantArtist: artist)
+        }
+        // A credits provider's hit first (credits + ids), else an iTunes one (name + cover).
+        guard let best = agreeing.first(where: { $0.source != .itunes }) ?? agreeing.first,
+              var meta = await details(for: best) else { return nil }
+        // The cover comes from the same matched release: the chosen hit's own, or an iTunes hit
+        // that passed the same check (hi-res, rarely 404s) — never an unrelated search result.
+        if best.source != .itunes, let itunesArt = agreeing.first(where: { $0.source == .itunes })?.artworkURL {
+            meta.artworkURL = itunesArt
+        }
+        return meta
     }
 
     /// Resolve a chosen candidate into full metadata (personnel credits when possible).
@@ -199,12 +214,14 @@ struct MetadataService {
     }
 
     /// Per-track credits from whichever provider matched this album.
-    func trackCredits(for album: Album, index: Int, title: String) async -> [Credit] {
+    /// `trackCount` is the album's own track count; the by-position fallback needs it to equal
+    /// the release's.
+    func trackCredits(for album: Album, index: Int, title: String, trackCount: Int?) async -> [Credit] {
         if let id = album.discogsReleaseID, token != nil {
-            return await trackCredits(releaseID: id, index: index, title: title)
+            return await trackCredits(releaseID: id, index: index, title: title, trackCount: trackCount)
         }
         if let mbid = album.musicbrainzID {
-            return await musicbrainzTrackCredits(id: mbid, index: index, title: title)
+            return await musicbrainzTrackCredits(id: mbid, index: index, title: title, trackCount: trackCount)
         }
         return []
     }
@@ -325,7 +342,7 @@ struct MetadataService {
             musicbrainzID: id)
     }
 
-    private func musicbrainzTrackCredits(id: String, index: Int, title: String) async -> [Credit] {
+    private func musicbrainzTrackCredits(id: String, index: Int, title: String, trackCount: Int?) async -> [Credit] {
         guard var comps = URLComponents(string: "https://musicbrainz.org/ws/2/release/\(id)") else { return [] }
         comps.queryItems = [
             .init(name: "fmt", value: "json"),
@@ -334,7 +351,7 @@ struct MetadataService {
         guard let url = comps.url, let r: MBRelease = try? await Self.mbGet(url) else { return [] }
         let tracks = (r.media ?? []).flatMap { $0.tracks ?? [] }
         let entry = tracks.first { ($0.title ?? "").caseInsensitiveCompare(title) == .orderedSame }
-            ?? (index < tracks.count ? tracks[index] : nil)
+            ?? (byPosition(index, trackCount, tracks.count) ? tracks[index] : nil)
         let rels = entry?.recording?.relations ?? []
         return dedupe(rels.compactMap { mbCredit($0) })
     }
@@ -355,7 +372,7 @@ struct MetadataService {
 
     /// Per-track personnel for one track of a Discogs release (producer, vocals, etc.).
     /// Matches by title first, then by track index among the actual tracks.
-    func trackCredits(releaseID: Int, index: Int, title: String) async -> [Credit] {
+    func trackCredits(releaseID: Int, index: Int, title: String, trackCount: Int?) async -> [Credit] {
         guard let token,
               let url = URL(string: "https://api.discogs.com/releases/\(releaseID)"),
               let r: DiscogsRelease = try? await Self.get(url, discogsToken: token) else { return [] }
@@ -363,7 +380,7 @@ struct MetadataService {
         // Real tracks only (skip headings/index entries that have no position).
         let tracks = (r.tracklist ?? []).filter { !($0.position ?? "").isEmpty }
         let entry = tracks.first { ($0.title ?? "").caseInsensitiveCompare(title) == .orderedSame }
-            ?? (index < tracks.count ? tracks[index] : nil)
+            ?? (byPosition(index, trackCount, tracks.count) ? tracks[index] : nil)
 
         var credits: [Credit] = []
         if let performers = entry?.artists, !performers.isEmpty {
@@ -376,6 +393,12 @@ struct MetadataService {
     }
 
     // MARK: Helpers
+
+    /// Fall back to the track at `index` only when the release has as many tracks as the album.
+    private func byPosition(_ index: Int, _ albumCount: Int?, _ releaseCount: Int) -> Bool {
+        index >= 0 && index < releaseCount
+            && AlbumMatch.positionFallbackAllowed(albumTrackCount: albumCount, releaseTrackCount: releaseCount)
+    }
 
     /// Discogs roles can be "Producer, Mixed By" — split and tidy.
     private func prettyRole(_ role: String) -> String {
@@ -411,7 +434,7 @@ struct MetadataService {
 
     /// MusicBrainz allows ~1 request/second; serialize + space MB calls to stay under it.
     private static func mbGet<T: Decodable>(_ url: URL) async throws -> T {
-        await MBThrottle.shared.wait()
+        await MusicBrainzThrottle.shared.wait()
         return try await get(url)
     }
 
@@ -529,13 +552,3 @@ private struct MBRelease: Decodable {
     }
 }
 
-/// Serializes MusicBrainz requests to stay within its ~1 request/second limit.
-private actor MBThrottle {
-    static let shared = MBThrottle()
-    private var last = Date(timeIntervalSince1970: 0)
-    func wait() async {
-        let gap = Date().timeIntervalSince(last)
-        if gap < 1.1 { try? await Task.sleep(nanoseconds: UInt64((1.1 - gap) * 1_000_000_000)) }
-        last = Date()
-    }
-}
