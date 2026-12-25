@@ -2031,7 +2031,7 @@ final class AppState: ObservableObject {
     /// structured, documented API, no page scraping. Results are cached per artist in the
     /// persistent `ArtistLocationStore` (survives re-syncs and relaunches), so each artist is
     /// looked up at most once — ever — and the map never resets. Deduped per artist, rate-limited
-    /// by `MBThrottle`. Runs at most once per launch.
+    /// by `MusicBrainzThrottle`. Runs at most once per launch.
     func backfillArtistLocations() async {
         guard !locationBackfillDone else { return }
         let store = ArtistLocationStore.shared
@@ -2053,7 +2053,7 @@ final class AppState: ObservableObject {
     /// Resolve artist origins for an arbitrary album list (a wishlist, a friend's collection) so
     /// the collection map can plot sources beyond the owned library. Skips artists already looked
     /// up (hit or miss) in the persistent cache, so it costs nothing for artists you already own.
-    /// Rate-limited by `MBThrottle`; cancellation-safe so switching map source doesn't strand it.
+    /// Rate-limited by `MusicBrainzThrottle`; cancellation-safe so switching map source doesn't strand it.
     /// `onResolved` is called with each artist's non-empty location as soon as it's found, so a
     /// caller can geocode it right away and let map pins appear progressively instead of all at
     /// once after the whole (rate-limited) batch finishes.
@@ -4102,7 +4102,11 @@ final class AppState: ObservableObject {
                     }
                 }
                 if let idx = self.albums.firstIndex(where: { $0.id == album.id }) {
-                    if let a = meta.artist { self.albums[idx].artist = a }
+                    // The album and album-artist tags, not the folder name (Apple Music swaps
+                    // ":" for "_" and truncates) or track 1's artist (a "feat." guest, or one
+                    // artist of a compilation). Those stay only as fallbacks.
+                    if let t = meta.album { self.albums[idx].title = t }
+                    if let a = meta.albumArtist ?? meta.artist { self.albums[idx].artist = a }
                     if let art = meta.artwork { self.albums[idx].artworkData = art }
                     if let g = meta.genre { self.albums[idx].genre = g }
                     self.persist()
@@ -4204,7 +4208,10 @@ final class AppState: ObservableObject {
         }
     }
 
-    private struct TrackMeta { var title: String?; var artist: String?; var artwork: Data?; var genre: String? }
+    private struct TrackMeta {
+        var title: String?; var artist: String?; var artwork: Data?; var genre: String?
+        var album: String? = nil; var albumArtist: String? = nil
+    }
 
     private static func loadMetadata(url: URL) async -> TrackMeta {
         let asset = AVURLAsset(url: url)
@@ -4235,6 +4242,18 @@ final class AppState: ObservableObject {
             genre = AVMetadataItem.metadataItems(from: qt, filteredByIdentifier: .quickTimeMetadataGenre).first?.stringValue
         }
         genre = genre.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
-        return TrackMeta(title: str(.commonKeyTitle), artist: str(.commonKeyArtist), artwork: artwork, genre: genre)
+        // Album artist: iTunes `aART` (.m4a) or ID3 `TPE2` (.mp3). Not in `.commonMetadata`.
+        var albumArtist: String?
+        if let iTunes = try? await asset.loadMetadata(for: .iTunesMetadata) {
+            albumArtist = AVMetadataItem.metadataItems(from: iTunes, filteredByIdentifier: .iTunesMetadataAlbumArtist).first?.stringValue
+        }
+        if albumArtist == nil, let id3 = try? await asset.loadMetadata(for: .id3Metadata) {
+            albumArtist = AVMetadataItem.metadataItems(from: id3, filteredByIdentifier: .id3MetadataBand).first?.stringValue
+        }
+        func clean(_ s: String?) -> String? {
+            s.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
+        }
+        return TrackMeta(title: str(.commonKeyTitle), artist: str(.commonKeyArtist), artwork: artwork, genre: genre,
+                         album: clean(str(.commonKeyAlbumName)), albumArtist: clean(albumArtist))
     }
 }
