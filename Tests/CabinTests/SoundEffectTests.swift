@@ -1,5 +1,6 @@
 import XCTest
 import AVFoundation
+import CabinCore
 @testable import Cabin
 
 final class SoundEffectTests: XCTestCase {
