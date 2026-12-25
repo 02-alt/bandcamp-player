@@ -69,16 +69,10 @@ enum CloudSync {
     }
 
     /// The audio files backing an imported album, in play order.
-    static func audioURLs(of album: Album) -> [URL] {
-        if let tracks = album.localTracks, !tracks.isEmpty { return tracks }
-        if let u = album.url { return [u] }
-        return []
-    }
+    static func audioURLs(of album: Album) -> [URL] { PortableAlbumCodec.audioURLs(of: album) }
 
     /// Whether an imported album is a plain single-file import.
-    static func isSingleFile(_ album: Album) -> Bool {
-        album.url != nil && (album.localTracks?.isEmpty ?? true)
-    }
+    static func isSingleFile(_ album: Album) -> Bool { PortableAlbumCodec.isSingleFile(album) }
 
     // MARK: - Upload (macOS)
 
@@ -89,18 +83,14 @@ enum CloudSync {
         let recordID = CKRecord.ID(recordName: album.id.uuidString, zoneID: zoneID)
         let record = CKRecord(recordType: recordType, recordID: recordID)
 
-        // Portable metadata: strip device-specific file URLs; the downloader re-points them.
-        var portable = album
-        portable.url = nil
-        portable.localTracks = nil
-        // The cover travels as its own asset: inline it would count against CloudKit's 1 MB
-        // limit for a record's non-asset fields ("record too large" on big covers).
-        if let art = album.artworkData {
+        // Portable metadata (CabinCore): device-specific file URLs stripped, the downloader
+        // re-points them. The cover travels as its own asset: inline it would count against
+        // CloudKit's 1 MB limit for a record's non-asset fields ("record too large").
+        let portable = try PortableAlbumCodec.encode(album)
+        if let art = portable.artwork {
             record[Key.cover] = try tempAsset(for: art, ext: "img")
-            portable.artworkData = nil
         }
-        let blob = try JSONEncoder().encode(portable)
-        record[Key.metadata] = blob as NSData
+        record[Key.metadata] = portable.metadata as NSData
 
         let urls = audioURLs(of: album)
         record[Key.singleFile] = isSingleFile(album) as NSNumber
@@ -121,7 +111,7 @@ enum CloudSync {
         guard let blob = record[Key.metadata] as? Data else {
             throw CloudSyncError.malformedRecord
         }
-        var album = try JSONDecoder().decode(Album.self, from: blob)
+        var album = try PortableAlbumCodec.decode(Album.self, metadata: blob, artwork: nil, files: [], singleFile: nil)
 
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
@@ -143,14 +133,7 @@ enum CloudSync {
             written.append(dest)
         }
 
-        let single = (record[Key.singleFile] as? Bool) ?? (written.count == 1)
-        if single, let only = written.first {
-            album.url = only
-            album.localTracks = nil
-        } else {
-            album.url = nil
-            album.localTracks = written.isEmpty ? nil : written
-        }
+        PortableAlbumCodec.attach(written, singleFile: record[Key.singleFile] as? Bool, to: &album)
         album.source = .local
         return album
     }
