@@ -80,6 +80,10 @@ struct SkyPalette: Sendable {
     var mid: Color
     var outer: Color
 
+    init(core: Color, mid: Color, outer: Color) {
+        self.core = core; self.mid = mid; self.outer = outer
+    }
+
     init(_ backdrop: SetBackdrop) {
         let sky = backdrop.sky.isEmpty ? SetBackdrop.standard.sky : backdrop.sky
         func near(_ at: Double) -> Color {
