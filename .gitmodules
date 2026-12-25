@@ -1,0 +1,3 @@
+[submodule "Packages/CabinCore"]
+	path = Packages/CabinCore
+	url = https://github.com/02-alt/CabinCore.git
