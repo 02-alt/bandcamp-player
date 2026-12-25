@@ -11,6 +11,9 @@ import WebKit
 #if canImport(ZIPFoundation)
 import ZIPFoundation
 #endif
+#if os(iOS)
+import TipKit
+#endif
 
 /// Landscape disabled for now: the app is portrait-locked (Info-iOS.plist) until the landscape
 /// layouts are redone. The landscape code stays in place behind this flag — flip it (and restore
@@ -106,6 +109,17 @@ struct YoinApp: App {
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .default)
         try? session.setActive(true)
+        Self.configureTips()
+    }
+
+    /// TipKit, for the one-time hints. QA: CABIN_TIPS=reset forgets every tip shown; =show shows
+    /// them all regardless of their rules (screenshots).
+    @MainActor private static func configureTips() {
+        let hook = ProcessInfo.processInfo.environment["CABIN_TIPS"]
+        if hook == "reset" || hook == "show" { try? Tips.resetDatastore() }
+        if hook == "show" { Tips.showAllTipsForTesting() }
+        try? Tips.configure([.displayFrequency(.immediate)])
+        OnYourMacCard.migrate()
     }
 
     var body: some Scene {
