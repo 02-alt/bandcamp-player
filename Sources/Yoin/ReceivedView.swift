@@ -227,7 +227,7 @@ struct ReceivedView: View {
 
     private func stage(_ v: BloomValues, insets: EdgeInsets, width: CGFloat) -> some View {
         // The light comes out of the Dynamic Island (y ≈ 30), or the top edge without one.
-        let origin = CGPoint(x: width / 2, y: insets.top > 51 ? 30 : 0)
+        let origin = CGPoint(x: width / 2, y: insets.top > 51 ? 29.5 : 0)
         return ZStack {
             // What was on screen: the app, dimmed (the light needs something to land on).
             Color.black.opacity(0.55 * (reduceMotion ? min(1, v.cardOpacity * 3) : min(1, v.time / 0.3)))
@@ -241,13 +241,18 @@ struct ReceivedView: View {
             .blur(radius: v.cardBlur)
             .opacity(v.cardOpacity)
             if reduceMotion {
-                ProximityBloomReducedGlow(sky: .dusk, opacity: v.glowOverlay)
+                ProximityBloomReducedGlow(sky: Self.bloom.sky, opacity: v.glowOverlay)
             }
         }
         .clipped()
-        .proximityBloom(time: v.time, origin: origin, sky: .dusk, isEnabled: !reduceMotion)
+        .proximityBloom(time: v.time, origin: origin, style: Self.bloom,
+                        parameters: .init(amplitude: 14, frequency: 15, decay: 7, speed: 1500, glow: 0.8),
+                        isEnabled: !reduceMotion)
         .allowsHitTesting(false)
     }
+
+    /// Sky Grain in Dusk (colours read from CabinCore `SetBackdrop`).
+    static let bloom: ProximityBloomStyle = .skyGrain(.dusk)
 
     /// QA: CABIN_BLOOM_AT=<seconds> holds the bloom at that moment (screenshots).
     private static let freeze = ProcessInfo.processInfo.environment["CABIN_BLOOM_AT"].flatMap(Double.init)
@@ -256,7 +261,7 @@ struct ReceivedView: View {
         guard start == nil else { return }
         if FrameLog.enabled { FrameLog.shared.start(seconds: 3) }
         // Decode, read and render everything first (the shader compiles meanwhile).
-        async let compiled: Void = reduceMotion ? () : ProximityBloom.precompile(size: size)
+        async let compiled: Void = reduceMotion ? () : ProximityBloom.precompile(size: size, style: Self.bloom)
         await preload(size: size)
         _ = await compiled
         still = render(screen(insets: insets, live: false), size: size)
@@ -332,27 +337,28 @@ struct ReceivedView: View {
     }
 }
 
-/// The bloom, felt: a light tap as the edge starts to glow, soft taps rising through the ripple,
-/// and a success tap as the card settles. With Reduce Motion, only the last. UIKit feedback
+/// The bloom, felt: a light tap as the edge starts to glow, the main heavy tap as the sky light
+/// blooms (t ≈ 0.6, per the skill), two fading soft taps as it spreads, and a success tap as the
+/// card settles. With Reduce Motion, only the last. UIKit feedback
 /// generators, so the system Haptics switch (and devices without a Taptic Engine) are respected.
 @MainActor
 final class BloomHaptics {
     private let light = UIImpactFeedbackGenerator(style: .light)
+    private let heavy = UIImpactFeedbackGenerator(style: .heavy)
     private let soft = UIImpactFeedbackGenerator(style: .soft)
     private let done = UINotificationFeedbackGenerator()
 
     func prepare() {
-        light.prepare(); soft.prepare(); done.prepare()
+        light.prepare(); heavy.prepare(); soft.prepare(); done.prepare()
     }
 
     func play(reduceMotion: Bool) {
         let settle = reduceMotion ? BloomValues.reducedDuration : BloomValues.duration
         if !reduceMotion {
             at(0.02) { self.light.impactOccurred(intensity: 0.5) }          // prime: the edge glows
-            // The ring launches at 0.6 s and spreads to ~1.0 s: five soft taps, swelling.
-            for (i, t) in [0.6, 0.68, 0.76, 0.84, 0.92].enumerated() {
-                at(t) { self.soft.impactOccurred(intensity: 0.3 + 0.12 * Double(i)) }
-            }
+            at(0.6) { self.heavy.impactOccurred(intensity: 0.9) }            // bloom: the sky light peaks
+            at(0.72) { self.soft.impactOccurred(intensity: 0.45) }           // the wash spreads…
+            at(0.84) { self.soft.impactOccurred(intensity: 0.25) }           // …and fades with the grain
         }
         at(settle) { self.done.notificationOccurred(.success) }                // the card lands
     }

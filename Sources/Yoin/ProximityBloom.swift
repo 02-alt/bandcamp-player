@@ -2,9 +2,9 @@
 import SwiftUI
 import CabinCore
 
-// The proximity bloom (Sky style) behind the "Received" moment: one `.layerEffect`
+// The proximity bloom (Sky Grain style) behind the "Received" moment: one `.layerEffect`
 // (ProximityBloom.metal) plus SwiftUI tracks for the card, all from one 1.2 s timeline.
-// Timings follow Apple's NameDrop clip; the ring is the damped sine from WWDC24 10151.
+// Timings follow Apple's NameDrop clip. Sky wash + film grain only: no ring, trace or trail.
 
 /// Every animated value in the bloom, sampled from `BloomValues.timeline` at a time.
 struct BloomValues: Sendable {
@@ -22,7 +22,7 @@ struct BloomValues: Sendable {
     static var keyframes: some Keyframes<BloomValues> {
         KeyframeTrack(\.time) { LinearKeyframe(duration, duration: duration) }
         KeyframeTrack(\.wallpaperBlur) {
-            LinearKeyframe(0, duration: 0.65)   // after the ring launches, so it stays visible
+            LinearKeyframe(0, duration: 0.65)   // after the wash peaks, so it stays visible
             CubicKeyframe(14, duration: 0.2)
         }
         KeyframeTrack(\.cardOpacity) {
@@ -39,7 +39,7 @@ struct BloomValues: Sendable {
         }
     }
 
-    /// Reduce Motion: no distortion, ring or scale. A short sky glow fade and a card cross-fade.
+    /// Reduce Motion: no distortion, grain or scale. A short sky glow fade and a card cross-fade.
     @KeyframesBuilder<BloomValues>
     static var reducedKeyframes: some Keyframes<BloomValues> {
         KeyframeTrack(\.cardScale) { MoveKeyframe(1) }
@@ -94,21 +94,40 @@ struct SkyPalette: Sendable {
     static let dusk = SkyPalette(.dusk)
 }
 
+/// The bloom's look. Sky Grain is Cabin's style (from the proximity-bloom skill); only `glow` and
+/// the palette change how it looks (amplitude/frequency/decay/speed are kept for the signature).
+enum ProximityBloomStyle: Sendable {
+    case skyGrain(SkyPalette)
+
+    var sky: SkyPalette {
+        switch self { case .skyGrain(let s): s }
+    }
+
+    func maxSampleOffset(_ p: ProximityBloomParameters) -> CGFloat {
+        p.amplitude * 1.2 + 20   // 36.8 at the standard parameters (covers the prime pinch)
+    }
+
+    func shader(size: CGSize, origin: CGPoint, time: Double, _ p: ProximityBloomParameters) -> Shader {
+        let s = sky
+        return ShaderLibrary.default.proximityBloomSkyGrain(
+            .float2(size), .float2(origin), .float(time),
+            .float(p.amplitude), .float(p.frequency), .float(p.decay), .float(p.speed), .float(p.glow),
+            .color(s.core), .color(s.mid), .color(s.outer))
+    }
+}
+
 extension View {
-    /// The Sky bloom at `time` seconds. `origin` defaults to the top centre; on a Dynamic Island
-    /// iPhone pass y ≈ 30 pt so the light comes out of the Island.
-    func proximityBloom(time: Double, origin: CGPoint? = nil, sky: SkyPalette = .dusk,
+    /// The bloom at `time` seconds. `origin` defaults to the top centre; on a Dynamic Island
+    /// iPhone pass y ≈ 29.5 pt so the light comes out of the Island.
+    func proximityBloom(time: Double, origin: CGPoint? = nil, style: ProximityBloomStyle = .skyGrain(.dusk),
                         parameters p: ProximityBloomParameters = .standard,
                         isEnabled: Bool = true) -> some View {
         let active = isEnabled && time > 0 && time < BloomValues.duration
-        let maxOffset = p.amplitude * 1.2 + 20
+        let maxOffset = style.maxSampleOffset(p)
         return visualEffect { content, proxy in
             let o = origin ?? CGPoint(x: proxy.size.width / 2, y: 0)
             return content.layerEffect(
-                ShaderLibrary.default.proximityBloomSky(
-                    .float2(proxy.size), .float2(o), .float(time),
-                    .float(p.amplitude), .float(p.frequency), .float(p.decay), .float(p.speed), .float(p.glow),
-                    .color(sky.core), .color(sky.mid), .color(sky.outer)),
+                style.shader(size: proxy.size, origin: o, time: time, p),
                 maxSampleOffset: CGSize(width: maxOffset, height: maxOffset),
                 isEnabled: active)
         }
@@ -117,13 +136,9 @@ extension View {
 
 enum ProximityBloom {
     /// Build the shader once before the first bloom, or the first frames can stutter.
-    static func precompile(size: CGSize, sky: SkyPalette = .dusk) async {
-        let p = ProximityBloomParameters.standard
-        _ = try? await ShaderLibrary.default.proximityBloomSky(
-            .float2(size), .float2(CGPoint(x: size.width / 2, y: 0)), .float(0),
-            .float(p.amplitude), .float(p.frequency), .float(p.decay), .float(p.speed), .float(p.glow),
-            .color(sky.core), .color(sky.mid), .color(sky.outer)
-        ).compile(as: .layerEffect)
+    static func precompile(size: CGSize, style: ProximityBloomStyle = .skyGrain(.dusk)) async {
+        _ = try? await style.shader(size: size, origin: CGPoint(x: size.width / 2, y: 0), time: 0, .standard)
+            .compile(as: .layerEffect)
     }
 }
 
