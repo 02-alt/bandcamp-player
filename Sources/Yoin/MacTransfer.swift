@@ -144,7 +144,16 @@ final class MacTransfer: ObservableObject {
         guard let mac, session == .connected, libraryLoad != .loading else { return }
         libraryLoad = .loading
         do {
-            let lib = try await service.library(of: mac)
+            var lib = try await service.library(of: mac)
+            // Only what the Mac imported: Bandcamp albums already reach this iPhone through
+            // Bandcamp. Playlists keep only the albums that remain (and go if none do).
+            lib.albums.removeAll(where: \.isBandcamp)
+            let kept = Set(lib.albums.map(\.id))
+            lib.playlists = lib.playlists.compactMap { pl in
+                var pl = pl
+                pl.albumIDs = pl.albumIDs.filter(kept.contains)
+                return pl.albumIDs.isEmpty ? nil : pl
+            }
             library = lib
             libraryLoad = .loaded
             refreshMatches(local: local)

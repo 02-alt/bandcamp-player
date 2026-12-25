@@ -98,15 +98,18 @@ struct CabinBackground: View {
     @Environment(\.palette) private var p
     var album: Album? = nil
     var themed: Bool = true
+    /// Already read (Received loads both before it shows): drawn from the first frame.
+    var wash: CoverWash? = nil
+    var art: PlatformImage? = nil
     @State private var ownWash: CoverWash?
 
     var body: some View {
         let subject = album ?? state.nowPlayingAlbum
         let followsPlayer = album == nil || album?.id == state.nowPlayingAlbumID
-        let wash = followsPlayer ? state.coverWash : ownWash
+        let wash = followsPlayer ? state.coverWash : (ownWash ?? self.wash)
         AmbientBackground(palette: p, wash: wash, themed: themed,
                           showsSkin: AlbumTheme.hasBackground(subject)) {
-            if let subject { AlbumArt(album: subject, corner: 0) }
+            if let subject { AlbumArt(album: subject, corner: 0, image: art) }
         } skin: {
             AlbumTheme.background(for: subject, colors: wash?.skin ?? [])
         }
