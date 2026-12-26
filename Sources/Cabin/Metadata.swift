@@ -258,7 +258,7 @@ struct MetadataService {
         }.filter { !$0.title.isEmpty }
     }
 
-    private func musicbrainzRelease(id: String, fallback c: MatchCandidate) async -> EnrichedMeta? {
+    func musicbrainzRelease(id: String, fallback c: MatchCandidate) async -> EnrichedMeta? {
         guard var comps = URLComponents(string: "https://musicbrainz.org/ws/2/release/\(id)") else { return nil }
         comps.queryItems = [
             .init(name: "fmt", value: "json"),

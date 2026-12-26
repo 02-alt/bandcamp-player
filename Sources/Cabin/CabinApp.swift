@@ -4061,6 +4061,7 @@ final class AppState: ObservableObject {
                 if let g = meta.genre { self.albums[idx].genre = g }
                 self.persist()
             }
+            await self.captureMatchIDs(albumID: album.id, files: [local])
             // Done as far as the overlay goes once the cover's in; web enrichment carries on.
             if orbit { self.activityItemDone(success: true) }
             await self.enrich(albumID: album.id)
@@ -4116,6 +4117,7 @@ final class AppState: ObservableObject {
                     self.persist()
                 }
             }
+            await self.captureMatchIDs(albumID: album.id, files: tracks)
             if orbit { self.activityItemDone(success: true) }
             await self.enrich(albumID: album.id)
         }
