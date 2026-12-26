@@ -342,6 +342,10 @@ struct CabinApp: App {
                 .keyboardShortcut("n", modifiers: .command)
                 Button("Import Files or Folder…") { state.pickAndImport() }
                     .keyboardShortcut("o", modifiers: .command)
+                Divider()
+                Button("Send to iPhone…") { TransferHost.shared.send(albums: TransferHost.shared.pushCandidates) }
+                    .keyboardShortcut("i", modifiers: [.command, .shift])
+                    .disabled(TransferHost.shared.pushCandidates.isEmpty)
             }
             // Edit ▸ Find.
             CommandGroup(after: .textEditing) {
