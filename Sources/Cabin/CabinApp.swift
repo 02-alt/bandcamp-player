@@ -228,6 +228,10 @@ struct CabinApp: App {
                     case "search": state.searchOpen = true; state.searchQuery = ProcessInfo.processInfo.environment["CABIN_QUERY"] ?? "carrot"
                     default: break
                     }
+                    // QA hook: CABIN_FIXMATCH=1 (with CABIN_SCREEN=album) opens that album's Fix Match sheet.
+                    if ProcessInfo.processInfo.environment["CABIN_FIXMATCH"] == "1", let id = state.openedAlbumID {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { state.openFixMatch(id) }
+                    }
                     state.runZoomHook()
                     // QA hook: CABIN_AUTOPLAY=1 starts the first album playing (benches under playback);
                     // CABIN_AUTOPLAY_DELAY=<s> waits first (to record the idle player growing into the full one).

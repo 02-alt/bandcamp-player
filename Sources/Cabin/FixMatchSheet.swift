@@ -145,7 +145,8 @@ struct FixMatchSheet: View {
         guard !q.isEmpty else { return }
         searching = true
         async let discogs = MetadataService().discogsCandidates(q)
-        let scored = await ReleaseMatcher().candidates(query: q, local: local)
+        let scored = await ReleaseMatcher().candidates(query: q, local: local,
+                                                       ids: album?.matchIDs ?? AlbumIdentifiers())
         var out = scored.map(FixMatchOption.init(scored:))
         out += (await discogs).map(FixMatchOption.init(discogs:))
         options = out
