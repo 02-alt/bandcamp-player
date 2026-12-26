@@ -4136,6 +4136,8 @@ final class AppState: ObservableObject {
 
     /// Whether the "Send to iPhone" picker sheet is open.
     @Published var cloudSendOpen = false
+    /// The album whose Fix Match sheet is open (RootView presents it).
+    @Published var fixMatchRequest: FixMatchRequest?
     /// Imported albums that have been sent to iCloud (drives per-album state in the picker).
     @Published var cloudUploadedIDs: Set<UUID> = []
     /// Imported albums currently uploading (drives per-row progress).
@@ -4183,6 +4185,48 @@ final class AppState: ObservableObject {
     /// Send every imported album not yet on iCloud.
     @MainActor
     func cloudSendAll() { for a in sendableAlbums where !cloudUploadedIDs.contains(a.id) { cloudSend(a) } }
+
+    /// "Reset to File Tags": put an imported album back to what its files say (album and
+    /// album-artist tags, folder name and track artist as fallbacks, embedded cover, genre) and
+    /// drop everything a match added. Undoable through history.
+    func resetToFileTags(albumID: UUID) {
+        guard let album = albums.first(where: { $0.id == albumID }), album.canResetToFileTags else { return }
+        let files = album.localTracks ?? album.url.map { [$0] } ?? []
+        guard let first = files.first else { return }
+        Task { @MainActor in
+            var meta = await Self.loadMetadata(url: first)
+            if meta.artwork == nil {
+                for f in files.dropFirst().prefix(6) {
+                    if let art = await Self.loadMetadata(url: f).artwork { meta.artwork = art; break }
+                }
+            }
+            guard let i = self.albums.firstIndex(where: { $0.id == albumID }) else { return }
+            self.recordHistory("Reset to file tags", forAlbumAt: i)
+            var a = self.albums[i]
+            if a.localTracks == nil {
+                // A single imported file: named after its track, like importFile does.
+                let parsed = FilenameCleaner.parse(first.deletingPathExtension().lastPathComponent)
+                a.title = meta.title ?? parsed.title
+                a.artist = meta.artist ?? parsed.artist ?? "Unknown Artist"
+            } else {
+                a.title = meta.album ?? first.deletingLastPathComponent().lastPathComponent
+                a.artist = meta.albumArtist ?? meta.artist ?? "Unknown Artist"
+            }
+            a.artworkData = meta.artwork
+            a.artworkURL = nil
+            a.genre = meta.genre
+            a.year = ""
+            a.label = nil
+            a.credits = nil
+            a.trackCredits = nil
+            a.geniusCredits = nil
+            a.discogsReleaseID = nil
+            a.musicbrainzID = nil
+            a.needsMatch = nil
+            self.albums[i] = a
+            self.persist()
+        }
+    }
 
     /// Re-read embedded cover art from already-imported local albums. Because import now has
     /// an iTunes-keyspace fallback, files that showed no cover on an earlier import can be
