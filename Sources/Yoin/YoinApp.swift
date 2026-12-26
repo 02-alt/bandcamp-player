@@ -133,6 +133,8 @@ struct YoinApp: App {
                     // Feed the now-playing album's genre to the EQ "Auto" preset.
                     player.currentGenre = { [weak state] in state?.nowPlayingAlbum?.genre }
                     if player.vinylCrackle { player.applyCrackle() }
+                    // Pick up where you left off: last queue, paused at the saved moment.
+                    state.restoreResumePoint(on: player)
                     if WhatsNew.shouldAutoShow() { state.showWhatsNew = true }
                     // Show last month's listening receipt once, at the start of a new month.
                     else if let m = MonthlyReceipt.shouldAutoShow() { state.receiptMonth = m }
@@ -1116,6 +1118,57 @@ final class AppState: ObservableObject {
             } else {
                 player.play(tracks, startAt: min(max(0, startAt), max(0, tracks.count - 1)))
             }
+        }
+    }
+
+    // MARK: - Resume (pick up where you left off)
+
+    /// An album a saved queue can come back to: the library, or the wishlist (previews).
+    private func resumableAlbum(_ id: UUID) -> Album? {
+        album(id: id) ?? wishlist.first { $0.id == id }
+    }
+
+    /// On launch: put last session's queue back in the player, paused at the saved moment, so
+    /// the mini player shows it and Play picks up there. Never plays on its own. Songs from
+    /// albums that are gone are dropped; if nothing playable is left, the saved point is cleared.
+    func restoreResumePoint(on player: PlayerEngine) {
+        player.resumeContextAlbumID = { [weak self] in self?.nowPlayingAlbumID }
+        player.refreshRestoredQueue = { [weak self] queue in await self?.refreshedLinks(queue) ?? queue }
+        guard let point = ResumePoint.load() else { return }
+        Task {
+            // Saved pages / local files are instant; an album with nothing saved is fetched.
+            var lists: [UUID: [Track]] = [:]
+            var missing: [Album] = []
+            for id in Set(point.queue.map(\.albumID)) {
+                guard let a = resumableAlbum(id) else { continue }
+                if let t = cachedTracks(for: a), !t.isEmpty { lists[id] = t } else { missing.append(a) }
+            }
+            for a in missing { let t = await resolveTracks(for: a); if !t.isEmpty { lists[a.id] = t } }
+            // The user started something meanwhile: theirs wins.
+            guard player.queue.isEmpty, player.loadingAlbumID == nil else { return }
+            guard let r = point.restore(tracks: { lists[$0] }, title: { $0.title }) else {
+                ResumePoint.clear(); return
+            }
+            if let ctx = point.contextAlbumID, resumableAlbum(ctx) != nil { nowPlayingAlbumID = ctx }
+            else if nowPlayingAlbumID == nil { nowPlayingAlbumID = r.queue[r.index].albumID }
+            player.restore(r.queue, at: r.index, time: r.time, stale: true)
+        }
+    }
+
+    /// Fresh stream links for a restored queue: albums whose page came from disk are re-resolved
+    /// (in parallel); everything else is returned as is. Same tracks, same ids.
+    private func refreshedLinks(_ queue: [Track]) async -> [Track] {
+        let stale = Set(queue.compactMap(\.albumID)).compactMap(resumableAlbum).filter(isStalePage)
+        guard !stale.isEmpty else { return queue }
+        var fresh: [UUID: [Track]] = [:]
+        await withTaskGroup(of: (UUID, [Track]).self) { group in
+            for a in stale { group.addTask { (a.id, await self.resolveTracks(for: a)) } }
+            for await (id, tracks) in group { fresh[id] = tracks }
+        }
+        return queue.map { t in
+            guard let a = t.albumID, let i = t.trackIndex, let list = fresh[a],
+                  list.indices.contains(i), list[i].title == t.title else { return t }
+            var n = t; n.streamURL = list[i].streamURL; return n
         }
     }
 
