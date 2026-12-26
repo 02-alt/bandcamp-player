@@ -145,6 +145,7 @@ func albumMenuItems(for album: Album, state: AppState, player: PlayerEngine,
             TransferHost.shared.send(albums: [album.id])
         })
     }
+    if let share = shareMenuItem(for: [album], state: state) { items.append(share) }
     items.append(contentsOf: trailingActions)
     items.append(AppMenuItem(title: "Select", systemImage: "checkmark.circle") {
         state.screen = .grid
@@ -476,6 +477,7 @@ private func selectionMenuItems(_ ids: Set<UUID>, state: AppState) -> [AppMenuIt
             TransferHost.shared.send(albums: members.map(\.id))
         })
     }
+    if let share = shareMenuItem(for: members, state: state) { items.append(share) }
     // Re-read embedded cover art — useful for imports that came in without a cover.
     if members.contains(where: { $0.source == .local && ($0.hasLocalFiles || $0.url != nil) }) {
         items.append(AppMenuItem(title: "Re-scan Artwork", systemImage: "photo") {
