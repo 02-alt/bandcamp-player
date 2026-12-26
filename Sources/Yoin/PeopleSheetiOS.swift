@@ -13,6 +13,7 @@ struct PeopleSheet: View {
     @EnvironmentObject var state: AppState
     @Environment(\.palette) private var p
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @State private var selectedFriend: Friend?
     /// QA hook (YOIN_TAB=settings-page|settings-about): push Settings (and About) as the sheet
     /// opens, for screenshots.
@@ -45,8 +46,15 @@ struct PeopleSheet: View {
                         Text(friendsWithNews > 0 ? "Friends •" : "Friends").tag(PeopleTab.friends)
                     }
                     .pickerStyle(.segmented)
-                    .frame(width: 220)
+                    .frame(width: tab == .friends && state.isConnected ? 180 : 220)
                     .accessibilityLabel(friendsWithNews > 0 ? "Profile or Friends, \(friendsWithNews) with new music" : "Profile or Friends")
+                }
+                if tab == .friends, state.isConnected {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(action: findFans) { Image(systemName: "person.badge.plus") }
+                            .accessibilityLabel("Find fans to follow")
+                            .accessibilityHint("Opens your Bandcamp following page")
+                    }
                 }
                 ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
             }
@@ -54,6 +62,17 @@ struct PeopleSheet: View {
             .navigationDestination(isPresented: $qaSettings) { SettingsView() }
         }
         .environment(\.palette, p)
+        .tint(p.accent)
+    }
+
+    /// Following happens on Bandcamp: open your own "following" page there (or Bandcamp itself).
+    private func findFans() {
+        Task {
+            var url = URL(string: "https://bandcamp.com")!
+            if let id = state.identity, let name = try? await BandcampClient(identity: id).username(),
+               let u = URL(string: "https://bandcamp.com/\(name)/following/fans") { url = u }
+            openURL(url)
+        }
     }
 }
 
@@ -228,10 +247,14 @@ struct ProfileLinkRow: View {
     let systemImage: String
     var subtitle: String?
     var value: String?
+    /// The trailing symbol: the chevron, or `arrow.up.right` for a link that leaves the app.
+    var trailing: String
     @Environment(\.palette) private var p
 
-    init(_ title: String, systemImage: String, subtitle: String? = nil, value: String? = nil) {
+    init(_ title: String, systemImage: String, subtitle: String? = nil, value: String? = nil,
+         trailing: String = "chevron.right") {
         self.title = title; self.systemImage = systemImage; self.subtitle = subtitle; self.value = value
+        self.trailing = trailing
     }
 
     var body: some View {
@@ -248,7 +271,7 @@ struct ProfileLinkRow: View {
             }
             Spacer(minLength: Space.s2)
             if let value { Text(value).foregroundStyle(p.muted).lineLimit(1) }
-            Image(systemName: "chevron.right")
+            Image(systemName: trailing)
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(p.muted2)
                 .accessibilityHidden(true)

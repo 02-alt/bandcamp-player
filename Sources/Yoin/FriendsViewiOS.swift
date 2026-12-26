@@ -57,12 +57,14 @@ struct OwnersMacaron: View {
 
 // MARK: - Friends browser
 
-/// The Friends half of the people sheet: the fans you follow, those with new music first (under
-/// their own heading), the rest below. Pushes a friend's page onto the sheet's navigation stack.
+/// The Friends half of the people sheet, as a native inset-grouped list: the fans you follow, those
+/// with new music first, a system search field, and clear empty states. Pushes a friend's page
+/// onto the sheet's navigation stack.
 struct FriendsList: View {
     @Binding var selectedFriend: Friend?
     @EnvironmentObject var state: AppState
     @Environment(\.palette) private var p
+    @State private var query = ""
 
     var body: some View {
         content
@@ -82,10 +84,10 @@ struct FriendsList: View {
         } else if state.friends.isEmpty {
             switch state.friendsLoad {
             case .loading:
-                List(0..<8, id: \.self) { _ in
-                    FriendSkeletonRow().listRowBackground(Color.clear).listRowSeparator(.hidden)
+                List {
+                    Section { ForEach(0..<6, id: \.self) { _ in FriendSkeletonRow() } }
                 }
-                .listStyle(.plain).scrollContentBackground(.hidden)
+                .listStyle(.insetGrouped).scrollContentBackground(.hidden)
             case .failed(let msg):
                 ContentUnavailableView("Couldn’t load friends", systemImage: "person.2.slash",
                                        description: Text(msg))
@@ -94,69 +96,73 @@ struct FriendsList: View {
                                        description: Text("Follow fans on Bandcamp to see their collections here."))
             }
         } else {
-            let fresh = state.friends.filter { state.friendHasNew($0.id) }
-            let rest = state.friends.filter { !state.friendHasNew($0.id) }
+            let shown = filtered
+            let fresh = shown.filter { state.friendHasNew($0.id) }
+            let rest = shown.filter { !state.friendHasNew($0.id) }
             List {
                 if !fresh.isEmpty {
-                    Section { rows(fresh) } header: { if !rest.isEmpty { header("With New Music") } }
+                    Section { rows(fresh) } header: { ProfileSectionHeader("New music") }
                 }
-                Section { rows(rest) } header: { if !fresh.isEmpty, !rest.isEmpty { header("Up to Date") } }
+                if !rest.isEmpty {
+                    Section { rows(rest) } header: { ProfileSectionHeader("Following") }
+                }
             }
-            .listStyle(.plain)
+            .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
-            // Clear the mini-player pinned at the sheet's bottom edge so the last row isn't hidden.
-            .contentMargins(.bottom, Space.s7 * 2, for: .scrollContent)
+            .tint(p.accent)
+            .searchable(text: $query, prompt: "Search friends")
+            .overlay {
+                if shown.isEmpty { ContentUnavailableView.search(text: query) }
+            }
             .refreshable { await state.syncFriends(force: true) }
         }
     }
 
-    private func header(_ title: String) -> some View {
-        Text(title).font(.uiSubheadline.weight(.semibold)).foregroundStyle(p.muted2)
-            .textCase(nil)
-            .accessibilityAddTraits(.isHeader)
+    private var filtered: [Friend] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return state.friends }
+        return state.friends.filter {
+            $0.name.localizedCaseInsensitiveContains(q) || ($0.location?.localizedCaseInsensitiveContains(q) ?? false)
+        }
     }
 
     private func rows(_ friends: [Friend]) -> some View {
         ForEach(friends) { friend in
-            // Programmatic push so the whole card (chevron included) is one tap target,
-            // instead of a NavigationLink whose disclosure arrow sits outside the card.
+            // A Button (programmatic push) so the whole row is the tap target, with the row's own
+            // system highlight.
             Button { selectedFriend = friend } label: { friendRow(friend) }
-                .buttonStyle(.plain)
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 4, leading: Space.s4, bottom: 4, trailing: Space.s4))
         }
     }
 
     @ViewBuilder private func friendRow(_ friend: Friend) -> some View {
         let newCount = state.friendNewKeys(friend.id).count
-        HStack(spacing: Space.s4) {
-            Avatar(friend: friend, size: 48)
-                // Accent dot when this friend has added music since you last looked.
+        HStack(spacing: 12) {
+            Avatar(friend: friend, size: 40)
+                // A dot (the accent, which is the text colour) when they've added music.
                 .overlay(alignment: .topTrailing) {
                     if newCount > 0 {
-                        Circle().fill(p.accent).frame(width: 13, height: 13)
+                        Circle().fill(p.accent).frame(width: 11, height: 11)
                             .overlay(Circle().strokeBorder(p.page, lineWidth: 2))
                             .offset(x: 2, y: -2)
                     }
                 }
             VStack(alignment: .leading, spacing: 2) {
-                Text(friend.name).scaledFont(17, weight: .semibold)
-                    .foregroundStyle(p.text).lineLimit(1)
+                Text(friend.name).font(.uiBody).foregroundStyle(p.text).lineLimit(1)
                 if newCount > 0 {
-                    Text("\(newCount) new record\(newCount == 1 ? "" : "s")")
-                        .scaledFont(14, weight: .medium).foregroundStyle(p.accent).lineLimit(1)
+                    Text(newCount == 1 ? "1 new record" : "\(newCount) new records")
+                        .font(.uiSubheadline.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
                 } else if let loc = friend.location {
-                    Text(loc).scaledFont(14).foregroundStyle(p.muted).lineLimit(1)
+                    Text(loc).font(.uiSubheadline).foregroundStyle(p.muted).lineLimit(1)
                 }
             }
-            Spacer(minLength: 0)
-            Image(systemName: "chevron.right").scaledFont(14, weight: .semibold)
-                .foregroundStyle(p.muted2)
+            Spacer(minLength: Space.s2)
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold)).foregroundStyle(p.muted2)
+                .accessibilityHidden(true)
         }
-        .padding(Space.s3)
         .contentShape(Rectangle())
-        .cardSurface(18)   // the shared page card (raised white in white mode), matching the album rows
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Opens their profile")
     }
 }
 
@@ -180,106 +186,252 @@ struct FriendSkeletonRow: View {
     }
 }
 
+/// A friend's profile, the same shape as yours: the horizontal header (photo, name, where they are and
+/// how many albums), their music (Collection with what you share, Wishlist), what they added lately
+/// as a grid, and the way out to their Bandcamp page on its own.
 struct FriendDetailView: View {
     let friend: Friend
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
     @Environment(\.openURL) private var openURL
-    @State private var wishlist = false
-    /// External (not-owned) album to push. Driven programmatically so the *whole* row is one tap
-    /// target — a NavigationLink-in-label inside a List only navigates from the disclosure arrow.
+    /// Collection or Wishlist, pushed programmatically (so leaving the page, not drilling in, is
+    /// what marks their new music as seen).
+    @State private var list: FriendList?
+    /// External (not-owned) album to push.
+    @State private var route: ExternalRoute?
+
+    enum FriendList: String, Identifiable, Hashable { case collection, wishlist; var id: String { rawValue } }
+
+    private var collection: AppState.FriendItems { state.friendItems(friend, wishlist: false) }
+    private var wishlist: AppState.FriendItems { state.friendItems(friend, wishlist: true) }
+
+    var body: some View {
+        List {
+            Section { header }
+
+            Section {
+                Button { list = .collection } label: {
+                    ProfileLinkRow("Collection", systemImage: "square.stack", subtitle: collectionStats,
+                                   value: newCount > 0 ? "\(newCount) new" : nil)
+                }
+                Button { list = .wishlist } label: {
+                    ProfileLinkRow("Wishlist", systemImage: "heart", subtitle: count(wishlist))
+                }
+            } header: { ProfileSectionHeader("Their music") }
+
+            latest
+
+            if let url = friend.profileURL.flatMap(URL.init(string:)) {
+                Section {
+                    Button { openURL(url) } label: {
+                        ProfileLinkRow("View on Bandcamp", systemImage: "safari", trailing: "arrow.up.right")
+                    }
+                } footer: {
+                    Text("Follow or unfollow \(friend.name) on their Bandcamp page.")
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .tint(p.accent)
+        .cabinPage()
+        .navigationTitle(friend.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(item: $list) { kind in
+            FriendAlbumsPage(friend: friend, wishlist: kind == .wishlist).environment(\.palette, p)
+        }
+        .navigationDestination(item: $route) { r in
+            ExternalAlbumDetailView(album: r.album, note: "In \(friend.name)'s library")
+                .environment(\.palette, p)
+        }
+        .task {
+            state.startFriendList(friend, wishlist: false)
+            state.startFriendList(friend, wishlist: true)
+        }
+        .onDisappear { if list == nil, route == nil { state.markFriendSeen(friend.id) } }   // shown = seen
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack(spacing: 14) {
+            Avatar(friend: friend, size: 60).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(friend.name).font(.uiTitle3.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
+                ViewThatFits(in: .horizontal) {
+                    Text(([friend.location] + [albumsStat]).compactMap { $0 }.joined(separator: " · ")).lineLimit(1)
+                    if let albumsStat { Text(albumsStat) }
+                }
+                .font(.uiSubheadline).foregroundStyle(p.muted)
+            }
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var albumsStat: String? { count(collection) }
+
+    // MARK: Stats
+
+    /// "20 albums", "20+ albums" while there are more pages, nil before the first page.
+    private func count(_ items: AppState.FriendItems) -> String? {
+        guard !items.albums.isEmpty else { return nil }
+        let n = items.albums.count
+        return "\(n.formatted())\(items.reachedEnd ? "" : "+") \(n == 1 && items.reachedEnd ? "album" : "albums")"
+    }
+
+    private var common: Int {
+        collection.albums.filter { state.libraryAlbum(forBandcampURL: $0.bandcampItemURL) != nil }.count
+    }
+    private var newCount: Int { state.friendNewKeys(friend.id).count }
+
+    /// The Collection row's subtitle: what you share with them.
+    private var collectionStats: String? {
+        guard !collection.albums.isEmpty else { return nil }
+        let c = common
+        return c == 0 ? "None in common yet" : "\(c.formatted()) in common"
+    }
+
+    // MARK: Latest
+
+    /// What they added in the last couple of days, else their newest six, as a cover grid.
+    @ViewBuilder private var latest: some View {
+        let recent = collection.albums.filter { state.albumRecentlyAdded($0, friendID: friend.id) }
+        let shown = Array((recent.isEmpty ? collection.albums : recent).prefix(6))
+        if !shown.isEmpty {
+            Section {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 3),
+                          spacing: 14) {
+                    ForEach(shown) { album in
+                        FriendAlbumTile(album: album, friend: friend, open: { open(album) })
+                    }
+                }
+                .padding(.vertical, 6)
+            } header: { ProfileSectionHeader(recent.isEmpty ? "Latest" : "Recently added") }
+        } else if collection.loading || !collection.started {
+            Section { ProgressView().frame(maxWidth: .infinity).padding(.vertical, Space.s3) }
+        } else if let msg = collection.failed {
+            Section { Text(msg).font(.uiSubheadline).foregroundStyle(p.muted) }
+        }
+    }
+
+    private func open(_ album: Album) {
+        if let owned = state.libraryAlbum(forBandcampURL: album.bandcampItemURL) {
+            state.openedAlbumID = owned.id   // opens under the sheet, which closes itself
+        } else {
+            route = ExternalRoute(album: album)
+        }
+    }
+}
+
+/// One cover in a friend's "Recently added" grid: square art, title, artist.
+private struct FriendAlbumTile: View {
+    let album: Album
+    let friend: Friend
+    let open: () -> Void
+    @EnvironmentObject var state: AppState
+    @EnvironmentObject var player: PlayerEngine
+    @Environment(\.palette) private var p
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        Button(action: open) {
+            VStack(alignment: .leading, spacing: 4) {
+                AlbumArt(album: album, corner: Radius.thumb)
+                    .aspectRatio(1, contentMode: .fit)
+                Text(album.title).font(.uiCaption.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
+                Text(album.artist).font(.uiCaption).foregroundStyle(p.muted).lineLimit(1)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(album.title), \(album.artist)")
+        .contextMenu {
+            Button { state.play(album, on: player) } label: { Label("Play", systemImage: "play.fill") }
+            if let u = album.bandcampItemURL.flatMap(URL.init(string:)) {
+                Button { openURL(u) } label: { Label("Open on Bandcamp", systemImage: "safari") }
+            }
+        }
+    }
+}
+
+/// A friend's whole Collection or Wishlist: a searchable inset-grouped list, recent additions first.
+struct FriendAlbumsPage: View {
+    let friend: Friend
+    let wishlist: Bool
+    @EnvironmentObject var state: AppState
+    @Environment(\.palette) private var p
+    @State private var query = ""
     @State private var route: ExternalRoute?
 
     private var items: AppState.FriendItems { state.friendItems(friend, wishlist: wishlist) }
 
+    private var shown: [Album] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return items.albums }
+        return items.albums.filter { $0.title.localizedCaseInsensitiveContains(q) || $0.artist.localizedCaseInsensitiveContains(q) }
+    }
+
     var body: some View {
         List {
-            Section {
-                VStack(spacing: Space.s3) {
-                    Avatar(friend: friend, size: 88)
-                    Text(friend.name).scaledFont(22, weight: .bold).foregroundStyle(p.text)
-                    if let loc = friend.location {
-                        Text(loc).scaledFont(14).foregroundStyle(p.muted)
-                    }
-                    Picker("", selection: $wishlist) {
-                        Text("Collection").tag(false)
-                        Text("Wishlist").tag(true)
-                    }
-                    .pickerStyle(.segmented)
-                    .padding(.top, Space.s2)
-                }
-                .frame(maxWidth: .infinity)
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-            }
-
             if let msg = items.failed, items.albums.isEmpty {
-                Text(msg).scaledFont(14).foregroundStyle(p.muted).listRowBackground(Color.clear)
+                Section { Text(msg).font(.uiSubheadline).foregroundStyle(p.muted) }
             } else if items.albums.isEmpty && (items.loading || !items.started) {
-                ForEach(0..<6, id: \.self) { _ in
-                    AlbumSkeletonRow().listRowBackground(Color.clear).listRowSeparator(.hidden)
-                }
-            } else if items.albums.isEmpty {
-                ContentUnavailableView(wishlist ? "No wishlist items" : "No collection items",
-                                       systemImage: wishlist ? "heart" : "square.stack")
-                    .listRowBackground(Color.clear)
+                Section { ForEach(0..<6, id: \.self) { _ in AlbumSkeletonRow() } }
             } else {
-                // Collection: surface what this friend added since you last looked in a
-                // "Recently added" section, then the rest below a header. (Wishlist stays flat.)
-                let recent = wishlist ? [] : items.albums.filter { state.albumRecentlyAdded($0, friendID: friend.id) }
+                let all = shown
+                let recent = wishlist ? [] : all.filter { state.albumRecentlyAdded($0, friendID: friend.id) }
+                let rest = all.filter { a in !recent.contains { $0.id == a.id } }
                 if !recent.isEmpty {
-                    let rest = items.albums.filter { !state.albumRecentlyAdded($0, friendID: friend.id) }
-                    Section { ForEach(recent) { albumRow($0) } }
-                        header: { sectionHeader("Recently added") }
-                    if !rest.isEmpty {
-                        Section { ForEach(rest) { albumRow($0) } }
-                            header: { sectionHeader("Rest of the collection") }
-                    }
-                } else {
-                    ForEach(items.albums) { albumRow($0) }
+                    Section { ForEach(recent) { row($0) } } header: { ProfileSectionHeader("Recently added") }
                 }
-                if !items.reachedEnd {
-                    Button {
-                        Task { await state.loadMoreFriend(friend, wishlist: wishlist) }
-                    } label: {
-                        HStack { Spacer()
-                            if items.loading { ProgressView() } else { Text("Load more").scaledFont(15, weight: .semibold) }
-                            Spacer() }
+                if !rest.isEmpty {
+                    Section { ForEach(rest) { row($0) } } header: {
+                        if !recent.isEmpty { ProfileSectionHeader("Rest of the collection") }
                     }
-                    .disabled(items.loading)
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
+                }
+                if query.isEmpty, !items.reachedEnd {
+                    Section {
+                        Button {
+                            Task { await state.loadMoreFriend(friend, wishlist: wishlist) }
+                        } label: {
+                            HStack {
+                                Text("Load more").foregroundStyle(p.text)
+                                Spacer()
+                                if items.loading { ProgressView() }
+                            }
+                        }
+                        .disabled(items.loading)
+                    }
                 }
             }
         }
-        .listStyle(.plain)
+        .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
-        // Clear the mini-player pinned at the sheet's bottom edge so the last row isn't hidden.
-        .contentMargins(.bottom, Space.s7 * 2, for: .scrollContent)
+        .tint(p.accent)
         .cabinPage()
-        .navigationTitle(friend.name)
+        .searchable(text: $query, prompt: wishlist ? "Search wishlist" : "Search collection")
+        .overlay {
+            if !items.albums.isEmpty, shown.isEmpty { ContentUnavailableView.search(text: query) }
+            else if items.started, !items.loading, items.failed == nil, items.albums.isEmpty, items.reachedEnd {
+                ContentUnavailableView(wishlist ? "No wishlist items" : "No collection items",
+                                       systemImage: wishlist ? "heart" : "square.stack")
+            }
+        }
+        .navigationTitle(wishlist ? "Wishlist" : "Collection")
+        .navigationSubtitle(friend.name)
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $route) { r in
             ExternalAlbumDetailView(album: r.album, note: "In \(friend.name)'s library")
                 .environment(\.palette, p)
         }
-        .task(id: wishlist) { state.startFriendList(friend, wishlist: wishlist) }
-        .onDisappear { state.markFriendSeen(friend.id) }   // everything shown is now "seen"
+        .task { state.startFriendList(friend, wishlist: wishlist) }
     }
 
-    @ViewBuilder private func albumRow(_ album: Album) -> some View {
-        FriendAlbumRow(album: album, friend: friend,
-                       onOpenExternal: { route = ExternalRoute(album: $0) })
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: 4, leading: Space.s4, bottom: 4, trailing: Space.s4))
-    }
-
-    private func sectionHeader(_ title: String) -> some View {
-        SectionTitle(title)
-            .textCase(nil)
-            .listRowInsets(EdgeInsets(top: Space.s4, leading: Space.s4, bottom: 4, trailing: Space.s4))
+    private func row(_ album: Album) -> some View {
+        FriendAlbumRow(album: album, friend: friend, onOpenExternal: { route = ExternalRoute(album: $0) })
     }
 }
 
@@ -291,13 +443,12 @@ struct ExternalRoute: Identifiable, Hashable {
     func hash(into h: inout Hasher) { h.combine(id) }
 }
 
-/// One album in a friend's collection/wishlist: cover, title (+ OWNED / NEW tags), artist, an
-/// expandable "why I love this" note, an inline Bandcamp button, and a rich context menu.
+/// One album in a friend's collection/wishlist, as a standard list row: cover, title (+ Owned / New),
+/// artist, their "why I love this" note, and a chevron; Bandcamp and the rest live in the context menu.
 struct FriendAlbumRow: View {
     let album: Album
     let friend: Friend
-    /// Called for a not-owned album — the parent pushes the external detail page. Passing this up
-    /// (instead of a NavigationLink here) is what makes the whole card, not just an arrow, tappable.
+    /// Called for a not-owned album: the parent pushes the external detail page.
     var onOpenExternal: (Album) -> Void
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
@@ -308,46 +459,32 @@ struct FriendAlbumRow: View {
     private var owned: Album? { state.libraryAlbum(forBandcampURL: album.bandcampItemURL) }
     private var bandcampURL: URL? { album.bandcampItemURL.flatMap(URL.init(string:)) }
 
-    @ViewBuilder private var rowContent: some View {
+    var body: some View {
         let owned = owned
         let isNew = state.albumIsNew(album, friendID: friend.id)
-        HStack(alignment: .top, spacing: Space.s3) {
-            AlbumArt(album: album, corner: 8).frame(width: 52, height: 52)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: Space.s2) {
-                    Text(album.title).scaledFont(15, weight: .semibold)
-                        .foregroundStyle(p.text).lineLimit(1)
-                    if owned != nil { tag("OWNED", bg: p.accent, fg: p.accentInk) }
-                    else if isNew { tag("NEW", bg: p.accent.opacity(0.9), fg: p.accentInk) }
+        Button { open() } label: {
+            HStack(spacing: 12) {
+                AlbumArt(album: album, corner: Radius.thumb).frame(width: 52, height: 52)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: Space.s2) {
+                        Text(album.title).font(.uiBody.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
+                        if owned != nil { tag("Owned") } else if isNew { tag("New") }
+                    }
+                    Text(album.artist).font(.uiSubheadline).foregroundStyle(p.muted).lineLimit(1)
+                    if let why = album.friendReview, !why.isEmpty {
+                        Text("“\(why)”").font(.uiSubheadline).italic().foregroundStyle(p.muted2)
+                            .lineLimit(noteExpanded ? nil : 2)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 1)
+                    }
                 }
-                Text(album.artist).scaledFont(13).foregroundStyle(p.muted).lineLimit(1)
-                if let why = album.friendReview, !why.isEmpty {
-                    Text("“\(why)”").scaledFont(13).italic().foregroundStyle(p.muted2)
-                        .lineLimit(noteExpanded ? nil : 3)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 1)
-                }
+                Spacer(minLength: Space.s2)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold)).foregroundStyle(p.muted2)
+                    .accessibilityHidden(true)
             }
-            Spacer(minLength: 0)
-            if bandcampURL != nil {
-                Button { if let u = bandcampURL { openURL(u) } } label: {
-                    Image(systemName: "bag").scaledFont(15).foregroundStyle(p.muted)
-                        .frame(width: 40, height: 40)
-                }
-                .buttonStyle(.plain)
-                .glass(in: Circle(), interactive: true)   // native Liquid Glass secondary control
-            }
+            .contentShape(Rectangle())
         }
-        .padding(Space.s3)
-        .contentShape(Rectangle())
-    }
-
-    var body: some View {
-        // One Button = one tap target across the whole card. The nested bag button keeps its own
-        // (smaller) hit region, and long-press still opens the context menu.
-        Button { open() } label: { rowContent }
-        .buttonStyle(.plain)
-        .cardSurface(18)   // the shared page card
         .contextMenu {
             Button { state.play(album, on: player) } label: { Label("Play", systemImage: "play.fill") }
             if let owned { Button { state.openedAlbumID = owned.id } label: { Label("Go to album", systemImage: "square.stack") } }
@@ -372,10 +509,11 @@ struct FriendAlbumRow: View {
         }
     }
 
-    private func tag(_ text: String, bg: Color, fg: Color) -> some View {
-        Text(text).scaledFont(11, weight: .bold).kerning(0.5).foregroundStyle(fg)
-            .padding(.horizontal, 5).padding(.vertical, 2)
-            .background(Capsule().fill(bg))
+    /// A small monochrome tag (the accent is the text colour).
+    private func tag(_ text: String) -> some View {
+        Text(text).font(.uiCaption.weight(.semibold)).foregroundStyle(p.accentInk)
+            .padding(.horizontal, 6).padding(.vertical, 1)
+            .background(Capsule().fill(p.accent))
     }
 }
 
