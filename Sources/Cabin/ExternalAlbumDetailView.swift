@@ -34,11 +34,14 @@ struct ExternalAlbumDetailView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.s5) {
                     header
-                    buyRow
-                    trackSection
-                    infoSection
-                    if let bio, !bio.text.isEmpty { bioSection(bio) }
-                    if !moreByArtist.isEmpty { moreSection }
+                    buyRow.modifier(reveal(0.5))
+                    Group {
+                        trackSection
+                        infoSection
+                        if let bio, !bio.text.isEmpty { bioSection(bio) }
+                        if !moreByArtist.isEmpty { moreSection }
+                    }
+                    .modifier(reveal(1))
                 }
                 .frame(maxWidth: 600)
                 .frame(maxWidth: .infinity)
@@ -73,13 +76,19 @@ struct ExternalAlbumDetailView: View {
         bio = await ArtistBioService.bio(artist: album.artist, ownedAlbumTitles: moreByArtist.map(\.title))
     }
 
+    /// Comes up as the cover lands on the page, when it flew here from the Wishlist (AlbumFlight).
+    private func reveal(_ order: Double) -> AlbumPageReveal {
+        AlbumPageReveal(order: order, album: album.id, flights: state.flights, driver: state.albumDriver)
+    }
+
     private var header: some View {
         VStack(spacing: Space.s4) {
             AlbumArt(album: album, corner: Radius.sm)
                 .frame(width: 260, height: 260)
                 .heroShadow()
+                .albumPageCover(album.id, state.flights)
                 .overlay(alignment: .bottomTrailing) {
-                    if !owners.isEmpty { OwnersMacaron(owners: owners, size: 34).padding(Space.s3) }
+                    if !owners.isEmpty { OwnersMacaron(owners: owners, size: 34).padding(Space.s3).modifier(reveal(0)) }
                 }
             VStack(spacing: 5) {
                 Text(album.title).font(.uiPageTitle.weight(.bold)).kerning(-0.6)
@@ -96,6 +105,7 @@ struct ExternalAlbumDetailView: View {
                     .overlay(Capsule().strokeBorder(p.edgeSoft, lineWidth: 1))
                     .padding(.top, 2)
             }
+            .modifier(reveal(0))
         }
         .frame(maxWidth: .infinity)
     }
