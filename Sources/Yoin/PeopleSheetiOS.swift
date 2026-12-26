@@ -54,6 +54,7 @@ struct PeopleSheet: View {
             .navigationDestination(isPresented: $qaSettings) { SettingsView() }
         }
         .environment(\.palette, p)
+        .tint(p.accent)
     }
 }
 
@@ -228,10 +229,14 @@ struct ProfileLinkRow: View {
     let systemImage: String
     var subtitle: String?
     var value: String?
+    /// The trailing symbol: the chevron, or `arrow.up.right` for a link that leaves the app.
+    var trailing: String
     @Environment(\.palette) private var p
 
-    init(_ title: String, systemImage: String, subtitle: String? = nil, value: String? = nil) {
+    init(_ title: String, systemImage: String, subtitle: String? = nil, value: String? = nil,
+         trailing: String = "chevron.right") {
         self.title = title; self.systemImage = systemImage; self.subtitle = subtitle; self.value = value
+        self.trailing = trailing
     }
 
     var body: some View {
@@ -248,7 +253,7 @@ struct ProfileLinkRow: View {
             }
             Spacer(minLength: Space.s2)
             if let value { Text(value).foregroundStyle(p.muted).lineLimit(1) }
-            Image(systemName: "chevron.right")
+            Image(systemName: trailing)
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(p.muted2)
                 .accessibilityHidden(true)
