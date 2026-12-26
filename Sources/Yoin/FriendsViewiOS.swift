@@ -57,8 +57,8 @@ struct OwnersMacaron: View {
 
 // MARK: - Friends browser
 
-/// The Friends half of the people sheet, as a native inset-grouped list: the fans you follow, those
-/// with new music first, a system search field, and clear empty states. Pushes a friend's page
+/// The Friends half of the people sheet, as a native inset-grouped list: the fans you follow (those
+/// with new music first, in their own group), a system search field, and clear empty states. Pushes a friend's page
 /// onto the sheet's navigation stack.
 struct FriendsList: View {
     @Binding var selectedFriend: Friend?
@@ -100,12 +100,10 @@ struct FriendsList: View {
             let fresh = shown.filter { state.friendHasNew($0.id) }
             let rest = shown.filter { !state.friendHasNew($0.id) }
             List {
-                if !fresh.isEmpty {
-                    Section { rows(fresh) } header: { ProfileSectionHeader("New music") }
-                }
-                if !rest.isEmpty {
-                    Section { rows(rest) } header: { ProfileSectionHeader("Following") }
-                }
+                // No headers: the list starts clean. Friends with new music come first, in their
+                // own group (their rows say "N new records").
+                if !fresh.isEmpty { Section { rows(fresh) } }
+                if !rest.isEmpty { Section { rows(rest) } }
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
