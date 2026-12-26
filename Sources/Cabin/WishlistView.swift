@@ -108,6 +108,8 @@ struct WishlistView: View {
                     WishlistCard(album: album)
                 }
             }
+            // Cells report their cover frames, so a cover can fly to its album page (AlbumFlight).
+            .modifier(ZoomGridSpace(source: .wishlist))
 
             if state.wishlist.count > shown {
                 Button {
@@ -129,6 +131,9 @@ struct WishlistView: View {
         .pageBleed()
         .dissolveTop()   // under the toolbar, like Playlists
         .measureWidth { gridWidth = $0 }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(CrateCoverSource.space)) } action: {
+            GridCoverSource.wishlist.viewport = $0
+        }
         // A refresh (or first load) resets paging back to the first page.
         .onChange(of: state.wishlist.count) { _, _ in shown = pageSize }
     }
@@ -147,12 +152,15 @@ struct WishlistCard: View {
             AlbumArt(album: album)
                 .accessibilityHidden(true)
                 .aspectRatio(1, contentMode: .fit)
+                .gridCoverFrame(album.id, enabled: true, in: .wishlist)
                 .overlay { hoverOverlay }
                 .overlay(alignment: .topLeading) { bandcampFridayBadge }
                 .overlay(alignment: .topTrailing) { buyBadge }
                 .scaleEffect(hovering ? 1.035 : 1)
                 .tileShadow(lifted: hovering)
                 .animation(Motion.lift, value: hovering)
+                // Out on its way to (or back from) its album page.
+                .liftsOff(album.id, state.flights)
             AlbumCaption(album: album)
         }
         // Click anywhere on the card to open its read-only detail page (the small badges and the

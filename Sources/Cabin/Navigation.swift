@@ -162,7 +162,7 @@ extension AppState {
         searchOpen = false
         friendsOpen = false
         openedFriend = nil
-        detail.push(.external(ExternalAlbum(album: album, note: note)), origin: origin)
+        detail.push(.external(ExternalAlbum(album: album, note: note)), id: reopeningEntry(album.id), origin: origin)
     }
 
     /// Open the artist page for a display name, on top of the page you're on (Back returns to it).

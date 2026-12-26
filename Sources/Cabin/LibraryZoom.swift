@@ -21,6 +21,8 @@ final class GridCoverSource {
     static let shared = GridCoverSource()
     /// The search page's results grid.
     static let search = GridCoverSource()
+    /// The Wishlist grid (its covers fly to their album pages too).
+    static let wishlist = GridCoverSource()
     /// Named coordinate space on the grid's LazyVGrid (scrolls with the content).
     static let space = "cabin.gridContent"
 
@@ -300,6 +302,10 @@ extension AppState {
         guard let v = env["CABIN_ZOOM"] else { return }
         if v.hasPrefix("search") || v.hasPrefix("close") { runSearchHook(v); return }
         if v.hasPrefix("leave") { runLeaveHook(v); return }
+        if v.hasPrefix("wishlist") {
+            runWishlistFlightHook(v, delay: env["CABIN_ZOOM_DELAY"].flatMap(Double.init) ?? 6)
+            return
+        }
         if v.hasPrefix("album") {
             runAlbumHook(v, delay: env["CABIN_ZOOM_DELAY"].flatMap(Double.init) ?? 4, front: env["CABIN_FRONT"].flatMap(Int.init))
             return
