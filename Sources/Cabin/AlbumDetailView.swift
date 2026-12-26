@@ -70,7 +70,7 @@ struct AlbumDetailView: View {
     private var titleSize: CGFloat { narrow ? 26 : (compactHeight && !wholePageScrolls ? 24 : 34) }
 
     /// Identifies a track for the per-track credits sheet.
-    private struct TrackRef: Identifiable { let id = UUID(); let title: String; let index: Int }
+    private struct TrackRef: Identifiable { let id = UUID(); let title: String; let index: Int; var count: Int? = nil }
 
     private var isCurrentAlbum: Bool { state.nowPlayingAlbumID == album.id }
     /// The live album from state, so cover/title/credits update as enrichment lands.
@@ -196,7 +196,7 @@ struct AlbumDetailView: View {
                 .environment(\.palette, p).environmentObject(state).environmentObject(player)
         }
         .sheet(item: $trackRef) { ref in
-            TrackCreditsSheet(albumID: album.id, title: ref.title, index: ref.index)
+            TrackCreditsSheet(albumID: album.id, title: ref.title, index: ref.index, trackCount: ref.count)
                 .environment(\.palette, p).environmentObject(state).environmentObject(player)
         }
         .sheet(isPresented: $editShown) {
@@ -483,7 +483,7 @@ struct AlbumDetailView: View {
                                   createNew: { state.beginPlaylistDraft(track: track) }),
             .divider(),
             AppMenuItem(title: "View Credits", systemImage: "person.2.fill") {
-                trackRef = TrackRef(title: track.title, index: i)
+                trackRef = TrackRef(title: track.title, index: i, count: tracks.count)
             }
         ]
     }

@@ -11,7 +11,7 @@ extension AppState {
         if !force && !MetadataPrefs.autoEnrich { return }
         let seed = seedQuery(for: album)
         guard let meta = await MetadataService().enrich(artist: seed.artist, title: seed.title) else { return }
-        applyMeta(meta, to: albumID)
+        applyAutoMatch(meta, to: albumID)
     }
 
     /// Apply a candidate the user picked in the "wrong album?" sheet. Keeps the existing
@@ -49,7 +49,7 @@ extension AppState {
                 }
                 for _ in 0..<maxConcurrent { addNext() }
                 for await (id, meta) in group {
-                    if let meta { applyMeta(meta, to: id); applied += 1 }
+                    if let meta { applyAutoMatch(meta, to: id); applied += 1 }
                     addNext()
                 }
             }
@@ -163,10 +163,39 @@ extension AppState {
         return FilenameCleaner.parse(base)
     }
 
-    private func applyMeta(_ meta: EnrichedMeta, to albumID: UUID, summary: String? = nil) {
+    /// An automatic match (import, "Fetch credits", multi-select "Find credits"). Always
+    /// undoable. For imported albums it only fills blanks: the file's own title, artist and
+    /// cover are never replaced, so a near-miss match can't rename the album.
+    private func applyAutoMatch(_ meta: EnrichedMeta, to albumID: UUID) {
+        guard let i = albums.firstIndex(where: { $0.id == albumID }) else { return }
+        let name = meta.title.isEmpty ? "release" : meta.title
+        let summary = "Auto-match \u{201C}\(name)\u{201D}"
+        guard albums[i].source == .local else { applyMeta(meta, to: albumID, summary: summary); return }
+
+        recordHistory(summary, forAlbumAt: i)
+        var a = albums[i]
+        if a.year.isEmpty, !meta.year.isEmpty { a.year = meta.year }
+        if a.label == nil { a.label = meta.label }
+        if a.genre?.isEmpty ?? true, let g = meta.genre, !g.isEmpty { a.genre = g }
+        // Credits and the release ids travel together, so per-track credits keep resolving
+        // against the release the album credits came from.
+        if a.discogsReleaseID == nil && a.musicbrainzID == nil && (a.credits?.isEmpty ?? true) {
+            if !meta.credits.isEmpty { a.credits = meta.credits }
+            a.discogsReleaseID = meta.discogsReleaseID
+            a.musicbrainzID = meta.musicbrainzID
+        }
+        // A cover only when the album has no image at all (see applyMeta for the dead-URL case).
+        let fetchCover = a.artworkData == nil ? meta.artworkURL : nil
+        if let art = fetchCover { a.artworkURL = art }
+        albums[i] = a
+        if let art = fetchCover { Task { await self.cacheCover(art, for: albumID) } }
+        persist()
+    }
+
+    private func applyMeta(_ meta: EnrichedMeta, to albumID: UUID, summary: String) {
         guard let i = albums.firstIndex(where: { $0.id == albumID }) else { return }
         // Snapshot the pre-change metadata so the user can undo this match.
-        if let summary { recordHistory(summary, forAlbumAt: i) }
+        recordHistory(summary, forAlbumAt: i)
         // One assignment (see resetToOriginal) instead of a library rebuild per field.
         var a = albums[i]
         if !meta.title.isEmpty { a.title = meta.title }
