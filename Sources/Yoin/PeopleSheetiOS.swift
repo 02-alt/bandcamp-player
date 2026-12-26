@@ -91,8 +91,9 @@ struct ProfilePhotoButton: View {
 }
 
 /// "Profile" in the people sheet, as a native inset-grouped list (iOS 26 HIG) in Cabin's monochrome:
-/// you (photo, name, albums, this month's listens and hours) opening Edit Profile; your listening
-/// (Recap, Music Map); your library (On your Mac); and Disconnect, alone, in red.
+/// you (photo, name, albums) opening Edit Profile; your listening
+/// (Recap with this month's listens and hours, Music Map); your library (On your Mac); and
+/// Disconnect, alone, in red.
 struct ProfileTab: View {
     let openRecap: () -> Void
     @EnvironmentObject var state: AppState
@@ -107,7 +108,7 @@ struct ProfileTab: View {
             Section {
                 // Both close the sheet first (the root presents them as full-screen covers).
                 Button(action: openRecap) {
-                    ProfileLinkRow("Recap", systemImage: "sparkles",
+                    ProfileLinkRow("Recap", systemImage: "sparkles", subtitle: listening,
                                    value: Date().formatted(.dateTime.month(.wide)))
                 }
                 Button { state.showCollectionMap = true } label: {
@@ -142,9 +143,8 @@ struct ProfileTab: View {
 
     // MARK: Header
 
-    /// You, as one row (like the account row at the top of iOS Settings): photo, name, and the
-    /// stats in one quiet line, "31 albums · 1,204 listens · 86 h" (this month's listening). The
-    /// row opens Edit Profile; the Recap row under it has the rest.
+    /// You, as one row (like the account row at the top of iOS Settings): photo, name and album
+    /// count. It opens Edit Profile; this month's listening sits on the Recap row.
     private var header: some View {
         NavigationLink { ProfileDetailView() } label: {
             HStack(spacing: 14) {
@@ -154,38 +154,23 @@ struct ProfileTab: View {
                         .font(.uiTitle3.weight(.semibold))
                         .foregroundStyle(state.profile.hasName ? p.text : p.muted2)
                         .lineLimit(1)
-                    // One line when it fits, else albums over listening.
-                    ViewThatFits(in: .horizontal) {
-                        Text(stats.joined(separator: " · ")).lineLimit(1)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(stats[0])
-                            if stats.count > 1 { Text(stats.dropFirst().joined(separator: " · ")) }
-                        }
-                    }
-                    .font(.uiSubheadline).foregroundStyle(p.muted)
+                    Text(albumCount).font(.uiSubheadline).foregroundStyle(p.muted)
                 }
             }
             .padding(.vertical, 2)
             .accessibilityElement(children: .combine)
-            .accessibilityLabel(accessibilityStats)
         }
         .accessibilityHint("Edit Profile")
     }
 
-    /// Albums, then this month's listens and hours once there are any.
-    private var stats: [String] {
-        var out = [state.albums.count == 1 ? "1 album" : "\(state.albums.count.formatted()) albums"]
-        if let m = month, m.plays > 0 {
-            out.append(m.plays == 1 ? "1 listen" : "\(m.plays.formatted()) listens")
-            out.append(hours(m.seconds))
-        }
-        return out
+    private var albumCount: String {
+        state.albums.count == 1 ? "1 album" : "\(state.albums.count.formatted()) albums"
     }
 
-    private var accessibilityStats: String {
-        let name = state.profile.hasName ? state.profile.name : "Your name"
-        guard let m = month, m.plays > 0 else { return "\(name), \(stats[0])" }
-        return "\(name), \(stats[0]), \(stats[1]) and \(hours(m.seconds, spoken: true)) this month"
+    /// This month's listening for the Recap row, "476 listens · 24 h" (nil before the first listen).
+    private var listening: String? {
+        guard let m = month, m.plays > 0 else { return nil }
+        return "\(m.plays == 1 ? "1 listen" : "\(m.plays.formatted()) listens") · \(hours(m.seconds))"
     }
 
     private var avatar: some View {
@@ -217,11 +202,10 @@ struct ProfileTab: View {
         month = MonthSummary(plays: mine.count, seconds: mine.reduce(0) { $0 + $1.seconds })
     }
 
-    private func hours(_ seconds: Double, spoken: Bool = false) -> String {
+    private func hours(_ seconds: Double) -> String {
         let h = seconds / 3600
-        if h >= 1 { let n = Int(h.rounded()); return spoken ? (n == 1 ? "1 hour" : "\(n) hours") : "\(n) h" }
-        let m = Int((seconds / 60).rounded())
-        return spoken ? (m == 1 ? "1 minute" : "\(m) minutes") : "\(m) min"
+        if h >= 1 { return "\(Int(h.rounded())) h" }
+        return "\(Int((seconds / 60).rounded())) min"
     }
 }
 
@@ -236,21 +220,32 @@ struct ProfileSectionHeader: View {
     }
 }
 
-/// A list row that opens something: symbol + title, an optional value, and the system chevron. For
+/// A list row that opens something: symbol + title (with an optional secondary subtitle line, like
+/// the system subtitle cell), an optional value, and the system chevron. For
 /// Buttons that present (Recap, Music Map) so they read like the NavigationLink rows around them.
 struct ProfileLinkRow: View {
     let title: String
     let systemImage: String
+    var subtitle: String?
     var value: String?
     @Environment(\.palette) private var p
 
-    init(_ title: String, systemImage: String, value: String? = nil) {
-        self.title = title; self.systemImage = systemImage; self.value = value
+    init(_ title: String, systemImage: String, subtitle: String? = nil, value: String? = nil) {
+        self.title = title; self.systemImage = systemImage; self.subtitle = subtitle; self.value = value
     }
 
     var body: some View {
         HStack(spacing: Space.s2) {
-            Label(title, systemImage: systemImage).foregroundStyle(p.text)
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).foregroundStyle(p.text)
+                    if let subtitle {
+                        Text(subtitle).font(.uiSubheadline).foregroundStyle(p.muted).lineLimit(1)
+                    }
+                }
+            } icon: {
+                Image(systemName: systemImage).foregroundStyle(p.text)
+            }
             Spacer(minLength: Space.s2)
             if let value { Text(value).foregroundStyle(p.muted).lineLimit(1) }
             Image(systemName: "chevron.right")
