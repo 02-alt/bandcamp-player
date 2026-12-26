@@ -605,7 +605,7 @@ struct SettingsView: View {
         card("Wi-Fi", icon: "wifi") {
             toggleRow("Share library with iPhone", isOn: $transferSharing)
             note(transferStatusNote)
-            if transferSharing, !transferHost.connected.isEmpty || !transferHost.sending.isEmpty {
+            if !transferHost.connected.isEmpty || !transferHost.batches.isEmpty {
                 Divider().overlay(p.edgeSoft)
                 ForEach(transferHost.connected) { d in
                     row(d.name) {
@@ -613,13 +613,8 @@ struct SettingsView: View {
                             .font(.uiSubheadline).foregroundStyle(p.muted2)
                     }
                 }
-                ForEach(transferHost.sending) { s in
-                    HStack(spacing: Space.s2) {
-                        ProgressView().controlSize(.small)
-                        Text("Sending \u{201C}\(transferHost.title(of: s.albumID))\u{201D}")
-                            .font(.uiSubheadline).foregroundStyle(p.muted)
-                        Spacer()
-                    }
+                ForEach(transferHost.batches) { batch in
+                    TransferBatchRows(batch: batch, album: transferHost.album, fileCount: transferHost.fileCount(of:))
                 }
             }
         }
