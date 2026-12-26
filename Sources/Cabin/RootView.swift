@@ -185,6 +185,11 @@ struct RootView: View {
                 WhatsNewView { state.showWhatsNew = false }
                     .environment(\.palette, p)
             }
+            .sheet(item: $state.fixMatchRequest) { r in
+                FixMatchSheet(albumID: r.id)
+                    .environment(\.palette, p)
+                    .environmentObject(state)
+            }
             .sheet(item: $state.incomingRecap) { r in
                 RecapArrivalCard(recap: r)
                     .environment(\.palette, p)

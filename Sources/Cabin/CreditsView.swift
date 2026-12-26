@@ -13,7 +13,6 @@ struct AlbumCreditsView: View {
     @EnvironmentObject var state: AppState
     @Environment(\.palette) private var p
     @State private var loading = false
-    @State private var matchShown = false
     @State private var editShown = false
 
     private var album: Album? { state.albums.first { $0.id == albumID } }
@@ -29,9 +28,13 @@ struct AlbumCreditsView: View {
                             pillButton("arrow.uturn.backward", "Reset to original") {
                                 state.resetToOriginal(albumID: albumID)
                             }
+                        } else if album.canResetToFileTags {
+                            pillButton("arrow.uturn.backward", "Reset to file tags") {
+                                state.resetToFileTags(albumID: albumID)
+                            }
                         }
                         pillButton("pencil", "Edit") { editShown = true }
-                        pillButton("magnifyingglass", "Wrong album?") { matchShown = true }
+                        pillButton("magnifyingglass", "Fix match") { state.openFixMatch(albumID) }
                     }
                 }
 
@@ -92,12 +95,6 @@ struct AlbumCreditsView: View {
                     historySection(album.history)
                 }
             }
-            .sheet(isPresented: $matchShown) {
-                AlbumMatchSheet(albumID: albumID,
-                                initialQuery: initialQuery(for: album))
-                    .environment(\.palette, p)
-                    .environmentObject(state)
-            }
             .sheet(isPresented: $editShown) {
                 EditDetailsSheet(albumID: albumID)
                     .environment(\.palette, p)
@@ -144,11 +141,6 @@ struct AlbumCreditsView: View {
             }
         }
         .modifier(GlassButton())
-    }
-
-    private func initialQuery(for album: Album) -> String {
-        let seed = state.seedQuery(for: album)
-        return [seed.artist, seed.title].compactMap { $0 }.joined(separator: " ")
     }
 }
 
@@ -512,7 +504,7 @@ struct TrackCreditsSheet: View {
             ScrollView { creditRows(credits) }.scrollIndicators(.never)
         } else if album?.discogsReleaseID == nil && album?.musicbrainzID == nil {
             emptyState("No per-track credits yet.",
-                       hint: "Open the album\u{2019}s Credits and use \u{201C}Wrong album?\u{201D} to match it, or pick a Credits source in Settings.")
+                       hint: "Open the album\u{2019}s Credits and use \u{201C}Fix match\u{201D} to match it, or pick a Credits source in Settings.")
         } else if let alb = album?.credits, !alb.isEmpty {
             VStack(alignment: .leading, spacing: Space.s2) {
                 Text("No track-specific credits — showing album credits.")
@@ -564,114 +556,5 @@ struct TrackCreditsSheet: View {
             state.cacheTrackCredits(albumID: albumID, key: cacheKey, credits: fetched)
         }
         loading = false
-    }
-}
-
-/// Manual matcher: search Discogs/iTunes and pick the correct release.
-struct AlbumMatchSheet: View {
-    let albumID: UUID
-    @EnvironmentObject var state: AppState
-    @Environment(\.palette) private var p
-    @Environment(\.dismiss) private var dismiss
-
-    @State private var query: String
-    @State private var results: [MatchCandidate] = []
-    @State private var loading = false
-    @State private var applyingID: UUID?
-
-    init(albumID: UUID, initialQuery: String) {
-        self.albumID = albumID
-        _query = State(initialValue: initialQuery)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Space.s4) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Find the right album").font(.uiTitle3.weight(.bold))
-                    Text("Search Discogs & iTunes, then pick the correct release.")
-                        .font(.uiCallout).foregroundStyle(p.muted)
-                }
-                Spacer()
-                Button("Done") { dismiss() }.buttonStyle(.soft).foregroundStyle(p.muted)
-            }
-
-            HStack(spacing: Space.s2) {
-                TextField("Artist – Album", text: $query)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 14))
-                    .padding(.vertical, 9).padding(.horizontal, Space.s3)
-                    .cardSurface(Radius.row)
-                    .onSubmit { search() }
-                Button { search() } label: {
-                    Text("Search").font(.uiBody.weight(.bold))
-                }
-                .modifier(GlassButton(prominent: true))
-                .controlSize(.large)
-            }
-
-            if loading {
-                OrbLoadingRow(text: "Searching…", size: 64)
-            } else if results.isEmpty {
-                Text("No results yet — try refining the search.")
-                    .font(.uiBody).foregroundStyle(p.muted2)
-                    .frame(maxWidth: .infinity, minHeight: 120)
-            } else {
-                ScrollView {
-                    VStack(spacing: Space.s2) {
-                        ForEach(results) { c in resultRow(c) }
-                    }
-                }.scrollIndicators(.never)
-            }
-        }
-        .padding(Space.s5)
-        .frame(width: 460).frame(maxHeight: 520)
-        .background(p.page)
-        .task { if results.isEmpty { search() } }
-    }
-
-    private func resultRow(_ c: MatchCandidate) -> some View {
-        Button {
-            applyingID = c.id
-            Task {
-                await state.applyCandidate(c, to: albumID)
-                applyingID = nil
-                dismiss()
-            }
-        } label: {
-            HStack(spacing: Space.s3) {
-                AsyncImage(url: c.artworkURL) { img in
-                    img.resizable().scaledToFill()
-                } placeholder: {
-                    RoundedRectangle(cornerRadius: Radius.thumb, style: .continuous).fill(p.glassFill).shimmering()
-                }
-                .frame(width: 46, height: 46)
-                .clipShape(RoundedRectangle(cornerRadius: Radius.thumb, style: .continuous))
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(c.title.isEmpty ? "Unknown" : c.title)
-                        .font(.uiBody.weight(.semibold)).lineLimit(1)
-                    Text(c.subtitle).font(.uiCallout).foregroundStyle(p.muted).lineLimit(1)
-                }
-                Spacer()
-                if applyingID == c.id { OrbLoader(size: 20) }
-            }
-            .padding(Space.s2)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .hoverHighlight(cornerRadius: Radius.row)
-        }
-        .buttonStyle(.soft(hover: 1.0, press: Press.surface, brighten: 0))
-    }
-
-    private func search() {
-        let q = query.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return }
-        loading = true
-        Task {
-            let found = await MetadataService().candidates(query: q)
-            results = found
-            loading = false
-        }
     }
 }
