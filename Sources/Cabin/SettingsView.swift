@@ -34,6 +34,7 @@ struct SettingsView: View {
     @AppStorage("cabin.statsSync") private var statsSync = true
     @AppStorage(TransferHost.enabledKey) private var transferSharing = false
     @AppStorage(TransferHost.keepInMenuBarKey) private var keepInMenuBar = true
+    @AppStorage(TransferHost.saveSpaceKey) private var transferSaveSpace = false
     @ObservedObject private var transferHost = TransferHost.shared
     @State private var showPairSheet = false
     @State private var deviceToRemove: TrustedDevice?
@@ -617,6 +618,14 @@ struct SettingsView: View {
                     TransferBatchRows(batch: batch, album: transferHost.album, fileCount: transferHost.fileCount(of:))
                 }
             }
+        }
+
+        card("Format", icon: "waveform") {
+            toggleRow("Save space on iPhone", isOn: $transferSaveSpace)
+            note(transferSaveSpace
+                 ? "Lossless albums go as AAC 256 kbps, about a fifth of the size. MP3 and AAC files go as they are."
+                 : "Albums go as they are. WAV and AIFF go as Apple Lossless: the same sound, about half the size.")
+            note("Your files on this Mac aren't changed. Converted copies are kept in a cache, so sending again is quick.")
         }
 
         card("Trusted devices", icon: "checkmark.shield") {
