@@ -31,6 +31,16 @@ final class TransferHost: ObservableObject {
     static let batchQuietPeriod: Duration = .seconds(2.5)
     private var batchClosers: [UUID: Task<Void, Never>] = [:]
 
+    /// iPhones with Cabin open that can take a push right now (TransferPush.swift).
+    @Published var pushTargets: [TransferDevice] = []
+    /// The current "Send to iPhone" job, and whether its sheet is up.
+    @Published var pushJob: PushJob?
+    @Published var pushSheetOpen = false
+    private(set) var server: TransferServer?
+
+    /// What the iPhone asks for per file: WAV/AIFF → ALAC always (lossless, about half the size).
+    var transferOptions: TransferOptions { TransferOptions() }
+
     /// The pair-code sheet's state.
     enum Pairing: Equatable {
         case idle
@@ -44,7 +54,7 @@ final class TransferHost: ObservableObject {
 
     let trust: TransferTrust
     let hashes = FileHashCache(contentsOf: TransferPaths.hashCache)
-    private weak var state: AppState?
+    private(set) weak var state: AppState?
     private var listener: TransferListener?
     private var library: AppTransferLibrary?
     private var warmer: Task<Void, Never>?
@@ -238,6 +248,7 @@ final class TransferHost: ObservableObject {
         let server = TransferServer(device: me, library: library) { [weak self] event in
             Task { @MainActor in self?.handle(event) }
         }
+        self.server = server
         let txt = NWTXTRecord(["id": me.id.uuidString, "name": me.name, "v": String(transferProtocolVersion)])
         do {
             let l = try TransferListener(keys: trust.serverKeys(),
@@ -268,6 +279,8 @@ final class TransferHost: ObservableObject {
         listener?.cancel()
         listener = nil
         library = nil
+        server = nil
+        pushTargets = []
         warmer?.cancel()
         warmer = nil
         connected = []
@@ -291,6 +304,8 @@ final class TransferHost: ObservableObject {
             batch.started(album: album, file: index)
             put(batch)
             sleep.begin()
+        case .pushSubscribed, .pushUnsubscribed, .pushReply, .pushProgress, .pushCancelled:
+            handlePush(event)
         case .fileFinished(let d, let album, let index, let completed):
             let id = TransferBatch(device: d).deviceID
             if var batch = batches.first(where: { $0.deviceID == id }) {

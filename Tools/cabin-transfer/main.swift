@@ -10,6 +10,7 @@ import Network
 //   swift run cabin-transfer pair 123456            # code from Settings › iPhone › Pair
 //   swift run cabin-transfer list
 //   swift run cabin-transfer get "<album id or title>" [file index] [--out DIR]
+//   swift run cabin-transfer receive [--out DIR]     # take "Send to iPhone" offers, like the iPhone
 //
 // Without Bonjour (loopback): start Cabin with CABIN_TRANSFER_INFO=/tmp/cabin-transfer.json and
 // add `--info /tmp/cabin-transfer.json` (or --host/--port/--id).
@@ -177,9 +178,42 @@ case "get":
     print(String(format: "%@ in %.1fs (%.1f MB/s)", bytes(total), secs, Double(total) / 1_000_000 / max(secs, 0.001)))
     client.close()
 
+case "receive":
+    // What the iPhone does for "Send to iPhone": subscribe, take offers, fetch, report.
+    let push = await connect()
+    do { try await push.subscribe() } catch { fail("this Mac's Cabin has no push (\(error))") }
+    print("subscribed to \(push.server.name): waiting for Send to iPhone (Ctrl-C to stop)")
+    while true {
+        guard case .offer(let offer) = try await push.nextPush() else { print("offer cancelled on the Mac"); continue }
+        print("offer \(offer.id): \(offer.albums.count) albums, \(offer.playlists.count) playlists, ~\(bytes(offer.estimatedBytes))\(offer.options.saveSpace ? ", Save space" : "")")
+        try await push.reply(PushReply(offerID: offer.id, accepted: true))
+        let download = await connect()
+        for album in offer.albums {
+            let folder = outDir.appendingPathComponent("\(album.artist) - \(album.title)".replacingOccurrences(of: "/", with: "-"))
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let total = album.files.reduce(Int64(0)) { $0 + $1.estimatedSize(for: $1.encoding(for: offer.options)) }
+            var done: Int64 = 0
+            do {
+                for f in album.files {
+                    let encoding = f.encoding(for: offer.options)
+                    let dest = folder.appendingPathComponent(f.deliveredName(for: encoding))
+                    try await download.download(album: album.id, fileIndex: f.index, encoding: encoding, to: dest)
+                    done += (try? FileManager.default.attributesOfItem(atPath: dest.path)[.size] as? NSNumber)?.int64Value ?? 0
+                    try await push.report(PushProgress(offerID: offer.id, albumID: album.id, state: .receiving, received: done, total: max(total, done)))
+                }
+                try await push.report(PushProgress(offerID: offer.id, albumID: album.id, state: .received, received: done, total: done))
+                print("  ✓ \(album.artist) — \(album.title)  \(bytes(done))")
+            } catch {
+                try? await push.report(PushProgress(offerID: offer.id, albumID: album.id, state: .failed, message: "\(error)"))
+                print("  ✗ \(album.title): \(error)")
+            }
+        }
+        download.close()
+    }
+
 default:
     print("""
-    cabin-transfer browse | pair <code> | list [n] | get <album id or title> [file index] [--out DIR]
+    cabin-transfer browse | pair <code> | list [n] | get <album id or title> [file index] | receive [--out DIR]
     Options: --info <CABIN_TRANSFER_INFO file> | --host H --port P --id <Mac transfer id>
     """)
 }

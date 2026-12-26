@@ -427,6 +427,9 @@ struct PlaylistsView: View {
         if pl.kind == .set {
             items.append(AppMenuItem(title: "Change Cover…", systemImage: "photo") { setCover = SetCoverTarget(id: pl.id) })
         }
+        if pl.referencedAlbumIDs.contains(where: { id in state.albums.first { $0.id == id }.map(TransferHost.isPushable) ?? false }) {
+            items.append(AppMenuItem(title: "Send to iPhone", systemImage: "iphone.and.arrow.forward") { TransferHost.shared.send(playlist: pl) })
+        }
         if pl.id == AppState.likedAlbumsID { return items }   // virtual: nothing to rename/delete
         if !pl.isSmart {
             items.append(AppMenuItem(title: "Rename", systemImage: "pencil") {
