@@ -468,6 +468,7 @@ final class PlayerEngine: ObservableObject {
         guard !tracks.isEmpty else { return }
         queue = tracks
         index = min(max(0, i), tracks.count - 1)
+        restoredStale = false
         startCurrent()
     }
 
@@ -481,7 +482,12 @@ final class PlayerEngine: ObservableObject {
         // Save a drag's last value before the app can be suspended or killed.
         NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification,
                                                object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.flushDefaults() }
+            MainActor.assumeIsolated { self?.flushDefaults(); self?.saveResumePoint() }
+        }
+        for name in [UIApplication.didEnterBackgroundNotification, UIApplication.willTerminateNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.saveResumePoint() }
+            }
         }
         #endif
     }
@@ -513,6 +519,8 @@ final class PlayerEngine: ObservableObject {
         #if os(iOS)
         if !isPlaying { Self.activateAudioSession() }   // a call/Siri may have deactivated it
         #endif
+        // Restored from last time (paused, nothing loaded yet): start there, at the saved moment.
+        if let start = restoredStart { startCurrent(at: start); return }
         if djActive {
             if isPlaying { vari.pause(); isPlaying = false }
             else { isPlaying = true; vari.resume() }
@@ -520,7 +528,7 @@ final class PlayerEngine: ObservableObject {
             return
         }
         guard let p = player else { if let t = current { play([t]) }; return }
-        if isPlaying { p.pause(); isPlaying = false; lastAppliedRate = 0 }
+        if isPlaying { p.pause(); isPlaying = false; lastAppliedRate = 0; saveResumePoint() }
         else {
             // Resuming after a preview hit its cap replays the sample from the top (never past it).
             if cappedCurrent { cappedCurrent = false; p.seek(to: .zero); currentTime = 0 }
@@ -536,6 +544,7 @@ final class PlayerEngine: ObservableObject {
         guard !tracks.isEmpty else { return }
         if queue.isEmpty || current == nil { play(tracks); return }
         queue.insert(contentsOf: tracks, at: min(index + 1, queue.count))
+        saveResumeSoon()
     }
 
     /// Append tracks to the end of the queue. Starts fresh if idle.
@@ -543,6 +552,7 @@ final class PlayerEngine: ObservableObject {
         guard !tracks.isEmpty else { return }
         if queue.isEmpty || current == nil { play(tracks); return }
         queue.append(contentsOf: tracks)
+        saveResumeSoon()
     }
 
     /// Swap in a fuller queue around the track that's already playing, without restarting it —
@@ -553,6 +563,7 @@ final class PlayerEngine: ObservableObject {
         queue = tracks
         index = i
         prewarmNextItem()
+        saveResumeSoon()
     }
 
     /// Jump straight to a queue position and start it.
@@ -572,6 +583,7 @@ final class PlayerEngine: ObservableObject {
         } else {
             queue.remove(at: i)
             if i < index { index -= 1 }
+            saveResumeSoon()
         }
     }
 
@@ -580,6 +592,7 @@ final class PlayerEngine: ObservableObject {
         let currentID = current?.id
         queue.move(fromOffsets: source, toOffset: destination)
         if let currentID, let ni = queue.firstIndex(where: { $0.id == currentID }) { index = ni }
+        saveResumeSoon()
     }
 
     /// Stop and empty the queue.
@@ -587,8 +600,12 @@ final class PlayerEngine: ObservableObject {
         finalizeActive()
         teardownAV(); vari.stop(); stopPositionTimer(); djActive = false
         queue = []; index = 0
+        restoredStart = nil; restoredStale = false
         isPlaying = false; currentTime = 0; duration = 0
         pushNowPlaying()
+        resumeSaveTask?.cancel()
+        lastResume = nil
+        ResumePoint.clear()   // emptied on purpose: nothing to come back to
     }
 
     func next() {
@@ -628,6 +645,7 @@ final class PlayerEngine: ObservableObject {
         // A capped preview can't be scrubbed past its limit.
         if let track = activeTrack, let cap = previewCap?(track) { t = min(t, cap) }
         currentTime = t
+        if restoredStart != nil { restoredStart = t; pushNowPlaying(); saveResumeSoon(); return }
         if djActive {
             vari.play(fromSeconds: t)
             if !isPlaying { vari.pause() }
@@ -635,6 +653,7 @@ final class PlayerEngine: ObservableObject {
             player?.seek(to: CMTime(seconds: t, preferredTimescale: 600))
         }
         pushNowPlaying()
+        saveResumeSoon()
     }
 
     /// Jump `seconds` forward (or back, negative) within the current song.
@@ -663,7 +682,25 @@ final class PlayerEngine: ObservableObject {
 
     // MARK: Engine setup / switching
 
-    private func startCurrent() {
+    private func startCurrent(at start: Double = 0) {
+        restoredStart = nil
+        // Restored from saved pages: their stream links may have expired — refresh, then start.
+        if restoredStale, let refresh = refreshRestoredQueue, let cur = current {
+            restoredStale = false
+            let token = cur.albumID ?? cur.id
+            loadingAlbumID = token
+            Task { [weak self] in
+                guard let self else { return }
+                let fresh = await refresh(self.queue)
+                guard self.loadingAlbumID == token else { return }   // something else was played meanwhile
+                self.loadingAlbumID = nil
+                guard self.current?.id == cur.id else { return }
+                let links = Dictionary(fresh.map { ($0.id, $0.streamURL) }, uniquingKeysWith: { a, _ in a })
+                for i in self.queue.indices { if let u = links[self.queue[i].id] { self.queue[i].streamURL = u } }
+                self.startCurrent(at: start)
+            }
+            return
+        }
         #if os(iOS)
         Self.activateAudioSession()
         #endif
@@ -677,16 +714,18 @@ final class PlayerEngine: ObservableObject {
         activeTrack = track
         syncAlbumEQ()
         cappedCurrent = false
-        currentTime = 0
+        currentTime = start
         duration = 0
         isPlaying = true
+        installResumeSaver()
 
         if wantsDJ(track), vari.load(track.streamURL) {
-            startVari(at: 0)
+            startVari(at: start)
         } else {
-            startAV(track, at: 0, playing: true)
+            startAV(track, at: start, playing: true)
         }
         pushNowPlaying()
+        saveResumePoint()
     }
 
     /// Play the current track through the varispeed (DJ) engine.
@@ -881,6 +920,70 @@ final class PlayerEngine: ObservableObject {
     }
 
     private func stopPositionTimer() { positionTimer?.invalidate(); positionTimer = nil }
+
+    // MARK: Resume (pick up where you left off)
+
+    /// Set while the player holds last session's queue, paused, with no audio loaded yet: the
+    /// moment Play starts from. (Restoring never plays on its own.)
+    private(set) var restoredStart: Double?
+    /// The restored queue was built from saved album pages whose stream links may have expired.
+    private var restoredStale = false
+    /// Re-resolves a restored queue's stale links before it first plays (set by AppState). Must
+    /// return the same tracks (same ids) with fresh `streamURL`s where it could.
+    var refreshRestoredQueue: (@MainActor ([Track]) async -> [Track])?
+    /// The album the player was opened from, saved with the point (set by AppState).
+    var resumeContextAlbumID: (@MainActor () -> UUID?)?
+
+    /// Put last session's queue back, paused at `time` in song `i`: the mini player and Now
+    /// Playing show it, Play starts it there. `stale`: links need a refresh before playing.
+    func restore(_ tracks: [Track], at i: Int, time: Double, stale: Bool) {
+        guard queue.isEmpty, tracks.indices.contains(i) else { return }
+        queue = tracks
+        index = i
+        isPlaying = false
+        currentTime = time
+        duration = tracks[i].duration ?? 0
+        restoredStart = time
+        restoredStale = stale
+        pushNowPlaying()
+    }
+
+    private var resumeTimer: Timer?
+    private var resumeSaveTask: Task<Void, Never>?
+    private var lastResume: ResumePoint?
+
+    /// Saves every few seconds while playing (plus on pause, track change and leaving the
+    /// foreground), so even a force-quit loses at most a few seconds.
+    private func installResumeSaver() {
+        guard resumeTimer == nil else { return }
+        resumeTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { if let self, self.isPlaying { self.saveResumePoint() } }
+        }
+    }
+
+    /// Queue edits and scrubs come in bursts: save once things settle.
+    private func saveResumeSoon() {
+        resumeSaveTask?.cancel()
+        resumeSaveTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            self?.saveResumePoint()
+        }
+    }
+
+    func saveResumePoint() {
+        resumeSaveTask?.cancel(); resumeSaveTask = nil
+        guard !queue.isEmpty else { return }
+        let entries: [ResumePoint.Entry?] = queue.map { t in
+            guard let a = t.albumID, let i = t.trackIndex else { return nil }
+            return ResumePoint.Entry(albumID: a, trackIndex: i, title: t.title)
+        }
+        guard let point = ResumePoint.make(queue: entries, index: index, time: currentTime, duration: duration,
+                                           contextAlbumID: resumeContextAlbumID?()),
+              point != lastResume else { return }
+        lastResume = point
+        point.save()
+    }
 
     // MARK: Housekeeping
 
