@@ -90,29 +90,51 @@ struct ProfilePhotoButton: View {
     }
 }
 
-/// "Profile" in the people sheet: who you are (photo, name, Edit Profile), this month's listening in
-/// plain numbers, your most-played albums, and the ways out to the full Recap and the Music Map.
+/// "Profile" in the people sheet, as a native inset-grouped list (iOS 26 HIG) in Cabin's monochrome:
+/// you (photo, name, albums, this month's listens and hours) opening Edit Profile; your listening
+/// (Recap, Music Map); your library (On your Mac); and Disconnect, alone, in red.
 struct ProfileTab: View {
     let openRecap: () -> Void
     @EnvironmentObject var state: AppState
     @Environment(\.palette) private var p
-    @Environment(\.pageMargin) private var pageMargin
     @State private var month: MonthSummary?
+    @State private var confirmDisconnect = false
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: Space.s5) {
-                header
-                thisMonth
-                links
+        Form {
+            Section { header }
+
+            Section {
+                // Both close the sheet first (the root presents them as full-screen covers).
+                Button(action: openRecap) {
+                    ProfileLinkRow("Recap", systemImage: "sparkles",
+                                   value: Date().formatted(.dateTime.month(.wide)))
+                }
+                Button { state.showCollectionMap = true } label: {
+                    ProfileLinkRow("Music Map", systemImage: "map")
+                }
+            } header: { ProfileSectionHeader("Your listening") }
+
+            Section {
+                // "On your Mac" lives here (the Library card shows only the first time).
+                OnYourMacProfileRow()
+            } header: { ProfileSectionHeader("Library") }
+
+            if state.isConnected {
+                Section {
+                    Button("Disconnect Bandcamp", role: .destructive) { confirmDisconnect = true }
+                        .foregroundStyle(.red)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
-            .padding(.horizontal, pageMargin)
-            .padding(.top, Space.s3)
-            .padding(.bottom, Space.s5)
-            .frame(maxWidth: 560)              // a readable column in the iPad form sheet
-            .frame(maxWidth: .infinity)
         }
-        .scrollIndicators(.hidden)
+        .settingsForm()
+        .tint(p.accent)
+        .confirmationDialog("Disconnect Bandcamp?", isPresented: $confirmDisconnect, titleVisibility: .visible) {
+            Button("Disconnect", role: .destructive) { state.disconnect() }
+        } message: {
+            Text("Your Bandcamp albums leave this library until you reconnect. Downloads, playlists and liked songs come back when you sign in again.")
+        }
         // QA: CABIN_SCROLL_BOTTOM=1 opens Profile scrolled to the end (mini-player clearance).
         .defaultScrollAnchor(ProcessInfo.processInfo.environment["CABIN_SCROLL_BOTTOM"] != nil ? .bottom : .top)
         .task { await loadMonth() }
@@ -120,30 +142,50 @@ struct ProfileTab: View {
 
     // MARK: Header
 
-    /// You, as one row across the width (like the account row at the top of iOS Settings): photo,
-    /// name over the album count, and a chevron; the whole row opens Edit Profile.
+    /// You, as one row (like the account row at the top of iOS Settings): photo, name, and the
+    /// stats in one quiet line, "31 albums · 1,204 listens · 86 h" (this month's listening). The
+    /// row opens Edit Profile; the Recap row under it has the rest.
     private var header: some View {
         NavigationLink { ProfileDetailView() } label: {
-            HStack(spacing: Space.s3) {
+            HStack(spacing: 14) {
                 avatar
                 VStack(alignment: .leading, spacing: 2) {
                     Text(state.profile.hasName ? state.profile.name : "Your name")
                         .font(.uiTitle3.weight(.semibold))
                         .foregroundStyle(state.profile.hasName ? p.text : p.muted2)
                         .lineLimit(1)
-                    Text(state.albums.count == 1 ? "1 album" : "\(state.albums.count) albums")
-                        .font(.uiSubheadline).foregroundStyle(p.muted)
+                    // One line when it fits, else albums over listening.
+                    ViewThatFits(in: .horizontal) {
+                        Text(stats.joined(separator: " · ")).lineLimit(1)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(stats[0])
+                            if stats.count > 1 { Text(stats.dropFirst().joined(separator: " · ")) }
+                        }
+                    }
+                    .font(.uiSubheadline).foregroundStyle(p.muted)
                 }
-                Spacer(minLength: Space.s2)
-                Image(systemName: "chevron.right")
-                    .font(.uiSubheadline.weight(.semibold)).foregroundStyle(p.muted2)
             }
-            .padding(Space.s3)
-            .contentShape(.rect(cornerRadius: Radius.sm))
-            .cardSurface(Radius.sm)
+            .padding(.vertical, 2)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(accessibilityStats)
         }
-        .buttonStyle(RowPressStyle())
         .accessibilityHint("Edit Profile")
+    }
+
+    /// Albums, then this month's listens and hours once there are any.
+    private var stats: [String] {
+        var out = [state.albums.count == 1 ? "1 album" : "\(state.albums.count.formatted()) albums"]
+        if let m = month, m.plays > 0 {
+            out.append(m.plays == 1 ? "1 listen" : "\(m.plays.formatted()) listens")
+            out.append(hours(m.seconds))
+        }
+        return out
+    }
+
+    private var accessibilityStats: String {
+        let name = state.profile.hasName ? state.profile.name : "Your name"
+        guard let m = month, m.plays > 0 else { return "\(name), \(stats[0])" }
+        return "\(name), \(stats[0]), \(stats[1]) and \(hours(m.seconds, spoken: true)) this month"
     }
 
     private var avatar: some View {
@@ -152,106 +194,12 @@ struct ProfileTab: View {
             if let img = state.profile.avatarImage {
                 Image(platformImage: img).resizable().scaledToFill().clipShape(Circle())
             } else {
-                Image(systemName: "person.fill").scaledFont(26).foregroundStyle(p.muted2)
+                Image(systemName: "person.fill").scaledFont(24).foregroundStyle(p.muted2)
             }
             Circle().strokeBorder(p.edgeSoft, lineWidth: 1)
         }
-        .frame(width: 68, height: 68)
+        .frame(width: 60, height: 60)
         .accessibilityHidden(true)
-    }
-
-    // MARK: This month
-
-    private var thisMonth: some View {
-        VStack(alignment: .leading, spacing: Space.s3) {
-            HStack(alignment: .firstTextBaseline) {
-                GroupTitle("\(Date().formatted(.dateTime.month(.wide))) so far")
-                Spacer()
-                Button(action: openRecap) {
-                    HStack(spacing: 2) {
-                        Text("Full Recap")
-                        Image(systemName: "chevron.right").font(.uiSubheadline.weight(.semibold))
-                    }
-                    .font(.uiCallout.weight(.semibold)).foregroundStyle(p.muted)
-                }
-                .buttonStyle(.plain)
-            }
-
-            if let m = month, m.plays > 0 {
-                HStack(spacing: Space.s2) {
-                    tile("\(m.plays)", m.plays == 1 ? "song played" : "songs played")
-                    tile(hours(m.seconds), "listening")
-                    tile(m.topArtist ?? "—", "top artist")
-                }
-                if !m.topAlbums.isEmpty {
-                    Text("Most played").font(.uiSubheadline.weight(.semibold)).foregroundStyle(p.muted2)
-                        .padding(.top, Space.s1)
-                        .accessibilityAddTraits(.isHeader)
-                    VStack(spacing: Space.s1) {
-                        ForEach(Array(m.topAlbums.enumerated()), id: \.element.album.id) { i, entry in
-                            albumRow(rank: i + 1, entry.album, plays: entry.plays)
-                        }
-                    }
-                }
-            } else if month != nil {
-                Text("Play some music and your month will show up here.")
-                    .font(.uiCallout).foregroundStyle(p.muted2)
-            }
-        }
-    }
-
-    private func tile(_ value: String, _ caption: String) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(value).font(.uiTitle3.weight(.bold)).foregroundStyle(p.text)
-                .lineLimit(1).minimumScaleFactor(0.7)
-            Text(caption).font(.uiSubheadline).foregroundStyle(p.muted).lineLimit(1)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, Space.s2).padding(.horizontal, Space.s3)
-        .cardSurface(Radius.sm)
-        .accessibilityElement(children: .combine)
-    }
-
-    private func albumRow(rank: Int, _ album: Album, plays: Int) -> some View {
-        // Opening an album closes the sheet (the root does that) and pushes it in the current tab.
-        Button { state.openedAlbumID = album.id } label: {
-            HStack(spacing: Space.s3) {
-                Text("\(rank)").font(.uiCallout.weight(.semibold)).foregroundStyle(p.muted2)
-                    .frame(width: 14, alignment: .trailing)
-                AlbumArt(album: album, corner: Radius.thumb).frame(width: 44, height: 44)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(album.title).font(.uiBody.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
-                    Text(album.artist).font(.uiCallout).foregroundStyle(p.muted).lineLimit(1)
-                }
-                Spacer(minLength: Space.s2)
-                Text(plays == 1 ? "1 play" : "\(plays) plays").font(.uiCallout).foregroundStyle(p.muted2)
-            }
-            .padding(.vertical, Space.s1)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint("Opens the album")
-    }
-
-    // MARK: Links
-
-    private var links: some View {
-        VStack(spacing: Space.s3) {
-            // "On your Mac" lives here (the Library card shows only the first time).
-            OnYourMacProfileRow()
-            // The root closes this sheet, then opens the map (two covers can't stack).
-            musicMap
-        }
-    }
-
-    private var musicMap: some View {
-        Button { state.showCollectionMap = true } label: {
-            Label("Music Map", systemImage: "map")
-                .font(.uiCallout.weight(.semibold))
-                .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.glass).tint(p.text)
-        .controlSize(.large)
     }
 
     // MARK: Data
@@ -259,42 +207,58 @@ struct ProfileTab: View {
     struct MonthSummary {
         var plays: Int
         var seconds: Double
-        var topArtist: String?
-        var topAlbums: [(album: Album, plays: Int)]
     }
 
     /// This month's real listens, read off the main thread (the history log can be large).
     private func loadMonth() async {
-        let albums = state.albums
         let events = await Task.detached { HistoryStore.load() }.value
         let cal = Calendar.current, now = Date()
         let mine = events.filter { $0.isRealListen && cal.isDate($0.date, equalTo: now, toGranularity: .month) }
-
-        var artists: [String: Int] = [:], albumPlays: [UUID: Int] = [:]
-        for e in mine {
-            if !e.artist.isEmpty { artists[e.artist, default: 0] += 1 }
-            if let id = e.albumID { albumPlays[id, default: 0] += 1 }
-        }
-        let byID: [UUID: Album] = Dictionary(albums.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        var ranked: [(album: Album, plays: Int)] = []
-        for (id, n) in albumPlays {
-            if let album = byID[id] { ranked.append((album: album, plays: n)) }
-        }
-        ranked.sort { (l: (album: Album, plays: Int), r: (album: Album, plays: Int)) -> Bool in
-            l.plays != r.plays ? l.plays > r.plays : l.album.title < r.album.title
-        }
-        let seconds: Double = mine.reduce(0) { (sum: Double, e: PlayEvent) -> Double in sum + e.seconds }
-        let topArtist: String? = artists.max { (l: (key: String, value: Int), r: (key: String, value: Int)) -> Bool in
-            l.value != r.value ? l.value < r.value : l.key > r.key
-        }?.key
-        month = MonthSummary(plays: mine.count, seconds: seconds, topArtist: topArtist,
-                             topAlbums: Array(ranked.prefix(3)))
+        month = MonthSummary(plays: mine.count, seconds: mine.reduce(0) { $0 + $1.seconds })
     }
 
-    private func hours(_ seconds: Double) -> String {
+    private func hours(_ seconds: Double, spoken: Bool = false) -> String {
         let h = seconds / 3600
-        if h >= 1 { return "\(Int(h.rounded())) h" }
-        return "\(Int((seconds / 60).rounded())) min"
+        if h >= 1 { let n = Int(h.rounded()); return spoken ? (n == 1 ? "1 hour" : "\(n) hours") : "\(n) h" }
+        let m = Int((seconds / 60).rounded())
+        return spoken ? (m == 1 ? "1 minute" : "\(m) minutes") : "\(m) min"
+    }
+}
+
+/// A sentence-case section header for the Profile list (iOS 26 style), in Cabin's secondary grey.
+struct ProfileSectionHeader: View {
+    let title: String
+    init(_ title: String) { self.title = title }
+    @Environment(\.palette) private var p
+    var body: some View {
+        Text(title).font(.footnote.weight(.semibold)).foregroundStyle(p.muted).textCase(nil)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A list row that opens something: symbol + title, an optional value, and the system chevron. For
+/// Buttons that present (Recap, Music Map) so they read like the NavigationLink rows around them.
+struct ProfileLinkRow: View {
+    let title: String
+    let systemImage: String
+    var value: String?
+    @Environment(\.palette) private var p
+
+    init(_ title: String, systemImage: String, value: String? = nil) {
+        self.title = title; self.systemImage = systemImage; self.value = value
+    }
+
+    var body: some View {
+        HStack(spacing: Space.s2) {
+            Label(title, systemImage: systemImage).foregroundStyle(p.text)
+            Spacer(minLength: Space.s2)
+            if let value { Text(value).foregroundStyle(p.muted).lineLimit(1) }
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(p.muted2)
+                .accessibilityHidden(true)
+        }
+        .contentShape(Rectangle())
     }
 }
 #endif

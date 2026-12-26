@@ -134,25 +134,41 @@ struct OnYourMacSection: View {
     }
 }
 
-/// "On your Mac" in the Profile sheet: its permanent home.
+/// "On your Mac" in the Profile list: its permanent home. A standard navigation row: the Mac's
+/// symbol and "On your Mac", with the Mac (or what's happening) as the value.
 struct OnYourMacProfileRow: View {
     @ObservedObject var transfer = MacTransfer.shared
+    @ObservedObject private var downloads = MacDownloads.shared
+    @Environment(\.palette) private var p
 
     var body: some View {
         NavigationLink {
             OnYourMacPage()
         } label: {
-            OnYourMacRowLabel()
-                .padding(.leading, Space.s2).padding(.trailing, Space.s4)
-                .padding(.vertical, Space.s2)
-                .contentShape(Capsule())
-                .glass(in: Capsule(), interactive: true)
+            LabeledContent {
+                if let value { Text(value).foregroundStyle(p.muted).lineLimit(1).contentTransition(.opacity) }
+            } label: {
+                Label("On your Mac", systemImage: transfer.mac.map { MacSymbol.name(for: $0.name) } ?? "laptopcomputer")
+                    .settingsIcon()
+            }
+            .animation(.easeOut(duration: 0.2), value: value)
         }
-        .buttonStyle(.plain)
         .simultaneousGesture(TapGesture().onEnded {
             OnYourMacMovedTip().invalidate(reason: .actionPerformed)
         })
         .accessibilityHint("Opens your Mac’s library")
+    }
+
+    /// Short enough for a trailing value: progress, the Mac's name, or why it isn't there.
+    private var value: String? {
+        if downloads.activeCount > 0 { return "\(Int(downloads.overall.fraction * 100))%" }
+        if let mac = transfer.mac { return mac.name }
+        switch transfer.discovery {
+        case .idle: return nil
+        case .searching: return "Looking…"
+        case .denied: return "No access"
+        case .failed: return "Unavailable"
+        }
     }
 }
 
