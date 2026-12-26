@@ -196,3 +196,32 @@ final class TransferPushJobTests: XCTestCase {
         XCTAssertFalse(TransferHost.isPushable(empty))
     }
 }
+
+final class AlbumExportTests: XCTestCase {
+    func testCabinAlbumCarriesTheAlbumTheIPhoneDecodes() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let t1 = dir.appendingPathComponent("01 Intro.flac"), t2 = dir.appendingPathComponent("02 Song.flac")
+        try Data(repeating: 1, count: 4000).write(to: t1)
+        try Data(repeating: 2, count: 6000).write(to: t2)
+        var album = Album(title: "LP", artist: "A", year: "2024", format: "FLAC", lossless: true, g0: 0.2, g1: 0.1)
+        album.localTracks = [t1, t2]
+        album.artworkData = Data([0x89, 0x50, 0x4E, 0x47]) + Data(repeating: 9, count: 100)
+        album.history = [AlbumEdit(date: Date(), summary: "x", snapshot: album.metadata)]
+
+        let out = dir.appendingPathComponent("out")
+        let urls = try AlbumExport.writeSync([album, album], into: out)
+        XCTAssertEqual(urls.map(\.lastPathComponent), ["A - LP.cabinalbum", "A - LP 2.cabinalbum"], "never overwrites")
+
+        let names = try CabinAlbumArchive.members(of: urls[0]).map(\.name)
+        XCTAssertEqual(names, ["manifest.json", "cover.png", "01 Intro.flac", "02 Song.flac"])
+        let manifest = try JSONSerialization.jsonObject(with: CabinAlbumArchive.data(of: "manifest.json", in: urls[0])) as! [String: Any]
+        let albumJSON = try JSONSerialization.data(withJSONObject: manifest["album"]!)
+        let back = try PortableAlbumCodec.decode(Album.self, metadata: albumJSON, artwork: nil, files: [], singleFile: false)
+        XCTAssertEqual(back.id, album.id)
+        XCTAssertEqual(back.year, "2024")
+        XCTAssertTrue(back.history.isEmpty, "edit history stays on the Mac")
+        XCTAssertEqual(try CabinAlbumArchive.data(of: "02 Song.flac", in: urls[0]), Data(repeating: 2, count: 6000))
+    }
+}
