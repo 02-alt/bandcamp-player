@@ -109,3 +109,27 @@ final class TransferManifestSlimTests: XCTestCase {
         XCTAssertEqual(back.tracks[0].albumID, album.id)
     }
 }
+
+final class TransferBatchTests: XCTestCase {
+    func testSentAlbumsAreTheWholeOnesOnly() {
+        let phone = TransferDevice(id: UUID(), name: "iPhone")
+        let a = UUID(), b = UUID(), c = UUID()
+        var batch = TransferBatch(device: phone)
+        batch.started(album: a, file: 0); batch.started(album: a, file: 1)
+        batch.finished(album: a, file: 0, completed: true)
+        XCTAssertFalse(batch.isIdle)
+        XCTAssertEqual(batch.sentAlbums, [], "still sending")
+        batch.finished(album: a, file: 1, completed: true)
+        batch.started(album: b, file: 0); batch.finished(album: b, file: 0, completed: false)
+        batch.started(album: c, file: 0)
+        batch.finished(album: c, file: 0, completed: true)
+        batch.finished(album: c, file: 0, completed: true)   // a duplicate end is ignored
+        XCTAssertTrue(batch.isIdle)
+        XCTAssertEqual(batch.albums, [a, b, c])
+        XCTAssertEqual(batch.sentAlbums, [a, c], "b failed")
+        XCTAssertEqual(batch.done(c), 1)
+        XCTAssertEqual(batch.deviceName, "iPhone")
+        XCTAssertEqual(TransferBatch.summary(titles: ["LP"], device: "iPhone"), "Sent \u{201C}LP\u{201D} to iPhone")
+        XCTAssertEqual(TransferBatch.summary(titles: ["A", "B", "C"], device: "iPhone"), "Sent 3 albums to iPhone")
+    }
+}
