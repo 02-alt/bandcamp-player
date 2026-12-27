@@ -52,6 +52,17 @@ public enum AlbumMatch {
         return q
     }
 
+    /// Search text split into title and artist when it contains the album's artist
+    /// ("Frank Ocean Blonde" → "Blonde" by "Frank Ocean"), so the search can be fielded. Free text
+    /// in MusicBrainz matches words anywhere: singles titled "Frank Ocean" outrank Blonde.
+    public static func splitQuery(_ query: String, artist: String?) -> (title: String, artist: String)? {
+        guard let artist, isUsableArtist(artist),
+              let r = query.range(of: artist, options: [.caseInsensitive, .diacriticInsensitive]) else { return nil }
+        let rest = (String(query[..<r.lowerBound]) + " " + String(query[r.upperBound...]))
+            .trimmingCharacters(in: CharacterSet(charactersIn: " -–—:·/").union(.whitespaces))
+        return rest.isEmpty ? nil : (rest, artist)
+    }
+
     // MARK: Normalising
 
     /// Words that mark an edition of the same album rather than a different one. A bracketed

@@ -164,9 +164,12 @@ struct MetadataService {
 
     // MARK: Candidates for the manual picker
 
-    /// `mbQuery` overrides the MusicBrainz query (a fielded one for auto-matching); the manual
-    /// picker leaves it nil and searches the free text everywhere.
-    func candidates(query: String, mbQuery: String? = nil) async -> [MatchCandidate] {
+    /// `mbQuery` overrides the MusicBrainz query (a fielded one for auto-matching). `artist` is
+    /// the album's own artist: when the picker's text contains it, the MusicBrainz query is
+    /// fielded too, and the artist's album list fills in what iTunes Search leaves out.
+    func candidates(query: String, mbQuery: String? = nil, artist: String? = nil) async -> [MatchCandidate] {
+        let split = AlbumMatch.splitQuery(query, artist: artist)
+        let mbQuery = mbQuery ?? split.map { AlbumMatch.musicBrainzQuery(title: $0.title, artist: $0.artist) }
         async let itunes = itunesSearch(query)   // always: covers + clean names
         var creditsProvider: [MatchCandidate]
         switch MetadataPrefs.creditsSource {
@@ -175,7 +178,15 @@ struct MetadataService {
         case .auto:         creditsProvider = token != nil ? await discogsSearch(query)
                                                            : await musicbrainzSearch(mbQuery ?? query)
         }
-        return creditsProvider + (await itunes)
+        var apple = await itunes
+        // iTunes Search omits Apple Music exclusives (Frank Ocean's Blonde returns only singles);
+        // the artist's album list has them.
+        if let split, !apple.contains(where: {
+            AlbumMatch.accepts(title: $0.title, artist: $0.artist, wantTitle: split.title, wantArtist: split.artist)
+        }) {
+            apple = await itunesArtistAlbums(split.artist, title: split.title) + apple
+        }
+        return creditsProvider + apple
     }
 
     /// One-shot enrichment: the best candidate whose title AND artist agree with the album's own
@@ -184,7 +195,8 @@ struct MetadataService {
         guard let artist, AlbumMatch.isUsableArtist(artist), !title.isEmpty else { return nil }
         let query = "\(artist) \(title)"
         let list = await candidates(query: query,
-                                    mbQuery: AlbumMatch.musicBrainzQuery(title: title, artist: artist))
+                                    mbQuery: AlbumMatch.musicBrainzQuery(title: title, artist: artist),
+                                    artist: artist)
         let agreeing = list.filter {
             AlbumMatch.accepts(title: $0.title, artist: $0.artist, wantTitle: title, wantArtist: artist)
         }
@@ -245,6 +257,27 @@ struct MetadataService {
                            artworkURL: r.hiResArtwork,
                            discogsReleaseID: nil)
         }.filter { !$0.title.isEmpty }
+    }
+
+    /// The artist's albums whose title agrees (iTunes Lookup by artist id, which, unlike Search,
+    /// includes Apple Music exclusives).
+    private func itunesArtistAlbums(_ artist: String, title: String) async -> [MatchCandidate] {
+        guard var search = URLComponents(string: "https://itunes.apple.com/search") else { return [] }
+        search.queryItems = [.init(name: "term", value: artist), .init(name: "entity", value: "musicArtist"),
+                             .init(name: "limit", value: "5")]
+        guard let url = search.url, let found: ITunesArtists = try? await Self.get(url),
+              let id = found.results.first(where: { AlbumMatch.artistsMatch($0.artistName ?? "", artist) })?.artistId,
+              var lookup = URLComponents(string: "https://itunes.apple.com/lookup") else { return [] }
+        lookup.queryItems = [.init(name: "id", value: String(id)), .init(name: "entity", value: "album"),
+                             .init(name: "limit", value: "200")]
+        guard let lurl = lookup.url, let res: ITunesResponse = try? await Self.get(lurl) else { return [] }
+        return res.results.compactMap { r in
+            guard let name = r.collectionName,
+                  AlbumMatch.accepts(title: name, artist: r.artistName ?? "", wantTitle: title, wantArtist: artist) else { return nil }
+            return MatchCandidate(source: .itunes, title: name, artist: r.artistName ?? "",
+                                  year: String((r.releaseDate ?? "").prefix(4)),
+                                  artworkURL: r.hiResArtwork, discogsReleaseID: nil)
+        }
     }
 
     // MARK: Discogs
@@ -483,6 +516,11 @@ private struct ITunesResponse: Decodable {
         }
     }
     var results: [Result]
+}
+
+private struct ITunesArtists: Decodable {
+    struct Artist: Decodable { var artistId: Int?; var artistName: String? }
+    var results: [Artist]
 }
 
 private struct DiscogsSearch: Decodable {

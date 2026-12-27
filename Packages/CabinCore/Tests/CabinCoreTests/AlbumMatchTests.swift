@@ -70,6 +70,14 @@ final class AlbumMatchTests: XCTestCase {
         XCTAssertFalse(AlbumMatch.positionFallbackAllowed(albumTrackCount: nil, releaseTrackCount: 11))
     }
 
+    func testSplitQuery() {
+        XCTAssertEqual(AlbumMatch.splitQuery("Frank Ocean Blonde", artist: "Frank Ocean")?.title, "Blonde")
+        XCTAssertEqual(AlbumMatch.splitQuery("Sigur Rós – ( )", artist: "Sigur Ros")?.title, "( )")
+        XCTAssertNil(AlbumMatch.splitQuery("Blonde", artist: "Frank Ocean"))
+        XCTAssertNil(AlbumMatch.splitQuery("Frank Ocean", artist: "Frank Ocean"))
+        XCTAssertNil(AlbumMatch.splitQuery("xtal", artist: "Unknown Artist"))
+    }
+
     func testFieldedMusicBrainzQuery() {
         XCTAssertEqual(AlbumMatch.musicBrainzQuery(title: "Abbey Road", artist: "The Beatles"),
                        #"release:"Abbey Road" AND artist:"The Beatles""#)
