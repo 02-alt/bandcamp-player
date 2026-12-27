@@ -14,6 +14,10 @@ struct PeopleSheet: View {
     @Environment(\.palette) private var p
     @Environment(\.dismiss) private var dismiss
     @State private var selectedFriend: Friend?
+    /// Friends' own switch: the fans you follow, or the recaps people sent you.
+    @State private var friendsSection: FriendsSection = .following
+    /// A received recap pushed from Friends › Recaps (or a recap link).
+    @State private var recapRoute: RecapRoute?
     /// QA hook (YOIN_TAB=settings-page|settings-about): push Settings (and About) as the sheet
     /// opens, for screenshots.
     @State private var qaSettings = ProcessInfo.processInfo.environment["YOIN_TAB"]?.hasPrefix("settings-") == true
@@ -27,7 +31,8 @@ struct PeopleSheet: View {
             Group {
                 switch tab {
                 case .profile: ProfileTab(openRecap: openRecap)
-                case .friends: FriendsList(selectedFriend: $selectedFriend)
+                case .friends: FriendsList(selectedFriend: $selectedFriend, section: $friendsSection,
+                                           selectedRecap: $recapRoute)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -51,10 +56,35 @@ struct PeopleSheet: View {
                 ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
             }
             .navigationDestination(item: $selectedFriend) { FriendDetailView(friend: $0) }
+            .navigationDestination(item: $recapRoute) { ReceivedRecapPage(id: $0.id) }
             .navigationDestination(isPresented: $qaSettings) { SettingsView() }
         }
         .environment(\.palette, p)
         .tint(p.accent)
+        .onAppear(perform: takeRecapRequest)
+        .onChange(of: state.recapRequest) { _, _ in takeRecapRequest() }
+    }
+
+    /// A recap link opened: land on it. A followed friend's recap opens on their page (which then
+    /// pushes the recap, so Back goes to them, as on the Mac); anyone else's in Friends › Recaps.
+    private func takeRecapRequest() {
+        guard let id = state.recapRequest else { return }
+        state.recapRequest = nil
+        tab = .friends
+        selectedFriend = nil
+        recapRoute = nil
+        guard let r = state.receivedRecap(id: id) else { return }
+        // Let the stack pop to the root before the new push.
+        DispatchQueue.main.async {
+            if let f = state.friend(forRecap: r) {
+                friendsSection = .following
+                state.friendRecapRequest = id
+                selectedFriend = f
+            } else {
+                friendsSection = .recaps
+                recapRoute = RecapRoute(id: id)
+            }
+        }
     }
 }
 

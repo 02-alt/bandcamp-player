@@ -504,6 +504,18 @@ struct RootView_iOS: View {
         .fullScreenCover(item: $state.firstListenAlbum) { album in
             FirstListenView(album: album).environment(\.palette, p)
         }
+        // A recap link opened (cabin://recap#…): show it in Friends. The people sheet consumes the
+        // request; anything covering the tabs closes first so the sheet can present.
+        .onChange(of: state.recapRequest) { _, id in
+            guard id != nil else { return }
+            peopleTab = .friends
+            guard !peopleShown else { return }
+            let covered = player.expanded || recapShown || mapShown || state.receiptMonth != nil
+            player.expanded = false
+            state.receiptMonth = nil
+            closeCoveringScreens()
+            DispatchQueue.main.asyncAfter(deadline: .now() + (covered ? 0.5 : 0)) { peopleShown = true }
+        }
     }
 
     /// Dismiss every screen that covers the tabs (sheets and full-screen covers), so something
@@ -1399,6 +1411,8 @@ struct ExternalAlbumDetailView: View {
     let album: Album
     /// Small pill under the title, e.g. "In your wishlist" or "In Alice's collection".
     var note: String = "In your wishlist"
+    /// The Buy on Bandcamp capsule (leaves the app). Off where Cabin must stay in-app (a recap).
+    var showsBuy: Bool = true
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
@@ -1535,7 +1549,7 @@ struct ExternalAlbumDetailView: View {
                     .background(Capsule().fill(p.glassFill))
                     .overlay(Capsule().strokeBorder(p.edgeSoft, lineWidth: 1))
             }.buttonStyle(.plain)
-            if let url = buyURL {
+            if showsBuy, let url = buyURL {
                 Button { openURL(url) } label: {
                     pairLabel {
                         ViewThatFits(in: .horizontal) {

@@ -66,6 +66,7 @@
 		PUSHCOOR00000000000000BF /* MacPush.swift in Sources */ = {isa = PBXBuildFile; fileRef = PUSHCOOR00000000000000FR /* MacPush.swift */; };
 		PUSHCORE00000000000000BF /* MacPushCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = PUSHCORE00000000000000FR /* MacPushCore.swift */; };
 		CABINTNT00000000000000BF /* CabinIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = CABINTNT00000000000000FR /* CabinIntents.swift */; };
+		CABINRCAP0000000000000BF /* ReceivedRecap.swift in Sources */ = {isa = PBXBuildFile; fileRef = CABINRCAP0000000000000FR /* ReceivedRecap.swift */; };
 		XFERCONF00000000000000BF /* TransferConformance.swift in Sources */ = {isa = PBXBuildFile; fileRef = XFERCONF00000000000000FR /* TransferConformance.swift */; };
 		XFERPAIR00000000000000BF /* PairMacSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = XFERPAIR00000000000000FR /* PairMacSheet.swift */; };
 		XFERMLVW00000000000000BF /* MacLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = XFERMLVW00000000000000FR /* MacLibraryView.swift */; };
@@ -127,6 +128,7 @@
 		PUSHCOOR00000000000000FR /* MacPush.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacPush.swift; sourceTree = "<group>"; };
 		PUSHCORE00000000000000FR /* MacPushCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacPushCore.swift; sourceTree = "<group>"; };
 		CABINTNT00000000000000FR /* CabinIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CabinIntents.swift; sourceTree = "<group>"; };
+		CABINRCAP0000000000000FR /* ReceivedRecap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReceivedRecap.swift; sourceTree = "<group>"; };
 		XFERCONF00000000000000FR /* TransferConformance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferConformance.swift; sourceTree = "<group>"; };
 		XFERPAIR00000000000000FR /* PairMacSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairMacSheet.swift; sourceTree = "<group>"; };
 		XFERMLVW00000000000000FR /* MacLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacLibraryView.swift; sourceTree = "<group>"; };
@@ -302,6 +304,7 @@
 				PUSHCOOR00000000000000FR /* MacPush.swift */,
 				PUSHCORE00000000000000FR /* MacPushCore.swift */,
 				CABINTNT00000000000000FR /* CabinIntents.swift */,
+				CABINRCAP0000000000000FR /* ReceivedRecap.swift */,
 				XFERPAIR00000000000000FR /* PairMacSheet.swift */,
 				XFERMLSV00000000000000FR /* MacLibraryService.swift */,
 				XFERONYM00000000000000FR /* OnYourMacView.swift */,
@@ -429,6 +432,7 @@
 				PUSHCOOR00000000000000BF /* MacPush.swift in Sources */,
 				PUSHCORE00000000000000BF /* MacPushCore.swift in Sources */,
 				CABINTNT00000000000000BF /* CabinIntents.swift in Sources */,
+				CABINRCAP0000000000000BF /* ReceivedRecap.swift in Sources */,
 				XFERPAIR00000000000000BF /* PairMacSheet.swift in Sources */,
 				XFERMLSV00000000000000BF /* MacLibraryService.swift in Sources */,
 				XFERONYM00000000000000BF /* OnYourMacView.swift in Sources */,

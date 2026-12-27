@@ -19,6 +19,10 @@ enum CloudSync {
     /// entitlement on BOTH targets, and be created in the Apple Developer portal.
     static let containerID = "iCloud.com.yoin.shared"
 
+    /// Whether this build can reach the container. Always on iPhone (every iOS build is signed with
+    /// the iCloud entitlement); kept so shared code (RecapShare) reads the same as on the Mac.
+    static let isAvailable = true
+
     /// CKRecord type name for one imported album.
     static let recordType = "ImportedAlbum"
 

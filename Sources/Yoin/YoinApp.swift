@@ -132,11 +132,19 @@ struct YoinApp: App {
                 .environmentObject(player.clock)
                 .environmentObject(player.fx)
                 .preferredColorScheme(state.scheme)
-                // A .cabinalbum sent from the Mac (AirDrop, Files, Share sheet).
-                .onOpenURL { url in state.openIncomingAlbum(url) }
+                // A recap link (cabin://recap#…, from the recap page's "Open in Cabin"), or a
+                // .cabinalbum sent from the Mac (AirDrop, Files, Share sheet).
+                .onOpenURL { url in
+                    if RecapShare.isRecapLink(url) { state.openRecapLink(url) }
+                    else { state.openIncomingAlbum(url) }
+                }
                 .onAppear {
                     // Engine ↔ state wiring (Now Playing, history, previews). Shared with intents.
                     CabinRuntime.configurePlayback()
+                    // QA hook: CABIN_RECAP_LINK=<recap link> opens it as if tapped (as on the Mac).
+                    if let raw = ProcessInfo.processInfo.environment["CABIN_RECAP_LINK"], let url = URL(string: raw) {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { state.openRecapLink(url) }
+                    }
                     if WhatsNew.shouldAutoShow() { state.showWhatsNew = true }
                     // Show last month's listening receipt once, at the start of a new month.
                     else if let m = MonthlyReceipt.shouldAutoShow() { state.receiptMonth = m }
@@ -1634,6 +1642,8 @@ final class AppState: ObservableObject {
         do {
             let client = BandcampClient(identity: identity)
             let fanID = try await client.fanID()
+            // Who you are in a recap you send (files it under you in a friend's Friends), as on the Mac.
+            UserDefaults.standard.set(fanID, forKey: RecapShare.ownFanIDKey)
             let items = try await client.collection(fanID: fanID)
 
             // Keep any already-downloaded files across a re-sync (matched by album page URL).
@@ -1775,6 +1785,12 @@ final class AppState: ObservableObject {
     }
 
     @Published var friends: [Friend] = []
+    /// Recaps people sent you (recap links), newest first. See ReceivedRecap.swift.
+    @Published var receivedRecaps: [ReceivedRecap] = ReceivedRecapStore.load()
+    /// A received recap to show (its id): the root opens Friends on it. Consumed by the people sheet.
+    @Published var recapRequest: String?
+    /// Set with a recap request when you follow the sender: their page opens straight onto it.
+    @Published var friendRecapRequest: String?
     @Published var friendsLoad: FriendsLoad = .idle
     @Published var friendColl: [Int: FriendItems] = [:]
     @Published var friendWish: [Int: FriendItems] = [:]
