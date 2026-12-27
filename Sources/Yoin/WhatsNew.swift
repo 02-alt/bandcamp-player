@@ -29,12 +29,15 @@ enum WhatsNew {
     /// A quiet line under "Cabin Yukon" naming this particular update (release notes + About).
     /// nil for none.
     static let releaseSubtitle: String? = "New Year update"
+    /// A short note from me above the list of changes: an optional lead, then one paragraph.
+    /// nil for none. Keep it, the subtitle and `items` in step with release-notes/what-to-test.txt
+    /// (TestFlight's What to Test, passed to release_build.py).
+    static let note: (lead: String?, body: String)? = (
+        lead: "Happy 2027",
+        body: "Thank you for listening with Cabin. I hope 2027 is a great year for you, and for Cabin: a lot is coming."
+    )
 
     private static let lastSeenKey = "lastSeenWhatsNewVersion"
-
-    /// True when this launch is the first on a new build for someone who already had Cabin (not a
-    /// fresh install). Set by `shouldAutoShow()`, so read it after that runs.
-    @MainActor private(set) static var launchedAfterUpdate = false
 
     /// What the seen-marker records: version and build, so a build-only update shows its notes.
     private static var marker: String? {
@@ -75,12 +78,11 @@ enum WhatsNew {
 
     /// True when these notes haven't been seen on this build yet — and advances the marker so
     /// the next call returns false. A fresh install records the version silently (returns false).
-    @MainActor static func shouldAutoShow() -> Bool {
+    static func shouldAutoShow() -> Bool {
         guard let marker else { return false }   // dev build — nothing to show
         let defaults = UserDefaults.standard
         let last = defaults.string(forKey: lastSeenKey)
         defaults.set(marker, forKey: lastSeenKey)   // advance the marker either way
-        launchedAfterUpdate = last != nil && last != marker
         // nil marker = fresh install (skip); same build = already seen; empty notes = nothing.
         // (Build 10 stored the bare version, "1.12.26", so it differs and build 11 shows once.)
         guard let last, last != marker, !items.isEmpty else { return false }
@@ -97,58 +99,14 @@ struct WhatsNewView: View {
     @Environment(\.palette) private var p
     let onClose: () -> Void
 
-    /// The Mac's 28 pt symbol in a 44 pt column, scaled with the body text so rows stay balanced
-    /// at every Dynamic Type size.
-    @ScaledMetric(relativeTo: .body) private var symbolSize: CGFloat = 28
-    @ScaledMetric(relativeTo: .body) private var symbolColumn: CGFloat = 44
-
     var body: some View {
         ScrollView {
-            VStack(spacing: 0) {
-                VStack(spacing: Space.s1) {
-                    Text("What\u{2019}s New").font(.uiTitle3.weight(.semibold)).foregroundStyle(p.muted)
-                    // The release, big, before the version number.
-                    Text(WhatsNew.releaseTitle)
-                        .scaledFont(44, weight: .bold).kerning(-0.8)
-                        .foregroundStyle(p.text)
-                        .lineLimit(1).minimumScaleFactor(0.6)
-                        .accessibilityAddTraits(.isHeader)
-                    if let sub = WhatsNew.releaseSubtitle {
-                        Text(sub).font(.uiTitle3).foregroundStyle(.secondary)
-                    }
-                    if let v = WhatsNew.version {
-                        Text("Version \(v)").font(.uiSubheadline).foregroundStyle(p.muted2)
-                    }
-                }
-                .padding(.bottom, Space.s7)
-
-                VStack(alignment: .leading, spacing: Space.s5) {
-                    ForEach(WhatsNew.items) { item in
-                        HStack(alignment: .top, spacing: Space.s4) {
-                            Image(systemName: item.symbol)
-                                .scaledFont(symbolSize, weight: .regular)
-                                .symbolRenderingMode(.hierarchical)
-                                .foregroundStyle(p.accent)
-                                .frame(width: symbolColumn, alignment: .center)
-                                .accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(item.title).font(.uiBody.weight(.semibold))
-                                    .foregroundStyle(p.text)
-                                Text(item.detail).font(.uiBody)
-                                    .foregroundStyle(p.muted)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .accessibilityElement(children: .combine)
-                    }
-                }
-            }
-            .frame(maxWidth: 500)   // the Mac sheet's width: a comfortable measure in landscape / iPad
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, Space.s6)
-            .padding(.top, Space.s7)
-            .padding(.bottom, Space.s5)
+            WhatsNewNotes()
+                .frame(maxWidth: 500)   // the Mac sheet's width: a comfortable measure in landscape / iPad
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, Space.s6)
+                .padding(.top, Space.s7)
+                .padding(.bottom, Space.s5)
         }
         .scrollBounceBehavior(.basedOnSize)   // only scrolls when the rows don't fit
         .scrollIndicators(.hidden)
@@ -169,62 +127,71 @@ struct WhatsNewView: View {
     }
 }
 
-
-// MARK: - New Year welcome
-
-/// A one-time "Happy 2027" note for people who updated to the New Year build. Shown once, on the
-/// first launch after updating, before the release notes; never on a fresh install (a new player
-/// gets onboarding, not a thank-you for listening). Delete this block for the next release.
-enum NewYearWelcome {
-    static let title = "Happy 2027"
-    static let message = "Thank you for listening with Cabin. I hope 2027 is a great year for you, and for Cabin: a lot is coming."
-
-    /// Records the version + build it was first shown on, so it shows once and never again.
-    private static let seenKey = "newYearWelcomeSeenVersion"
-
-    /// True on the first launch of this build after an update — and marks it seen either way, so
-    /// a fresh install never gets it later either. Call after `WhatsNew.shouldAutoShow()`.
-    @MainActor static func shouldAutoShow() -> Bool {
-        guard let version = WhatsNew.version else { return false }   // dev build
-        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
-        let defaults = UserDefaults.standard
-        guard defaults.string(forKey: seenKey) == nil else { return false }
-        defaults.set(build.map { "\(version) (\($0))" } ?? version, forKey: seenKey)
-        return WhatsNew.launchedAfterUpdate
-    }
-}
-
-/// A medium-detent sheet on the system's Liquid Glass: title, a short note, one Continue button.
-/// No custom motion — the system sheet animation already follows Reduce Motion.
-struct NewYearWelcomeView: View {
+/// The title, note and rows of What's New — everything but Continue. Its own view so offscreen
+/// renders can draw it without the ScrollView (which ImageRenderer leaves blank).
+struct WhatsNewNotes: View {
     @Environment(\.palette) private var p
-    let onClose: () -> Void
+
+    /// The Mac's 28 pt symbol in a 44 pt column, scaled with the body text so rows stay balanced
+    /// at every Dynamic Type size.
+    @ScaledMetric(relativeTo: .body) private var symbolSize: CGFloat = 28
+    @ScaledMetric(relativeTo: .body) private var symbolColumn: CGFloat = 44
 
     var body: some View {
-        VStack(spacing: Space.s3) {
-            Spacer(minLength: 0)
-            Text(NewYearWelcome.title)
-                .font(.uiLargeTitle.weight(.bold))
-                .foregroundStyle(p.text)
-                .accessibilityAddTraits(.isHeader)
-            Text(NewYearWelcome.message)
-                .font(.uiBody).foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: 420)
-            Spacer(minLength: Space.s5)
-            Button(action: onClose) {
-                Text("Continue").font(.uiBody.weight(.semibold))
-                    .frame(maxWidth: 420)
+        VStack(spacing: 0) {
+            VStack(spacing: Space.s1) {
+                Text("What\u{2019}s New").font(.uiTitle3.weight(.semibold)).foregroundStyle(p.muted)
+                // The release, big, before the version number.
+                Text(WhatsNew.releaseTitle)
+                    .scaledFont(44, weight: .bold).kerning(-0.8)
+                    .foregroundStyle(p.text)
+                    .lineLimit(1).minimumScaleFactor(0.6)
+                    .accessibilityAddTraits(.isHeader)
+                if let sub = WhatsNew.releaseSubtitle {
+                    Text(sub).font(.uiTitle3).foregroundStyle(.secondary)
+                }
+                if let v = WhatsNew.version {
+                    Text("Version \(v)").font(.uiSubheadline).foregroundStyle(p.muted2)
+                }
             }
-            .buttonStyle(.glassProminent).tint(p.accent).foregroundStyle(p.accentInk)
-            .controlSize(.large)
-            .keyboardShortcut(.defaultAction)
+            .padding(.bottom, WhatsNew.note == nil ? Space.s7 : Space.s5)
+
+            // The note: a quiet paragraph between the title and the list.
+            if let note = WhatsNew.note {
+                VStack(spacing: Space.s1) {
+                    if let lead = note.lead {
+                        Text(lead).font(.uiBody.weight(.semibold)).foregroundStyle(p.text)
+                    }
+                    Text(note.body).font(.uiBody).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 380)
+                .accessibilityElement(children: .combine)
+                .padding(.bottom, Space.s7)
+            }
+
+            VStack(alignment: .leading, spacing: Space.s5) {
+                ForEach(WhatsNew.items) { item in
+                    HStack(alignment: .top, spacing: Space.s4) {
+                        Image(systemName: item.symbol)
+                            .scaledFont(symbolSize, weight: .regular)
+                            .symbolRenderingMode(.hierarchical)
+                            .foregroundStyle(p.accent)
+                            .frame(width: symbolColumn, alignment: .center)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.title).font(.uiBody.weight(.semibold))
+                                .foregroundStyle(p.text)
+                            Text(item.detail).font(.uiBody)
+                                .foregroundStyle(p.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
         }
-        .padding(.horizontal, Space.s6)
-        .padding(.top, Space.s6)
-        .padding(.bottom, Space.s4)
-        .presentationDetents([.medium])
-        .presentationDragIndicator(.visible)
     }
 }

@@ -63,13 +63,6 @@ struct RootView_iOS: View {
         .sheet(isPresented: $state.showLogin) {
             BandcampLoginSheet().environment(\.palette, p)
         }
-        .sheet(isPresented: $state.showNewYear, onDismiss: {
-            // Hand on to the release notes once the greeting has gone (Continue or swipe down).
-            if state.whatsNewAfterNewYear { state.whatsNewAfterNewYear = false; state.showWhatsNew = true }
-        }) {
-            NewYearWelcomeView { state.showNewYear = false }
-                .environment(\.palette, p)
-        }
         .sheet(isPresented: $state.showWhatsNew) {
             // A full-height sheet in the page colour, like the Mac's (WhatsNewView sets the background).
             WhatsNewView { state.showWhatsNew = false }
@@ -349,10 +342,6 @@ struct RootView_iOS: View {
             // bar so the mini player sits inline (screenshots of that state; no synthetic touches).
             if ProcessInfo.processInfo.environment["CABIN_MINI_INLINE"] != nil {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { scrollVisibleListDown() }
-            }
-            // QA hook: CABIN_NEWYEAR=1 shows the one-time New Year greeting (no markers touched).
-            if ProcessInfo.processInfo.environment["CABIN_NEWYEAR"] != nil {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { state.showNewYear = true }
             }
             if ProcessInfo.processInfo.environment["YOIN_WHATSNEW"] != nil {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { state.showWhatsNew = true }
