@@ -1,5 +1,4 @@
 import SwiftUI
-import CabinCore
 
 /// Bespoke per-album skins — a specific record can override the ambient look with its own
 /// background and title treatment. Matched by title + artist so it survives re-imports.
@@ -302,10 +301,6 @@ struct LiquidChromeBackground: View {
         return candidates.first.map { ShaderLibrary(url: $0) }
     }()
 
-    /// The app's compiled shader library, for other views (e.g. the animated cover). Nil if the
-    /// `default.metallib` couldn't be located — callers should fall back to a static presentation.
-    static var sharedLibrary: ShaderLibrary? { library }
-
     var body: some View {
         if let lib = Self.library {
             content(lib: lib)
@@ -379,54 +374,6 @@ struct YeezusBackground: View {
             CardGrain().opacity(0.06)
         }
         .ignoresSafeArea()
-    }
-}
-
-/// A strip of real duct tape (photo texture: fabric weave, torn edges, sheen) tinted red — the
-/// Yeezus cover tape. Fills its frame; anchor it to a border so it reads as stuck-on tape.
-struct RedTape: View {
-    var label: Bool = false
-
-    /// The tape photo (transparent PNG), loaded once from the resource bundle.
-    private static let image: NSImage? = {
-        for b in [Bundle.cabinResources, Bundle.main].compactMap({ $0 }) {
-            if let u = b.url(forResource: "yeezus-tape", withExtension: "png"),
-               let img = NSImage(contentsOf: u) { return img }
-        }
-        return nil
-    }()
-
-    var body: some View {
-        Group {
-            if let img = Self.image {
-                ZStack {
-                    // Red tape shape from the image's alpha (torn edges + wrinkle outline).
-                    Image(nsImage: img).renderingMode(.template).resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .foregroundStyle(LinearGradient(
-                            colors: [Color(red: 0.95, green: 0.15, blue: 0.08),
-                                     Color(red: 0.72, green: 0.05, blue: 0.03)],
-                            startPoint: .top, endPoint: .bottom))
-                    // The original grey shading blended back on top → wrinkles + sheen in red.
-                    Image(nsImage: img).resizable().aspectRatio(contentMode: .fill)
-                        .blendMode(.overlay).opacity(0.85)
-                }
-                .compositingGroup()
-                .overlay {
-                    if label {
-                        Text("YEEZUS")
-                            .font(.system(size: 20, weight: .heavy))
-                            .foregroundStyle(.black.opacity(0.7))
-                            .rotationEffect(.degrees(90))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-                            .padding(.trailing, 10)
-                    }
-                }
-            } else {
-                Rectangle().fill(Color(red: 0.90, green: 0.14, blue: 0.07))
-            }
-        }
-        .allowsHitTesting(false)
     }
 }
 
@@ -618,8 +565,6 @@ struct DollcorpseBackground: View {
         func thump(_ c: Double, _ wdt: Double) -> Double { exp(-pow((x - c) / wdt, 2)) }
         return thump(0.02, 0.05) + 0.7 * thump(0.20, 0.05)
     }
-    /// Doll-eye emergence 0…1 — mostly hidden, rising occasionally.
-    private func eyeReveal(_ t: Double) -> Double { pow(max(0, sin(t * 0.13)), 6) }
 
     @ViewBuilder private func content(_ t: Double) -> some View {
         GeometryReader { geo in
@@ -654,66 +599,5 @@ struct DollcorpseBackground: View {
             else { TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { tl in content(tl.date.timeIntervalSinceReferenceDate) } }
         }
         .ignoresSafeArea()
-    }
-}
-
-/// Dark tendrils of rot branching inward from the screen edges. Static, deterministic.
-struct Veins: View {
-    private func rnd(_ i: Int, _ k: Int) -> CGFloat {
-        let x = sin(Double(i) * 12.9898 + Double(k) * 78.233) * 43_758.5453
-        return CGFloat(x - floor(x))
-    }
-    var body: some View {
-        Canvas { ctx, size in
-            let w = size.width, h = size.height
-            for s in 0..<11 {
-                let edge = Int(rnd(s, 1) * 4) % 4
-                var cur: CGPoint
-                var ang: Double
-                switch edge {
-                case 0: cur = CGPoint(x: rnd(s, 2) * w, y: 0);  ang = .pi / 2
-                case 1: cur = CGPoint(x: w, y: rnd(s, 2) * h);  ang = .pi
-                case 2: cur = CGPoint(x: rnd(s, 2) * w, y: h);  ang = -.pi / 2
-                default: cur = CGPoint(x: 0, y: rnd(s, 2) * h); ang = 0
-                }
-                var p = Path()
-                p.move(to: cur)
-                for j in 0..<14 {
-                    ang += Double(rnd(s * 13 + j, 4) - 0.5) * 0.9
-                    let len = 16 + rnd(s * 13 + j, 3) * 34
-                    cur = CGPoint(x: cur.x + CGFloat(cos(ang)) * len, y: cur.y + CGFloat(sin(ang)) * len)
-                    p.addLine(to: cur)
-                }
-                ctx.stroke(p, with: .color(Color(red: 0.08, green: 0.01, blue: 0.02).opacity(0.75)),
-                           style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
-            }
-        }
-        .blur(radius: 0.6)
-        .allowsHitTesting(false)
-    }
-}
-
-/// A pair of pale doll eyes (sclera, iris, pupil, catchlight), softly blurred so they read as
-/// something surfacing from the dark. Opacity is set by the caller.
-struct DollEyes: View {
-    var body: some View {
-        GeometryReader { g in
-            let w = g.size.width, h = g.size.height
-            let eyeW = w * 0.05, eyeH = eyeW * 0.72
-            ForEach([-1.0, 1.0], id: \.self) { s in
-                ZStack {
-                    Ellipse().fill(Color(red: 0.93, green: 0.87, blue: 0.87))
-                        .frame(width: eyeW, height: eyeH)
-                    Circle().fill(Color(red: 0.16, green: 0.05, blue: 0.09))
-                        .frame(width: eyeH * 0.72, height: eyeH * 0.72)
-                    Circle().fill(Color.black).frame(width: eyeH * 0.32, height: eyeH * 0.32)
-                    Circle().fill(Color.white.opacity(0.85)).frame(width: eyeH * 0.13, height: eyeH * 0.13)
-                        .offset(x: -eyeH * 0.1, y: -eyeH * 0.1)
-                }
-                .position(x: w * 0.5 + CGFloat(s) * w * 0.055, y: h * 0.40)
-            }
-        }
-        .blur(radius: 3)
-        .allowsHitTesting(false)
     }
 }

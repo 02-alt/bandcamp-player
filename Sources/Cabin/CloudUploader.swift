@@ -1,6 +1,5 @@
 import CloudKit
 import Foundation
-import CabinCore
 
 /// Uploads IMPORTED (`.local`) albums to the shared private CloudKit database so the iOS
 /// app can pull them (see `CloudSync` for the schema, `CloudDownloader` for the pull side).
@@ -62,12 +61,6 @@ actor CloudUploader {
             return "This build of Cabin can't use iCloud."
         default: return ck.localizedDescription
         }
-    }
-
-    /// Backfill — upload every eligible album. Called when the user first enables sync.
-    func uploadAll(_ albums: [Album]) async {
-        guard Self.isEnabled else { return }
-        for a in albums where CloudSync.isSyncable(a) { await upload(a) }
     }
 
     /// Remove an album's cloud record (used when it's deleted locally — step 5).

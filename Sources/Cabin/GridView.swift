@@ -1,6 +1,5 @@
 import SwiftUI
 import QuartzCore
-import CabinCore
 
 struct GridView: View {
     @EnvironmentObject var state: AppState

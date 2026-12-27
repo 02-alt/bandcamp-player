@@ -36,27 +36,4 @@ enum BandcampStream {
     }
 
     static func playerItem(for url: URL) -> AVPlayerItem { AVPlayerItem(asset: asset(for: url)) }
-
-    /// Follows a Bandcamp `stream_redirect` (with the cookie) to the CDN file URL, for plain
-    /// URLSession downloads. Non-Bandcamp URLs, or a failed lookup, come back unchanged.
-    static func resolve(_ url: URL) async -> URL {
-        guard isBandcampHost(url), let id = identity else { return url }
-        var r = URLRequest(url: url)
-        r.httpMethod = "HEAD"
-        r.setValue("identity=\(id)", forHTTPHeaderField: "Cookie")
-        let session = URLSession(configuration: .ephemeral, delegate: NoRedirect.shared, delegateQueue: nil)
-        defer { session.finishTasksAndInvalidate() }
-        guard let (_, resp) = try? await session.data(for: r),
-              let http = resp as? HTTPURLResponse, (300..<400).contains(http.statusCode),
-              let loc = http.value(forHTTPHeaderField: "Location"),
-              let next = URL(string: loc, relativeTo: url)?.absoluteURL else { return url }
-        return next
-    }
-
-    private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-        static let shared = NoRedirect()
-        func urlSession(_ session: URLSession, task: URLSessionTask,
-                        willPerformHTTPRedirection response: HTTPURLResponse,
-                        newRequest request: URLRequest) async -> URLRequest? { nil }
-    }
 }

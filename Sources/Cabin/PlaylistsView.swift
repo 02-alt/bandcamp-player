@@ -1328,7 +1328,6 @@ struct SetSpineCard: View {
     var backdrop: SetBackdrop = .standard
     let side: CGFloat
     let spine: CGFloat
-    @Environment(\.palette) private var p
     /// The pile's spine colours, for the Auto backdrop.
     @State private var tones: [SetBackdrop.RGB] = []
 

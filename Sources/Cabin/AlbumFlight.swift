@@ -1,5 +1,4 @@
 import SwiftUI
-import CabinCore
 
 // Opening an album from the Library is one move: its cover lifts out of the crate (or off its grid
 // or search cell) and travels to its place on the album page, turning flat and growing as it goes,

@@ -237,11 +237,6 @@ final class TransferHost: ObservableObject {
         if isEnabled { start() }
     }
 
-    /// Album title for a sending row.
-    func title(of albumID: UUID) -> String {
-        state?.albums.first { $0.id == albumID }?.title ?? "an album"
-    }
-
     private func start() {
         TransferNotifier.requestAuthorization()
         Task.detached(priority: .background) { await TransferTranscoder.shared.trim() }

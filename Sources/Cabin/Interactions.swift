@@ -1,6 +1,5 @@
 import SwiftUI
 import AppKit
-import CabinCore
 
 /// Shared motion vocabulary so every interaction across the app feels like one system.
 enum Motion {
@@ -256,13 +255,6 @@ extension View {
     /// Show a styled hover tooltip (see `Tooltip`) — use on icon-only controls in place of
     /// the system `.help()`. Also sets the accessibility label.
     func tip(_ text: String) -> some View { modifier(Tooltip(text: text)) }
-
-    /// Grow a glyph-sized button's click area by `inset` on every side (a 14pt symbol → ~28pt, the
-    /// macOS control size) without changing its layout footprint, so tight toolbars keep their
-    /// spacing. Apply to the button's label.
-    func hitPadding(_ inset: CGFloat = 7) -> some View {
-        padding(inset).contentShape(Rectangle()).padding(-inset)
-    }
 }
 
 // MARK: - Hover modifiers for non-button surfaces

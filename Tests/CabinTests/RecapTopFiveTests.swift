@@ -1,7 +1,6 @@
 import XCTest
 import Foundation
 @testable import Cabin
-import CabinCore
 
 final class RecapTopFiveTests: XCTestCase {
     private func album(_ title: String, _ artist: String) -> Album {

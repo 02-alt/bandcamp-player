@@ -1,22 +1,15 @@
 import SwiftUI
 import AppKit
-import CabinCore
 
 struct MainPanel: View {
     /// Re-render on live window resizes (this view reads the raw size) — see AppState.window.
     @EnvironmentObject private var windowMetrics: WindowMetrics
     @EnvironmentObject var state: AppState
-    @Environment(\.palette) private var p
 
     // Narrow window: drop the whole top bar and let the Crate show a single big focused cover with
     // slivers of its neighbours — just covers + a minimal player bar. Uses the real NSWindow width
     // (state.windowWidth), not a GeometryReader — see WindowAccessor.
     private var solo: Bool { state.screen == .crate && state.windowWidth < 520 }
-
-    private var detailOpen: Bool {
-        state.anyDetailOpen
-    }
-    private var firstRun: Bool { !state.isConnected && state.albums.isEmpty }
 
     @EnvironmentObject var player: PlayerEngine
 
@@ -442,7 +435,6 @@ struct ScreenSwitch: View {
 /// Filter (small Crate) / Add / Friends / Settings, and Search (which opens a field in place).
 struct HeaderTrailing: View {
     @EnvironmentObject var state: AppState
-    @Environment(\.palette) private var p
 
     var body: some View {
         headerTrailing
@@ -590,33 +582,6 @@ struct HeaderTrailing: View {
             // tabs beside it, never change width between tabs.)
         }
         .animation(.spring(response: 0.5, dampingFraction: 0.62), value: state.isOnline)
-    }
-}
-
-/// The view tabs as the native segmented control — in the title bar it gets the system's
-/// Liquid Glass toolbar look, exactly like Music's Library / Apple Music / iTunes Store switch.
-struct NativeScreenSwitch: View {
-    @EnvironmentObject var state: AppState
-
-    private let items: [(String, AppState.Screen)] = [
-        ("Crate", .crate), ("Grid", .grid), ("Playlists", .playlists), ("Wishlist", .wishlist)
-    ]
-
-    var body: some View {
-        // Screens outside the four tabs (settings, recap) — and search — leave none selected.
-        Picker("View", selection: Binding(
-            get: { !state.searchOpen && items.contains { $0.1 == state.screen } ? state.screen : nil },
-            set: { s in
-                guard let s else { return }
-                withAnimation(.easeInOut(duration: 0.2)) { state.goTo(s) }
-            }
-        )) {
-            ForEach(items, id: \.1) { Text($0.0).tag(Optional($0.1)) }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .fixedSize()
-        .modifier(LinkCursor())
     }
 }
 

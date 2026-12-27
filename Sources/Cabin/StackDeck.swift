@@ -159,7 +159,6 @@ struct StackDeck: View {
     /// outside (the spine's back corners, the cover's bottom ones), so no notch shows at the top.
     static let corner: CGFloat = 3
     static let faceShape = UnevenRoundedRectangle(bottomLeadingRadius: corner, bottomTrailingRadius: corner, style: .continuous)
-    static let spineShape = UnevenRoundedRectangle(topLeadingRadius: corner, topTrailingRadius: corner, style: .continuous)
     /// Spine thickness as a share of the sleeve's width.
     static var boardShare: CGFloat { CGFloat(board) }
 
