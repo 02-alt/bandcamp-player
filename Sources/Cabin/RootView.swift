@@ -181,6 +181,13 @@ struct RootView: View {
                 let idleEmpty = state.albums.isEmpty && player.current == nil
                 if !player.expanded && !tinyWindow && !idleEmpty { PlayerBar() }
             })
+            .sheet(isPresented: $state.showNewYear, onDismiss: {
+                // Hand on to the release notes once the greeting has gone.
+                if state.whatsNewAfterNewYear { state.whatsNewAfterNewYear = false; state.showWhatsNew = true }
+            }) {
+                NewYearWelcomeView { state.showNewYear = false }
+                    .environment(\.palette, p)
+            }
             .sheet(isPresented: $state.showWhatsNew) {
                 WhatsNewView { state.showWhatsNew = false }
                     .environment(\.palette, p)
