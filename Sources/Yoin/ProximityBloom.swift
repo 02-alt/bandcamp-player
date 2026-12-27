@@ -107,13 +107,26 @@ struct IslandDrop: View {
         let p = Self.pill
         let pillRect = CGRect(x: island.x - p.width / 2 - 6 * swell, y: island.y - p.height / 2,
                               width: p.width + 12 * swell, height: p.height + 14 * swell)
+        let corner = max(8, blob.width * 0.5 * (1 - x))
+        let blobPath = Path(roundedRect: blob, cornerRadius: corner)
+        let rimPath = Path(roundedRect: blob.insetBy(dx: 0.5, dy: 0.5), cornerRadius: max(0, corner - 0.5))
+        let pillPath = Path(roundedRect: pillRect, cornerRadius: pillRect.height / 2)
         Canvas { ctx, _ in
+            // Unfiltered copy for the rim (the filters below apply to everything drawn after them).
+            var rim = ctx
             ctx.addFilter(.alphaThreshold(min: 0.5, color: .black))
             ctx.addFilter(.blur(radius: 7))
             ctx.drawLayer { l in
-                l.fill(Path(roundedRect: pillRect, cornerRadius: pillRect.height / 2), with: .color(.black))
-                l.fill(Path(roundedRect: blob, cornerRadius: max(8, blob.width * 0.5 * (1 - x))), with: .color(.black))
+                l.fill(pillPath, with: .color(.black))
+                l.fill(blobPath, with: .color(.black))
             }
+            // A faint rim light, lit from the top, so the black drop reads against dark Cabin (on a
+            // dark wall it was only the Island's neck). On the drop only, never round the Island.
+            rim.clip(to: pillPath, options: .inverse)
+            rim.stroke(rimPath, with: .linearGradient(
+                Gradient(colors: [.white.opacity(0.32), .white.opacity(0.06)]),
+                startPoint: CGPoint(x: blob.midX, y: blob.minY), endPoint: CGPoint(x: blob.midX, y: blob.maxY)),
+                lineWidth: 1)
         }
         .frame(height: cover.maxY + 20)
         .frame(maxHeight: .infinity, alignment: .top)
