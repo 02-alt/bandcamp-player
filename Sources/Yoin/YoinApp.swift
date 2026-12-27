@@ -100,8 +100,10 @@ struct YoinApp: App {
 @main
 struct YoinApp: App {
     @UIApplicationDelegateAdaptor(CloudPushDelegate.self) private var cloudDelegate
-    @StateObject private var state = AppState()
-    @StateObject private var player = PlayerEngine()
+    // One shared instance (CabinRuntime) so Shortcuts/Siri intents drive the same engine,
+    // even when they run in the background before any window exists.
+    @StateObject private var state = CabinRuntime.state
+    @StateObject private var player = CabinRuntime.player
 
     init() {
         // Route audio through the playback category so it keeps playing in the
@@ -133,22 +135,8 @@ struct YoinApp: App {
                 // A .cabinalbum sent from the Mac (AirDrop, Files, Share sheet).
                 .onOpenURL { url in state.openIncomingAlbum(url) }
                 .onAppear {
-                    // System Now Playing panel + remote controls (lock screen / Control Center).
-                    NowPlayingCenter.shared.configure(player: player, state: state)
-                    // A finished download moves a playing stream of that album onto its files.
-                    state.onAlbumDownloaded = { [weak player] id, files in player?.adoptLocalFiles(albumID: id, files: files) }
-                    // Log every finished track to listening history for the recap.
-                    player.trackFinished = { [weak state] track, elapsed, duration in
-                        state?.recordPlay(track, elapsed: elapsed, duration: duration)
-                        // A preview played (nearly) to the end used up its one free full listen.
-                        if track.isPreview, duration > 0, elapsed >= duration * 0.9 { state?.markSampled(track) }
-                    }
-                    // Preview cap: uncapped first listen, then 30s + a buy wall on later plays.
-                    player.previewCap = { [weak state] track in state?.previewCap(for: track) }
-                    player.previewCapReached = { [weak state] track in state?.showPreviewWall(for: track) }
-                    // Feed the now-playing album's genre to the EQ "Auto" preset.
-                    player.currentGenre = { [weak state] in state?.nowPlayingAlbum?.genre }
-                    if player.vinylCrackle { player.applyCrackle() }
+                    // Engine ↔ state wiring (Now Playing, history, previews). Shared with intents.
+                    CabinRuntime.configurePlayback()
                     if WhatsNew.shouldAutoShow() { state.showWhatsNew = true }
                     // Show last month's listening receipt once, at the start of a new month.
                     else if let m = MonthlyReceipt.shouldAutoShow() { state.receiptMonth = m }
@@ -173,6 +161,44 @@ struct YoinApp: App {
                     }
                 }
         }
+    }
+}
+#endif
+
+#if os(iOS)
+/// The app's one AppState + PlayerEngine. The SwiftUI scene and the App Intents (Shortcuts,
+/// Siri, Spotlight) both use these, so an intent run in the background — no window yet —
+/// plays through the same engine the UI shows when it opens.
+@MainActor
+enum CabinRuntime {
+    static let state = AppState()
+    static let player = PlayerEngine()
+    private static var configured = false
+
+    /// Wire the engine to the state once (idempotent): system Now Playing + remote controls,
+    /// listening history, preview caps, the EQ's genre feed.
+    static func configurePlayback() {
+        guard !configured else { return }
+        configured = true
+        let state = state, player = player
+        // System Now Playing panel + remote controls (lock screen / Control Center).
+        NowPlayingCenter.shared.configure(player: player, state: state)
+        // A finished download moves a playing stream of that album onto its files.
+        state.onAlbumDownloaded = { [weak player] id, files in player?.adoptLocalFiles(albumID: id, files: files) }
+        // Log every finished track to listening history for the recap.
+        player.trackFinished = { [weak state] track, elapsed, duration in
+            state?.recordPlay(track, elapsed: elapsed, duration: duration)
+            // A preview played (nearly) to the end used up its one free full listen.
+            if track.isPreview, duration > 0, elapsed >= duration * 0.9 { state?.markSampled(track) }
+        }
+        // Preview cap: uncapped first listen, then 30s + a buy wall on later plays.
+        player.previewCap = { [weak state] track in state?.previewCap(for: track) }
+        player.previewCapReached = { [weak state] track in state?.showPreviewWall(for: track) }
+        // Feed the now-playing album's genre to the EQ "Auto" preset.
+        player.currentGenre = { [weak state] in state?.nowPlayingAlbum?.genre }
+        if player.vinylCrackle { player.applyCrackle() }
+        // Siri's album names + Spotlight's albums follow the library (CabinIntents.swift).
+        IntentLibrarySync.start(state)
     }
 }
 #endif
