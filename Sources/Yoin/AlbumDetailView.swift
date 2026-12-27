@@ -1412,7 +1412,7 @@ private struct ExpandableText: View {
 
 /// Bottom sheet with the artist's location + bio. Location comes from Bandcamp
 /// (the album page); the bio is fetched + cached by ArtistBioService
-/// (MusicBrainz → Wikipedia, then Genius), the same source the macOS app uses.
+/// (MusicBrainz → Wikipedia), the same source the macOS app uses.
 private struct ArtistSheet: View {
     let artist: String
     let location: String?

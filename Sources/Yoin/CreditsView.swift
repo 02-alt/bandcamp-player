@@ -459,9 +459,15 @@ struct AlbumAllCreditsView: View {
                 if !saved.isEmpty { genius[t.id] = saved }
                 continue
             }
-            let c = await GeniusService.credits(artist: t.artist, title: t.title, album: album.title) ?? []
-            state.cacheGeniusCredits(albumID: albumID, key: key, credits: c)
-            if !c.isEmpty { genius[t.id] = c }   // pops in as each track resolves
+            switch await GeniusService.creditsLookup(artist: t.artist, title: t.title, album: album.title) {
+            case .found(let c):
+                state.cacheGeniusCredits(albumID: albumID, key: key, credits: c)
+                genius[t.id] = c   // pops in as each track resolves
+            case .none:
+                state.cacheGeniusCredits(albumID: albumID, key: key, credits: [])
+            case .failed:
+                break   // no token, offline or rate-limited: not cached, asked again next open
+            }
         }
         loading = false
     }

@@ -2645,12 +2645,19 @@ final class AppState: ObservableObject {
         let artists = Set(source.map { $0.artist.trimmingCharacters(in: .whitespaces) })
             .filter { !$0.isEmpty && !store.resolved($0) }
         guard !artists.isEmpty else { return }
-        var processed = 0
+        var processed = 0, failures = 0
         for artist in artists {
             if Task.isCancelled { break }
-            let area = await MetadataService.artistArea(artist)
-            store.store(area ?? "", for: artist)
-            if let area, !area.isEmpty { await onResolved(area) }
+            switch await MetadataService.artistArea(artist) {
+            case .found(let area):
+                store.store(area, for: artist); failures = 0
+                if !area.isEmpty { await onResolved(area) }
+            case .none:
+                store.store("", for: artist); failures = 0
+            case .failed:
+                failures += 1   // offline / rate-limited: not cached, asked again next time
+            }
+            if failures >= 3 { break }
             processed += 1
             if processed % 10 == 0 { store.save() }
         }

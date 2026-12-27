@@ -150,16 +150,10 @@ extension MetadataService {
         if meta.label == nil { meta.label = r.label }
         if meta.genre == nil { meta.genre = r.genre }
         if token != nil, MetadataPrefs.creditsSource != .musicbrainz,
-           let d = await enrich(artist: r.artist, title: r.title), d.discogsReleaseID != nil, !d.credits.isEmpty {
+           let d = await discogsMatch(artist: r.artist, title: r.title), d.discogsReleaseID != nil, !d.credits.isEmpty {
             meta.credits = d.credits
             meta.discogsReleaseID = d.discogsReleaseID
         }
         return meta
-    }
-
-    /// Discogs search hits for the Fix Match sheet (only with the user's token).
-    func discogsCandidates(_ query: String) async -> [MatchCandidate] {
-        guard token != nil else { return [] }
-        return await candidates(query: query).filter { $0.source == .discogs }
     }
 }

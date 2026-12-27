@@ -155,49 +155,42 @@ enum FilenameCleaner {
 
 // MARK: - Service
 
-/// Looks up album metadata & credits. Discogs first (rich personnel credits, needs a
-/// free token), iTunes as a keyless fallback for clean names + cover art.
+/// Album metadata & credits for a matched release. Matching itself lives in CabinCore
+/// (`ReleaseMatcher`: iTunes Lookup/Search + MusicBrainz); this resolves the details:
+/// MusicBrainz credits/label/genre (keyless) and, with the user's free token, Discogs credits.
 struct MetadataService {
     var token: String? = MetadataPrefs.discogsToken
 
-    private static let session = URLSession(configuration: .default)
-    private static let userAgent = "Cabin/0.1 (+https://github.com/02-alt/bandcamp-player)"
+    /// No on-disk HTTP cache: API JSON (and the Discogs token header) don't belong in it, and
+    /// the release memos below already avoid repeat fetches.
+    private static let session: URLSession = {
+        let c = URLSessionConfiguration.default
+        c.timeoutIntervalForRequest = 15
+        c.urlCache = nil
+        return URLSession(configuration: c)
+    }()
 
-    // MARK: Candidates for the manual picker
+    /// One fetch per release per session, shared by the album and every one of its tracks
+    /// (the track credits used to refetch the whole release once per track).
+    private static let mbReleases = ReleaseMemo<MBRelease>()
+    private static let discogsReleases = ReleaseMemo<DiscogsRelease>()
 
-    /// `mbQuery` overrides the MusicBrainz query (a fielded one for auto-matching); the manual
-    /// picker leaves it nil and searches the free text everywhere.
-    func candidates(query: String, mbQuery: String? = nil) async -> [MatchCandidate] {
-        async let itunes = itunesSearch(query)   // always: covers + clean names
-        var creditsProvider: [MatchCandidate]
-        switch MetadataPrefs.creditsSource {
-        case .discogs:      creditsProvider = await discogsSearch(query)
-        case .musicbrainz:  creditsProvider = await musicbrainzSearch(mbQuery ?? query)
-        case .auto:         creditsProvider = token != nil ? await discogsSearch(query)
-                                                           : await musicbrainzSearch(mbQuery ?? query)
-        }
-        return creditsProvider + (await itunes)
+    // MARK: Discogs search (optional, needs the user's token)
+
+    /// Discogs search hits for the Fix Match sheet (only with the user's token).
+    func discogsCandidates(_ query: String) async -> [MatchCandidate] {
+        await discogsSearch(query)
     }
 
-    /// One-shot enrichment: the best candidate whose title AND artist agree with the album's own
-    /// tags (`AlbumMatch`), resolved into full details. No agreeing hit → nil, nothing applied.
-    func enrich(artist: String?, title: String) async -> EnrichedMeta? {
-        guard let artist, AlbumMatch.isUsableArtist(artist), !title.isEmpty else { return nil }
-        let query = "\(artist) \(title)"
-        let list = await candidates(query: query,
-                                    mbQuery: AlbumMatch.musicBrainzQuery(title: title, artist: artist))
-        let agreeing = list.filter {
+    /// The Discogs release whose title AND artist agree with the album's own tags
+    /// (`AlbumMatch`), resolved into full details. No token or no agreeing hit → nil.
+    func discogsMatch(artist: String?, title: String) async -> EnrichedMeta? {
+        guard token != nil, let artist, AlbumMatch.isUsableArtist(artist), !title.isEmpty else { return nil }
+        let hits = await discogsSearch("\(artist) \(title)")
+        guard let best = hits.first(where: {
             AlbumMatch.accepts(title: $0.title, artist: $0.artist, wantTitle: title, wantArtist: artist)
-        }
-        // A credits provider's hit first (credits + ids), else an iTunes one (name + cover).
-        guard let best = agreeing.first(where: { $0.source != .itunes }) ?? agreeing.first,
-              var meta = await details(for: best) else { return nil }
-        // The cover comes from the same matched release: the chosen hit's own, or an iTunes hit
-        // that passed the same check (hi-res, rarely 404s) — never an unrelated search result.
-        if best.source != .itunes, let itunesArt = agreeing.first(where: { $0.source == .itunes })?.artworkURL {
-            meta.artworkURL = itunesArt
-        }
-        return meta
+        }) else { return nil }
+        return await details(for: best)
     }
 
     /// Resolve a chosen candidate into full metadata (personnel credits when possible).
@@ -227,27 +220,6 @@ struct MetadataService {
         return []
     }
 
-    // MARK: iTunes (keyless)
-
-    private func itunesSearch(_ query: String) async -> [MatchCandidate] {
-        guard var comps = URLComponents(string: "https://itunes.apple.com/search") else { return [] }
-        comps.queryItems = [
-            .init(name: "term", value: query),
-            .init(name: "entity", value: "album"),
-            .init(name: "limit", value: "6")
-        ]
-        guard let url = comps.url,
-              let res: ITunesResponse = try? await Self.get(url) else { return [] }
-        return res.results.map { r in
-            MatchCandidate(source: .itunes,
-                           title: r.collectionName ?? "",
-                           artist: r.artistName ?? "",
-                           year: String((r.releaseDate ?? "").prefix(4)),
-                           artworkURL: r.hiResArtwork,
-                           discogsReleaseID: nil)
-        }.filter { !$0.title.isEmpty }
-    }
-
     // MARK: Discogs
 
     private func discogsSearch(_ query: String) async -> [MatchCandidate] {
@@ -274,9 +246,15 @@ struct MetadataService {
         }
     }
 
+    private func discogsReleaseJSON(id: Int, token: String) async -> DiscogsRelease? {
+        await Self.discogsReleases.value("\(id)") {
+            guard let url = URL(string: "https://api.discogs.com/releases/\(id)") else { return nil }
+            return try? await Self.get(url, discogsToken: token)
+        }
+    }
+
     private func discogsRelease(id: Int, token: String, fallback c: MatchCandidate) async -> EnrichedMeta? {
-        guard let url = URL(string: "https://api.discogs.com/releases/\(id)"),
-              let r: DiscogsRelease = try? await Self.get(url, discogsToken: token) else { return nil }
+        guard let r = await discogsReleaseJSON(id: id, token: token) else { return nil }
 
         let credits: [Credit] = (r.extraartists ?? []).map {
             Credit(role: prettyRole($0.role ?? ""), name: ($0.name ?? "").trimmingCharacters(in: .whitespaces))
@@ -298,35 +276,21 @@ struct MetadataService {
 
     // MARK: MusicBrainz (keyless — no account needed)
 
-    private func musicbrainzSearch(_ query: String) async -> [MatchCandidate] {
-        guard var comps = URLComponents(string: "https://musicbrainz.org/ws/2/release") else { return [] }
-        comps.queryItems = [
-            .init(name: "query", value: query),
-            .init(name: "fmt", value: "json"),
-            .init(name: "limit", value: "6")
-        ]
-        guard let url = comps.url,
-              let res: MBSearch = try? await Self.mbGet(url) else { return [] }
-        return res.releases.map { r in
-            let artist = (r.artistCredit?.compactMap { $0.name ?? $0.artist?.name }.joined(separator: ", ")) ?? ""
-            return MatchCandidate(
-                source: .musicbrainz,
-                title: r.title ?? "",
-                artist: artist,
-                year: String((r.date ?? "").prefix(4)),
-                artworkURL: URL(string: "https://coverartarchive.org/release/\(r.id)/front-500"),
-                discogsReleaseID: nil,
-                musicbrainzID: r.id)
-        }.filter { !$0.title.isEmpty }
+    /// One release lookup carrying everything both the album and its tracks need.
+    private func musicbrainzReleaseJSON(id: String) async -> MBRelease? {
+        await Self.mbReleases.value(id) {
+            guard var comps = URLComponents(string: "https://musicbrainz.org/ws/2/release/\(id)") else { return nil }
+            comps.queryItems = [
+                .init(name: "fmt", value: "json"),
+                .init(name: "inc", value: "artist-credits+labels+recordings+artist-rels+recording-level-rels+genres")
+            ]
+            guard let url = comps.url else { return nil }
+            return try? await Self.mbGet(url)
+        }
     }
 
     func musicbrainzRelease(id: String, fallback c: MatchCandidate) async -> EnrichedMeta? {
-        guard var comps = URLComponents(string: "https://musicbrainz.org/ws/2/release/\(id)") else { return nil }
-        comps.queryItems = [
-            .init(name: "fmt", value: "json"),
-            .init(name: "inc", value: "artist-credits+labels+recordings+artist-rels+recording-level-rels+genres")
-        ]
-        guard let url = comps.url, let r: MBRelease = try? await Self.mbGet(url) else { return nil }
+        guard let r = await musicbrainzReleaseJSON(id: id) else { return nil }
 
         let credits = dedupe((r.relations ?? []).compactMap { mbCredit($0) })
         let artist = (r.artistCredit?.compactMap { $0.name }.joined(separator: ", ")).flatMap { $0.isEmpty ? nil : $0 } ?? c.artist
@@ -344,12 +308,7 @@ struct MetadataService {
     }
 
     private func musicbrainzTrackCredits(id: String, index: Int, title: String, trackCount: Int?) async -> [Credit] {
-        guard var comps = URLComponents(string: "https://musicbrainz.org/ws/2/release/\(id)") else { return [] }
-        comps.queryItems = [
-            .init(name: "fmt", value: "json"),
-            .init(name: "inc", value: "recordings+recording-level-rels+artist-credits")
-        ]
-        guard let url = comps.url, let r: MBRelease = try? await Self.mbGet(url) else { return [] }
+        guard let r = await musicbrainzReleaseJSON(id: id) else { return [] }
         let tracks = (r.media ?? []).flatMap { $0.tracks ?? [] }
         let entry = tracks.first { ($0.title ?? "").caseInsensitiveCompare(title) == .orderedSame }
             ?? (byPosition(index, trackCount, tracks.count) ? tracks[index] : nil)
@@ -374,9 +333,7 @@ struct MetadataService {
     /// Per-track personnel for one track of a Discogs release (producer, vocals, etc.).
     /// Matches by title first, then by track index among the actual tracks.
     func trackCredits(releaseID: Int, index: Int, title: String, trackCount: Int?) async -> [Credit] {
-        guard let token,
-              let url = URL(string: "https://api.discogs.com/releases/\(releaseID)"),
-              let r: DiscogsRelease = try? await Self.get(url, discogsToken: token) else { return [] }
+        guard let token, let r = await discogsReleaseJSON(id: releaseID, token: token) else { return [] }
 
         // Real tracks only (skip headings/index entries that have no position).
         let tracks = (r.tracklist ?? []).filter { !($0.position ?? "").isEmpty }
@@ -412,45 +369,75 @@ struct MetadataService {
         return out
     }
 
-    /// The artist's place of origin from MusicBrainz: their begin-area (city, `begin-area`)
-    /// qualified by country (`area`) when both exist, else whichever is present. Used by the
-    /// collection map. No API key; rate-limited via `mbGet`.
-    static func artistArea(_ name: String) async -> String? {
+    /// MusicBrainz goes through CabinCore's fetch: the app-wide 1 req/s throttle, the Cabin
+    /// User-Agent, a timeout and a retry on 503.
+    private static func mbGet<T: Decodable>(_ url: URL) async throws -> T {
+        guard let data = await CatalogClient.liveFetch(url) else { throw URLError(.badServerResponse) }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    /// The outcome of an artist-origin lookup. `.failed` (offline, rate-limited) must not be
+    /// cached as "no origin", or the artist would never be placed on the map.
+    enum AreaLookup: Sendable { case found(String), none, failed }
+
+    /// The artist's place of origin from MusicBrainz (structured data, no scraping) — the city
+    /// (`begin-area`) qualified by country (`area`) when both exist, else whichever is present.
+    /// Rate-limited through `MusicBrainzThrottle`. Used to plot the collection map.
+    static func artistArea(_ name: String) async -> AreaLookup {
         let q = name.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty, var comps = URLComponents(string: "https://musicbrainz.org/ws/2/artist") else { return nil }
+        guard !q.isEmpty, var comps = URLComponents(string: "https://musicbrainz.org/ws/2/artist") else { return .none }
+        // Escape the two chars that would break a Lucene quoted phrase (\ and "), so a name like
+        // He Said "Boo" doesn't produce a malformed query (and a permanent negative cache entry).
         let escaped = q.replacingOccurrences(of: "\\", with: "\\\\")
                        .replacingOccurrences(of: "\"", with: "\\\"")
         comps.queryItems = [.init(name: "query", value: "artist:\"\(escaped)\""),
-                            .init(name: "limit", value: "1")]
-        guard let url = comps.url, let res: MBArtistSearch = try? await mbGet(url),
-              let a = res.artists.first else { return nil }
+                            .init(name: "limit", value: "1"),
+                            .init(name: "fmt", value: "json")]
+        guard let url = comps.url else { return .none }
+        guard let res: MBArtistSearch = try? await mbGet(url) else { return .failed }
+        guard let a = res.artists.first else { return .none }
         let city = a.beginArea?.name?.nonEmpty
         let country = a.area?.name?.nonEmpty
         if let city {
-            if let country, country != city { return "\(city), \(country)" }
-            return city
+            if let country, country != city { return .found("\(city), \(country)") }
+            return .found(city)
         }
-        return country
+        return country.map(AreaLookup.found) ?? .none
     }
 
-    /// MusicBrainz allows ~1 request/second; serialize + space MB calls to stay under it.
-    private static func mbGet<T: Decodable>(_ url: URL) async throws -> T {
-        await MusicBrainzThrottle.shared.wait()
-        return try await get(url)
-    }
-
-    /// `discogsToken` goes in the Authorization header — in the query string it ended up in the
-    /// on-disk HTTP cache and in error descriptions.
-    private static func get<T: Decodable>(_ url: URL, discogsToken: String? = nil) async throws -> T {
+    /// Discogs asks for a User-Agent; the token goes in the Authorization header (in the query
+    /// string it ended up in the HTTP cache and in error descriptions).
+    private static func get<T: Decodable>(_ url: URL, discogsToken: String) async throws -> T {
         var req = URLRequest(url: url)
-        req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-        if let discogsToken { req.setValue("Discogs token=\(discogsToken)", forHTTPHeaderField: "Authorization") }
+        req.setValue(CabinHTTP.userAgent, forHTTPHeaderField: "User-Agent")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("Discogs token=\(discogsToken)", forHTTPHeaderField: "Authorization")
         let (data, resp) = try await session.data(for: req)
         if let http = resp as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw URLError(.badServerResponse)
         }
         return try JSONDecoder().decode(T.self, from: data)
+    }
+}
+
+/// Memoises one decoded response per key for the session and folds concurrent requests for the
+/// same key into one. Failures aren't kept, so they retry next time.
+private actor ReleaseMemo<Value: Sendable> {
+    private var done: [String: Value] = [:]
+    private var inFlight: [String: Task<Value?, Never>] = [:]
+
+    func value(_ key: String, load: @escaping @Sendable () async -> Value?) async -> Value? {
+        if let v = done[key] { return v }
+        if let t = inFlight[key] { return await t.value }
+        let t = Task { await load() }
+        inFlight[key] = t
+        let v = await t.value
+        inFlight[key] = nil
+        if let v {
+            if done.count >= 64 { done.removeAll() }   // a session's worth; stays small
+            done[key] = v
+        }
+        return v
     }
 }
 
@@ -470,21 +457,6 @@ private struct MBArtistSearch: Decodable {
 }
 
 // MARK: - Wire formats
-
-private struct ITunesResponse: Decodable {
-    struct Result: Decodable {
-        var collectionName: String?
-        var artistName: String?
-        var releaseDate: String?
-        var artworkUrl100: String?
-        var hiResArtwork: URL? {
-            artworkUrl100
-                .map { $0.replacingOccurrences(of: "100x100bb", with: "1200x1200bb") }
-                .flatMap(URL.init(string:))
-        }
-    }
-    var results: [Result]
-}
 
 private struct DiscogsSearch: Decodable {
     struct Result: Decodable {
@@ -518,18 +490,6 @@ private struct DiscogsRelease: Decodable {
 }
 
 private struct MBNameRef: Decodable { var name: String? }
-
-private struct MBSearch: Decodable {
-    struct ArtistCredit: Decodable { var name: String?; var artist: MBNameRef? }
-    struct Release: Decodable {
-        var id: String
-        var title: String?
-        var date: String?
-        var artistCredit: [ArtistCredit]?
-        enum CodingKeys: String, CodingKey { case id, title, date, artistCredit = "artist-credit" }
-    }
-    var releases: [Release]
-}
 
 private struct MBRelease: Decodable {
     struct ArtistCredit: Decodable { var name: String? }
