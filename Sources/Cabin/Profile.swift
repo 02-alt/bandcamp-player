@@ -2,14 +2,7 @@ import Foundation
 import AppKit
 import CabinCore
 
-/// The user's display identity for recaps/shares: a name and a (cropped) avatar.
-struct Profile: Codable, Equatable {
-    var name: String = ""
-    /// Square PNG data for the avatar, already cropped. Nil = no photo set.
-    var avatar: Data? = nil
-    /// Last local edit — the profile syncs last-writer-wins across devices (StatsSync).
-    var updatedAt: Date? = nil
-
+extension Profile {
     /// (Kept: the header asks on every redraw, and a new image each time is decoded each time.)
     var avatarImage: NSImage? {
         guard let avatar else { return nil }
@@ -19,9 +12,6 @@ struct Profile: Codable, Equatable {
         return image
     }
     nonisolated(unsafe) private static var kept: (data: Data, image: NSImage)?
-    var hasName: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty }
-    /// Nothing set yet (no name, no photo).
-    var isBlank: Bool { !hasName && avatar == nil }
 }
 
 /// Persists the profile next to the library.

@@ -1,31 +1,6 @@
 import Foundation
 import CabinCore
 
-/// One logged listen: a track that was played, and for how long. The append-only
-/// stream of these feeds the year-end "recap" (top albums, covers, share link).
-struct PlayEvent: Codable, Sendable {
-    /// The album this track belonged to, when known — used to join back to live
-    /// artwork and Bandcamp links at recap time.
-    var albumID: UUID?
-    /// Denormalised so the log stays human-readable even if the album is later removed.
-    var albumTitle: String
-    var artist: String
-    var trackTitle: String
-    var date: Date
-    /// Seconds actually elapsed on this track before moving on / stopping.
-    var seconds: Double
-    /// Track length when known (0 if the stream never reported one).
-    var duration: Double
-    /// The device that played it (`StatsSync.deviceID`). nil = this device (plays logged before
-    /// sync existed, and new local plays). Optional, so older logs decode unchanged.
-    var device: String? = nil
-
-    /// A play counts as a real listen (not a skip) once it ran ≥30s or ≥half the track.
-    var isRealListen: Bool {
-        seconds >= 30 || (duration > 0 && seconds / duration >= 0.5)
-    }
-}
-
 /// Append-only listening history, persisted next to the library. Feeds the recap, stats,
 /// smart playlists and radio — all of which read it often, so it's backed by an in-memory
 /// cache (decoded from disk once) with writes pushed to a background queue. That keeps the
