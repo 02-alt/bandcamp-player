@@ -218,7 +218,7 @@
 <div class="tip" id="tip" aria-hidden="true"></div>
 <div class="nocabin" id="nocabin" role="dialog" aria-labelledby="nocabin-t" hidden>
   <b id="nocabin-t">Cabin didn’t open?</b>
-  <p>Opening a recap in Cabin needs Cabin 1.12.26.1 or later on this Mac. If you have Cabin, choose <i>Cabin › Check for Updates…</i> and try again.</p>
+  <p id="nocabin-p">Opening a recap in Cabin needs Cabin 1.12.26.1 or later on this Mac. If you have Cabin, choose <i>Cabin › Check for Updates…</i> and try again.</p>
   <div class="row-btns"><a class="pill primary" href="../">Get Cabin</a><button class="pill glass" id="nocabin-ok">OK</button></div>
 </div>
 <script>
@@ -263,6 +263,9 @@
   const rawHash = qc ? 'c' + qc : location.hash.slice(1);
   const hash = decodeURIComponent(rawHash);
   const onMac = /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints < 2;   // Cabin for Mac takes cabin:// links
+  // Cabin for iPhone/iPad takes them too (iPadOS reports itself as a Mac with touch points).
+  const onIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  const canOpen = onMac || onIOS;
   if (!hash) return fail('No recap here', 'This link is missing its recap.');
   let d;
   try { d = await load(hash); } catch (e) { return fail('This recap couldn’t be opened', 'The link may be incomplete or expired.'); }
@@ -445,7 +448,7 @@
   sections.push(`<section class="sec end-sec" id="end" data-glow="${esc((pool[0] || {}).u || '')}">${scatter(2, 3)}<div class="center">
     <div class="eyebrow">Made with</div><div class="brand">Cabin</div>
     <div class="line">A player for the music you own on Bandcamp, with a recap of your own every month.</div>
-    <div class="row-btns"><a class="pill primary big" href="../">Make your own</a>${onMac ? `<a class="pill glass big open-cabin" href="cabin://recap#${esc(rawHash)}">Open in Cabin</a>` : ''}</div>
+    <div class="row-btns"><a class="pill primary big" href="../">Make your own</a>${canOpen ? `<a class="pill glass big open-cabin" href="cabin://recap#${esc(rawHash)}">Open in Cabin</a>` : ''}</div>
     <p class="note">Albums link to Bandcamp, where your money goes to the artist.</p></div></section>`);
 
   // ---------- Render ----------
@@ -453,7 +456,7 @@
   app.innerHTML = `<header class="head">
       <div class="who"><span class="mono" aria-hidden="true">${esc((name[0] || 'C').toUpperCase())}</span><span><b>${esc(name || 'A friend')}</b><span>${esc(period)} recap</span></span></div>
       <div class="mid">CABIN · ${esc(period.toUpperCase())}</div>
-      <div class="end">${onMac ? `<a class="pill glass open-cabin" href="cabin://recap#${esc(rawHash)}" title="Opens in the Cabin app: their recap next to your library">Open in Cabin</a>` : ''}
+      <div class="end">${canOpen ? `<a class="pill glass open-cabin" href="cabin://recap#${esc(rawHash)}" title="Opens in the Cabin app: their recap next to your library">Open in Cabin</a>` : ''}
         ${listenHref ? `<a class="pill primary" id="listen" href="${esc(listenHref)}"${listenHref[0] === '#' ? '' : ' target="_blank" rel="noopener"'}>Listen ${ICON.play}</a>` : ''}</div>
     </header><div class="backdrop" aria-hidden="true"><i></i><i></i></div><main>${sections.join('')}</main>`;
 
@@ -575,6 +578,7 @@
   // (or a version that knows these links) isn't installed — so launch it from a hidden frame,
   // which fails silently, and if the page never loses focus, explain what's needed.
   const cabinNote = document.getElementById('nocabin');
+  if (onIOS) document.getElementById('nocabin-p').textContent = 'Opening a recap in Cabin needs the latest Cabin for iPhone. Update it from TestFlight and try again.';
   const hideNote = () => { cabinNote.classList.remove('on'); setTimeout(() => { if (!cabinNote.classList.contains('on')) cabinNote.hidden = true; }, 300); };
   document.getElementById('nocabin-ok').addEventListener('click', hideNote);
   document.addEventListener('click', e => {
@@ -585,11 +589,12 @@
     const away = () => { left = true; };
     addEventListener('blur', away, { once: true });
     document.addEventListener('visibilitychange', away, { once: true });
-    const f = document.createElement('iframe');
-    f.style.display = 'none'; f.src = a.getAttribute('href');
-    document.body.appendChild(f);
+    // iOS Safari won't launch an app from a frame: navigate (Safari asks "Open in Cabin?").
+    let f = null;
+    if (onIOS) location.href = a.getAttribute('href');
+    else { f = document.createElement('iframe'); f.style.display = 'none'; f.src = a.getAttribute('href'); document.body.appendChild(f); }
     setTimeout(() => {
-      f.remove(); removeEventListener('blur', away); document.removeEventListener('visibilitychange', away);
+      if (f) f.remove(); removeEventListener('blur', away); document.removeEventListener('visibilitychange', away);
       if (!left && document.hasFocus()) { cabinNote.hidden = false; requestAnimationFrame(() => cabinNote.classList.add('on')); }
     }, 2200);
   });
