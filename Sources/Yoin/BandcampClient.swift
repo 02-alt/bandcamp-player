@@ -357,21 +357,6 @@ struct BandcampClient {
         return nil
     }
 
-    /// Resolves the streamable tracks for an owned album by parsing its public page.
-    func tracks(forItemURL itemURL: String) async throws -> [Track] {
-        guard let url = URL(string: itemURL) else { return [] }
-        let (data, resp) = try await Self.session.data(for: request(url))
-        try Self.check(resp)
-        guard let html = String(data: data, encoding: .utf8),
-              let blob = Self.extractTralbum(html) else {
-            if Self.looksLikeLoginPage(data) { throw BandcampError.notAuthenticated }
-            NSLog("Bandcamp: couldn't find data-tralbum on \(itemURL)")
-            throw BandcampError.decode
-        }
-        guard blob["trackinfo"] is [[String: Any]] else { throw BandcampError.decode }
-        return Self.mapTracks(blob)
-    }
-
     /// Like `tracks(forItemURL:)`, plus the album's pre-order state from the same page (nil once
     /// it's released) — so a play can also notice that a pre-order has come out.
     func tracksAndPreorder(forItemURL itemURL: String) async throws -> (tracks: [Track], preorder: Preorder?) {

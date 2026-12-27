@@ -222,26 +222,6 @@ enum AlbumTheme {
         }
     }
 
-    /// The cover-derived ramp for a special album (darkest → brightest), matching macOS's ambient
-    /// extraction so the chrome tints to the cover's own colours. Empty when the album isn't
-    /// special or its cover isn't available yet (callers then fall back to `honestlyNevermindRamp`).
-    static func palette(for album: Album?) async -> [Color] {
-        guard let album, hasBackground(album) else { return [] }
-        var image: PlatformImage?
-        if let d = album.artworkData {
-            image = await ArtworkCache.embedded(id: album.id, data: d)
-        } else if let url = album.artworkURL {
-            image = await ArtworkCache.remote(url)
-        }
-        #if canImport(UIKit)
-        guard let cg = image?.cgImage else { return [] }
-        #else
-        guard let cg = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return [] }
-        #endif
-        let box = CGImageBox(cg)
-        return await Task.detached(priority: .userInitiated) { AmbientColor.palette(from: box.image) }.value
-    }
-
     /// Brushed-gold gradient for a special album title.
     static let gold = LinearGradient(
         colors: [
