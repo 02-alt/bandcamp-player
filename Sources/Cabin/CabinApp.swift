@@ -279,24 +279,10 @@ struct CabinApp: App {
                     }
                     // Show the "What's New" card once on the first launch after an update.
                     // QA hook: CABIN_WHATSNEW=1 shows it without touching the seen-version marker.
-                    // After the New Year update, a one-time "Happy 2027" sheet comes first and hands
-                    // on to What's New when closed. QA hook: CABIN_NEWYEAR=1 shows it (no markers touched).
-                    if ProcessInfo.processInfo.environment["CABIN_NEWYEAR"] == "1" { state.showNewYear = true }
-                    else if ProcessInfo.processInfo.environment["CABIN_WHATSNEW"] == "1" { state.showWhatsNew = true }
-                    else {
-                        let notes = WhatsNew.shouldAutoShow()
-                        // Run every launch: a fresh install marks the greeting seen without showing it.
-                        let greet = NewYearWelcome.shouldAutoShow()
-                        if notes || greet {
-                            state.onceIntroIsOver { [weak state] in
-                                guard let state else { return }
-                                if greet { state.whatsNewAfterNewYear = notes; state.showNewYear = true }
-                                else { state.showWhatsNew = true }
-                            }
-                        }
-                        // Show last month's listening receipt once, at the start of a new month.
-                        else if let m = MonthlyReceipt.shouldAutoShow() { state.onceIntroIsOver { [weak state] in state?.receiptMonth = m } }
-                    }
+                    if ProcessInfo.processInfo.environment["CABIN_WHATSNEW"] == "1" { state.showWhatsNew = true }
+                    else if WhatsNew.shouldAutoShow() { state.onceIntroIsOver { [weak state] in state?.showWhatsNew = true } }
+                    // Show last month's listening receipt once, at the start of a new month.
+                    else if let m = MonthlyReceipt.shouldAutoShow() { state.onceIntroIsOver { [weak state] in state?.receiptMonth = m } }
                     // Fill missing genres on imported/local albums from their file tags so mood
                     // radio works without a Bandcamp sync.
                     Task { await state.backfillLocalGenres() }
@@ -864,9 +850,6 @@ final class AppState: ObservableObject {
     enum SyncState: Equatable { case idle, syncing, done(Int), failed(String) }
     @Published var showLogin = false
     @Published var showWhatsNew = false
-    /// The one-time "Happy 2027" sheet, and whether What's New follows it when it closes.
-    @Published var showNewYear = false
-    var whatsNewAfterNewYear = false
     /// The Effects panel sheet (right-click "Customise…" / "Edit Equalizer…").
     /// QA hook: CABIN_FX=eq opens the Effects panel on its Equalizer page at launch.
     @Published var showSlowedReverbPanel = ProcessInfo.processInfo.environment["CABIN_FX"] != nil

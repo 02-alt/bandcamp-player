@@ -22,10 +22,6 @@ enum WhatsNew {
 
     private static let lastSeenKey = "lastSeenWhatsNewVersion"
 
-    /// True when this launch is the first on a new version for someone who already had Cabin
-    /// (not a fresh install). Set by `shouldAutoShow()`, so read it after that runs.
-    @MainActor private(set) static var launchedAfterUpdate = false
-
     struct Feature: Identifiable {
         let id = UUID()
         let symbol: String
@@ -41,6 +37,13 @@ enum WhatsNew {
     /// A quiet line under "Cabin Yukon" naming this particular update (release notes + About).
     /// nil for none.
     static let releaseSubtitle: String? = "New Year update"
+    /// A short note from me above the list of changes: an optional lead, then one paragraph.
+    /// nil for none. Keep it, the subtitle and `items` in step with release-notes/ (the GitHub release
+    /// notes and the Sparkle appcast item, passed to mac-publish.sh).
+    static let note: (lead: String?, body: String)? = (
+        lead: "Happy 2027",
+        body: "Thank you for listening with Cabin. I hope 2027 is a great year for you, and for Cabin: a lot is coming."
+    )
 
     /// The highlights of the latest update. Keep it short — three or four rows, each detail a
     /// sentence that fits on two lines (Apple's What's New sheets never run longer).
@@ -64,12 +67,11 @@ enum WhatsNew {
 
     /// True when these notes haven't been seen on this build yet — and advances the marker so
     /// the next call returns false. A fresh install records the version silently (returns false).
-    @MainActor static func shouldAutoShow() -> Bool {
+    static func shouldAutoShow() -> Bool {
         guard let version else { return false }   // dev build — nothing to show
         let defaults = UserDefaults.standard
         let last = defaults.string(forKey: lastSeenKey)
         defaults.set(version, forKey: lastSeenKey)   // advance the marker either way
-        launchedAfterUpdate = last != nil && last != version
         // nil marker = fresh install (skip); same version = already seen; empty notes = nothing.
         guard let last, last != version, !items.isEmpty else { return false }
         return true
@@ -103,7 +105,22 @@ struct WhatsNewView: View {
                 }
             }
             .accessibilityElement(children: .combine)
-            .padding(.bottom, Space.s7)
+            .padding(.bottom, WhatsNew.note == nil ? Space.s7 : Space.s5)
+
+            // The note: a quiet paragraph between the title and the list.
+            if let note = WhatsNew.note {
+                VStack(spacing: Space.s1) {
+                    if let lead = note.lead {
+                        Text(lead).font(.uiBody.weight(.semibold)).foregroundStyle(p.text)
+                    }
+                    Text(note.body).font(.uiBody).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 380)
+                .accessibilityElement(children: .combine)
+                .padding(.bottom, Space.s7)
+            }
 
             VStack(alignment: .leading, spacing: Space.s5) {
                 ForEach(WhatsNew.items) { item in
@@ -144,61 +161,5 @@ struct WhatsNewView: View {
         // The sheet supplies its own rounded shape and edge; just tint it with the app's page colour
         // (a second rounded card inside the sheet doubled the border).
         .presentationBackground(p.page)
-    }
-}
-
-
-// MARK: - New Year welcome
-
-/// A one-time "Happy 2027" note for people who updated to the New Year build. Shown once, on the
-/// first launch after updating, before the release notes; never on a fresh install (a new player
-/// gets onboarding, not a thank-you for listening). Delete this block for the next release.
-enum NewYearWelcome {
-    static let title = "Happy 2027"
-    static let message = "Thank you for listening with Cabin. I hope 2027 is a great year for you, and for Cabin: a lot is coming."
-
-    /// Records the version it was first shown on, so it shows once and never again.
-    private static let seenKey = "newYearWelcomeSeenVersion"
-
-    /// True on the first launch of this version after an update — and marks it seen either way, so
-    /// a fresh install never gets it later either. Call after `WhatsNew.shouldAutoShow()`.
-    @MainActor static func shouldAutoShow() -> Bool {
-        guard let version = WhatsNew.version else { return false }   // dev build
-        let defaults = UserDefaults.standard
-        guard defaults.string(forKey: seenKey) == nil else { return false }
-        defaults.set(version, forKey: seenKey)
-        return WhatsNew.launchedAfterUpdate
-    }
-}
-
-/// A small native sheet: title, a short note, one Continue button (Return or Esc closes it).
-/// No custom motion — the system sheet animation already follows Reduce Motion.
-struct NewYearWelcomeView: View {
-    @Environment(\.palette) private var p
-    let onClose: () -> Void
-
-    var body: some View {
-        VStack(spacing: Space.s3) {
-            Text(NewYearWelcome.title)
-                .font(.system(size: 22, weight: .bold))
-                .foregroundStyle(p.text)
-                .accessibilityAddTraits(.isHeader)
-            Text(NewYearWelcome.message)
-                .font(.uiBody).foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-            Button(action: onClose) {
-                Text("Continue").font(.uiBody.weight(.semibold)).frame(width: 160)
-            }
-            .modifier(GlassButton(prominent: true)).controlSize(.large)
-            .keyboardShortcut(.defaultAction)
-            .background { Button("", action: onClose).keyboardShortcut(.cancelAction).hidden() }
-            .padding(.top, Space.s3)
-        }
-        .padding(.horizontal, Space.s6)
-        .padding(.top, Space.s6)
-        .padding(.bottom, Space.s5)
-        .frame(width: 340)
-        .presentationBackground(p.page)   // same sheet surface as What's New, which follows it
     }
 }
