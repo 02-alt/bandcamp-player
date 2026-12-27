@@ -66,6 +66,7 @@ struct RootView: View {
     /// Raw window size (uiZoom, tiny-window rules) — see AppState.window. Re-published to the
     /// subtree below for the few views that read pixels.
     @ObservedObject var windowMetrics: WindowMetrics
+    @ObservedObject private var transferHost = TransferHost.shared
     @State private var dropTargeted = false
     /// The library's size, frozen while a full-window screen (Now Playing, First Listen)
     /// covers it — so resizing the window doesn't re-lay-out the hidden library every step (it
@@ -183,6 +184,11 @@ struct RootView: View {
             })
             .sheet(isPresented: $state.showWhatsNew) {
                 WhatsNewView { state.showWhatsNew = false }
+                    .environment(\.palette, p)
+            }
+            .sheet(isPresented: $transferHost.pushSheetOpen) {
+                TransferPushSheet(host: transferHost, album: { id in state.albums.first { $0.id == id } },
+                                  playlist: { id in state.playlists.first { $0.id == id } })
                     .environment(\.palette, p)
             }
             .sheet(item: $state.incomingRecap) { r in

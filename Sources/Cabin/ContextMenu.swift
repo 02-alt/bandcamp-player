@@ -140,6 +140,11 @@ func albumMenuItems(for album: Album, state: AppState, player: PlayerEngine,
 
     // Album-level extras (e.g. Share) + Select, then Delete on its own.
     items.append(.divider())
+    if TransferHost.isPushable(album) {
+        items.append(AppMenuItem(title: "Send to iPhone", systemImage: "iphone.and.arrow.forward") {
+            TransferHost.shared.send(albums: [album.id])
+        })
+    }
     items.append(contentsOf: trailingActions)
     items.append(AppMenuItem(title: "Select", systemImage: "checkmark.circle") {
         state.screen = .grid
@@ -465,6 +470,12 @@ private func selectionMenuItems(_ ids: Set<UUID>, state: AppState) -> [AppMenuIt
     items.append(AppMenuItem(title: "Find Credits for \(ids.count)", systemImage: "person.2") {
         state.enrichSelection(ids)
     })
+    let sendable = members.filter(TransferHost.isPushable)
+    if !sendable.isEmpty {
+        items.append(AppMenuItem(title: "Send \(sendable.count) to iPhone", systemImage: "iphone.and.arrow.forward") {
+            TransferHost.shared.send(albums: members.map(\.id))
+        })
+    }
     // Re-read embedded cover art — useful for imports that came in without a cover.
     if members.contains(where: { $0.source == .local && ($0.hasLocalFiles || $0.url != nil) }) {
         items.append(AppMenuItem(title: "Re-scan Artwork", systemImage: "photo") {

@@ -133,3 +133,66 @@ final class TransferBatchTests: XCTestCase {
         XCTAssertEqual(TransferBatch.summary(titles: ["A", "B", "C"], device: "iPhone"), "Sent 3 albums to iPhone")
     }
 }
+
+@MainActor
+final class TransferPushJobTests: XCTestCase {
+    private func host() -> TransferHost {
+        TransferHost(trust: TransferTrust(pairing: PairingStore(store: InMemorySecretStore()),
+                                          account: AccountTrust(store: UnavailableSecretStore())))
+    }
+
+    func testJobFollowsTheIPhonesAnswers() {
+        let h = host()
+        let phone = TransferDevice(id: UUID(), name: "iPhone")
+        let a = UUID(), b = UUID()
+        h.handlePush(.pushSubscribed(phone))
+        XCTAssertEqual(h.pushTargets, [phone])
+
+        h.pushJob = PushJob(albums: [a, b], playlists: [], skipped: 0, device: phone, phase: .offered)
+        let id = h.pushJob!.id
+        h.handlePush(.pushReply(device: phone, PushReply(offerID: UUID(), accepted: false)))
+        XCTAssertEqual(h.pushJob?.phase, .offered, "another offer's answer is ignored")
+        h.handlePush(.pushReply(device: phone, PushReply(offerID: id, accepted: true)))
+        XCTAssertEqual(h.pushJob?.phase, .receiving)
+        h.handlePush(.pushProgress(device: phone, PushProgress(offerID: id, albumID: a, state: .receiving, received: 5, total: 10)))
+        XCTAssertEqual(h.pushJob?.finished, 0)
+        h.handlePush(.pushProgress(device: phone, PushProgress(offerID: id, albumID: a, state: .received)))
+        XCTAssertEqual(h.pushJob?.finished, 1)
+        h.handlePush(.pushUnsubscribed(phone))
+        XCTAssertEqual(h.pushJob?.phase, .waiting, "the iPhone left mid-job: offer again when it's back")
+        XCTAssertEqual(h.pushTargets, [])
+        h.pushJob?.phase = .receiving
+        h.handlePush(.pushProgress(device: phone, PushProgress(offerID: id, albumID: b, state: .alreadyOnDevice)))
+        XCTAssertEqual(h.pushJob?.phase, .done)
+        XCTAssertTrue(h.pushJob!.isOver)
+    }
+
+    func testDeclinedAndCancelledFromTheIPhone() {
+        let h = host()
+        let phone = TransferDevice(id: UUID(), name: "iPhone")
+        h.pushJob = PushJob(albums: [UUID()], playlists: [], skipped: 0, device: phone, phase: .offered)
+        h.handlePush(.pushReply(device: phone, PushReply(offerID: h.pushJob!.id, accepted: false, message: "Not enough space on iPhone")))
+        XCTAssertEqual(h.pushJob?.phase, .declined("Not enough space on iPhone"))
+
+        h.pushJob = PushJob(albums: [UUID()], playlists: [], skipped: 0, device: phone, phase: .receiving)
+        h.handlePush(.pushCancelled(device: phone, offerID: h.pushJob!.id))
+        XCTAssertEqual(h.pushJob?.phase, .cancelled("Stopped on your iPhone."))
+    }
+
+    func testOnlyImportedAlbumsWithFilesArePushable() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("push-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let f = dir.appendingPathComponent("01.flac")
+        try Data(count: 10).write(to: f)
+        var imported = Album(title: "LP", artist: "A", year: "", format: "FLAC", lossless: true, g0: 0, g1: 0)
+        imported.localTracks = [f]
+        var bandcamp = imported
+        bandcamp.id = UUID()
+        bandcamp.source = .bandcamp
+        let empty = Album(title: "None", artist: "B", year: "", format: "", lossless: false, g0: 0, g1: 0)
+        XCTAssertTrue(TransferHost.isPushable(imported))
+        XCTAssertFalse(TransferHost.isPushable(bandcamp), "Bandcamp albums reach the iPhone through Bandcamp")
+        XCTAssertFalse(TransferHost.isPushable(empty))
+    }
+}
