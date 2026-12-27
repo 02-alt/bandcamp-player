@@ -54,6 +54,13 @@ struct Album: Identifiable, Codable {
     var origArtist: String? = nil
     var origArtworkURL: URL? = nil
 
+    /// Exact catalogue ids read from an imported album's file tags (Apple `plID`, UPC, ISRC,
+    /// MusicBrainz album id), so matching can skip text search. nil for Bandcamp albums.
+    var matchIDs: AlbumIdentifiers? = nil
+    /// Set when automatic matching found nothing it was sure of: the album keeps its file tags
+    /// and waits for the user in Fix Match. Cleared by any applied match or a reset.
+    var needsMatch: Bool? = nil
+
     /// True when we have a pristine Bandcamp original to reset back to.
     var canResetToOriginal: Bool {
         source == .bandcamp && (origTitle != nil || origArtist != nil || origArtworkURL != nil)
@@ -120,6 +127,7 @@ struct Album: Identifiable, Codable {
         case origTitle, origArtist, origArtworkURL
         case about, bcCredits, notesLoaded, dateAdded
         case availability, availabilityCheckedAt
+        case matchIDs, needsMatch
         case preorder   // NB: a new stored field must be listed here or it isn't saved
     }
 

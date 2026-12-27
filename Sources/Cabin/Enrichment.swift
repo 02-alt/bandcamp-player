@@ -4,14 +4,18 @@ import CabinCore
 /// Album metadata enrichment (covers, clean names, Tidal-style credits).
 extension AppState {
 
-    /// Auto-enrich an album after import. No-ops if it already has credits (unless forced).
+    /// Auto-match an album after import (or "Fetch credits"). Exact ids from the files first,
+    /// then a scored search; only an exact id or a confident score is applied, and only into
+    /// blanks. Otherwise an imported album is marked "Needs match". No-ops if it already has
+    /// credits (unless forced).
     func enrich(albumID: UUID, force: Bool = false) async {
         guard let album = albums.first(where: { $0.id == albumID }) else { return }
         if !force && album.enriched { return }
         if !force && !MetadataPrefs.autoEnrich { return }
-        let seed = seedQuery(for: album)
-        guard let meta = await MetadataService().enrich(artist: seed.artist, title: seed.title) else { return }
-        applyAutoMatch(meta, to: albumID)
+        let outcome = await matchJob(for: album).run()
+        if await !applyOutcome(outcome, to: albumID), force {
+            showNotice("No sure match for \u{201C}\(album.title)\u{201D}. Use \u{201C}Wrong album?\u{201D} to pick the release.")
+        }
     }
 
     /// Apply a candidate the user picked in the "wrong album?" sheet. Keeps the existing
@@ -20,40 +24,38 @@ extension AppState {
         guard let meta = await MetadataService().details(for: c) else { return }
         let name = c.title.isEmpty ? "release" : c.title
         applyMeta(meta, to: albumID, summary: "Matched \u{201C}\(name)\u{201D} · \(c.source.label)")
+        setNeedsMatch(false, albumID)
     }
 
     /// Enrich several albums at once — the multi-select "Find credits" action, so the user
     /// doesn't have to open each album and hit "Fetch credits" one by one. Force-fetches
     /// (like the per-album button), runs a few lookups in parallel, and reports via a notice.
     func enrichSelection(_ ids: Set<UUID>) {
-        // Snapshot each pick's search seed now (on the main actor) so the parallel tasks
-        // don't touch `self`; results are applied back here as they land.
-        let targets: [(id: UUID, seed: (artist: String?, title: String))] =
-            ids.compactMap { id in albums.first { $0.id == id }.map { (id, seedQuery(for: $0)) } }
-        guard !targets.isEmpty else { return }
-        let total = targets.count
+        // Snapshot each pick now (on the main actor) so the parallel tasks don't touch `self`;
+        // results are applied back here as they land.
+        let jobs = ids.compactMap { id in albums.first { $0.id == id }.map(matchJob(for:)) }
+        guard !jobs.isEmpty else { return }
+        let total = jobs.count
         showNotice("Finding credits for \(total) album\(total == 1 ? "" : "s")…")
         Task { @MainActor in
             var applied = 0
-            // Bounded fan-out: each lookup hits iTunes + Discogs/MusicBrainz, so keep it small
-            // to stay polite and avoid rate limits.
-            let maxConcurrent = min(4, targets.count)
-            var iterator = targets.makeIterator()
-            await withTaskGroup(of: (UUID, EnrichedMeta?).self) { group in
+            // Bounded fan-out; MusicBrainz calls queue on the shared throttle anyway.
+            let maxConcurrent = min(4, jobs.count)
+            var iterator = jobs.makeIterator()
+            await withTaskGroup(of: (UUID, AlbumMatchOutcome).self) { group in
                 func addNext() {
-                    guard let t = iterator.next() else { return }
-                    let (id, seed) = t
-                    group.addTask {
-                        (id, await MetadataService().enrich(artist: seed.artist, title: seed.title))
-                    }
+                    guard let job = iterator.next() else { return }
+                    group.addTask { (job.albumID, await job.run()) }
                 }
                 for _ in 0..<maxConcurrent { addNext() }
-                for await (id, meta) in group {
-                    if let meta { applyAutoMatch(meta, to: id); applied += 1 }
+                for await (id, outcome) in group {
+                    if await applyOutcome(outcome, to: id) { applied += 1 }
                     addNext()
                 }
             }
-            showNotice("Added credits to \(applied) of \(total) album\(total == 1 ? "" : "s").")
+            let missed = total - applied
+            showNotice("Added credits to \(applied) of \(total) album\(total == 1 ? "" : "s")."
+                       + (missed > 0 ? " \(missed) need\(missed == 1 ? "s" : "") a match." : ""))
         }
     }
 
@@ -231,5 +233,30 @@ extension AppState {
             albums[i].artworkData = data
             persist()
         }
+    }
+}
+
+// MARK: - Matching v2: applying
+
+extension AppState {
+
+    /// Apply the matcher's decision. An exact or confident release goes through the auto path
+    /// (fill blanks, undoable). Anything else marks an imported album "Needs match".
+    /// Returns true when something was applied.
+    @discardableResult
+    func applyOutcome(_ outcome: AlbumMatchOutcome, to albumID: UUID) async -> Bool {
+        if outcome.shouldApply, let r = outcome.release, let meta = await MetadataService().details(for: r) {
+            applyAutoMatch(meta, to: albumID)
+            setNeedsMatch(false, albumID)
+            return true
+        }
+        if albums.first(where: { $0.id == albumID })?.source == .local { setNeedsMatch(true, albumID) }
+        return false
+    }
+
+    func setNeedsMatch(_ on: Bool, _ albumID: UUID) {
+        guard let i = albums.firstIndex(where: { $0.id == albumID }), (albums[i].needsMatch ?? false) != on else { return }
+        albums[i].needsMatch = on ? true : nil
+        persist()
     }
 }
