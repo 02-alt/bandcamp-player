@@ -900,7 +900,6 @@ private struct MiniNowPlayingBar: View {
     @State private var localQueueShown = false
     @EnvironmentObject var player: PlayerEngine
     @EnvironmentObject var state: AppState
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.palette) private var p
     @Environment(\.openURL) private var openURL
     /// `.inline` when the tab bar has minimised on scroll and the bar sits between the tab icons.
@@ -919,12 +918,6 @@ private struct MiniNowPlayingBar: View {
     /// The cover tile: 32 pt inline like Apple Music's, a touch larger in the full-width bar.
     private var artSize: CGFloat { isInline ? 32 : 36 }
 
-    // Continuous rotation baked into `baseAngle` on pause so resuming doesn't jump; the live
-    // offset is driven off `spinStart` by the timeline. Mirrors the Now Playing disc.
-    @State private var baseAngle = 0.0
-    @State private var spinStart: Date?
-    private let degPerSecond = 12.0   // ~30s per revolution, matching the Now Playing disc
-
     var body: some View {
         Group {
             if let session = state.firstListenSession, state.firstListenDone {
@@ -942,20 +935,6 @@ private struct MiniNowPlayingBar: View {
         // A fixed-height accessory: let the type grow, but not past what two lines can hold.
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .contentShape(Rectangle())
-        .onAppear { if player.isPlaying, spinStart == nil { spinStart = Date() } }
-        .onChange(of: player.isPlaying) { _, playing in
-            if playing {
-                if spinStart == nil { spinStart = Date() }
-            } else if let s = spinStart {
-                baseAngle += Date().timeIntervalSince(s) * degPerSecond
-                spinStart = nil
-            }
-        }
-        .onChange(of: track?.id) { _, _ in
-            // New track: start each song from upright.
-            baseAngle = 0
-            spinStart = player.isPlaying ? Date() : nil
-        }
     }
 
     private func expand() {
@@ -1002,7 +981,7 @@ private struct MiniNowPlayingBar: View {
                 .accessibilityLabel("Next track")
             }
         }
-        // The whole bar is the tap target — not just the disc/labels — including the gap
+        // The whole bar is the tap target — not just the cover/labels — including the gap
         // between the title and the buttons and the bar's full height.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
@@ -1036,12 +1015,12 @@ private struct MiniNowPlayingBar: View {
     }
 
     /// A minimised First Listen — same clean single row as the normal bar (so it fits the compact
-    /// accessory), but the disc carries an accent album-progress ring, the second line is a
+    /// accessory), but the cover carries an accent album-progress ring, the second line is a
     /// sparkles "First listen · Track N of M" kicker, and there's no skip (commit-to-it rule).
     /// Tapping reopens the ceremony.
     private func firstListenBar(_ session: Album) -> some View {
         HStack(spacing: isInline ? 10 : 12) {
-            firstListenDisc(isInline ? 32 : 38)
+            firstListenCover(isInline ? 32 : 38)
             VStack(alignment: .leading, spacing: 0) {
                 MarqueeText(text: track?.title ?? session.title, font: .subheadline.weight(.semibold),
                             color: p.text)
@@ -1061,12 +1040,15 @@ private struct MiniNowPlayingBar: View {
         .onTapGesture { state.reopenFirstListen() }
     }
 
-    /// The spinning disc framed by a static album-progress ring (accent, filling clockwise).
-    private func firstListenDisc(_ size: CGFloat) -> some View {
-        ZStack {
-            spinningDisc(size - 6)
-            Circle().stroke(p.text.opacity(0.18), lineWidth: 2.5)
-            Circle().trim(from: 0, to: albumProgress)
+    /// The cover tile framed by an album-progress ring (accent, filling clockwise from the top
+    /// centre): a rounded square concentric with the tile. The shape's path starts mid-right,
+    /// hence the −90°.
+    private func firstListenCover(_ size: CGFloat) -> some View {
+        let ring = RoundedRectangle(cornerRadius: (size - 6) * 0.19 + 3, style: .continuous)
+        return ZStack {
+            coverTile(size - 6)
+            ring.stroke(p.text.opacity(0.18), lineWidth: 2.5)
+            ring.trim(from: 0, to: albumProgress)
                 .stroke(p.accent, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
                 .rotationEffect(.degrees(-90))
                 .animation(.linear(duration: 0.3), value: albumProgress)
@@ -1118,23 +1100,9 @@ private struct MiniNowPlayingBar: View {
             .accessibilityHidden(true)
     }
 
-    /// Circular album disc that turns slowly while playing (paused when stopped/scrubbing away).
-    private func spinningDisc(_ size: CGFloat) -> some View {
-        // A small, slow disc: 30fps is indistinguishable; Reduce Motion holds it still.
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !player.isPlaying || reduceMotion)) { tl in
-            let live = reduceMotion ? 0 : (spinStart.map { tl.date.timeIntervalSince($0) * degPerSecond } ?? 0)
-            artwork
-                .frame(width: size, height: size)
-                .clipShape(Circle())
-                .overlay(Circle().strokeBorder(.white.opacity(0.08), lineWidth: 1))
-                .overlay(Circle().fill(p.page).frame(width: size * 0.14)) // spindle
-                .rotationEffect(.degrees(baseAngle + live))
-        }
-    }
-
     @ViewBuilder
     private var artwork: some View {
-        // Cached, downsampled decode — this is drawn inside the disc's per-frame timeline.
+        // Cached, downsampled decode.
         if let a = loadingAlbum {
             AlbumArt(album: a, corner: 0, eager: true)
         } else if let t = track, let data = t.artworkData,

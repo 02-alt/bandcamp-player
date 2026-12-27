@@ -681,7 +681,6 @@ struct FirstListenView: View {
         var on: [String] = []
         if player.djMode { on.append("Slowed + Reverb") }
         if player.roomEnabled, !player.currentRoom.isNeutral { on.append(player.currentRoom.name) }
-        if player.vinylCrackle { on.append("Vinyl Crackle") }
         return on
     }
 

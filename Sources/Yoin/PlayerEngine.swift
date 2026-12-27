@@ -19,7 +19,7 @@ final class PlaybackClock: ObservableObject {
 }
 
 /// The effect amounts a slider sets many times a second (speed, pitch, reverb, mix, room amount,
-/// crackle level, the EQ curve). Split out of `PlayerEngine` like `PlaybackClock`: a drag tick
+/// the EQ curve). Split out of `PlayerEngine` like `PlaybackClock`: a drag tick
 /// used to republish the engine and redraw every screen that observes it (root, Now Playing, the
 /// album page, the crate). Now only the views that SHOW an amount observe this
 /// (`@EnvironmentObject var fx: FXLevels`). Write through `PlayerEngine` (its setters push the
@@ -31,7 +31,6 @@ final class FXLevels: ObservableObject {
     @Published var reverbMix: Double = UserDefaults.standard.double(forKey: djReverbKey)
     @Published var fxMix: Double = 1
     @Published var roomAmount: Double = 1
-    @Published var crackleLevel: Double = 0.5
     @Published var eqCustomGains: [Float] = []
     @Published var albumEQ: AlbumEQ?
 }
@@ -93,8 +92,8 @@ final class PlayerEngine: ObservableObject {
     }
 
     // MARK: Mix + Bypass (the Effects sheet's last row)
-    /// How much of the effects' wet signal you hear, 0 … 1: scales the reverb, the room amount and
-    /// the crackle level together (speed and pitch aren't a blend, so they stay). Persisted.
+    /// How much of the effects' wet signal you hear, 0 … 1: scales the reverb and the room amount
+    /// together (speed and pitch aren't a blend, so they stay). Persisted.
     var fxMix: Double {
         get { fx.fxMix }
         set { fx.fxMix = newValue; persistSoon(min(1, max(0, newValue)), forKey: "cabin.fxMix"); applyLiveFX() }
@@ -103,7 +102,7 @@ final class PlayerEngine: ObservableObject {
         UserDefaults.standard.object(forKey: "cabin.fxMix") == nil
             ? 1 : min(1, max(0, UserDefaults.standard.double(forKey: "cabin.fxMix")))
     }
-    /// While held: the song as it is — normal speed, no pitch, reverb, room or crackle — without
+    /// While held: the song as it is — normal speed, no pitch, reverb or room — without
     /// changing any setting or switching engines, so letting go snaps straight back. Not persisted.
     @Published var fxBypass = false { didSet { if fxBypass != oldValue { applyLiveFX() } } }
 
@@ -112,7 +111,6 @@ final class PlayerEngine: ObservableObject {
     private var liveSpeed: Double { fxBypass ? 1 : speed }
     private var livePitch: Double { fxBypass ? 0 : pitch }
     private var liveReverb: Double { reverbMix * mixScale }
-    private var liveCrackleLevel: Float { Float(min(1, max(0, crackleLevel)) * mixScale) }
 
     /// Push the live (mixed / bypassed) values to every running stage. Cheap: rate, unit params and
     /// tap gains only — no re-cue, no engine switch.
@@ -121,11 +119,9 @@ final class PlayerEngine: ObservableObject {
         vari.pitchSemitones = livePitch
         vari.reverbMix = liveReverb
         let m = roomMix
-        let c = liveCrackleLevel
         activeEQs.removeAll { $0.eq == nil }
-        for box in activeEQs { box.eq?.setAmount(m); box.eq?.setCrackleLevel(c) }
+        for box in activeEQs { box.eq?.setAmount(m) }
         vari.dsp?.setAmount(m)
-        vari.dsp?.setCrackleLevel(c)
     }
 
     // MARK: Equalizer (10-band, applied via an MTAudioProcessingTap on the AVPlayer path)
@@ -143,7 +139,7 @@ final class PlayerEngine: ObservableObject {
     /// Supplies the now-playing album's genre for the "Auto" EQ preset.
     var currentGenre: (@MainActor () -> String?)?
 
-    // MARK: Room DSP (muffle + tube warmth, on the same tap as the EQ) + vinyl crackle
+    // MARK: Room DSP (muffle + tube warmth, on the same tap as the EQ)
     @Published var roomEnabled: Bool = UserDefaults.standard.bool(forKey: "yoin.roomEnabled") {
         didSet { UserDefaults.standard.set(roomEnabled, forKey: "yoin.roomEnabled"); refreshDSP() }
     }
@@ -173,40 +169,10 @@ final class PlayerEngine: ObservableObject {
     var currentRoom: RoomProfile { roomEnabled ? Room.preset(named: roomPresetName) : Room.off }
     private var roomActive: Bool { !currentRoom.isNeutral }
     private var roomMix: Float { roomActive ? Float(min(1, max(0, roomAmount)) * mixScale) : 1 }
-    /// Record surface noise under the music, whatever is playing and whichever effect is on.
-    /// Mixed into the track by the EQ tap, so it follows volume, pause and AirPlay.
-    @Published var vinylCrackle: Bool = UserDefaults.standard.bool(forKey: "vinylCrackle") {
-        didSet { UserDefaults.standard.set(vinylCrackle, forKey: "vinylCrackle"); applyCrackle() }
-    }
-    /// How loud the surface noise sits under the music, 0 … 1 (0.5 = the Mac's fixed level).
-    var crackleLevel: Double {
-        get { fx.crackleLevel }
-        set {
-            fx.crackleLevel = newValue
-            let v = min(1, max(0, crackleLevel))
-            persistSoon(v, forKey: "cabin.crackleLevel")
-            activeEQs.removeAll { $0.eq == nil }
-            let c = liveCrackleLevel
-            for box in activeEQs { box.eq?.setCrackleLevel(c) }
-            vari.dsp?.setCrackleLevel(c)
-        }
-    }
-    private static func loadCrackleLevel() -> Double {
-        UserDefaults.standard.object(forKey: "cabin.crackleLevel") == nil
-            ? 0.5 : min(1, max(0, UserDefaults.standard.double(forKey: "cabin.crackleLevel")))
-    }
-    /// The recording to mix in, once it's wanted and decoded.
-    private var crackle: CrackleLoop? { vinylCrackle ? CrackleLoop.loaded : nil }
-    /// Decodes the recording the first time it's needed (here and at launch), then applies it.
-    func applyCrackle() {
-        if vinylCrackle, CrackleLoop.loaded == nil {
-            Task { if await CrackleLoop.load() != nil { refreshDSP() } }
-        } else { refreshDSP() }
-    }
     /// Anything to process at all? If not, the track plays without our tap.
     /// An enabled EQ keeps its tap even while flat: going Flat → a boost then just pushes new
     /// coefficients (no re-cue hiccup on the first drag).
-    private var dspActive: Bool { eqEnabled || eqPageOpen || roomActive || crackle != nil }
+    private var dspActive: Bool { eqEnabled || eqPageOpen || roomActive }
 
     // MARK: Hear it (Equalizer page): audition a band
 
@@ -365,8 +331,6 @@ final class PlayerEngine: ObservableObject {
         guard dspActive else { return .none }
         let eq = AudioEQ(gains: liveEQGains,
                          room: roomActive ? currentRoom : Room.off, amount: roomMix)
-        eq.setCrackle(crackle)
-        eq.setCrackleLevel(liveCrackleLevel)
         activeEQs.removeAll { $0.eq == nil }
         activeEQs.append(WeakEQ(eq))
         if let mix = eq.audioMix(for: item) {
@@ -386,7 +350,7 @@ final class PlayerEngine: ObservableObject {
             let r = roomActive ? currentRoom : Room.off
             let m = roomMix
             activeEQs.removeAll { $0.eq == nil }
-            for box in activeEQs { box.eq?.set(gains: g, room: r); box.eq?.setAmount(m); box.eq?.setCrackle(crackle); box.eq?.setCrackleLevel(liveCrackleLevel) }
+            for box in activeEQs { box.eq?.set(gains: g, room: r); box.eq?.setAmount(m) }
         } else if !djActive, let track = activeTrack, player != nil {
             let pos = currentTime, was = isPlaying
             teardownAV()
@@ -397,13 +361,11 @@ final class PlayerEngine: ObservableObject {
     }
 
     /// The varispeed engine carries its own copy of the EQ/room DSP (see `RoomEffectAU`), so the
-    /// room effects, crackle and EQ keep working — stacked — once Slowed + Reverb takes over a track.
+    /// room effects and EQ keep working — stacked — once Slowed + Reverb takes over a track.
     private func applyDSPToVari() {
         guard let dsp = vari.dsp else { return }
         dsp.set(gains: liveEQGains, room: roomActive ? currentRoom : Room.off)
         dsp.setAmount(roomMix)
-        dsp.setCrackleLevel(liveCrackleLevel)
-        vari.crackle = crackle
     }
 
     /// Shuffle picks a random next track; repeat-one replays the current track on end.
@@ -474,7 +436,6 @@ final class PlayerEngine: ObservableObject {
     init() {
         fx.fxMix = Self.loadFXMix()
         fx.roomAmount = Self.loadRoomAmount()
-        fx.crackleLevel = Self.loadCrackleLevel()
         fx.eqCustomGains = Self.loadCustomGains()
         #if os(iOS)
         observeAudioSession()
