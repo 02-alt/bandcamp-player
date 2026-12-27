@@ -2055,10 +2055,16 @@ final class AppState: ObservableObject {
             .filter { !$0.isEmpty && !store.resolved($0) }
         guard !artists.isEmpty else { return }
         locationBackfillDone = true
-        var processed = 0
+        var processed = 0, failures = 0
         for artist in artists {
-            let area = await MetadataService.artistArea(artist)
-            store.store(area ?? "", for: artist)   // "" = looked up, none found
+            switch await MetadataService.artistArea(artist) {
+            case .found(let area): store.store(area, for: artist); failures = 0
+            case .none:            store.store("", for: artist); failures = 0   // "" = looked up, none found
+            case .failed:          failures += 1   // not cached: asked again next time
+            }
+            // Offline or MusicBrainz down: stop instead of spending a second per artist, and let
+            // a later pass (next launch) try again.
+            if failures >= 3 { locationBackfillDone = false; break }
             processed += 1
             if processed % 10 == 0 { store.save() }
         }
@@ -2077,12 +2083,19 @@ final class AppState: ObservableObject {
         let artists = Set(source.map { $0.artist.trimmingCharacters(in: .whitespaces) })
             .filter { !$0.isEmpty && !store.resolved($0) }
         guard !artists.isEmpty else { return }
-        var processed = 0
+        var processed = 0, failures = 0
         for artist in artists {
             if Task.isCancelled { break }
-            let area = await MetadataService.artistArea(artist)
-            store.store(area ?? "", for: artist)
-            if let area, !area.isEmpty { await onResolved(area) }
+            switch await MetadataService.artistArea(artist) {
+            case .found(let area):
+                store.store(area, for: artist); failures = 0
+                if !area.isEmpty { await onResolved(area) }
+            case .none:
+                store.store("", for: artist); failures = 0
+            case .failed:
+                failures += 1   // offline / rate-limited: not cached, asked again next time
+            }
+            if failures >= 3 { break }
             processed += 1
             if processed % 10 == 0 { store.save() }
         }
@@ -2187,19 +2200,7 @@ final class AppState: ObservableObject {
         let seeds = Array(matches.shuffled().prefix(4))
         // Mood radio stays *inside* the mood (no drifting across the library).
         let restrict: (Album) -> Bool = { mood.matches($0.genre) }
-        radioStarting = .mood(mood)   // show the spinner immediately (covers the Last.fm fetch too)
-        // Online mode: rank picks by the wider world's top artists for this mood (needs a key).
-        if RadioPrefs.moodOnline, let key = RadioPrefs.lastfmKey {
-            radioGeneration &+= 1; radioRefilling = false
-            let generation = radioGeneration
-            Task {
-                let boost = await LastFMClient.topArtists(forTag: mood.lastfmTag, key: key)
-                startRadio(seeds: seeds, restrictTo: restrict, artistBoost: boost,
-                           generation: generation, seed: .mood(mood), label: mood.label, on: player)
-            }
-        } else {
-            startRadio(seeds: seeds, restrictTo: restrict, seed: .mood(mood), label: mood.label, on: player)
-        }
+        startRadio(seeds: seeds, restrictTo: restrict, seed: .mood(mood), label: mood.label, on: player)
     }
 
     /// Shared radio launcher: reset any current station, build the opening tracks, play.
