@@ -28,8 +28,8 @@ struct AirPlayButton: NSViewRepresentable {
 ///
 /// Three states, the size changes driven by one `Motion.minimize` spring so a change can turn round mid-way:
 ///   • idle — nothing loaded yet (on launch): one fixed state, like Apple Music's logo bar — a quiet
-///     Cabin mark where the disc goes, no song text, ◀ ▶ dimmed. Play picks up where you left off.
-///   • full — disc + song + album line · ◀ ▶︎ ▶ on the window's centre line · favourite, volume, AirPlay, Up Next
+///     Cabin mark where the cover goes, no song text, ◀ ▶ dimmed. Play picks up where you left off.
+///   • full — cover + song + album line · ◀ ▶︎ ▶ on the window's centre line · favourite, volume, AirPlay, Up Next
 ///   • small — shrinks once a page has scrolled down a little (Apple's minimise-on-scroll, never on a
 ///     timer); full again on a scroll up, at the page's top, on a new page or a click on it. Always
 ///     small in a window too narrow for the full one. See `FloatState` (when) and `FloatStage` (how).
@@ -72,7 +72,7 @@ struct PlayerBar: View {
         let m: CGFloat = small ? 1 : 0
         let h: CGFloat = float.hovering && small ? 1 : 0
         FloatStage(m: m, h: h, g: g, canExpand: !forcedSmall,
-                   disc: AnyView(disc), title: AnyView(titleView), smallTitle: AnyView(titleView), artist: AnyView(artistView),
+                   art: AnyView(art), title: AnyView(titleView), smallTitle: AnyView(titleView), artist: AnyView(artistView),
                    time: AnyView(PlayerTime()), line: AnyView(AlbumLine(width: g.columnWidth, float: float)),
                    ring: AnyView(ProgressRing()), prev: AnyView(prevButton), play: AnyView(playButton),
                    next: AnyView(nextButton), utilities: AnyView(utilities),
@@ -105,11 +105,12 @@ struct PlayerBar: View {
 
     // MARK: Parts
 
-    private var disc: some View {
+    private var art: some View {
         ZStack {
             if idling {
-                // Nothing loaded: a quiet Cabin mark holds the disc's place (like Apple Music's logo).
-                Circle().fill(p.text.opacity(0.06)).frame(width: 40, height: 40)
+                // Nothing loaded: a quiet Cabin mark holds the cover's place (like Apple Music's logo).
+                RoundedRectangle(cornerRadius: CoverThumb.corner, style: .continuous)
+                    .fill(p.text.opacity(0.06)).frame(width: 40, height: 40)
                     .overlay(CabinMark())
                     .accessibilityHidden(true)
                     .transition(.opacity)
@@ -117,7 +118,7 @@ struct PlayerBar: View {
                 Button {
                     withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { player.expanded = true }
                 } label: {
-                    Vinyl(cover: album.cover, artwork: coverImage, artworkURL: np.coverURL, spinning: player.isPlaying)
+                    CoverThumb(cover: album.cover, artwork: coverImage, artworkURL: np.coverURL)
                 }
                 .buttonStyle(.soft).tip("Open now playing")
                 .transition(.opacity)
@@ -160,7 +161,7 @@ struct PlayerBar: View {
         .help(np.artist)
     }
 
-    /// ◀ ▶︎ ▶ are bare glyphs (no disc behind play): the transport reads as one quiet group on the
+    /// ◀ ▶︎ ▶ are bare glyphs (no circle behind play): the transport reads as one quiet group on the
     /// glass and play stands out by size alone. Pointing shows a soft round well (`WellButtonStyle`).
     private func transportButton(_ symbol: String, size: CGFloat, frame: CGFloat, enabled: Bool,
                                  tip: String, action: @escaping () -> Void) -> some View {
@@ -238,10 +239,10 @@ struct PlayerBar: View {
 
 /// Cabin's mark: five record grooves cut into a C, one per stripe of the app icon, outermost
 /// red to innermost indigo (the icon's top-to-bottom order). Built for the player's 40 pt idle
-/// circle and snapped to whole pixels so every groove stays crisp: at 2× a 2.5 pt pitch and
+/// well and snapped to whole pixels so every groove stays crisp: at 2× a 2.5 pt pitch and
 /// 1.5 pt stroke (5 px / 3 px), at 1× a 2 px pitch and 1 px stroke on half-pixel radii. Nudged
 /// 1 pt right because the open C carries its weight on the left.
-/// QA hook: CABIN_MARKDUMP=<dir> writes the idle disc (40 pt well + mark) on the bar's dark glass
+/// QA hook: CABIN_MARKDUMP=<dir> writes the idle cover well (40 pt + mark) on the bar's dark glass
 /// tone at 1× and 2× (mark-1x.png, mark-2x.png), each scale drawing its own groove geometry.
 @MainActor enum CabinMarkDump {
     static func runIfRequested() {
@@ -250,7 +251,8 @@ struct PlayerBar: View {
         for s in [1.0, 2.0] {
             let view = ZStack {
                 Color(white: 0.16)
-                Circle().fill(p.text.opacity(0.06)).frame(width: 40, height: 40).overlay(CabinMark())
+                RoundedRectangle(cornerRadius: CoverThumb.corner, style: .continuous)
+                    .fill(p.text.opacity(0.06)).frame(width: 40, height: 40).overlay(CabinMark())
             }
             .frame(width: 56, height: 56)
             .environment(\.palette, p)
@@ -431,7 +433,7 @@ struct FloatGeometry {
     static let utilitiesWidth: CGFloat = 224
     let width: CGFloat
 
-    /// The left column (disc + song) mirrors the right one so play sits on the centre line.
+    /// The left column (cover + song) mirrors the right one so play sits on the centre line.
     var side: CGFloat { (width - 8 - 12 - 116 - 2 * 20) / 2 }
     var columnX: CGFloat { 60 }
     var columnWidth: CGFloat { side - 52 }
@@ -462,14 +464,14 @@ private struct Materialize: ViewModifier {
 ///
 /// Built like iOS 26's tab-bar accessory changing placement: one spring, and every position is a
 /// straight mix of the two layouts on that one value — the glass shrinks evenly from both ends
-/// (its centre stays put) and the shared parts (disc, title, play, next) travel with it. Parts only
+/// (its centre stays put) and the shared parts (cover, title, play, next) travel with it. Parts only
 /// one form has stay pinned to the glass and cross-fade, overlapping a little.
 /// The title is laid out at both widths and cross-faded, so it never re-truncates mid-morph.
 struct FloatStage: View, Animatable {
     var m: CGFloat, h: CGFloat
     let g: FloatGeometry
     let canExpand: Bool
-    let disc, title, smallTitle, artist, time, line: AnyView
+    let art, title, smallTitle, artist, time, line: AnyView
     let ring, prev, play, next, utilities: AnyView
     let onExpand: () -> Void
     let onHover: (Bool) -> Void
@@ -492,10 +494,10 @@ struct FloatStage: View, Animatable {
         let gh = mix(FloatGeometry.fullHeight, FloatGeometry.smallHeight, m)
         let gy = FloatGeometry.fullHeight - gh, gw = right - gx
         // Shared parts travel.
-        let disc = mix(40, 28, m), discX = gx + 8, discY = mix(8, sy + 8, m)
+        let art = mix(40, 28, m), artX = gx + 8, artY = mix(8, sy + 8, m)
         let play = mix(36, 32, m), playX = mix(W / 2 - 18, sx + 214, m), playY = mix(10, sy + 6, m)
         let nextX = mix(W / 2 + 26, sx + 250, m), nextY = mix(12, sy + 6, m)
-        let titleX = discX + disc + mix(12, 14, m), titleY = mix(8, sy + 14, m)
+        let titleX = artX + art + mix(12, 14, m), titleY = mix(8, sy + 14, m)
         let titleW = max(0, mix(g.columnWidth, FloatGeometry.smallTitleWidth, m))
         let morphing = m > 0.002 && m < 0.998
 
@@ -505,8 +507,8 @@ struct FloatStage: View, Animatable {
                 .onTapGesture { if m > 0.5 && canExpand { onExpand() } }
             Group {
                 ring.modifier(Materialize(v: smallOnly)).frame(width: 36, height: 36)
-                    .offset(x: discX + disc / 2 - 18, y: discY + disc / 2 - 18)
-                self.disc.scaleEffect(disc / 48).frame(width: disc, height: disc).offset(x: discX, y: discY)
+                    .offset(x: artX + art / 2 - 18, y: artY + art / 2 - 18)
+                self.art.scaleEffect(art / 48).frame(width: art, height: art).offset(x: artX, y: artY)
                     .allowsHitTesting(m < 0.5)
                 titleLayer(title, laidOut: g.columnWidth, visible: titleW, opacity: titleOut)
                     .offset(x: titleX, y: titleY)
@@ -615,14 +617,16 @@ private struct PlayerTime: View {
     }
 }
 
-/// The song's progress round the disc of the small player.
+/// The song's progress round the cover of the small player: a rounded square concentric with the
+/// 28 pt cover, starting at the top centre (the shape's path starts mid-right, hence the −90°).
 private struct ProgressRing: View {
     @EnvironmentObject var clock: PlaybackClock
     @Environment(\.palette) private var p
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
         ZStack {
-            Circle().stroke(p.text.opacity(0.16), lineWidth: 2)
-            Circle().trim(from: 0, to: clock.progress).stroke(p.text, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+            shape.stroke(p.text.opacity(0.16), lineWidth: 2)
+            shape.trim(from: 0, to: clock.progress).stroke(p.text, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                 .rotationEffect(.degrees(-90))
         }
         .padding(1).accessibilityHidden(true)
@@ -786,65 +790,30 @@ enum AlbumPieces {
     }
 }
 
-/// Spinning record with the album label in the middle. Spins only while playing, freezing at its
-/// current angle on pause and resuming seamlessly.
-///
-/// Only the label turns — the grooves, gradient and spindle hole look identical at any angle — and
-/// it turns on a Core Animation layer (`SpinningLabel`). The old 60 fps `TimelineView` rebuilt the
-/// disc and laid out the whole window every frame for as long as music played (~20% CPU at idle,
-/// and it made window resizing stutter).
-private struct Vinyl: View {
+/// The playing album's cover: a plain square thumbnail with a small continuous corner radius and
+/// a hairline edge, so dark covers still read on the dark glass (like Apple Music's player).
+struct CoverThumb: View {
+    /// At the full player's 48 pt (shown at 40 pt), ≈ 4 pt on screen.
+    static let corner: CGFloat = 5
     let cover: LinearGradient
     let artwork: NSImage?
     let artworkURL: URL?
-    let spinning: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.displayScale) private var displayScale
-    /// The label art fetched from `artworkURL` when no decoded `artwork` was handed in.
+    /// The art fetched from `artworkURL` when no decoded `artwork` was handed in.
     @State private var remoteArt: NSImage?
 
     var body: some View {
-        disc
-            .overlay {
-                SpinningLabel(image: labelImage, spinning: spinning && !reduceMotion)
-                    .frame(width: 26, height: 26)
-            }
-            .overlay(Circle().fill(Color(white: 0.05)).frame(width: 6, height: 6))
-            .frame(width: 48, height: 48)
-            // The shadow sits on a static circle behind the disc, so it's never re-blurred.
-            .background(Circle().fill(Color.black).shadow(color: .black.opacity(0.5), radius: 8, y: 4))
-            .task(id: artworkURL) { await loadRemoteArt() }
-    }
-
-    /// The label (cover gradient + art, circle-clipped) rasterised once for the spinning layer.
-    /// Re-rendered only when the cover changes — `body` doesn't run while the disc spins.
-    @MainActor private var labelImage: CGImage? {
-        let r = ImageRenderer(content: label)
-        r.scale = displayScale
-        return r.cgImage
-    }
-
-    private var label: some View {
-        Circle().fill(cover)
+        let shape = RoundedRectangle(cornerRadius: Self.corner, style: .continuous)
+        Rectangle().fill(cover)
             .overlay {
                 if let art = artwork ?? remoteArt {
                     Image(nsImage: art).resizable().scaledToFill()
                 }
             }
-            .frame(width: 26, height: 26)
-            .clipShape(Circle())
-    }
-
-    private var disc: some View {
-        Circle()
-            .fill(RadialGradient(colors: [Color(white: 0.10), Color(white: 0.04)],
-                                 center: .center, startRadius: 2, endRadius: 24))
-            .overlay(
-                ForEach(0..<6) { i in
-                    Circle().strokeBorder(Color.white.opacity(0.05), lineWidth: 1)
-                        .padding(CGFloat(i) * 4 + 3)
-                }
-            )
+            .frame(width: 48, height: 48)
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
+            .task(id: artworkURL) { await loadRemoteArt() }
+            .accessibilityHidden(true)
     }
 
     private func loadRemoteArt() async {
@@ -856,75 +825,6 @@ private struct Vinyl: View {
         }).value else { return }
         ArtworkCache.store(img, for: url)
         remoteArt = img
-    }
-}
-
-/// A circular image turned by a repeating Core Animation rotation (4 s per revolution, clockwise).
-/// Pausing banks the current angle so the next spin resumes from it.
-private struct SpinningLabel: NSViewRepresentable {
-    var image: CGImage?
-    var spinning: Bool
-
-    func makeNSView(context: Context) -> LabelView { LabelView() }
-    func updateNSView(_ v: LabelView, context: Context) { v.update(image: image, spinning: spinning) }
-
-    final class LabelView: NSView {
-        private static let period: CFTimeInterval = 4
-        private let label = CALayer()
-        private var spinning = false
-        private var angle: CGFloat = 0                 // radians banked before the current spin
-        private var spinStart: CFTimeInterval = 0
-
-        override init(frame: NSRect) {
-            super.init(frame: frame)
-            wantsLayer = true
-            label.contentsGravity = .resizeAspectFill
-            label.masksToBounds = true
-            layer?.addSublayer(label)
-        }
-        required init?(coder: NSCoder) { fatalError() }
-
-        override func layout() {
-            super.layout()
-            CATransaction.begin(); CATransaction.setDisableActions(true)
-            label.bounds = bounds
-            label.position = CGPoint(x: bounds.midX, y: bounds.midY)
-            label.cornerRadius = bounds.width / 2
-            CATransaction.commit()
-        }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if window != nil, spinning, label.animation(forKey: "spin") == nil { startSpin() }
-        }
-
-        func update(image: CGImage?, spinning: Bool) {
-            CATransaction.begin(); CATransaction.setDisableActions(true)
-            label.contents = image
-            CATransaction.commit()
-            guard spinning != self.spinning else { return }
-            self.spinning = spinning
-            if spinning { startSpin() } else { stopSpin() }
-        }
-
-        private func startSpin() {
-            spinStart = CACurrentMediaTime()
-            let a = CABasicAnimation(keyPath: "transform.rotation.z")
-            a.fromValue = angle
-            a.toValue = angle - 2 * .pi                // negative = clockwise (y-up layer space)
-            a.duration = Self.period
-            a.repeatCount = .infinity
-            label.add(a, forKey: "spin")
-        }
-
-        private func stopSpin() {
-            let turns = (CACurrentMediaTime() - spinStart) / Self.period
-            angle -= CGFloat(turns.truncatingRemainder(dividingBy: 1)) * 2 * .pi
-            CATransaction.begin(); CATransaction.setDisableActions(true)
-            label.transform = CATransform3DMakeRotation(angle, 0, 0, 1)
-            label.removeAnimation(forKey: "spin")
-            CATransaction.commit()
-        }
     }
 }
 

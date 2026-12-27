@@ -140,7 +140,7 @@ final class PlayerEngine: ObservableObject {
         didSet { UserDefaults.standard.set(eqPresetName, forKey: "cabin.eqPreset"); refreshDSP() }
     }
 
-    // MARK: Room / vinyl DSP (muffle + tube warmth, on the same tap as the EQ)
+    // MARK: Room DSP (muffle + tube warmth, on the same tap as the EQ)
     @Published var roomEnabled: Bool = UserDefaults.standard.bool(forKey: "cabin.roomEnabled") {
         didSet { UserDefaults.standard.set(roomEnabled, forKey: "cabin.roomEnabled"); refreshDSP() }
     }
@@ -165,22 +165,10 @@ final class PlayerEngine: ObservableObject {
     var currentRoom: RoomProfile { roomEnabled ? Room.preset(named: roomPresetName) : Room.off }
     private var roomActive: Bool { !currentRoom.isNeutral }
     private var roomMix: Float { roomActive ? Float(min(1, max(0, roomAmount))) : 1 }
-    /// Record surface noise under the music, whatever is playing and whichever effect is on.
-    @Published var vinylCrackle: Bool = UserDefaults.standard.bool(forKey: "vinylCrackle") {
-        didSet { UserDefaults.standard.set(vinylCrackle, forKey: "vinylCrackle"); applyCrackle() }
-    }
-    /// The recording to mix in, once it's wanted and decoded.
-    private var crackle: CrackleLoop? { vinylCrackle ? CrackleLoop.loaded : nil }
-    /// Decodes the recording the first time it's needed (here and at launch), then applies it.
-    func applyCrackle() {
-        if vinylCrackle, CrackleLoop.loaded == nil {
-            Task { if await CrackleLoop.load() != nil { refreshDSP() } }
-        } else { refreshDSP() }
-    }
     /// Anything to process at all? If not, the track plays without our tap.
     /// An enabled EQ keeps its tap even while flat: going Flat → a boost then just pushes new
     /// coefficients (no re-cue hiccup on the first drag).
-    private var dspActive: Bool { eqEnabled || eqPageOpen || eqPreviewGains != nil || roomActive || crackle != nil }
+    private var dspActive: Bool { eqEnabled || eqPageOpen || eqPreviewGains != nil || roomActive }
 
     // MARK: Hear it (Effects › Equalizer): audition a band
 
@@ -350,7 +338,6 @@ final class PlayerEngine: ObservableObject {
         guard dspActive else { return .none }
         let eq = AudioEQ(gains: liveEQGains,
                          room: roomActive ? currentRoom : Room.off, amount: roomMix)
-        eq.setCrackle(crackle)
         activeEQs.removeAll { $0.eq == nil }   // drop drained decks so this can't grow unbounded
         activeEQs.append(WeakEQ(eq))
         return .pending(eq, item.asset)
@@ -375,7 +362,7 @@ final class PlayerEngine: ObservableObject {
             let r = roomActive ? currentRoom : Room.off
             let m = roomMix
             activeEQs.removeAll { $0.eq == nil }
-            for box in activeEQs { box.eq?.setGains(g); box.eq?.setRoom(r); box.eq?.setAmount(m); box.eq?.setCrackle(crackle) }
+            for box in activeEQs { box.eq?.setGains(g); box.eq?.setRoom(r); box.eq?.setAmount(m) }
         } else if !djActive, let track = activeTrack, player != nil {
             let pos = currentTime, was = isPlaying
             cancelCrossfade()
@@ -387,13 +374,12 @@ final class PlayerEngine: ObservableObject {
     }
 
     /// The varispeed engine carries its own copy of the EQ/room DSP (see `RoomEffectAU`), so the
-    /// Room & vinyl and EQ settings keep working once Slowed + Reverb takes over a track.
+    /// Room and EQ settings keep working once Slowed + Reverb takes over a track.
     private func applyDSPToVari() {
         guard let dsp = vari.dsp else { return }
         dsp.setGains(liveEQGains)
         dsp.setRoom(roomActive ? currentRoom : Room.off)
         dsp.setAmount(roomMix)
-        vari.crackle = crackle
     }
 
     /// Shuffle picks a random next track; repeat-one replays the current track on end.
@@ -450,7 +436,6 @@ final class PlayerEngine: ObservableObject {
     private var rateCoalesceTimer: Timer?
     private var lastRatePush = Date.distantPast
     private let rateCoalesceInterval: TimeInterval = 0.3
-    private var scrubbing = false
     private var lastAppliedRate: Float = -1
     /// Target of an in-flight AVPlayer seek. While set, the periodic time observer must not
     /// overwrite `currentTime` — a remote seek is async, so the player still reports the OLD
@@ -662,17 +647,9 @@ final class PlayerEngine: ObservableObject {
         }
     }
 
-    // MARK: Jog-wheel scrub (drag the disc to rewind / fast-forward)
+    // MARK: Seek from lyrics
 
-    /// Silence the active engine while the user drags the disc (the scratch engine makes
-    /// the sound). `isPlaying` is left unchanged so playback resumes cleanly on release.
-    func beginScrub() {
-        cancelCrossfade()
-        scrubbing = true
-        if djActive { vari.pause() } else { player?.pause(); lastAppliedRate = -1 }
-    }
-
-    /// Update the playback position during a scrub (UI + engines follow on release).
+    /// Move the playback position (a tapped lyric line).
     func scrub(to time: Double) {
         guard duration > 0 else { return }
         let t = max(0, min(duration, time))
@@ -689,15 +666,6 @@ final class PlayerEngine: ObservableObject {
         }
     }
 
-    /// Resume (only if it was playing) once the disc is released.
-    func endScrub(resumePlaying: Bool) {
-        scrubbing = false
-        if djActive {
-            if resumePlaying { vari.play(fromSeconds: currentTime) } else { vari.play(fromSeconds: currentTime); vari.pause() }
-        } else if resumePlaying {
-            applyRate()
-        }
-    }
 
     // MARK: Engine setup / switching
 
@@ -812,7 +780,7 @@ final class PlayerEngine: ObservableObject {
         timeObserver = p.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             Task { @MainActor in
                 guard let self, !self.djActive else { return }
-                if !self.scrubbing && self.pendingSeek == nil { self.currentTime = time.seconds.isFinite ? time.seconds : 0 }
+                if self.pendingSeek == nil { self.currentTime = time.seconds.isFinite ? time.seconds : 0 }
                 if self.duration == 0, let d = self.player?.currentItem?.duration.seconds, d.isFinite, d > 0 {
                     self.duration = d
                     // Item is ready now — safe to push the DJ speed (doing it earlier stalls streams).
@@ -865,7 +833,7 @@ final class PlayerEngine: ObservableObject {
             // immediately by the .failed observer above.
             try? await Task.sleep(nanoseconds: isFile ? 6_000_000_000 : 30_000_000_000)
             guard let self, !Task.isCancelled else { return }
-            if self.activeTrack?.id == watched, self.isPlaying, !self.scrubbing,
+            if self.activeTrack?.id == watched, self.isPlaying,
                self.pendingSeek == nil, self.currentTime < 0.35 {
                 self.handlePlaybackFailure()
             }
@@ -912,7 +880,7 @@ final class PlayerEngine: ObservableObject {
     /// the fade window of the current one. Only for normal (non-DJ) AVPlayer playback.
     private func maybeStartCrossfade() {
         guard effectiveTransition != .off, !crossfading, !djActive, !djMode,
-              !repeatOne, !shuffle, !scrubbing, pendingSeek == nil,
+              !repeatOne, !shuffle, pendingSeek == nil,
               isPlaying, hasNext, duration > crossfadeSeconds + 3 else { return }
         let remaining = duration - currentTime
         guard remaining > 0.25, remaining <= crossfadeSeconds else { return }
@@ -1042,7 +1010,7 @@ final class PlayerEngine: ObservableObject {
         stopPositionTimer()
         positionTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.djActive, self.isPlaying, !self.scrubbing else { return }
+                guard let self, self.djActive, self.isPlaying else { return }
                 self.currentTime = min(self.duration, self.vari.currentSeconds)
             }
         }

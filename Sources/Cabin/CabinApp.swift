@@ -149,7 +149,6 @@ struct CabinApp: App {
                     player.onError = { [weak state] msg in state?.showNotice(msg) }
                     // Feed the "Auto" EQ preset the current album's genre.
                     player.currentGenre = { [weak state] in state?.nowPlayingAlbum?.genre }
-                    if player.vinylCrackle { player.applyCrackle() }
                     // Screenshot/QA hook: CABIN_NP=1 starts the first album (or CABIN_ALBUM=<title>) and
                     // opens Now Playing; CABIN_NP=bar leaves it docked.
                     let env = ProcessInfo.processInfo.environment
@@ -794,15 +793,6 @@ final class AppState: ObservableObject {
         didSet { UserDefaults.standard.set(crateStyle.rawValue, forKey: "cabin.crateStyle") }
     }
 
-    /// Which floating mini-player look to use. Persisted.
-    @Published var miniPlayerStyle: MiniPlayerStyle =
-        MiniPlayerStyle(rawValue: UserDefaults.standard.string(forKey: "cabin.miniStyle") ?? "") ?? .cover {
-        didSet {
-            UserDefaults.standard.set(miniPlayerStyle.rawValue, forKey: "cabin.miniStyle")
-            MiniPlayerController.shared.restyle()
-        }
-    }
-
     /// The user's display identity (name + avatar) for recaps and shares.
     @Published var profile: Profile = ProfileStore.load()
     func saveProfile() {
@@ -986,7 +976,19 @@ final class AppState: ObservableObject {
     /// Launched by the window-size screenshot script (CABIN_WINDOW=WxH, see WindowAccessor).
     nonisolated static let isScreenshotRun = ProcessInfo.processInfo.environment["CABIN_WINDOW"] != nil
 
+    /// Preferences of retired features: Listening marks (sleeve ring wear), Vinyl Crackle and the
+    /// Turntable mini player. Dropped at launch so no dead setting lingers; their absence is the new
+    /// behaviour (plain sleeves, no surface noise, the Cover mini player).
+    nonisolated static let retiredPreferenceKeys = ["listeningMarks", "vinylCrackle", "cabin.miniStyle"]
+
+    nonisolated static func dropRetiredPreferences(in defaults: UserDefaults = .standard) {
+        for key in retiredPreferenceKeys where defaults.object(forKey: key) != nil {
+            defaults.removeObject(forKey: key)
+        }
+    }
+
     init() {
+        Self.dropRetiredPreferences()
         BandcampStream.identity = identity   // didSet doesn't fire for the initial value
         observeSystemAppearance()
         applyAppAppearance()
@@ -1038,7 +1040,6 @@ final class AppState: ObservableObject {
         HistoryStore.append(event)
         scheduleStatsSync()
         if event.isRealListen {
-            if playCountMemo != nil, let id = album?.id { playCountMemo?[id, default: 0] += 1 }
             if playCountByKeyMemo != nil {
                 let key = Self.albumKey(album?.title ?? event.albumTitle, album?.artist ?? event.artist)
                 playCountByKeyMemo?[key, default: 0] += 1
@@ -1069,49 +1070,33 @@ final class AppState: ObservableObject {
         }
     }
 
-    // MARK: Play counts (drive the vinyl "patina" / wear)
+    // MARK: Play counts
 
-    private var playCountMemo: [UUID: Int]?
     private var playCountByKeyMemo: [String: Int]?
 
     static func albumKey(_ title: String, _ artist: String) -> String {
         "\(title.lowercased())\u{1}\(artist.lowercased())"
     }
 
-    /// How many real listens an album has, memoised over the history log (rebuilt lazily).
-    /// O(1) after the first call, so it's safe to read from the per-frame disc render.
-    func playCount(forAlbum id: UUID) -> Int {
-        if playCountMemo == nil { rebuildPlayCountMemo() }
-        return playCountMemo?[id] ?? 0
-    }
-
-    /// Real listens for an album counted by title+artist, so duplicate album instances (e.g. the
-    /// Bandcamp copy and an iPod-imported copy of the same record) all show the same total.
+    /// Real listens for an album, counted by title+artist so duplicate album instances (e.g. the
+    /// Bandcamp copy and an imported copy of the same record) all show the same total. Memoised
+    /// over the history log (rebuilt lazily).
     func playCount(for album: Album) -> Int {
         if playCountByKeyMemo == nil { rebuildPlayCountMemo() }
         return playCountByKeyMemo?[Self.albumKey(album.title, album.artist)] ?? 0
     }
 
     private func rebuildPlayCountMemo() {
-        // title+artist → albumID, so history events that lack an albumID (e.g. imported iPod plays
-        // whose album wasn't matched at import time) still count toward the right album.
-        var byKey: [String: UUID] = [:]
-        for a in albums { byKey[Self.albumKey(a.title, a.artist)] = a.id }
-        var m: [UUID: Int] = [:]
         var k: [String: Int] = [:]
         for e in HistoryStore.load() where e.isRealListen {
-            let key = Self.albumKey(e.albumTitle, e.artist)
-            k[key, default: 0] += 1
-            let id = e.albumID ?? byKey[key]
-            if let id { m[id, default: 0] += 1 }
+            k[Self.albumKey(e.albumTitle, e.artist), default: 0] += 1
         }
-        playCountMemo = m
         playCountByKeyMemo = k
     }
 
     /// Drop the memos so the next read rebuilds them — used after a bulk history change (e.g.
     /// plays pulled from another device) that doesn't go through the incremental `recordPlay` path.
-    func invalidatePlayCounts() { playCountMemo = nil; playCountByKeyMemo = nil; objectWillChange.send() }
+    func invalidatePlayCounts() { playCountByKeyMemo = nil; objectWillChange.send() }
 
     func flip(_ delta: Int) {
         let n = visibleAlbums.count

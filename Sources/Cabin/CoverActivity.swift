@@ -228,7 +228,7 @@ struct CoverQuad {
     var spine: [CGPoint]? = nil
     /// How much the crate darkens this sleeve, so the overlay's copy matches the original.
     var shade: Double = 0
-    /// The sleeve exactly as its deck draws it (finish, ring wear, light, shadow, playing mark),
+    /// The sleeve exactly as its deck draws it (finish, light, shadow, playing mark),
     /// `sleeveSide` points square before projection: a zoom's flying cover turns into it.
     var sleeve: AnyView? = nil
     var sleeveSide: CGFloat = 1
@@ -247,21 +247,18 @@ final class CrateCoverSource {
 
     private struct Deck {
         let id: UUID
-        let wear: ((Album) -> Double)?
         let quads: () -> [CoverQuad]
     }
     /// Every deck on screen, newest last. While the window's layout changes, the old and the new
     /// deck overlap (and their appear / disappear can arrive in either order), so one leaving must
     /// never take the other's registration with it.
     private var decks: [Deck] = []
-    /// The deck's sleeve ring wear per album (Ring with Listening marks on); nil = plain covers.
-    var wear: ((Album) -> Double)? { decks.last?.wear }
     var launch: [UUID: [CoverQuad]] = [:]
     var landing: [UUID: [CoverQuad]] = [:]
 
-    func register(_ id: UUID, wear: ((Album) -> Double)? = nil, _ p: @escaping () -> [CoverQuad]) {
+    func register(_ id: UUID, _ p: @escaping () -> [CoverQuad]) {
         decks.removeAll { $0.id == id }
-        decks.append(Deck(id: id, wear: wear, quads: p))
+        decks.append(Deck(id: id, quads: p))
     }
     func unregister(_ id: UUID) { decks.removeAll { $0.id == id } }
     func snapshot() -> [CoverQuad] {
@@ -293,7 +290,6 @@ struct CoverActivityOverlay: View {
         let landing = activity.returnStart != nil ? CrateCoverSource.shared.landing[activity.id] ?? [] : []
         // Built once per update, not per frame: only its opacity follows the clock.
         let caption = self.caption
-        let wear = sleeveWear(pool + launch.map(\.album) + landing.map(\.album))
         GeometryReader { geo in
             let origin = geo.frame(in: .named(CrateCoverSource.space)).origin
             TimelineView(.animation) { tl in
@@ -306,7 +302,7 @@ struct CoverActivityOverlay: View {
                     CoverOrbit(albums: pool, launch: launch, landing: landing, origin: origin, size: geo.size,
                                startedAt: activity.startedAt, finishedAt: activity.finishedAt,
                                returnStart: activity.returnStart, fromCrate: activity.fromCrate,
-                               wear: wear, now: tl.date, reduceMotion: reduceMotion)
+                               now: tl.date, reduceMotion: reduceMotion)
                         .allowsHitTesting(false)
                     caption.opacity(words)
                     if activity.result == nil {
@@ -407,15 +403,6 @@ struct CoverActivityOverlay: View {
         }
     }
 
-    /// Ring wear for every cover the orbit may draw, so sleeves keep their listening marks
-    /// in flight instead of gaining them as they land. Empty unless the crate shows marks.
-    private func sleeveWear(_ albums: [Album]) -> [UUID: Double] {
-        guard let wearOf = CrateCoverSource.shared.wear else { return [:] }
-        var out: [UUID: Double] = [:]
-        for a in albums where out[a.id] == nil { out[a.id] = wearOf(a) }
-        return out.filter { $0.value > 0 }
-    }
-
     private var ownAlbums: [Album] {
         activity.albumIDs.compactMap { id in state.albums.first { $0.id == id } }
     }
@@ -461,8 +448,6 @@ struct CoverOrbit: View {
     let finishedAt: Date?
     let returnStart: Date?
     let fromCrate: Bool
-    /// Ring wear per album (absent = none), matching the crate's sleeves.
-    let wear: [UUID: Double]
     let now: Date
     let reduceMotion: Bool
 
@@ -568,7 +553,7 @@ struct CoverOrbit: View {
                 if trail > 0.02 {
                     ForEach(1..<4, id: \.self) { k in
                         let past = place(i, t: t - Double(k) * 0.11, g, lift: lift, home: home)
-                        cover(album, Self.shrunk(past.corners, by: 1 - 0.06 * CGFloat(k)), render: Self.renderSide, marks: false)
+                        cover(album, Self.shrunk(past.corners, by: 1 - 0.06 * CGFloat(k)), render: Self.renderSide)
                             .blur(radius: CGFloat(k) * 1.4)
                             .opacity(opacity * trail * [0, 0.3, 0.16, 0.07][k])
                     }
@@ -585,19 +570,13 @@ struct CoverOrbit: View {
     }
 
     /// `crateLook` (0…1) brings in the crate's own lighting.
-    private func cover(_ album: Album, _ corners: [CGPoint], render: CGFloat, marks: Bool = true,
+    private func cover(_ album: Album, _ corners: [CGPoint], render: CGFloat,
                        crate: CoverQuad? = nil, crateLook: Double = 0) -> some View {
         // A Stack sleeve keeps its square top, where the spine rides, so no notch flashes as it lifts off.
         let stack = crate?.spine != nil
         let shape = stack ? AnyShape(StackDeck.faceShape) : AnyShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
         return AlbumArt(album: album, corner: stack ? 0 : 3)
             .clipShape(shape)
-            .overlay {
-                if marks, let w = wear[album.id] {
-                    SleeveWearMarks(album: album, wear: w, side: render)
-                        .clipShape(shape)
-                }
-            }
             .overlay {
                 if let crate, crateLook > 0.01, crate.spine != nil || crate.shade > 0 {
                     Group {

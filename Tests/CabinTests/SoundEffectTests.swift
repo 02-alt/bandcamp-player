@@ -20,21 +20,7 @@ final class SoundEffectTests: XCTestCase {
         XCTAssertTrue(Room.preset(named: "Boombox").isNeutral)   // a saved, removed one reads as Off
     }
 
-    func testCrackleIsMixedInAndTurnsOff() {
-        // A loop shorter than one block, so it also has to wrap.
-        let loop = CrackleLoop(interleaved: (0..<200).map { Int16($0 % 2 == 0 ? 8000 : -8000) }, sampleRate: 44_100)
-        let eq = AudioEQ(gains: EQ.flat.gains)
-        XCTAssertEqual(peak(eq), 0)
-        eq.setCrackle(loop)
-        let on = peak(eq, frames: 64)
-        XCTAssertGreaterThan(on, 0.05); XCTAssertLessThan(on, 1)
-        eq.setCrackle(nil)
-        XCTAssertEqual(peak(eq), 0, accuracy: 0.0001)
-    }
-
-    func testBundledRecordingDecodes() async {
-        let loop = await CrackleLoop.load()
-        XCTAssertNotNil(loop)
-        XCTAssertGreaterThan(loop?.frames ?? 0, 44_100 * 30)
+    func testFlatDSPKeepsSilenceSilent() {
+        XCTAssertEqual(peak(AudioEQ(gains: EQ.flat.gains)), 0, accuracy: 0.0001)
     }
 }

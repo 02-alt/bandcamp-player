@@ -154,7 +154,7 @@ func albumMenuItems(for album: Album, state: AppState, player: PlayerEngine,
     return items
 }
 
-/// Backs the hover-to-audition behaviour of the Room & vinyl menu: it snapshots the room state
+/// Backs the hover-to-audition behaviour of the Room menu: it snapshots the room state
 /// when the menu opens, applies a preset live on hover, and — if the pointer leaves every preset
 /// row without a click committing one — restores the snapshot. A hover counter makes travelling
 /// between rows safe: it only reverts once nothing in the flyout is hovered.
@@ -183,7 +183,7 @@ func albumMenuItems(for album: Album, state: AppState, player: PlayerEngine,
     func commit(_ apply: () -> Void) { committed = true; apply() }
 }
 
-/// The Room & vinyl, crackle and Slowed + Reverb rows, shared by every Now Playing surface (the screen right-click,
+/// The Room, effect amount, Slowed + Reverb and Equalizer rows, shared by every Now Playing surface (the screen right-click,
 /// the ••• button, the player bar) so the effects are reachable from any of them. Reads/writes the
 /// same `PlayerEngine` room state Settings uses.
 @MainActor
@@ -200,7 +200,7 @@ func effectsMenuItems(player: PlayerEngine) -> [AppMenuItem] {
         return item
     }
 
-    // Room & vinyl presets (checkmark on the active one; "Off" disables the DSP).
+    // Room presets (checkmark on the active one; "Off" disables the DSP).
     var presetSub: [AppMenuItem] = [
         previewRow(title: "Off", icon: roomOn ? "circle" : "checkmark", selected: !roomOn) { player.roomEnabled = false },
         .divider()
@@ -211,7 +211,7 @@ func effectsMenuItems(player: PlayerEngine) -> [AppMenuItem] {
             player.roomPresetName = preset.name; player.roomEnabled = true
         })
     }
-    var presetItem = AppMenuItem(title: "Room & Vinyl", systemImage: "speaker.wave.2") {}
+    var presetItem = AppMenuItem(title: "Room", systemImage: "speaker.wave.2") {}
     presetItem.submenu = presetSub
 
     // Effect strength in steps (the menu equivalent of the Amount bar).
@@ -228,12 +228,7 @@ func effectsMenuItems(player: PlayerEngine) -> [AppMenuItem] {
     var amountItem = AppMenuItem(title: "Effect Amount", systemImage: "dial.medium") {}
     amountItem.submenu = amountSub
 
-    var crackleItem = AppMenuItem(title: "Vinyl Crackle", systemImage: player.vinylCrackle ? "checkmark" : "waveform.path") {
-        player.vinylCrackle.toggle()
-    }
-    crackleItem.selected = player.vinylCrackle
-
-    return [presetItem, amountItem, crackleItem, slowedReverbMenuItem(player: player), equalizerMenuItem(player: player)]
+    return [presetItem, amountItem, slowedReverbMenuItem(player: player), equalizerMenuItem(player: player)]
 }
 
 /// Hovering an Equalizer preset plays it (`PlayerEngine.eqPreviewGains`, nothing saved); leaving
@@ -399,8 +394,8 @@ func slowedReverbMenuItem(player: PlayerEngine) -> AppMenuItem {
 }
 
 /// Right-click actions for a single (usually now-playing) track — used by the player bar
-/// and the full Now Playing screen. `includeEffects` appends the shared FX rows (Room & vinyl,
-/// amount, crackle) — on for the Now Playing surfaces, off for queue/list rows.
+/// and the full Now Playing screen. `includeEffects` appends the shared FX rows (Room,
+/// amount, Slowed + Reverb, Equalizer) — on for the Now Playing surfaces, off for queue/list rows.
 @MainActor
 func nowPlayingTrackMenuItems(for track: Track, state: AppState, player: PlayerEngine,
                               includeEffects: Bool = false) -> [AppMenuItem] {
@@ -485,7 +480,7 @@ private func selectionMenuItems(_ ids: Set<UUID>, state: AppState) -> [AppMenuIt
 /// Turns `[AppMenuItem]` into a real `NSMenu` — system look, keyboard navigation (arrows, type-
 /// select, Return/Esc), VoiceOver, submenus — and runs the actions. Stays alive while its menu is
 /// open (`live`) and doubles as the menus' delegate so a row's `onHover` still auditions effects as
-/// the highlight moves (the Room & vinyl presets).
+/// the highlight moves (the Room presets).
 @MainActor
 final class NativeMenu: NSObject, NSMenuDelegate {
     private static var live: NativeMenu?

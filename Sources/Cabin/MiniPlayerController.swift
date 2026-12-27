@@ -2,13 +2,6 @@ import AppKit
 import SwiftUI
 import CabinCore
 
-/// Which floating mini-player look to use.
-enum MiniPlayerStyle: String, CaseIterable, Identifiable {
-    case cover, turntable
-    var id: String { rawValue }
-    var label: String { self == .cover ? "Cover" : "Turntable" }
-}
-
 /// Owns the floating mini-player panel (TIDAL-style). A borderless, transparent,
 /// always-on-top NSPanel hosting `MiniPlayerView`, draggable anywhere on screen.
 @MainActor
@@ -70,33 +63,11 @@ final class MiniPlayerController {
 
     // MARK: - Panel
 
-    /// Rebuild the panel when the chosen style changes (keeps it open if it was).
-    func restyle() {
-        let wasOpen = isOpen
-        let origin = panel?.frame.origin
-        panel?.orderOut(nil)
-        panel = nil
-        guard wasOpen, let player, let state else { return }
-        build(player: player, state: state)
-        if let origin { panel?.setFrameOrigin(origin) }
-        panel?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-    }
-
     private func build(player: PlayerEngine, state: AppState) {
         let expand: () -> Void = { [weak self] in self?.expand() }
-        let size: CGSize
-        let root: AnyView
-        switch state.miniPlayerStyle {
-        case .turntable:
-            size = VinylMiniPlayerView.panelSize
-            let resize: (CGSize) -> Void = { [weak self] s in self?.resizeMini(to: s) }
-            root = AnyView(VinylMiniPlayerView(onExpand: expand, onResize: resize)
-                .environmentObject(player).environmentObject(player.clock).environmentObject(state))
-        case .cover:
-            size = CGSize(width: side, height: side)
-            root = AnyView(MiniPlayerView(onExpand: expand).environmentObject(player).environmentObject(player.clock).environmentObject(state))
-        }
+        let size = CGSize(width: side, height: side)
+        let root = MiniPlayerView(onExpand: expand)
+            .environmentObject(player).environmentObject(player.clock).environmentObject(state)
 
         let hosting = NSHostingView(rootView: root)
         // The controller owns the panel's size (incl. the animated collapse/expand). Letting the
@@ -115,9 +86,7 @@ final class MiniPlayerController {
         )
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        // The window shadow traces the content's alpha; for the irregular turntable shape
-        // that reads as a ragged halo, so let its in-view shadows do the work instead.
-        panel.hasShadow = state.miniPlayerStyle == .cover
+        panel.hasShadow = true
         panel.level = .floating
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
@@ -125,27 +94,6 @@ final class MiniPlayerController {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.contentView = hosting
         self.panel = panel
-    }
-
-    /// Resize the panel (collapse to disc / expand to full), keeping the disc anchored
-    /// at the right edge and vertical centre so it doesn't jump. Animated with the same
-    /// duration + easing curve the SwiftUI content uses, so the two move as one.
-    static let collapseDuration: Double = 0.42
-    static let collapseCurve = (c0: CGPoint(x: 0.65, y: 0), c1: CGPoint(x: 0.35, y: 1))
-
-    func resizeMini(to size: CGSize) {
-        guard let panel else { return }
-        let f = panel.frame
-        let origin = NSPoint(x: f.maxX - size.width, y: f.midY - size.height / 2)
-        let target = NSRect(origin: origin, size: size)
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = Self.collapseDuration
-            ctx.timingFunction = CAMediaTimingFunction(
-                controlPoints: Float(Self.collapseCurve.c0.x), Float(Self.collapseCurve.c0.y),
-                Float(Self.collapseCurve.c1.x), Float(Self.collapseCurve.c1.y))
-            ctx.allowsImplicitAnimation = true
-            panel.animator().setFrame(target, display: true)
-        }
     }
 
     private func positionIfNeeded() {

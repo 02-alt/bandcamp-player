@@ -71,10 +71,6 @@ enum AlbumTheme {
         return nil
     }
 
-    /// Whether this album's hero disc should render as a CD instead of vinyl (Yeezus was a
-    /// CD-era, artwork-less statement — the clear jewel case).
-    static func usesCD(_ album: Album?) -> Bool { isYeezus(album) }
-
     /// Which bespoke skin (if any) applies — used to pick a share-card background.
     enum CardSkin { case none, chrome, ocean, clearcase, paper, dollcorpse }
     static func cardSkin(for album: Album?) -> CardSkin {
