@@ -25,10 +25,9 @@ final class TransferHost: ObservableObject {
     /// iPhones connected right now.
     @Published private(set) var connected: [TransferDevice] = []
     /// What each iPhone is pulling right now (Settings › iPhone shows it; the end is announced).
-    @Published private(set) var batches: [TransferBatch] = []
-    /// A batch ends once nothing has been in flight this long (the iPhone opens a connection per
-    /// album, so there's a short gap between albums).
-    static let batchQuietPeriod: Duration = .seconds(2.5)
+    @Published private(set) var pulls = TransferPulls()
+    var batches: [TransferBatch] { pulls.batches }
+    /// Pending batch ends (quiet periods in `TransferPulls`).
     private var batchClosers: [UUID: Task<Void, Never>] = [:]
 
     /// iPhones with Cabin open that can take a push right now (TransferPush.swift).
@@ -249,7 +248,8 @@ final class TransferHost: ObservableObject {
         let gen = generation
         status = .starting
         let me = device
-        let library = AppTransferLibrary(device: me, hashes: hashes) { [weak self] in
+        let library = AppTransferLibrary(device: me, hashes: hashes,
+                                         preparing: { [weak self] in Task { @MainActor in self?.preparingFile() } }) { [weak self] in
             Unchecked(value: (self?.state?.albums ?? [], self?.state?.playlists ?? []))
         }
         self.library = library
@@ -292,7 +292,7 @@ final class TransferHost: ObservableObject {
         warmer?.cancel()
         warmer = nil
         connected = []
-        batches = []
+        pulls.reset()
         for t in batchClosers.values { t.cancel() }
         batchClosers = [:]
         sleep.reset()
@@ -306,34 +306,29 @@ final class TransferHost: ObservableObject {
         case .disconnected(let d):
             if let d, let i = connected.firstIndex(of: d) { connected.remove(at: i) }
         case .fileStarted(let d, let album, let index, _):
-            var batch = TransferBatch(device: d)
-            batchClosers.removeValue(forKey: batch.deviceID)?.cancel()
-            if let i = batches.firstIndex(where: { $0.deviceID == batch.deviceID }) { batch = batches[i] }
-            batch.started(album: album, file: index)
-            put(batch)
+            batchClosers.removeValue(forKey: TransferBatch(device: d).deviceID)?.cancel()
+            pulls.started(d, album: album, file: index)
             sleep.begin()
         case .pushSubscribed, .pushUnsubscribed, .pushReply, .pushProgress, .pushCancelled:
             handlePush(event)
         case .fileFinished(let d, let album, let index, let completed):
-            let id = TransferBatch(device: d).deviceID
-            if var batch = batches.first(where: { $0.deviceID == id }) {
-                batch.finished(album: album, file: index, completed: completed)
-                put(batch)
-                if batch.isIdle { scheduleClose(id) }
-            }
+            if let id = pulls.finished(d, album: album, file: index, completed: completed) { scheduleClose(id) }
             sleep.end()
         }
     }
 
-    private func put(_ batch: TransferBatch) {
-        if let i = batches.firstIndex(where: { $0.deviceID == batch.deviceID }) { batches[i] = batch } else { batches.append(batch) }
+    /// The server is about to send a file (it converts and hashes first, before `fileStarted`):
+    /// keep idle batches open meanwhile, so a pull doesn't end between two of its albums.
+    func preparingFile() {
+        for b in pulls.batches where b.isIdle { scheduleClose(b.deviceID, after: TransferPulls.partwayQuietPeriod) }
     }
 
-    /// End a device's batch after the quiet period, and announce what arrived.
-    private func scheduleClose(_ deviceID: UUID) {
+    /// End a device's batch after its quiet period, and announce what arrived.
+    private func scheduleClose(_ deviceID: UUID, after period: Duration? = nil) {
+        guard let period = period ?? pulls.quietPeriod(for: deviceID, fileCount: fileCount(of:)) else { return }
         batchClosers[deviceID]?.cancel()
         batchClosers[deviceID] = Task { [weak self] in
-            try? await Task.sleep(for: Self.batchQuietPeriod)
+            try? await Task.sleep(for: period)
             guard !Task.isCancelled, let self else { return }
             self.closeBatch(deviceID)
         }
@@ -341,10 +336,9 @@ final class TransferHost: ObservableObject {
 
     private func closeBatch(_ deviceID: UUID) {
         batchClosers[deviceID] = nil
-        guard let i = batches.firstIndex(where: { $0.deviceID == deviceID }), batches[i].isIdle else { return }
-        let batch = batches.remove(at: i)
-        let albums = batch.sentAlbums.compactMap { id in state?.albums.first { $0.id == id } }
-        TransferNotifier.announce(albums, to: batch.deviceName, state: state)
+        guard let end = pulls.close(deviceID, fileCount: fileCount(of:)) else { return }
+        let albums = end.albums.compactMap { id in state?.albums.first { $0.id == id } }
+        TransferNotifier.announce(albums, to: end.device, state: state)
     }
 
     /// Songs in an album, for "3 of 11 songs".

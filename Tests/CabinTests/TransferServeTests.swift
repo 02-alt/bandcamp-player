@@ -111,14 +111,15 @@ final class TransferManifestSlimTests: XCTestCase {
 }
 
 final class TransferBatchTests: XCTestCase {
-    func testSentAlbumsAreTheWholeOnesOnly() {
+    func testReceivedAlbumsAreTheWholeOnesOnly() {
         let phone = TransferDevice(id: UUID(), name: "iPhone")
         let a = UUID(), b = UUID(), c = UUID()
+        let count: (UUID) -> Int = { $0 == a ? 2 : 1 }
         var batch = TransferBatch(device: phone)
         batch.started(album: a, file: 0); batch.started(album: a, file: 1)
         batch.finished(album: a, file: 0, completed: true)
         XCTAssertFalse(batch.isIdle)
-        XCTAssertEqual(batch.sentAlbums, [], "still sending")
+        XCTAssertEqual(batch.received(fileCount: count), [], "still sending")
         batch.finished(album: a, file: 1, completed: true)
         batch.started(album: b, file: 0); batch.finished(album: b, file: 0, completed: false)
         batch.started(album: c, file: 0)
@@ -126,11 +127,85 @@ final class TransferBatchTests: XCTestCase {
         batch.finished(album: c, file: 0, completed: true)   // a duplicate end is ignored
         XCTAssertTrue(batch.isIdle)
         XCTAssertEqual(batch.albums, [a, b, c])
-        XCTAssertEqual(batch.sentAlbums, [a, c], "b failed")
+        XCTAssertEqual(batch.received(fileCount: count), [a, c], "b failed")
         XCTAssertEqual(batch.done(c), 1)
         XCTAssertEqual(batch.deviceName, "iPhone")
         XCTAssertEqual(TransferBatch.summary(titles: ["LP"], device: "iPhone"), "Sent \u{201C}LP\u{201D} to iPhone")
         XCTAssertEqual(TransferBatch.summary(titles: ["A", "B", "C"], device: "iPhone"), "Sent 3 albums to iPhone")
+    }
+}
+
+/// When the "Sent to iPhone" moment fires for a pull: once per session, whole albums only.
+final class TransferPullTriggerTests: XCTestCase {
+    private let phone = TransferDevice(id: UUID(), name: "Test iPhone")
+
+    private func pull(_ p: inout TransferPulls, _ album: UUID, files: Range<Int>, completed: Bool = true,
+                      device: TransferDevice? = nil) -> UUID? {
+        var idle: UUID?
+        for i in files {
+            p.started(device ?? phone, album: album, file: i)
+            idle = p.finished(device ?? phone, album: album, file: i, completed: completed)
+        }
+        return idle
+    }
+
+    func testOneNoticePerSessionListingEveryAlbumInOrder() throws {
+        let a = UUID(), b = UUID()
+        var p = TransferPulls()
+        let count: (UUID) -> Int = { _ in 3 }
+        XCTAssertEqual(pull(&p, a, files: 0..<3), phone.id, "idle between albums")
+        XCTAssertEqual(p.quietPeriod(for: phone.id, fileCount: count), TransferPulls.quietPeriod)
+        // The next album starts within the quiet period: still the same session.
+        p.started(phone, album: b, file: 0)
+        XCTAssertNil(p.quietPeriod(for: phone.id, fileCount: count), "busy: no countdown")
+        XCTAssertNil(p.close(phone.id, fileCount: count), "a busy session doesn't end")
+        _ = p.finished(phone, album: b, file: 0, completed: true)
+        _ = pull(&p, b, files: 1..<3)
+        let end = try XCTUnwrap(p.close(phone.id, fileCount: count))
+        XCTAssertEqual(end.albums, [a, b])
+        XCTAssertEqual(end.device, "Test iPhone")
+        XCTAssertTrue(p.batches.isEmpty)
+        XCTAssertNil(p.close(phone.id, fileCount: count), "announced once")
+    }
+
+    func testStoppedBetweenFilesAnnouncesNothingThenTheResume() throws {
+        let a = UUID()
+        var p = TransferPulls()
+        let count: (UUID) -> Int = { _ in 4 }
+        _ = pull(&p, a, files: 0..<2)
+        XCTAssertEqual(p.quietPeriod(for: phone.id, fileCount: count), TransferPulls.partwayQuietPeriod,
+                       "partway: wait longer (converting the next file, or stopped)")
+        XCTAssertEqual(try XCTUnwrap(p.close(phone.id, fileCount: count)).albums, [], "cancelled: nothing")
+        // The iPhone resumes later and asks only for the rest.
+        _ = pull(&p, a, files: 2..<4)
+        XCTAssertEqual(p.batches.first?.done(a), 4)
+        XCTAssertEqual(try XCTUnwrap(p.close(phone.id, fileCount: count)).albums, [a])
+    }
+
+    func testFailedPullsAnnounceNothingButARetryThatLandsCounts() throws {
+        let a = UUID(), b = UUID()
+        var p = TransferPulls()
+        let count: (UUID) -> Int = { _ in 2 }
+        _ = pull(&p, a, files: 0..<2, completed: false)
+        XCTAssertEqual(try XCTUnwrap(p.close(phone.id, fileCount: count)).albums, [], "failed: nothing")
+
+        _ = pull(&p, b, files: 0..<1)
+        _ = pull(&p, b, files: 1..<2, completed: false)   // dropped mid-file…
+        _ = pull(&p, b, files: 1..<2)                     // …and retried
+        XCTAssertEqual(try XCTUnwrap(p.close(phone.id, fileCount: count)).albums, [b])
+    }
+
+    func testEachIPhoneHasItsOwnSession() throws {
+        let other = TransferDevice(id: UUID(), name: "iPad")
+        let a = UUID(), b = UUID()
+        var p = TransferPulls()
+        let count: (UUID) -> Int = { _ in 1 }
+        _ = pull(&p, a, files: 0..<1)
+        p.started(other, album: b, file: 0)
+        XCTAssertEqual(try XCTUnwrap(p.close(phone.id, fileCount: count)).albums, [a])
+        XCTAssertNil(p.close(other.id, fileCount: count), "the iPad is still pulling")
+        _ = p.finished(other, album: b, file: 0, completed: true)
+        XCTAssertEqual(try XCTUnwrap(p.close(other.id, fileCount: count)).device, "iPad")
     }
 }
 
