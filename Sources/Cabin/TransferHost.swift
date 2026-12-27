@@ -38,8 +38,15 @@ final class TransferHost: ObservableObject {
     @Published var pushSheetOpen = false
     private(set) var server: TransferServer?
 
-    /// What the iPhone asks for per file: WAV/AIFF → ALAC always (lossless, about half the size).
-    var transferOptions: TransferOptions { TransferOptions() }
+    /// UserDefaults key of Settings › iPhone › "Save space on iPhone".
+    nonisolated static let saveSpaceKey = "transfer.saveSpace"
+
+    /// What the iPhone asks for per file: WAV/AIFF → ALAC always (lossless, about half the size);
+    /// with "Save space", lossless → AAC 256.
+    nonisolated static var currentOptions: TransferOptions {
+        TransferOptions(saveSpace: UserDefaults.standard.bool(forKey: saveSpaceKey), convertUncompressedToALAC: true)
+    }
+    var transferOptions: TransferOptions { Self.currentOptions }
 
     /// The pair-code sheet's state.
     enum Pairing: Equatable {
@@ -237,6 +244,7 @@ final class TransferHost: ObservableObject {
 
     private func start() {
         TransferNotifier.requestAuthorization()
+        Task.detached(priority: .background) { await TransferTranscoder.shared.trim() }
         generation += 1
         let gen = generation
         status = .starting
