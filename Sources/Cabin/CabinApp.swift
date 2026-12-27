@@ -1163,7 +1163,9 @@ final class AppState: ObservableObject {
     func sortedForDisplay(_ list: [Album]) -> [Album] {
         switch sort {
         case .added:
-            return list   // natural (insertion) order
+            // By date, not insertion order: a Bandcamp sync re-inserts every Bandcamp album at the
+            // front, which used to push all imports to the end.
+            return Album.sortedByDateAdded(list)
         case .artist:
             return list.sorted {
                 let byArtist = $0.artist.localizedCaseInsensitiveCompare($1.artist)
@@ -1481,6 +1483,7 @@ final class AppState: ObservableObject {
         merged.artworkData = ordered.first(where: { $0.artworkData != nil })?.artworkData
         merged.artworkURL = ordered.first(where: { $0.artworkURL != nil })?.artworkURL
         merged.isFavourite = ordered.contains { $0.isFavourite }
+        merged.dateAdded = ordered.compactMap(\.dateAdded).min() ?? Date()   // when it first came in
 
         // Replace the first member in place (keeps grid position); drop the rest.
         guard let firstID = ordered.first?.id, let idx = albums.firstIndex(where: { $0.id == firstID }) else { return }
@@ -4039,7 +4042,8 @@ final class AppState: ObservableObject {
                 format: ext,
                 lossless: Self.lossless(ext),
                 g0: 0.28, g1: 0.08,
-                url: local
+                url: local,
+                dateAdded: Date()
             )
             self.albums.insert(album, at: 0)
             self.front = 0
@@ -4083,6 +4087,7 @@ final class AppState: ObservableObject {
             )
             album.source = .local
             album.localTracks = tracks
+            album.dateAdded = Date()
             self.albums.insert(album, at: 0)
             self.front = 0
             // Started from the crate, the new album flies into the crate's front instead.
