@@ -1,5 +1,6 @@
 // The shared packages, visible to every file in the app: CabinCore (Foundation-only services and
-// models) and CabinUI (design tokens, ambient colour, shared views, stats models + StatsSync).
+// models, the place caches and StatsSync) and CabinUI (design tokens, ambient colour, shared views,
+// stats models).
 @_exported import CabinCore
 @_exported import CabinUI
 import Foundation
