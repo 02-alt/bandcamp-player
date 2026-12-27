@@ -346,6 +346,10 @@ struct CabinApp: App {
                 .keyboardShortcut("n", modifiers: .command)
                 Button("Import Files or Folder…") { state.pickAndImport() }
                     .keyboardShortcut("o", modifiers: .command)
+                Divider()
+                Button("Send to iPhone…") { TransferHost.shared.send(albums: TransferHost.shared.pushCandidates) }
+                    .keyboardShortcut("i", modifiers: [.command, .shift])
+                    .disabled(TransferHost.shared.pushCandidates.isEmpty)
             }
             // Edit ▸ Find.
             CommandGroup(after: .textEditing) {
@@ -845,7 +849,10 @@ final class AppState: ObservableObject {
     @Published var launchIntro: LaunchIntro?
     /// What's waiting for the opening to finish (What's New, the monthly receipt).
     var afterLaunchIntro: (() -> Void)?
-    func showNotice(_ message: String) {
+    /// Covers shown in the notice next to its text ("Sent 3 albums to iPhone").
+    @Published var noticeAlbums: [UUID] = []
+    func showNotice(_ message: String, albums: [UUID] = []) {
+        noticeAlbums = albums
         notice = message
         let token = message
         Task { @MainActor in

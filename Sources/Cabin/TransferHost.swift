@@ -21,17 +21,32 @@ final class TransferHost: ObservableObject {
         case failed(String)
     }
 
-    /// A file going out right now.
-    struct Sending: Identifiable, Equatable {
-        let id: String
-        let albumID: UUID
-        let device: TransferDevice?
-    }
-
     @Published private(set) var status: Status = .off
     /// iPhones connected right now.
     @Published private(set) var connected: [TransferDevice] = []
-    @Published private(set) var sending: [Sending] = []
+    /// What each iPhone is pulling right now (Settings › iPhone shows it; the end is announced).
+    @Published private(set) var batches: [TransferBatch] = []
+    /// A batch ends once nothing has been in flight this long (the iPhone opens a connection per
+    /// album, so there's a short gap between albums).
+    static let batchQuietPeriod: Duration = .seconds(2.5)
+    private var batchClosers: [UUID: Task<Void, Never>] = [:]
+
+    /// iPhones with Cabin open that can take a push right now (TransferPush.swift).
+    @Published var pushTargets: [TransferDevice] = []
+    /// The current "Send to iPhone" job, and whether its sheet is up.
+    @Published var pushJob: PushJob?
+    @Published var pushSheetOpen = false
+    private(set) var server: TransferServer?
+
+    /// UserDefaults key of Settings › iPhone › "Save space on iPhone".
+    nonisolated static let saveSpaceKey = "transfer.saveSpace"
+
+    /// What the iPhone asks for per file: WAV/AIFF → ALAC always (lossless, about half the size);
+    /// with "Save space", lossless → AAC 256.
+    nonisolated static var currentOptions: TransferOptions {
+        TransferOptions(saveSpace: UserDefaults.standard.bool(forKey: saveSpaceKey), convertUncompressedToALAC: true)
+    }
+    var transferOptions: TransferOptions { Self.currentOptions }
 
     /// The pair-code sheet's state.
     enum Pairing: Equatable {
@@ -46,7 +61,7 @@ final class TransferHost: ObservableObject {
 
     let trust: TransferTrust
     let hashes = FileHashCache(contentsOf: TransferPaths.hashCache)
-    private weak var state: AppState?
+    private(set) weak var state: AppState?
     private var listener: TransferListener?
     private var library: AppTransferLibrary?
     private var warmer: Task<Void, Never>?
@@ -178,7 +193,29 @@ final class TransferHost: ObservableObject {
     }
 
     /// Wire up the library (call once from the app's onAppear, before `apply()`).
-    func configure(state: AppState) { self.state = state }
+    func configure(state: AppState) {
+        self.state = state
+        if let mode = ProcessInfo.processInfo.environment["CABIN_SENT_DEMO"] { runSentDemo(hold: mode == "hold") }
+    }
+
+    /// QA: `CABIN_SENT_DEMO=1` plays an iPhone pulling three imported albums (progress in
+    /// Settings › iPhone, then the "Sent" notice); `=hold` stops halfway, for a screenshot.
+    private func runSentDemo(hold: Bool) {
+        let phone = TransferDevice(id: UUID(), name: "iPhone")
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            let albums = (state?.albums ?? []).filter { $0.source == .local && PortableAlbumCodec.audioURLs(of: $0).count > 1 }.prefix(3)
+            for (n, album) in albums.enumerated() {
+                let files = PortableAlbumCodec.audioURLs(of: album).count
+                for i in 0..<files {
+                    handle(.fileStarted(device: phone, albumID: album.id, fileIndex: i, bytes: 1))
+                    if hold && n == 1 && i == files / 2 { return }
+                    try? await Task.sleep(for: .milliseconds(250))
+                    handle(.fileFinished(device: phone, albumID: album.id, fileIndex: i, completed: true))
+                }
+            }
+        }
+    }
 
     var isEnabled: Bool { UserDefaults.standard.bool(forKey: Self.enabledKey) }
 
@@ -206,6 +243,8 @@ final class TransferHost: ObservableObject {
     }
 
     private func start() {
+        TransferNotifier.requestAuthorization()
+        Task.detached(priority: .background) { await TransferTranscoder.shared.trim() }
         generation += 1
         let gen = generation
         status = .starting
@@ -217,6 +256,7 @@ final class TransferHost: ObservableObject {
         let server = TransferServer(device: me, library: library) { [weak self] event in
             Task { @MainActor in self?.handle(event) }
         }
+        self.server = server
         let txt = NWTXTRecord(["id": me.id.uuidString, "name": me.name, "v": String(transferProtocolVersion)])
         do {
             let l = try TransferListener(keys: trust.serverKeys(),
@@ -247,10 +287,14 @@ final class TransferHost: ObservableObject {
         listener?.cancel()
         listener = nil
         library = nil
+        server = nil
+        pushTargets = []
         warmer?.cancel()
         warmer = nil
         connected = []
-        sending = []
+        batches = []
+        for t in batchClosers.values { t.cancel() }
+        batchClosers = [:]
         sleep.reset()
         status = .off
     }
@@ -262,14 +306,53 @@ final class TransferHost: ObservableObject {
         case .disconnected(let d):
             if let d, let i = connected.firstIndex(of: d) { connected.remove(at: i) }
         case .fileStarted(let d, let album, let index, _):
-            sending.append(Sending(id: "\(d?.id.uuidString ?? "")/\(album)/\(index)", albumID: album, device: d))
+            var batch = TransferBatch(device: d)
+            batchClosers.removeValue(forKey: batch.deviceID)?.cancel()
+            if let i = batches.firstIndex(where: { $0.deviceID == batch.deviceID }) { batch = batches[i] }
+            batch.started(album: album, file: index)
+            put(batch)
             sleep.begin()
-        case .fileFinished(let d, let album, let index, _):
-            let id = "\(d?.id.uuidString ?? "")/\(album)/\(index)"
-            if let i = sending.firstIndex(where: { $0.id == id }) { sending.remove(at: i) }
+        case .pushSubscribed, .pushUnsubscribed, .pushReply, .pushProgress, .pushCancelled:
+            handlePush(event)
+        case .fileFinished(let d, let album, let index, let completed):
+            let id = TransferBatch(device: d).deviceID
+            if var batch = batches.first(where: { $0.deviceID == id }) {
+                batch.finished(album: album, file: index, completed: completed)
+                put(batch)
+                if batch.isIdle { scheduleClose(id) }
+            }
             sleep.end()
         }
     }
+
+    private func put(_ batch: TransferBatch) {
+        if let i = batches.firstIndex(where: { $0.deviceID == batch.deviceID }) { batches[i] = batch } else { batches.append(batch) }
+    }
+
+    /// End a device's batch after the quiet period, and announce what arrived.
+    private func scheduleClose(_ deviceID: UUID) {
+        batchClosers[deviceID]?.cancel()
+        batchClosers[deviceID] = Task { [weak self] in
+            try? await Task.sleep(for: Self.batchQuietPeriod)
+            guard !Task.isCancelled, let self else { return }
+            self.closeBatch(deviceID)
+        }
+    }
+
+    private func closeBatch(_ deviceID: UUID) {
+        batchClosers[deviceID] = nil
+        guard let i = batches.firstIndex(where: { $0.deviceID == deviceID }), batches[i].isIdle else { return }
+        let batch = batches.remove(at: i)
+        let albums = batch.sentAlbums.compactMap { id in state?.albums.first { $0.id == id } }
+        TransferNotifier.announce(albums, to: batch.deviceName, state: state)
+    }
+
+    /// Songs in an album, for "3 of 11 songs".
+    func fileCount(of albumID: UUID) -> Int {
+        state?.albums.first { $0.id == albumID }.map { PortableAlbumCodec.audioURLs(of: $0).count } ?? 0
+    }
+
+    func album(_ id: UUID) -> Album? { state?.albums.first { $0.id == id } }
 
     /// Hash the library's files in the background (lowest priority), so `FileBegin` and later
     /// manifests have hashes ready. Saved as it goes; stops when sharing stops.

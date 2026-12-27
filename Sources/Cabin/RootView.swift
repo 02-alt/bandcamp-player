@@ -66,6 +66,7 @@ struct RootView: View {
     /// Raw window size (uiZoom, tiny-window rules) — see AppState.window. Re-published to the
     /// subtree below for the few views that read pixels.
     @ObservedObject var windowMetrics: WindowMetrics
+    @ObservedObject private var transferHost = TransferHost.shared
     @State private var dropTargeted = false
     /// The library's size, frozen while a full-window screen (Now Playing, First Listen)
     /// covers it — so resizing the window doesn't re-lay-out the hidden library every step (it
@@ -190,6 +191,11 @@ struct RootView: View {
                     .environment(\.palette, p)
                     .environmentObject(state)
             }
+            .sheet(isPresented: $transferHost.pushSheetOpen) {
+                TransferPushSheet(host: transferHost, album: { id in state.albums.first { $0.id == id } },
+                                  playlist: { id in state.playlists.first { $0.id == id } })
+                    .environment(\.palette, p)
+            }
             .sheet(item: $state.incomingRecap) { r in
                 RecapArrivalCard(recap: r)
                     .environment(\.palette, p)
@@ -285,9 +291,12 @@ struct RootView: View {
             // Transient error/status banner.
             if let notice = state.notice {
                 VStack {
-                    Text(notice)
-                        .font(.uiBody.weight(.semibold))
-                        .foregroundStyle(p.text)
+                    HStack(spacing: Space.s3) {
+                        NoticeCovers(albums: state.noticeAlbums.prefix(3).compactMap { id in state.albums.first { $0.id == id } })
+                        Text(notice)
+                            .font(.uiBody.weight(.semibold))
+                            .foregroundStyle(p.text)
+                    }
                         .padding(.horizontal, Space.s4)
                         .padding(.vertical, Space.s3)
                         .background(.ultraThinMaterial, in: Capsule())
