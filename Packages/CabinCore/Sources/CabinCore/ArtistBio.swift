@@ -222,6 +222,9 @@ public enum ArtistBioService {
 
     private static func getJSON(_ urlStr: String) async -> Any? {
         guard let url = URL(string: urlStr) else { return nil }
+        // MusicBrainz allows ~1 request/second across the whole app — share the album matcher's
+        // and the collection map's throttle rather than adding a burst on top of theirs.
+        if url.host == "musicbrainz.org" { await MusicBrainzThrottle.shared.wait() }
         var req = URLRequest(url: url)
         req.setValue(ua, forHTTPHeaderField: "User-Agent")
         guard let (data, _) = try? await URLSession.shared.data(for: req) else { return nil }
