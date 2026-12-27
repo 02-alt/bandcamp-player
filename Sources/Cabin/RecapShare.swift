@@ -292,6 +292,4 @@ enum RecapShare {
 enum SiteURL {
     static let root = "https://02-alt.github.io/bandcamp-player"
     static let recap = root + "/r/"
-    static let support = root + "/support/"
-    static let privacy = root + "/privacy/"
 }

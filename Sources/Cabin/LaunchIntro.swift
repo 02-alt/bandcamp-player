@@ -1,6 +1,5 @@
 import SwiftUI
 import AppKit
-import CabinCore
 
 /// The opening played on every launch: a pen draws an isometric
 /// record crate, your own front sleeves drop into it, then the drawing fades and the sleeves fly

@@ -904,8 +904,6 @@ final class AppState: ObservableObject {
     var isInitialLoading: Bool {
         sync == .syncing && !albums.contains { $0.source == .bandcamp || $0.url != nil || $0.hasLocalFiles }
     }
-    /// Sync progress 0…1 when the total is known, else nil (indeterminate).
-    var syncFraction: Double? { syncProgress.fraction }
 
     // Downloads
     enum DownloadState: Equatable { case downloading, done, failed(String) }
@@ -1621,63 +1619,6 @@ final class AppState: ObservableObject {
                    label: "More like \(album.title)", on: player)
     }
 
-    /// Cached result of `dailyMixArtists`, so it's computed once per day rather than on every
-    /// view render (the Radio pane re-renders ~5×/sec while a track plays). Keyed by day + seed +
-    /// album count so it stays rock-steady across renders but refreshes when any of those change.
-    private var dailyMixCache: (day: Int, seed: Int, albumCount: Int, count: Int, artists: [String])?
-    /// Manual reshuffle offset — "New mixes" advances this to slide to a fresh page immediately,
-    /// without waiting for the daily rotation. @Published so the Radio pane re-renders on change.
-    @Published private var mixSeed = 0
-
-    /// Reshuffle the "Made for you" mixes to a fresh set right now.
-    func refreshDailyMixes() { mixSeed += 1; dailyMixCache = nil }
-
-    /// Up to `count` artists to feature as personalised mixes today — your most-played artists,
-    /// rotated one page per day so the picks change daily (never the same set several days running)
-    /// rather than showing the same mixes forever. Falls back to your biggest artists by album
-    /// count when listening history is still thin. Deterministic (ties broken by name) and cached
-    /// per day so the cards don't reshuffle on every render.
-    func dailyMixArtists(count: Int = 4) -> [String] {
-        let day = Int(Date().timeIntervalSince1970 / 86_400)
-        if let c = dailyMixCache, c.day == day, c.seed == mixSeed, c.albumCount == albums.count, c.count == count {
-            return c.artists
-        }
-        // Only artists you actually have playable music from, so every mix can be built.
-        let playable = Dictionary(grouping: albums.filter { $0.isPlayable }, by: { $0.artist.lowercased() })
-        var counts: [String: Int] = [:]        // lowercased key -> real listens
-        var display: [String: String] = [:]    // lowercased key -> canonical display name
-        for e in HistoryStore.load() where e.isRealListen && !e.artist.isEmpty {
-            let key = e.artist.lowercased()
-            guard playable[key] != nil else { continue }
-            counts[key, default: 0] += 1
-            display[key] = e.artist
-        }
-        // Deterministic order: plays desc, then name asc (so ties never reshuffle between calls).
-        var pool = counts
-            .sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
-            .map { display[$0.key] ?? $0.key }
-        // Thin history: top up with the artists you own the most albums by (also deterministic).
-        if pool.count < count {
-            let byAlbums = playable.filter { !$0.key.isEmpty }
-                .sorted { $0.value.count != $1.value.count ? $0.value.count > $1.value.count : $0.key < $1.key }
-                .compactMap { $0.value.first?.artist }
-            for name in byAlbums where !pool.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) {
-                pool.append(name)
-            }
-        }
-        let artists: [String]
-        if pool.count > count {
-            // Slide a `count`-wide window one page per day (and per manual reshuffle) so the mixes
-            // differ from yesterday's — and from the last "New mixes" tap.
-            let start = ((day + mixSeed) * count) % pool.count
-            artists = (0..<count).map { pool[(start + $0) % pool.count] }
-        } else {
-            artists = pool
-        }
-        dailyMixCache = (day, mixSeed, albums.count, count, artists)
-        return artists
-    }
-
     /// Start a station seeded from a whole artist's catalogue.
     func startRadioForArtist(_ name: String, on player: PlayerEngine) {
         let seeds = albums.filter { $0.isPlayable && $0.artist.caseInsensitiveCompare(name) == .orderedSame }
@@ -1707,65 +1648,6 @@ final class AppState: ObservableObject {
         }
         guard !seeds.isEmpty else { showNotice("No playable music from \(name)."); return }
         startRadio(seeds: Array(seeds.shuffled().prefix(6)), seed: .place(name), label: name, on: player)
-    }
-
-    /// Start a place station by name alone — looks up its located albums itself (used by the Radio
-    /// pane's "by place" suggestions, which only carry the place string).
-    func startRadioForPlace(named name: String, on player: PlayerEngine) {
-        startRadioForPlace(name, albums: albumsLocated(at: name), on: player)
-    }
-
-    /// Cached result of `topRadioPlaces` — the Radio pane re-renders several times a second while a
-    /// track plays, and grouping every album by origin each time is wasteful. Keyed by album count,
-    /// the location cache's size, and the shuffle offset so it refreshes when any change and is
-    /// steady otherwise.
-    private var topPlacesCache: (albumCount: Int, locCount: Int, count: Int, shuffle: Int, places: [String])?
-    /// "New places" advances this to slide the suggestions to a fresh window of your located places.
-    @Published private var placeShuffle = 0
-
-    /// Reshuffle the "By place" suggestions to a fresh set right now.
-    func refreshPlaceMixes() { placeShuffle += 1; topPlacesCache = nil }
-
-    /// Up to `count` places you own playable music from — the "by place" radio suggestions. Ranked by
-    /// album count (ties broken by name for a stable order), then a `count`-wide window is slid by
-    /// `placeShuffle` so "New places" rotates through everywhere you have music, not just the top few.
-    /// Empty until artist origins have resolved (the map/backfill fills the location cache).
-    func topRadioPlaces(count: Int = 4) -> [String] {
-        let store = ArtistLocationStore.shared
-        let locCount = store.map.count
-        if let c = topPlacesCache, c.albumCount == albums.count, c.locCount == locCount,
-           c.count == count, c.shuffle == placeShuffle {
-            return c.places
-        }
-        var counts: [String: Int] = [:]
-        for a in albums where a.isPlayable {
-            guard let loc = store.location(forArtist: a.artist) else { continue }
-            counts[loc, default: 0] += 1
-        }
-        let pool = counts
-            .sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
-            .map(\.key)
-        let places: [String]
-        if pool.count > count {
-            let start = (placeShuffle * count) % pool.count
-            places = (0..<count).map { pool[(start + $0) % pool.count] }
-        } else {
-            places = pool
-        }
-        topPlacesCache = (albums.count, locCount, count, placeShuffle, places)
-        return places
-    }
-
-    /// True when there are more located places than the suggestion grid shows — i.e. "New places"
-    /// has something fresh to rotate to (so the button can hide when it wouldn't do anything).
-    func hasMorePlacesToShuffle(beyond count: Int = 4) -> Bool {
-        let store = ArtistLocationStore.shared
-        var seen = Set<String>()
-        for a in albums where a.isPlayable {
-            if let loc = store.location(forArtist: a.artist) { seen.insert(loc) }
-            if seen.count > count { return true }
-        }
-        return false
     }
 
     /// Record an album's pre-order state. When a pre-order turns into a release, say so — the
@@ -2845,13 +2727,6 @@ final class AppState: ObservableObject {
         showNotice("Added “\(track.title)” to \(playlists[i].name)")
     }
 
-    /// Resolve a playlist into a playable queue — each member album resolved once, then
-    /// its stored track picked by index (so cross-album reordering plays in the right order).
-    func resolvePlaylistTracks(_ playlist: Playlist) async -> [Track] {
-        var byAlbum: [UUID: [Track]] = [:]
-        return await resolveEntries(playlist.tracks, cache: &byAlbum)
-    }
-
     /// Resolve playlist entries, fetching each distinct member album once and in PARALLEL (a
     /// playlist of six Bandcamp albums used to wait for six back-to-back page fetches).
     /// `cache` carries already-resolved albums between calls.
@@ -3737,9 +3612,6 @@ final class AppState: ObservableObject {
     /// Bandcamp albums currently saved offline — the "trip" library.
     var offlineAlbums: [Album] { albums.filter { $0.isDownloaded } }
 
-    /// Estimated on-disk size of everything downloaded offline.
-    func offlineBytes() -> Int64 { offlineAlbums.reduce(0) { $0 + estimatedSizeBytes($1) } }
-
     /// Re-download the albums already saved offline — refreshes their FLAC files (e.g. after a
     /// re-master) and repairs any partial downloads. Reports progress via `tripPrep`.
     func refreshOfflineAlbums() {
@@ -4125,13 +3997,6 @@ final class AppState: ObservableObject {
     }
 
     // MARK: - Cloud sync (imported → iOS)
-
-    /// Backfill every eligible imported album — used by "Send all".
-    @MainActor
-    func cloudBackfill() {
-        let snapshot = albums
-        Task.detached { await CloudUploader.shared.uploadAll(snapshot) }
-    }
 
     // MARK: Per-album send picker
 

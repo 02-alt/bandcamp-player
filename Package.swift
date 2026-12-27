@@ -27,7 +27,6 @@ let package = Package(
             path: "Sources/Cabin",
             resources: [
                 .process("Resources/AppIcon.png"),
-                .process("Resources/yeezus-tape.png"),
                 .process("Resources/vinyl-crackle.mp3"),
                 // Bundled so SwiftPM doesn't warn about an unhandled file; the app
                 // bundle's copy (used by OSAScriptingDefinition) is placed directly

@@ -1,5 +1,4 @@
 import SwiftUI
-import CabinCore
 
 // MARK: - Detail pages
 

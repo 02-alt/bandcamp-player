@@ -145,7 +145,6 @@ struct Recap {
     var thisPeriod: String { month == nil ? "this year" : "this month" }
 
     var isEmpty: Bool { items.isEmpty }
-    var totalHours: Double { totalSeconds / 3600 }
     var totalMinutes: Int { max(0, Int((totalSeconds / 60).rounded())) }
     var topArtistShare: Double { totalPlays > 0 ? Double(topArtistPlays) / Double(totalPlays) : 0 }
 

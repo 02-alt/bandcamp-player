@@ -1,6 +1,5 @@
 import SwiftUI
 import AppKit
-import CabinCore
 
 /// The account's Bandcamp wishlist — saved-but-not-bought items. They stream (Bandcamp serves
 /// public previews / full streams for freely-streamable tracks) and each links straight out to
@@ -139,7 +138,6 @@ struct WishlistCard: View {
     let album: Album
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
-    @Environment(\.palette) private var p
     @State private var hovering = false
 
     var body: some View {

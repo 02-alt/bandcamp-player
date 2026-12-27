@@ -1,6 +1,5 @@
 import SwiftUI
 import AppKit
-import CabinCore
 
 // Crate and Grid are two zoom levels of one Library, like Photos' Days / All Photos: the zoom
 // button, a trackpad pinch or ⌘− / ⌘+ move between them, and the covers morph from one layout to
@@ -258,9 +257,6 @@ enum LibraryZoom {
 extension AppState {
     /// On the Library tab, at either zoom level.
     var inLibrary: Bool { screen == .crate || screen == .grid }
-
-    /// Go to the Library at the zoom level it was last on.
-    func openLibrary() { goTo(inLibrary ? screen : lastLibraryScreen) }
 
     /// Zoom the Library out to the Grid or in to the Crate (on `focus`, else the
     /// album you were on). From another tab it just goes there; on the Library it morphs. Asked again

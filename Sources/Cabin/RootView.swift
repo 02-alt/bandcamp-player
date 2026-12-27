@@ -1,7 +1,6 @@
 import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
-import CabinCore
 
 /// Publishes the real NSWindow width (points) and lowers the window's minimum size so it can shrink
 /// into the narrow "solo" layout. A SwiftUI GeometryReader can't do this: wide content overflows and
@@ -106,10 +105,6 @@ struct RootView: View {
     private var fullScreenOverlay: Bool { state.fullScreenOverlay(player) }
     private var detailOpen: Bool {
         state.anyDetailOpen
-    }
-    /// The four collection tabs — hidden on first run (nothing to browse yet) and during search.
-    private var showsScreenSwitch: Bool {
-        state.isConnected || !state.albums.isEmpty
     }
     private var escClosesOverlay: Bool {
         (state.firstListenAlbum != nil || state.showNewAlbumReveal || player.expanded)
@@ -442,35 +437,6 @@ private extension View {
     }
 }
 
-/// The title-bar search field: focused as soon as it appears; Escape (or the clear button on an
-/// empty field) closes search.
-struct ToolbarSearchField: View {
-    @Binding var text: String
-    let onClose: () -> Void
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Search your library", text: $text)
-                .textFieldStyle(.plain)
-                .focused($focused)
-                .onExitCommand(perform: onClose)
-            Button {
-                if text.isEmpty { onClose() } else { text = "" }
-            } label: {
-                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-            .modifier(LinkCursor())
-            .help(text.isEmpty ? "Close search" : "Clear")
-        }
-        .padding(.horizontal, 10)
-        .frame(width: 260)
-        .onAppear { DispatchQueue.main.async { focused = true } }
-    }
-}
-
 extension AppState {
     /// Now Playing, First Listen, the unbox reveal or the map covers the whole window.
     func fullScreenOverlay(_ player: PlayerEngine) -> Bool {
@@ -481,12 +447,6 @@ extension AppState {
     /// A detail page is what you're looking at, so its title-bar controls (Back, the album's
     /// actions) show. They step aside while something sits over it (search, palette, receipt, a
     /// drawer, a full-window overlay) — Back and ⌘[ would close the page hidden underneath.
-    /// The view tabs + library buttons in the title bar: on the browsing screens, and always while
-    /// search is open (the cluster holds the search field, so search can always be closed).
-    func showsLibraryHeader(_ player: PlayerEngine) -> Bool {
-        hasLibraryHeader(player) && (searchOpen || !anyDetailOpen)
-    }
-
     /// The screen has that header, shown or not: a detail page covers it but leaves its room, so the
     /// Library beneath stays exactly where it was (and a cover can fly back to it).
     func hasLibraryHeader(_ player: PlayerEngine) -> Bool {

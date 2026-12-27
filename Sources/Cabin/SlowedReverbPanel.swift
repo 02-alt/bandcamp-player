@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import CabinCore
 
 /// Which page the Effects panel shows.
 enum FXPanelPage: Hashable { case slowed, equalizer }

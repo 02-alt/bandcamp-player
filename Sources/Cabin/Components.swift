@@ -139,7 +139,6 @@ struct IconButton: View {
     /// Hover tooltip text ("what does this do"). Also becomes the accessibility label.
     var tip: String? = nil
     var action: () -> Void = {}
-    @Environment(\.palette) private var p
 
     var body: some View {
         Button(action: action) {
