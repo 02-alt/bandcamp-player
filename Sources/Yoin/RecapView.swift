@@ -38,12 +38,6 @@ struct RecapView: View {
     @State private var insight: AlbumInsight?
     /// Sphere arrival: 0 = covers arranged as the period's glyphs, 1 = settled onto the globe.
     @State private var introProgress: CGFloat = 0
-    /// Committed sphere rotation (radians) plus the in-flight drag.
-    @State private var yaw: Double = 0
-    @State private var pitch: Double = 0
-    @GestureState private var sphereDrag: CGSize = .zero
-    /// Cached glyph sample points (normalised 0…1) keyed by "text|count".
-    @State private var glyphCache: [String: [CGPoint]] = [:]
     /// The play log, read once (off-main) per visit and reused for every period.
     @State private var history: [PlayEvent] = []
     @State private var historyLoaded = false
@@ -54,7 +48,6 @@ struct RecapView: View {
     @State private var carouselID: String?
     #endif
 
-    private var year: Int { selectedYear }
     /// One key for the whole period, so stepping across a year boundary (Jan → Dec) rebuilds once.
     private var periodKey: Int { selectedYear * 100 + (selectedMonth ?? 0) }
 
@@ -64,46 +57,6 @@ struct RecapView: View {
         if reduceMotion { introProgress = 1; return }
         introProgress = 0
         withAnimation(.spring(response: 1.2, dampingFraction: 0.86).delay(0.45)) { introProgress = 1 }
-    }
-
-    /// Points tracing the year's digits, normalised to 0…1 (x right, y down). Rasterises the
-    /// number once and samples its filled pixels, then caches per (year, cover-count).
-    private func glyphPoints(_ text: String, count: Int) -> [CGPoint] {
-        let key = "\(text)|\(count)"
-        if let c = glyphCache[key] { return c }
-        let W = 240, H = 88
-        let cs = CGColorSpaceCreateDeviceGray()
-        guard count > 0, let ctx = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8,
-                                             bytesPerRow: W, space: cs,
-                                             bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return [] }
-        ctx.setFillColor(gray: 0, alpha: 1); ctx.fill(CGRect(x: 0, y: 0, width: W, height: H))
-        #if os(iOS)
-        let glyphFont = UIFont.systemFont(ofSize: 74, weight: .heavy)
-        let glyphColor = UIColor.white
-        #else
-        let glyphFont = NSFont.systemFont(ofSize: 74, weight: .heavy)
-        let glyphColor = NSColor.white
-        #endif
-        let attr = NSAttributedString(string: text, attributes: [
-            .font: glyphFont, .foregroundColor: glyphColor])
-        let line = CTLineCreateWithAttributedString(attr)
-        let b = CTLineGetBoundsWithOptions(line, [])
-        ctx.textPosition = CGPoint(x: (CGFloat(W) - b.width) / 2 - b.minX,
-                                   y: (CGFloat(H) - b.height) / 2 - b.minY)
-        CTLineDraw(line, ctx)
-        guard let data = ctx.data else { return [] }
-        let ptr = data.bindMemory(to: UInt8.self, capacity: W * H)
-        var pts: [CGPoint] = []
-        for y in stride(from: 0, to: H, by: 2) {
-            for x in stride(from: 0, to: W, by: 2) where ptr[y * W + x] > 128 {
-                pts.append(CGPoint(x: CGFloat(x) / CGFloat(W), y: 1 - CGFloat(y) / CGFloat(H)))
-            }
-        }
-        guard !pts.isEmpty else { return [] }
-        pts.shuffle()
-        let out = (0..<count).map { pts[$0 % pts.count] }
-        glyphCache[key] = out
-        return out
     }
 
     var body: some View {
@@ -124,8 +77,6 @@ struct RecapView: View {
         .previewWallHost(state, active: !player.expanded)
         .onAppear { state.recapOpen = true }
         .onDisappear { state.recapOpen = false }
-        #else
-        screen.overlay { if let recap { topBar(recap: recap) } }
         #endif
     }
 
@@ -155,13 +106,6 @@ struct RecapView: View {
                 .environment(\.palette, p)
                 // Tall enough that every fact shows without scrolling.
                 .presentationDetents([.fraction(0.72), .large])
-                .presentationDragIndicator(.visible)
-            #else
-            AlbumInsightCard(insight: ins, palette: p,
-                             onOpen: { openAlbum(ins.albumID) },
-                             onClose: { insight = nil })
-                .environment(\.palette, p)
-                .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
             #endif
         }
@@ -302,8 +246,6 @@ struct RecapView: View {
                     liveHeader(recap).id("top")
                     #if os(iOS)
                     topCarousel(recap)
-                    #else
-                    spiralBlock(recap)
                     #endif
                     savePlaylistCard(recap)
                     statRow(recap)
@@ -344,9 +286,6 @@ struct RecapView: View {
     }
 
     // MARK: Period — Year | Month (segmented, in the bar) + ‹ period › title (Calendar-style)
-
-    private static let shortMonths = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-                                      "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
     private var scopePicker: some View {
         Picker("Recap period", selection: Binding(
@@ -516,14 +455,6 @@ struct RecapView: View {
         .transition(.opacity.combined(with: .scale(scale: 0.96)))
     }
     #endif
-
-    // MARK: Spiral globe, sized for the scroll column
-
-    private func spiralBlock(_ recap: Recap) -> some View {
-        GeometryReader { geo in spiral(recap, area: geo.size) }
-            .frame(height: 460)
-            .padding(.vertical, Space.s5)
-    }
 
     private func liveHeader(_ recap: Recap) -> some View {
         VStack(spacing: Space.s3) {
@@ -1056,118 +987,6 @@ struct RecapView: View {
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
     }
 
-    // MARK: The rotating cover globe
-
-    private func spiral(_ recap: Recap, area: CGSize) -> some View {
-        let items = Array(recap.items.prefix(150))
-        let count = max(1, items.count)
-        let maxPlays = Double(items.first?.plays ?? 1)
-        let side = min(area.width, area.height)
-        let center = CGPoint(x: area.width / 2, y: area.height / 2)
-
-        let placements: [Placement] = items.enumerated().map { i, item in
-            Placement(item: item, rank: i + 1, position: .zero, size: 0)
-        }
-
-        // Arrival: covers start arranged as the year's digits, then flow onto the sphere.
-        let glyph = glyphPoints(recap.month.map { Self.shortMonths[$0].uppercased() } ?? String(recap.year), count: count)
-        let boxW = area.width * 0.72
-        let boxH = boxW * (88.0 / 240.0)
-        let boxX = center.x - boxW / 2
-        let boxY = center.y - boxH / 2
-        func startPoint(_ i: Int) -> CGPoint {
-            guard i < glyph.count else { return center }
-            return CGPoint(x: boxX + glyph[i].x * boxW, y: boxY + glyph[i].y * boxH)
-        }
-        let e = introProgress * introProgress * (3 - 2 * introProgress)   // smoothstep
-
-        // Fibonacci sphere → a slowly rotating globe of covers.
-        let golden = Double.pi * (3 - 5.0.squareRoot())
-        let sphereR = side * 0.43
-        let baseCover = side * 0.16
-        let persp = 2.4
-        let tilt = -0.32
-        func project(_ i: Int, _ t: Double, _ extraYaw: Double, _ extraPitch: Double) -> (pt: CGPoint, scale: CGFloat, z: Double) {
-            let yy = 1 - (Double(i) / Double(max(1, count - 1))) * 2
-            let rad = (1 - yy * yy).squareRoot()
-            let th = golden * Double(i)
-            var x = cos(th) * rad, z = sin(th) * rad
-            let phi = t * 0.03 + extraYaw
-            (x, z) = (x * cos(phi) + z * sin(phi), -x * sin(phi) + z * cos(phi))
-            var y = yy
-            let pt = max(-1.3, min(0.9, tilt + extraPitch))
-            (y, z) = (y * cos(pt) - z * sin(pt), y * sin(pt) + z * cos(pt))
-            let scale = persp / (persp - z)
-            return (CGPoint(x: center.x + CGFloat(x) * sphereR * CGFloat(scale),
-                            y: center.y + CGFloat(y) * sphereR * CGFloat(scale)),
-                    CGFloat(scale), z)
-        }
-        func slotY(_ j: Int) -> Double { 1 - Double(j) / Double(max(1, count - 1)) * 2 }
-        let equatorSlot = (0..<count).sorted { abs(slotY($0)) < abs(slotY($1)) }
-
-        let liveYaw = yaw + Double(sphereDrag.width) * 0.008
-        let livePitch = pitch + Double(sphereDrag.height) * 0.008
-
-        return TimelineView(.animation) { tl in
-            let t = tl.date.timeIntervalSinceReferenceDate
-            ZStack {
-                ForEach(placements) { pl in
-                    let i = pl.rank - 1
-                    let frac = maxPlays > 0 ? Double(pl.item.plays) / maxPlays : 0
-                    let proj = project(equatorSlot[i], t, liveYaw, livePitch)
-                    let sz = proj.scale * baseCover * CGFloat(0.85 + 0.3 * frac) * (0.34 + 0.66 * e)
-                    let start = startPoint(i)
-                    let pos = CGPoint(x: start.x + (proj.pt.x - start.x) * e,
-                                      y: start.y + (proj.pt.y - start.y) * e)
-                    let backDim = 0.5 + 0.5 * ((proj.z + 1) / 2)
-                    RecapCover(item: pl.item, size: sz, palette: p)
-                        .frame(width: sz, height: sz)
-                        .opacity(backDim * Double(0.35 + 0.65 * e))
-                        .position(pos)
-                        .zIndex(proj.z * 100)
-                        .onTapGesture { openInsight(pl.item) }
-                }
-            }
-            .frame(width: area.width, height: area.height)
-            .contentShape(Rectangle())
-            // Drag to look around the globe: horizontal spins, vertical tilts.
-            .gesture(
-                DragGesture(minimumDistance: 3)
-                    .updating($sphereDrag) { v, s, _ in s = v.translation }
-                    .onEnded { v in
-                        yaw += Double(v.translation.width) * 0.008
-                        pitch += Double(v.translation.height) * 0.008
-                    }
-            )
-        }
-    }
-
-    private struct Placement: Identifiable {
-        let item: RecapItem
-        let rank: Int
-        let position: CGPoint
-        let size: CGFloat
-        var id: String { item.id }
-    }
-
-    private func topBar(recap: Recap) -> some View {
-        VStack {
-            ZStack {
-                HStack(spacing: Space.s3) {
-                    IconButton(system: "xmark") { closeRecap() }
-                    Spacer()
-                    if !recap.isEmpty {
-                        IconButton(system: "square.and.arrow.up") { sharePoster(recap) }
-                            .accessibilityLabel("Share recap poster")
-                    }
-                }
-                scopePicker
-            }
-            .padding(Space.s5)
-            Spacer()
-        }
-    }
-
     /// Render the recap as a PNG poster and hand it to the system share sheet.
     /// Covers load asynchronously, but `ImageRenderer` draws in one pass — so fetch the poster's
     /// artwork first and hand it in.
@@ -1333,92 +1152,6 @@ private struct AlbumInsightSheet: View {
     }
 }
 #endif
-
-private struct AlbumInsightCard: View {
-    let insight: AlbumInsight
-    let palette: Palette
-    var onOpen: () -> Void
-    var onClose: () -> Void
-
-    private var p: Palette { palette }
-    private let monthNames = ["", "January", "February", "March", "April", "May", "June",
-                              "July", "August", "September", "October", "November", "December"]
-
-    private static let dateFmt: DateFormatter = {
-        let f = DateFormatter(); f.dateStyle = .medium; f.timeStyle = .none; return f
-    }()
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Space.s5) {
-            HStack(alignment: .top, spacing: Space.s4) {
-                RecapCover(item: insight.asRecapItem, size: 64, palette: p).frame(width: 64, height: 64)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("HOW YOU LISTENED").scaledFont(10, weight: .bold).kerning(1.4).foregroundStyle(p.muted2)
-                    Text(insight.title).scaledFont(17, weight: .bold).foregroundStyle(p.text)
-                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                    Text(insight.artist).scaledFont(12).foregroundStyle(p.muted).lineLimit(1)
-                }
-                Spacer(minLength: 0)
-                IconButton(system: "xmark", action: onClose)
-            }
-
-            HStack(spacing: Space.s3) {
-                numTile("\(insight.plays)", "play\(insight.plays == 1 ? "" : "s")")
-                numTile("\(insight.minutes)", "min")
-                numTile("\(insight.longestStreak)", "day streak")
-            }
-
-            VStack(spacing: 0) {
-                if let t = insight.topTrack {
-                    factRow("Favourite track", t + (insight.topTrackPlays > 0 ? "  ·  \(insight.topTrackPlays)×" : ""))
-                }
-                if let m = insight.peakMonth, m >= 1, m <= 12 {
-                    factRow("Played most in", monthNames[m])
-                }
-                if let d = insight.firstListen {
-                    factRow("First heard", Self.dateFmt.string(from: d))
-                }
-                if let d = insight.lastListen, insight.plays > 1 {
-                    factRow("Last heard", Self.dateFmt.string(from: d))
-                }
-            }
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(p.glassFill))
-
-            if insight.albumID != nil {
-                Button(action: onOpen) {
-                    Text("Open album").scaledFont(13, weight: .bold)
-                        .foregroundStyle(p.accentInk)
-                        .frame(maxWidth: .infinity).padding(.vertical, 11)
-                        .background(Capsule().fill(p.accent))
-                }
-                .buttonStyle(.soft(press: Press.large))
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(Space.s6)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(p.page.ignoresSafeArea())
-    }
-
-    private func numTile(_ value: String, _ label: String) -> some View {
-        VStack(spacing: 2) {
-            Text(value).scaledFont(22, weight: .heavy).foregroundStyle(p.text)
-            Text(label).scaledFont(10, weight: .semibold).foregroundStyle(p.muted2)
-        }
-        .frame(maxWidth: .infinity).padding(.vertical, Space.s3)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(p.glassFill))
-    }
-
-    private func factRow(_ label: String, _ value: String) -> some View {
-        HStack(spacing: Space.s3) {
-            Text(label).scaledFont(12).foregroundStyle(p.muted2)
-            Spacer(minLength: Space.s3)
-            Text(value).scaledFont(12, weight: .semibold).foregroundStyle(p.text)
-                .lineLimit(1).truncationMode(.tail)
-        }
-        .padding(.horizontal, Space.s4).padding(.vertical, 10)
-    }
-}
 
 /// The self-contained poster that gets rendered to PNG. Takes an explicit palette so
 /// it renders correctly through ImageRenderer (which is outside the view environment).
