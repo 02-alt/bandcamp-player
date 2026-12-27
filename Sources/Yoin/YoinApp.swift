@@ -148,7 +148,6 @@ struct YoinApp: App {
                     player.previewCapReached = { [weak state] track in state?.showPreviewWall(for: track) }
                     // Feed the now-playing album's genre to the EQ "Auto" preset.
                     player.currentGenre = { [weak state] in state?.nowPlayingAlbum?.genre }
-                    if player.vinylCrackle { player.applyCrackle() }
                     if WhatsNew.shouldAutoShow() { state.showWhatsNew = true }
                     // Show last month's listening receipt once, at the start of a new month.
                     else if let m = MonthlyReceipt.shouldAutoShow() { state.receiptMonth = m }
@@ -518,17 +517,6 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// Which floating mini-player look to use. Persisted.
-    @Published var miniPlayerStyle: MiniPlayerStyle =
-        MiniPlayerStyle(rawValue: UserDefaults.standard.string(forKey: "yoin.miniStyle") ?? "") ?? .cover {
-        didSet {
-            UserDefaults.standard.set(miniPlayerStyle.rawValue, forKey: "yoin.miniStyle")
-            #if os(macOS)
-            MiniPlayerController.shared.restyle()
-            #endif
-        }
-    }
-
 
     /// Apple-Music-style ambient player background: layered, slowly orbiting copies of the
     /// cover, heavily blurred + oversaturated. When off (or under Reduce Motion) the Now
@@ -692,11 +680,17 @@ final class AppState: ObservableObject {
         #endif
     }
 
-    /// Settings whose screens are gone (Disc/Panels Now Playing style, its corner button, the
-    /// Wall/Vinyl crate styles). Clearing them means everyone gets the one remaining look.
-    private static func dropRetiredSettings() {
-        for key in ["yoin.nowPlayingStyle", "yoin.npCornerAction", "yoin.crateStyle"] {
-            UserDefaults.standard.removeObject(forKey: key)
+    /// Settings whose screens are gone: the Disc/Panels Now Playing style, its corner button, the
+    /// Wall/Vinyl crate styles, Vinyl Crackle (on/off + level) and the Turntable mini player.
+    /// Clearing them means everyone gets the one remaining look (Cover mini player, no crackle).
+    nonisolated static let retiredSettingKeys = [
+        "yoin.nowPlayingStyle", "yoin.npCornerAction", "yoin.crateStyle",
+        "vinylCrackle", "cabin.crackleLevel", "yoin.miniStyle",
+    ]
+
+    nonisolated static func dropRetiredSettings(in defaults: UserDefaults = .standard) {
+        for key in retiredSettingKeys where defaults.object(forKey: key) != nil {
+            defaults.removeObject(forKey: key)
         }
     }
 

@@ -120,7 +120,7 @@ enum EQ {
     static func auto(forGenre genre: String) -> EQPreset { style(forGenre: genre) ?? flat }
 }
 
-/// A "room / vinyl" tone-shaping profile: a low-pass "muffle" + high-pass rolloff (like hearing
+/// A "room" tone-shaping profile: a low-pass "muffle" + high-pass rolloff (like hearing
 /// music through a wall or a cheap speaker) plus a `tanh` tube-saturation drive. Applied on the
 /// same processing tap as the EQ, so it stacks with any EQ curve. `trim` makes up the perceived
 /// loudness lost when a band is squeezed. All-zero = neutral (leaves the audio untouched).
@@ -141,7 +141,7 @@ struct RoomProfile: Equatable, Identifiable, Sendable {
     }
 }
 
-/// The vinyl / room presets. Cutoffs and drives are deliberately gentle so music stays listenable;
+/// The room presets. Cutoffs and drives are deliberately gentle so music stays listenable;
 /// the point is character, not destruction.
 enum Room {
     static let off = RoomProfile(name: "Off", lowpassHz: 0, highpassHz: 0, drive: 0, trim: 1)
@@ -191,7 +191,7 @@ final class AudioEQ: @unchecked Sendable {
     private let eqSections = EQ.bands.count
     private let sections = EQ.bands.count + 2
 
-    /// Room/vinyl tone shaping applied after the EQ+filter cascade. `satDrive`/`satTrim` are the
+    /// Room tone shaping applied after the EQ+filter cascade. `satDrive`/`satTrim` are the
     /// render-thread snapshot of it, updated (under `lock`) whenever a new setup is published.
     private var room: RoomProfile
     private var satDrive: Float = 0
@@ -203,16 +203,6 @@ final class AudioEQ: @unchecked Sendable {
     private var wetMix: Float = 1
     private var scratch: [[Float]] = []
     private var maxFrames: Int = 4096
-
-    /// Record surface noise, mixed in before everything else so the room effects shape it along with
-    /// the music (nil = off). `crackleAt` is the render thread's place in the loop; it starts somewhere
-    /// random so two tracks don't open on the same click.
-    private var crackle: CrackleLoop?
-    private var crackleAt: Double = -1
-    /// The noise's gain at full level. The level slider's default (50 %) lands on the Mac's fixed
-    /// 0.28: faint on purpose.
-    static let crackleFullGain: Float = 0.56
-    private var crackleGain: Float = 0.28
 
     init(gains: [Float], room: RoomProfile = Room.off, amount: Float = 1) {
         self.gains = gains
@@ -253,20 +243,6 @@ final class AudioEQ: @unchecked Sendable {
     func setAmount(_ a: Float) {
         os_unfair_lock_lock(lock)
         wetMix = max(0, min(1, a))
-        os_unfair_lock_unlock(lock)
-    }
-
-    /// Turn the surface noise on (with its recording) or off. Live, like the amount.
-    func setCrackle(_ loop: CrackleLoop?) {
-        os_unfair_lock_lock(lock)
-        crackle = loop
-        os_unfair_lock_unlock(lock)
-    }
-
-    /// The surface noise's level, 0 (silent) … 1 (twice the Mac's level). Live, like the amount.
-    func setCrackleLevel(_ level: Float) {
-        os_unfair_lock_lock(lock)
-        crackleGain = Self.crackleFullGain * max(0, min(1, level))
         os_unfair_lock_unlock(lock)
     }
 
@@ -410,9 +386,6 @@ final class AudioEQ: @unchecked Sendable {
         let drive = satDrive
         let trim = satTrim
         let mix = wetMix
-        let noise = crackle
-        let noiseGain = crackleGain
-        let sr = sampleRate
         os_unfair_lock_unlock(lock)
         guard let setup else { return }
         let abl = UnsafeMutableAudioBufferListPointer(bufferList)
@@ -421,15 +394,6 @@ final class AudioEQ: @unchecked Sendable {
         // Below full strength, keep a dry copy so the effect can be blended back (the "Amount" bar).
         let blend = mix < 0.999 && count <= maxFrames
 
-        // Where this block of surface noise starts (the same for every channel).
-        var noiseAt = 0.0, noiseStep = 1.0
-        if let noise {
-            let length = Double(noise.frames)
-            if crackleAt < 0 { crackleAt = Double.random(in: 0..<length) }
-            noiseAt = crackleAt
-            noiseStep = noise.sampleRate / sr
-            crackleAt = (noiseAt + noiseStep * Double(count)).truncatingRemainder(dividingBy: length)
-        }
         // Handles both non-interleaved (one buffer per channel) and interleaved (one buffer,
         // mNumberChannels > 1) float32 layouts.
         var channelIndex = 0
@@ -441,8 +405,6 @@ final class AudioEQ: @unchecked Sendable {
                 guard channelIndex < delays.count else { break }
                 let base = floats + c
                 let stride = vDSP_Stride(ch)
-                noise?.mix(into: base, stride: ch, count: count, channel: channelIndex,
-                           from: noiseAt, step: noiseStep, gain: noiseGain)
                 // Stash the dry (pre-effect) signal for the wet/dry blend below.
                 if blend, channelIndex < scratch.count {
                     scratch[channelIndex].withUnsafeMutableBufferPointer { s in
@@ -581,13 +543,13 @@ struct EQEditor: View {
     }
 }
 
-// MARK: - Room & vinyl DSP as an audio unit (the Slowed + Reverb engine's effects stage)
+// MARK: - Room DSP as an audio unit (the Slowed + Reverb engine's effects stage)
 
 
-/// Hosts the EQ / room-and-vinyl DSP (`AudioEQ`) as an in-process audio unit, so the varispeed
+/// Hosts the EQ / room DSP (`AudioEQ`) as an in-process audio unit, so the varispeed
 /// (Slowed + Reverb) engine gets the same tone shaping the AVPlayer path applies through its
 /// `MTAudioProcessingTap`. Without this, engaging Slowed + Reverb on a downloaded track silently
-/// dropped the Room & vinyl effects and the EQ.
+/// dropped the Room effects and the EQ.
 ///
 /// Registered once as an in-process v3 component; `AVAudioUnitEffect(audioComponentDescription:)`
 /// then instantiates it synchronously, so it can sit in the chain from the engine's init.
@@ -601,7 +563,7 @@ final class RoomEffectAU: AUAudioUnit {
     /// Register the subclass with the system (idempotent — run before the first instantiation).
     static let register: Void = {
         AUAudioUnit.registerSubclass(RoomEffectAU.self, as: componentDescription,
-                                     name: "Cabin: Room & vinyl", version: 1)
+                                     name: "Cabin: Room", version: 1)
     }()
 
     /// The DSP. Push gains / room / amount here exactly as for the AVPlayer taps.

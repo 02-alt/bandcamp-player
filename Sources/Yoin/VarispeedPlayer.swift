@@ -19,17 +19,13 @@ final class VarispeedPlayer {
     private let vari = AVAudioUnitVarispeed()
     private let pitchUnit = AVAudioUnitTimePitch()
     private let reverb = AVAudioUnitReverb()
-    /// EQ + Room & vinyl DSP (same `AudioEQ` the AVPlayer tap uses), hosted as an in-process unit.
+    /// EQ + Room DSP (same `AudioEQ` the AVPlayer tap uses), hosted as an in-process unit.
     private let room: AVAudioUnitEffect = {
         _ = RoomEffectAU.register
         return AVAudioUnitEffect(audioComponentDescription: RoomEffectAU.componentDescription)
     }()
     /// Push EQ gains / room profile / amount here, exactly like the AVPlayer taps.
     var dsp: AudioEQ? { (room.auAudioUnit as? RoomEffectAU)?.eq }
-    /// Record surface noise (see `CrackleLoop`). The engine keeps running while paused (so a reverb
-    /// tail can ring out), so this one has to be told to stop with the music.
-    var crackle: CrackleLoop? { didSet { syncCrackle() } }
-    private func syncCrackle() { dsp?.setCrackle(node.isPlaying ? crackle : nil) }
     private var file: AVAudioFile?
 
     private(set) var loadedURL: URL?
@@ -116,12 +112,11 @@ final class VarispeedPlayer {
             }
         }
         node.play()
-        syncCrackle()
         return true
     }
 
-    func pause() { node.pause(); syncCrackle() }
-    func resume() { if !engine.isRunning { try? engine.start() }; node.play(); syncCrackle() }
+    func pause() { node.pause() }
+    func resume() { if !engine.isRunning { try? engine.start() }; node.play() }
 
     func stop() {
         scheduleToken += 1

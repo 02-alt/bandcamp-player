@@ -171,21 +171,6 @@ struct SettingsView: View {
                     }
                 }
 
-                #if os(macOS)
-                // Mini player — the macOS floating panel style (iOS has no floating panel).
-                card("Mini player", icon: "pip") {
-                    row("Style") {
-                        HStack(spacing: 3) {
-                            ForEach(MiniPlayerStyle.allCases) { s in miniStyleButton(s) }
-                        }
-                        .padding(3)
-                        .background(Capsule().fill(p.glassFill))
-                        .overlay(Capsule().strokeBorder(p.edgeSoft, lineWidth: 1))
-                    }
-                    note("Cover = full-art card. Turntable = a spinning vinyl with the info beside it. Open it with the mini-player button in the player bar.")
-                }
-                #endif
-
                 // Bandcamp
                 card("Bandcamp", icon: "link") {
                     if state.isConnected {
@@ -957,25 +942,6 @@ struct SettingsView: View {
                 Capsule().fill(pal.accent).frame(width: 18, height: 8)
             }
         }
-    }
-
-    @ViewBuilder
-    private func miniStyleButton(_ s: MiniPlayerStyle) -> some View {
-        let on = state.miniPlayerStyle == s
-        return Button {
-            state.miniPlayerStyle = s
-        } label: {
-            Text(s.label).scaledFont(12, weight: .semibold)
-                .lineLimit(1).fixedSize()
-                .foregroundStyle(on ? p.text : p.muted)
-                .padding(.vertical, 6).padding(.horizontal, 14)
-                .background(Capsule().fill(on ? p.glassFill : .clear)
-                    .overlay(Capsule().strokeBorder(on ? p.edge : .clear, lineWidth: 1)))
-                .hoverHighlight(active: on)
-        }
-        .buttonStyle(.soft(hover: 1.0, press: Press.small, brighten: 0))
-        .accessibilityLabel(s.label)
-        .accessibilityAddTraits(on ? [.isSelected] : [])
     }
 
     private func sourceButton(_ s: CreditsSource) -> some View {

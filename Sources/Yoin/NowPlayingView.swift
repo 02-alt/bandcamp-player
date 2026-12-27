@@ -29,7 +29,7 @@ struct EffectsSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     private var roomActive: Bool { player.roomEnabled && !Room.preset(named: player.roomPresetName).isNeutral }
-    private var anythingOn: Bool { player.djMode || roomActive || player.vinylCrackle }
+    private var anythingOn: Bool { player.djMode || roomActive }
 
     /// The Mac's speed presets (SettingsView's pill row).
     private let speedPresets: [(name: String, value: Double)] = [
@@ -44,13 +44,12 @@ struct EffectsSheet: View {
                     Group {
                         slowedCard
                         roomCard
-                        crackleCard
                         eqRow
                     }
                     .opacity(player.fxBypass ? 0.45 : 1)
                     .animation(.easeOut(duration: 0.12), value: player.fxBypass)
                     bypassCard
-                    Text("Speed, Room and Vinyl Crackle work on streams; pitch and reverb need the album on this iPhone. Mix sets how much reverb, room and crackle you hear.")
+                    Text("Speed and Room work on streams; pitch and reverb need the album on this iPhone. Mix sets how much reverb and room you hear.")
                         .font(.footnote).foregroundStyle(p.muted2)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, Space.s2)
@@ -142,21 +141,6 @@ struct EffectsSheet: View {
                         readout: { "\(Int(($0 * 100).rounded())) %" },
                         spoken: { "\(Int(($0 * 100).rounded())) percent" })
                 .disabled(!roomActive)
-        }
-    }
-
-    private var crackleCard: some View {
-        FXCard {
-            FXHeader(title: "Vinyl Crackle", isOn: Binding(get: { player.vinylCrackle }, set: {
-                player.vinylCrackle = $0
-                Haptics.selection()
-            }))
-            FXDivider()
-            RulerSlider(title: "Level", value: $player.crackleLevel, range: 0...1, detent: 0, ticks: 21,
-                        majorEvery: 5, accessibilityStep: 0.05,
-                        readout: { "\(Int(($0 * 100).rounded())) %" },
-                        spoken: { "\(Int(($0 * 100).rounded())) percent" })
-                .disabled(!player.vinylCrackle)
         }
     }
 
@@ -300,7 +284,6 @@ struct EffectsSheet: View {
         player.pitch = 0
         player.reverbMix = 0
         player.roomEnabled = false
-        player.vinylCrackle = false
         player.fxMix = 1
         Haptics.selection()
     }
