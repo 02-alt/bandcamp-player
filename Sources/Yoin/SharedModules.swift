@@ -7,9 +7,9 @@ import Foundation
 // MARK: - Artist bios
 
 extension ArtistBioService {
-    /// CabinCore's bio lookup (Wikipedia → Genius) plus the iPhone's extra sources: the artist's
-    /// own Bandcamp band-page bio (pass any owned album's Bandcamp URL + the signed-in identity)
-    /// before Genius, and Last.fm (needs the user's API key) last.
+    /// CabinCore's bio lookup (Wikipedia via MusicBrainz) plus the iPhone's extra sources: the
+    /// artist's own Bandcamp band-page bio (pass any owned album's Bandcamp URL + the signed-in
+    /// identity), then Last.fm (needs the user's API key) last. Genius bios are retired.
     @MainActor
     static func bio(artist: String, ownedAlbumTitles: [String],
                     bandcampItemURL: String?, identity: String?) async -> ArtistBio? {

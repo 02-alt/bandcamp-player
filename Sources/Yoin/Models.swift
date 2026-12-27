@@ -342,7 +342,10 @@ enum LastFMClient {
         ]
         guard let url = comps.url else { return nil }
         var req = URLRequest(url: url); req.timeoutInterval = 8
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+        let result = try? await URLSession.shared.data(for: req)
+        // Offline / rate-limited: tell the bio lookup not to cache this as "no bio".
+        if CabinHTTP.isTransient(result?.1) { LookupHealth.current?.markFailed() }
+        guard let (data, resp) = result,
               (resp as? HTTPURLResponse)?.statusCode == 200,
               let decoded = try? JSONDecoder().decode(ArtistInfoResponse.self, from: data),
               let raw = (decoded.artist?.bio?.content ?? decoded.artist?.bio?.summary) else { return nil }

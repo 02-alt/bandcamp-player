@@ -141,10 +141,10 @@ enum CreditBackfill {
                         guard canWork else { break }
                         let key = t.title.lowercased()
                         if state.album(id: album.id)?.geniusCredits?[key] != nil { continue }
-                        if let c = await GeniusService.credits(artist: t.artist, title: t.title, album: album.title) {
-                            state.cacheGeniusCredits(albumID: album.id, key: key, credits: c)
-                        } else {
-                            state.cacheGeniusCredits(albumID: album.id, key: key, credits: [])   // "looked, none"
+                        switch await GeniusService.creditsLookup(artist: t.artist, title: t.title, album: album.title) {
+                        case .found(let c): state.cacheGeniusCredits(albumID: album.id, key: key, credits: c)
+                        case .none:         state.cacheGeniusCredits(albumID: album.id, key: key, credits: [])   // "looked, none"
+                        case .failed:       break   // offline / rate-limited: not cached, retried later
                         }
                         try? await Task.sleep(nanoseconds: 1_200_000_000)
                     }

@@ -653,7 +653,7 @@ struct NowPlayingInfoPanel: View {
     @State private var creditsKey = ""
 
     @State private var about: String?
-    @State private var aboutSource: String?   // "Bandcamp", "Wikipedia", "Genius" …
+    @State private var aboutSource: String?   // "Bandcamp", "Wikipedia", "Last.fm" …
     @State private var aboutLoading = false
     @State private var aboutKey = ""
 
@@ -765,7 +765,7 @@ struct NowPlayingInfoPanel: View {
         if !meta.isEmpty {
             Text(meta).scaledFont(12).foregroundStyle(p.muted)
         }
-        // The album's presentation text — Bandcamp notes, else the artist's Wikipedia/Genius blurb.
+        // The album's presentation text — Bandcamp notes, else the artist's Wikipedia blurb.
         if let about, !about.isEmpty {
             Text(about).scaledFont(13).foregroundStyle(p.text.opacity(0.9))
                 .fixedSize(horizontal: false, vertical: true)
@@ -850,7 +850,7 @@ struct NowPlayingInfoPanel: View {
            !text.isEmpty {
             about = text; aboutSource = "Bandcamp"
         }
-        // 2. Fallback — the artist's Wikipedia/Genius description, so there's always context above
+        // 2. Fallback — the artist's Wikipedia description, so there's always context above
         //    the tracklist even when Bandcamp has no album notes.
         if (about ?? "").isEmpty {
             let owned = state.albums.filter { $0.artist == album.artist }.map(\.title)
@@ -883,8 +883,16 @@ struct NowPlayingInfoPanel: View {
            !saved.isEmpty {
             credits = saved
         } else {
-            let c = await GeniusService.credits(artist: artist, title: title, album: album.title) ?? []
-            if let id = player.current?.albumID { state.cacheGeniusCredits(albumID: id, key: songKey, credits: c) }
+            let lookup = await GeniusService.creditsLookup(artist: artist, title: title, album: album.title)
+            var c: [GeniusCredit] = []
+            switch lookup {
+            case .found(let found): c = found
+            case .none, .failed: break
+            }
+            // A failed lookup (no token, offline) isn't saved as "none", so it's retried next time.
+            if case .failed = lookup {} else if let id = player.current?.albumID {
+                state.cacheGeniusCredits(albumID: id, key: songKey, credits: c)
+            }
             credits = c
         }
         creditsLoading = false

@@ -1,7 +1,7 @@
 #if os(iOS)
 import SwiftUI
 
-/// Artist page: a round hero, the artist's origin + bio (Wikipedia via MusicBrainz, then Genius /
+/// Artist page: a round hero, the artist's origin + bio (Wikipedia via MusicBrainz, then their
 /// Bandcamp band page), the albums you own by them, and — when you own nothing — their Bandcamp
 /// discography so you can preview & buy. Always pushed on a navigation stack: on the tab's stack
 /// by `RootView_iOS` (`state.openedArtist` — Now Playing, credit, wishlist and friend album
