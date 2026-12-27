@@ -502,7 +502,11 @@ final class AppState: ObservableObject {
         case .title:
             return list.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
         case .year:
-            return list.sorted { $0.year > $1.year }   // newest first
+            // Newest release first; within a year, newest added first, so imports interleave with
+            // Bandcamp purchases instead of always trailing them (the stored order puts imports last).
+            return Album.sortedByDateAdded(list).enumerated().sorted {
+                $0.element.year != $1.element.year ? $0.element.year > $1.element.year : $0.offset < $1.offset
+            }.map(\.element)
         }
     }
 
