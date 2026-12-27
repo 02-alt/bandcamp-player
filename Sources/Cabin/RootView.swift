@@ -186,6 +186,11 @@ struct RootView: View {
                 WhatsNewView { state.showWhatsNew = false }
                     .environment(\.palette, p)
             }
+            .sheet(item: $state.fixMatchRequest) { r in
+                FixMatchSheet(albumID: r.id)
+                    .environment(\.palette, p)
+                    .environmentObject(state)
+            }
             .sheet(isPresented: $transferHost.pushSheetOpen) {
                 TransferPushSheet(host: transferHost, album: { id in state.albums.first { $0.id == id } },
                                   playlist: { id in state.playlists.first { $0.id == id } })

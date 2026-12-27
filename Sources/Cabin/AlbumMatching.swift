@@ -33,6 +33,9 @@ struct MatchJob: Sendable {
     }
 }
 
+/// Opens the Fix Match sheet (presented from RootView) for one album.
+struct FixMatchRequest: Identifiable, Equatable { let id: UUID }
+
 extension AppState {
 
     func matchJob(for album: Album) -> MatchJob {
@@ -48,6 +51,13 @@ extension AppState {
                         knownTrackCount: count, knownDuration: duration,
                         year: AlbumFingerprint.year(from: album.year), ids: album.matchIDs ?? AlbumIdentifiers())
     }
+
+    /// The album's own fingerprint, for scoring Fix Match results.
+    func matchFingerprint(for album: Album) async -> AlbumFingerprint {
+        await matchJob(for: album).fingerprint()
+    }
+
+    func openFixMatch(_ albumID: UUID) { fixMatchRequest = FixMatchRequest(id: albumID) }
 
     // MARK: Tags
 
@@ -149,5 +159,11 @@ extension MetadataService {
             meta.discogsReleaseID = d.discogsReleaseID
         }
         return meta
+    }
+
+    /// Discogs search hits for the Fix Match sheet (only with the user's token).
+    func discogsCandidates(_ query: String) async -> [MatchCandidate] {
+        guard token != nil else { return [] }
+        return await candidates(query: query).filter { $0.source == .discogs }
     }
 }

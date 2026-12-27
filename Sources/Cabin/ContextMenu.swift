@@ -126,8 +126,12 @@ func albumMenuItems(for album: Album, state: AppState, player: PlayerEngine,
 
     // Manage — the rarely-used maintenance actions, tucked into a flyout to keep the menu short.
     var manage = manageExtras
+    manage.append(AppMenuItem(title: "Fix Match…", systemImage: "magnifyingglass") { state.openFixMatch(album.id) })
     if album.canResetToOriginal {
         manage.append(AppMenuItem(title: "Reset to Original", systemImage: "arrow.uturn.backward") { state.resetToOriginal(albumID: album.id) })
+    }
+    if album.canResetToFileTags {
+        manage.append(AppMenuItem(title: "Reset to File Tags", systemImage: "arrow.uturn.backward") { state.resetToFileTags(albumID: album.id) })
     }
     if album.source == .local && (album.hasLocalFiles || album.url != nil) {
         manage.append(AppMenuItem(title: "Re-scan Artwork", systemImage: "photo") { state.rescanArtwork([album.id]) })

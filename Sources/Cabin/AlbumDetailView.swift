@@ -304,6 +304,14 @@ struct AlbumDetailView: View {
                         Pill(text: "Pre-order · Out \(pre.shortDate)", filled: true)
                             .help("Out \(pre.countdown) — \(pre.releasedCount) of \(pre.tracks.count) tracks are available now")
                     }
+                    if live.needsMatch == true {
+                        Button { state.openFixMatch(live.id) } label: { Pill(text: "Needs match") }
+                            .buttonStyle(.plain)
+                            .modifier(LinkCursor())
+                            .help("Cabin couldn\u{2019}t tell which release this is, so it kept your file tags. Click to pick it.")
+                            .accessibilityLabel("Needs match")
+                            .accessibilityHint("Opens Fix Match")
+                    }
                 }.padding(.top, 2)
 
                 let owners = state.owners(of: live)
