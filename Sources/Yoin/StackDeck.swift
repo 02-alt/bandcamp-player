@@ -655,6 +655,16 @@ enum SleeveTone {
         else if let u = album.artworkURL { img = await ArtworkCache.remote(u) }
         else { img = nil }
         guard let cg = img?.cgImage else { return nil }
+        // Scaling the cover down to sample it runs off the main thread (it's a full-size draw).
+        guard let (r, g, b, lum) = await Task.detached(priority: .userInitiated, operation: { topEdge(of: cg) }).value
+        else { return nil }
+        let tone = Tone(color: Color(.sRGB, red: r, green: g, blue: b, opacity: 1), light: lum > 0.18)
+        cache[album.id] = tone
+        return tone
+    }
+
+    /// The average colour of a cover's top edge, and its luminance.
+    nonisolated private static func topEdge(of cg: CGImage) -> (Double, Double, Double, Double)? {
         let n = 16
         var buf = [UInt8](repeating: 0, count: n * n * 4)
         guard let ctx = CGContext(data: &buf, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
@@ -671,9 +681,7 @@ enum SleeveTone {
         r /= k; g /= k; b /= k
         let lin = { (c: Double) in c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
         let lum = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
-        let tone = Tone(color: Color(.sRGB, red: r, green: g, blue: b, opacity: 1), light: lum > 0.18)
-        cache[album.id] = tone
-        return tone
+        return (r, g, b, lum)
     }
 }
 
