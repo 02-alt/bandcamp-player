@@ -928,8 +928,7 @@ struct AlbumDetailView: View {
         }
     }
 
-    /// A quiet footer stat: how many times you've played this album, with a record-collector
-    /// "condition" grade derived from that play count (mirrors the turntable's vinyl wear).
+    /// A quiet footer stat: how many times you've played this album, and how long it runs.
     private var playedStat: some View {
         let plays = state.playCount(for: album)
         return VStack(alignment: .leading, spacing: Space.s2) {
@@ -955,7 +954,7 @@ struct AlbumDetailView: View {
                 Image(systemName: "play.circle").font(.uiCallout).foregroundStyle(p.muted2)
                 Text(plays == 0
                      ? "Not played yet"
-                     : "Played \(plays) time\(plays == 1 ? "" : "s") · \(condition(VinylPatina.wear(forCount: plays)))")
+                     : "Played \(plays) time\(plays == 1 ? "" : "s")")
                     .font(.uiCallout).foregroundStyle(p.muted)
                 if let total = totalDuration {
                     Text("·").font(.uiCallout).foregroundStyle(p.muted2)
@@ -966,17 +965,6 @@ struct AlbumDetailView: View {
             }
         }
         .padding(.top, Space.s5)
-    }
-
-    /// Record-collector condition grades from play-count wear.
-    private func condition(_ wear: Double) -> String {
-        switch wear {
-        case ..<0.05: "Mint"
-        case ..<0.25: "Near Mint"
-        case ..<0.55: "Very Good"
-        case ..<0.8:  "Well-played"
-        default:      "Well-loved"
-        }
     }
 
     /// "via Wikipedia" credit under a fetched description; opens the source.

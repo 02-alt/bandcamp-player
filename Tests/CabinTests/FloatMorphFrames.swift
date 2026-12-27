@@ -36,7 +36,7 @@ import UniformTypeIdentifiers
         let title = AnyView(Text("Things Behind the Sun — Nick Drake").font(.system(size: 13, weight: .semibold)).foregroundStyle(p.text).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading))
         let stage = FloatStage(
             m: m, h: 0, g: g, canExpand: true,
-            disc: AnyView(Circle().fill(LinearGradient(colors: [Color(white: 0.55), Color(white: 0.25)], startPoint: .top, endPoint: .bottom)).frame(width: 48, height: 48)),
+            art: AnyView(RoundedRectangle(cornerRadius: 5).fill(LinearGradient(colors: [Color(white: 0.55), Color(white: 0.25)], startPoint: .top, endPoint: .bottom)).frame(width: 48, height: 48)),
             title: title, smallTitle: title,
             artist: AnyView(Text("Nick Drake").font(.system(size: 11)).foregroundStyle(p.muted).lineLimit(1)),
             time: AnyView(Text("1:42 / 3:56").font(.system(size: 11).monospacedDigit()).foregroundStyle(p.muted)),

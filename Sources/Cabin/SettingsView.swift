@@ -26,7 +26,6 @@ struct SettingsView: View {
     @AppStorage("ambientTheming") private var ambientTheming = true
     @AppStorage("offlineMode") private var offlineMode = false
     @AppStorage("menuBarPlayer") private var menuBarPlayer = true
-    @AppStorage("listeningMarks") private var listeningMarks = true
     @AppStorage("lyricsEnabled") private var lyricsEnabled = true
     @AppStorage("crateArrows") private var crateArrows = false
     @AppStorage("tripBudget") private var tripBudget = 40
@@ -143,11 +142,6 @@ struct SettingsView: View {
                             }
                         }
                     }
-                    if state.crateStyle == .ring {
-                        Divider().overlay(p.edgeSoft)
-                        toggleRow("Listening marks", isOn: $listeningMarks)
-                        note("Sleeves you play a lot slowly wear a ring where the record presses against them: a few scuffs along the bottom at first, a full worn ring after many plays.")
-                    }
                 }
 
                     }   // end General
@@ -221,16 +215,6 @@ struct SettingsView: View {
                     }
                 }
 
-                // Mini player
-                card("Mini player", icon: "pip") {
-                    row("Style") {
-                        HStack(spacing: 6) {
-                            ForEach(MiniPlayerStyle.allCases) { s in miniStyleButton(s) }
-                        }
-                    }
-                    note("Cover = full-art card. Turntable = a spinning vinyl with the info beside it. Open it with the mini-player button in the player bar.")
-                }
-
                 // Equalizer
                 card("Equalizer", icon: "slider.vertical.3") {
                     toggleRow("Equalizer", isOn: $player.eqEnabled)
@@ -259,9 +243,9 @@ struct SettingsView: View {
                     note("Drag a band to fine-tune (saved as Custom). Auto follows each album's genre; off leaves the audio untouched. The full Equalizer, with presets you can hear first, is in the player's right-click menu › Equalizer.")
                 }
 
-                // Room & vinyl DSP
-                card("Room & vinyl", icon: "speaker.wave.2.bubble") {
-                    toggleRow("Room & vinyl effects", isOn: $player.roomEnabled)
+                // Room DSP
+                card("Room", icon: "speaker.wave.2.bubble") {
+                    toggleRow("Room effects", isOn: $player.roomEnabled)
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
                             ForEach(Room.presets) { roomPresetButton($0.name) }
@@ -279,9 +263,6 @@ struct SettingsView: View {
                         .accessibilityLabel("Room effect amount")
                         .opacity(roomOn ? 1 : 0.45).disabled(!roomOn)
                     note("“Tube Warmth” adds analog saturation, “Old Radio” squeezes the music through a small speaker, “Through a Wall” makes it come from the next apartment. Amount sets the strength. They stack on top of the EQ.")
-                    Divider().overlay(p.edgeSoft)
-                    toggleRow("Vinyl crackle", isOn: $player.vinylCrackle)
-                    note("A faint recording of a record’s surface under everything you play. It works on its own or with the effects above.")
                 }
 
                 // Menu bar
@@ -293,7 +274,7 @@ struct SettingsView: View {
                 // Lyrics
                 card("Lyrics", icon: "quote.bubble") {
                     toggleRow("Time-synced lyrics", isOn: $lyricsEnabled)
-                    note("Fetches synced lyrics from LRCLIB and shows a scrolling, tap-to-seek panel on Now Playing (tap the quote icon). Only time-synced lyrics are fetched; plain lyrics you import yourself are shown unsynced. Tracks without lyrics keep the disc.")
+                    note("Fetches synced lyrics from LRCLIB and shows a scrolling, tap-to-seek panel on Now Playing (tap the quote icon). Only time-synced lyrics are fetched; plain lyrics you import yourself are shown unsynced.")
                 }
 
                     }   // end Playback
@@ -1176,18 +1157,6 @@ struct SettingsView: View {
         .disabled(player.djMode)
         .help(player.djMode ? "Turn DJ mode off to use transitions" : "")
         .accessibilityLabel("Transitions: \(m.label)")
-        .accessibilityAddTraits(on ? [.isSelected] : [])
-    }
-
-    private func miniStyleButton(_ s: MiniPlayerStyle) -> some View {
-        let on = state.miniPlayerStyle == s
-        return Button {
-            state.miniPlayerStyle = s
-        } label: {
-            Text(s.label).font(.uiCallout.weight(.semibold))
-        }
-        .modifier(GlassButton(prominent: on))
-        .accessibilityLabel(s.label)
         .accessibilityAddTraits(on ? [.isSelected] : [])
     }
 

@@ -1,5 +1,4 @@
 import SwiftUI
-import CoreImage
 import CabinCore
 
 /// "Ring" cover carousel: covers stand on the inside of one big cylinder and are all
@@ -13,8 +12,6 @@ struct RingDeck: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// Settings › Cover carousel › Listening marks: ring wear on well-played sleeves.
-    @AppStorage("listeningMarks") private var listeningMarks = true
 
     // Cylinder, in units of the card width W (after myplastic.app's cover row: R 900, Z 540,
     // perspective 1100 at W 250).
@@ -41,14 +38,6 @@ struct RingDeck: View {
 
     private var playingID: UUID? { player.playingAlbumID(fallback: state.nowPlayingAlbumID) }
 
-    /// QA hook: CABIN_RING_WEAR=0…1 gives every sleeve that much ring wear (screenshots).
-    static let qaWear = ProcessInfo.processInfo.environment["CABIN_RING_WEAR"].flatMap(Double.init)
-
-    /// A sleeve's ring wear (0…1) from its play count, ignoring the Listening marks setting.
-    static func wear(_ album: Album, _ state: AppState) -> Double {
-        qaWear ?? VinylPatina.wear(forCount: state.playCount(forAlbum: album.id))
-    }
-
     var body: some View {
         GeometryReader { geo in
             // The row runs to the window's edges, past the screen's side padding (assumed
@@ -65,7 +54,7 @@ struct RingDeck: View {
                     let cards = layout(pos: pos, w: w, size: size, now: tl.date)
                     ZStack {
                         ForEach(cards) { c in
-                            sleeve(c, w: w, wear: listeningMarks ? Self.wear(c.album, state) : 0)
+                            sleeve(c, w: w)
                                 .projectionEffect(c.projection)
                                 // (0 while its cover is out on its way to, or back from, its album page.)
                                 .opacity(state.flights.lifted == c.album.id ? 0 : c.opacity)
@@ -109,13 +98,7 @@ struct RingDeck: View {
         // Right-click acts on the sleeve under the pointer, not always the centre one.
         .appContextMenu { albumMenuItems(for: albumUnderPointer() ?? state.current, state: state, player: player) }
         .onAppear(perform: appear)
-        .onAppear {
-            // The orbit overlay keeps the sleeves' ring wear while it flies them (read live, so a
-            // Settings change made while the Ring is up still applies).
-            CrateCoverSource.shared.register(coverOwner, wear: { [state] album in
-                Self.shownWear(album, state)
-            }) { coverQuads() }
-        }
+        .onAppear { CrateCoverSource.shared.register(coverOwner) { coverQuads() } }
         .onDisappear { CrateCoverSource.shared.unregister(coverOwner) }
         .onChange(of: state.front) { _, new in follow(front: new) }
         .onChange(of: ListKey(state.visibleAlbums)) { _, _ in jump() }
@@ -136,13 +119,8 @@ struct RingDeck: View {
         }
     }
 
-    /// `wear`, or none with Listening marks off — read live, for copies of the sleeves drawn elsewhere.
-    private static func shownWear(_ album: Album, _ state: AppState) -> Double {
-        UserDefaults.standard.object(forKey: "listeningMarks") as? Bool ?? true ? wear(album, state) : 0
-    }
-
-    private func sleeve(_ c: Card, w: CGFloat, wear: Double) -> some View {
-        SleeveFace(album: c.album, extrude: c.extrude, wear: wear)
+    private func sleeve(_ c: Card, w: CGFloat) -> some View {
+        SleeveFace(album: c.album, extrude: c.extrude)
             .frame(width: w, height: w)
             .shadow(color: .black.opacity(0.22), radius: w * 0.045, y: w * 0.025)
             // The playing record, wherever it sits on the row.
@@ -163,7 +141,7 @@ struct RingDeck: View {
         return layout(pos: pos, w: w, size: size).map { c in
             CoverQuad(album: c.album, corners: c.corners.map { CGPoint(x: $0.x + tl.x, y: $0.y + tl.y) },
                       depth: c.z, rank: abs(Double(c.id) - pos),
-                      sleeve: AnyView(sleeve(c, w: w, wear: Self.shownWear(c.album, state))), sleeveSide: w,
+                      sleeve: AnyView(sleeve(c, w: w)), sleeveSide: w,
                       corner: 2.5 / w)
         }
     }
@@ -502,14 +480,11 @@ struct Cam {
 // MARK: - Cardboard sleeve
 
 /// A record sleeve: the cover printed on matte board, with the board's thickness showing along
-/// the outer side, paper grain, a soft sheen, a worn lighter edge, and the ring a record wears
-/// into the sleeve over many plays.
+/// the outer side, paper grain, a soft sheen and a lighter folded edge.
 private struct SleeveFace: View {
     let album: Album
     /// Outer-edge width in face-local points (+ right side, − left side, 0 none).
     let extrude: CGFloat
-    /// Play-count wear 0…1 (VinylPatina.wear) — deepens the ring wear; 0 when Listening marks is off.
-    let wear: Double
 
     var body: some View {
         GeometryReader { geo in
@@ -546,7 +521,6 @@ private struct SleeveFace: View {
 
     private func face(_ w: CGFloat) -> some View {
         AlbumArt(album: album, corner: 2.5)
-            .overlay { ringWear(w) }
             .overlay {
                 // Matte board: grain + a broad, soft light falling from the top-left.
                 SleeveGrain.image.resizable(resizingMode: .tile)
@@ -561,171 +535,6 @@ private struct SleeveFace: View {
                     .blur(radius: 0.4)
             }
             .clipShape(RoundedRectangle(cornerRadius: 2.5))
-    }
-
-    private func ringWear(_ w: CGFloat) -> some View {
-        SleeveWearMarks(album: album, wear: wear, side: w)
-    }
-}
-
-/// Ring wear: the disc inside slowly marks the board — only on albums you've actually played
-/// a lot (none below ~8 plays). Records stand upright, so it starts as scuffs along the bottom
-/// and works its way round with plays: the print rubs off there (paler, greyer artwork, in
-/// the cover's own colours) and the disc pushes the board into a low plateau, catching the
-/// top-left light on its rim, its label and the spindle. Shared by the Ring's sleeves and the
-/// activity overlay's flying copies of them (CoverActivity.swift).
-struct SleeveWearMarks: View {
-    let album: Album
-    /// Play-count wear 0…1 (VinylPatina.wear).
-    let wear: Double
-    /// The sleeve's width.
-    let side: CGFloat
-
-    var body: some View {
-        let k = SleeveWear.strength(wear)
-        let w = side
-        if k > 0 {
-            let marks = SleeveWear.marks(strength: k, seed: Int(album.id.uuid.0))
-            ZStack {
-                // Ink loss, masked to the scuffed band.
-                AlbumArt(album: album, corner: 0)
-                    .saturation(0.15).brightness(0.16).contrast(0.72)
-                    .mask(marks.band.resizable())
-                    .opacity(min(1, k * 1.6))
-                // The plateau: a whisper of lift inside the disc.
-                LinearGradient(colors: [.white.opacity(0.4 * k), .black.opacity(0.35 * k)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
-                    .mask(Circle().padding(w * SleeveWear.discInset)
-                        .offset(y: w * SleeveWear.drop))
-                    .blendMode(.softLight)
-                // Rim, label and spindle relief.
-                marks.relief.resizable()
-            }
-            .allowsHitTesting(false)
-        }
-    }
-}
-
-/// Bakes the sleeve's ring-wear marks once per (strength step, album seed) into small images,
-/// so the Ring's per-frame redraw only composites them. Geometry is in sleeve-width units.
-@MainActor
-private enum SleeveWear {
-    static let px = 256
-    static let steps = 16
-    /// Disc edge inset and how far the disc has sagged toward the bottom of the sleeve.
-    static let discInset = 0.06, drop = 0.01
-
-    struct Marks { let band: Image; let relief: Image }
-    private struct Key: Hashable { let step: Int; let seed: Int }
-    private static var cache: [Key: Marks] = [:]
-    private static let ci = CIContext(options: [.cacheIntermediates: false])
-
-    /// 0 below ~8 plays (wear 0.2), 1 when fully worn.
-    static func strength(_ wear: Double) -> Double { max(0, min(1, (wear - 0.2) / 0.8)) }
-
-    static func marks(strength k: Double, seed: Int) -> Marks {
-        let key = Key(step: Int((k * Double(steps)).rounded()), seed: abs(seed % 4))
-        if let m = cache[key] { return m }
-        let m = Marks(band: band(Double(key.step) / Double(steps), seed: key.seed),
-                      relief: relief(Double(key.step) / Double(steps)))
-        cache[key] = m
-        return m
-    }
-
-    // MARK: Geometry (y down, angle π/2 = bottom)
-
-    private static let w = Double(px)
-    private static let sw = w * 0.03                          // band width
-    private static let R = w / 2 - w * 0.045 - sw / 2        // band centre radius
-    private static let C = CGPoint(x: w / 2, y: w / 2 + w * drop)
-
-    /// Records stand upright: the bottom of the ring takes the weight.
-    private static func gravity(_ a: Double) -> Double { pow((1 + sin(a)) / 2, 1.4) }
-    /// Fragments start at the bottom and spread both ways round as plays add up.
-    private static func grown(_ a: Double, _ k: Double) -> Double {
-        let d = abs(atan2(sin(a - .pi / 2), cos(a - .pi / 2)))
-        let reach = Double.pi * (0.15 + 1.05 * k)
-        return d < reach ? 1 : max(0, 1 - (d - reach) / 0.35)
-    }
-
-    /// A ring as short chords, each with its own width/alpha/colour.
-    private static func ring(_ c: CGContext, center: CGPoint, radius r: Double, steps n: Int = 240,
-                             _ style: (Double) -> (width: Double, alpha: Double)?, color: CGColor) {
-        c.setLineCap(.butt)
-        for i in 0..<n {
-            let a0 = Double(i) / Double(n) * 2 * .pi, a1 = (Double(i) + 1.15) / Double(n) * 2 * .pi
-            guard let s = style((a0 + a1) / 2), s.alpha > 0.002 else { continue }
-            c.setStrokeColor(color.copy(alpha: min(1, s.alpha)) ?? color)
-            c.setLineWidth(s.width)
-            c.move(to: CGPoint(x: center.x + r * cos(a0), y: center.y + r * sin(a0)))
-            c.addLine(to: CGPoint(x: center.x + r * cos(a1), y: center.y + r * sin(a1)))
-            c.strokePath()
-        }
-    }
-
-    private static func context(flipped: Bool = true) -> CGContext {
-        let c = CGContext(data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: 0,
-                          space: CGColorSpaceCreateDeviceRGB(),
-                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        if flipped { c.translateBy(x: 0, y: w); c.scaleBy(x: 1, y: -1) }   // y down
-        return c
-    }
-
-    private static func blurred(_ img: CGImage, _ sigma: Double) -> CGImage {
-        let out = CIImage(cgImage: img).clampedToExtent().applyingGaussianBlur(sigma: sigma)
-            .cropped(to: CGRect(x: 0, y: 0, width: px, height: px))
-        return ci.createCGImage(out, from: out.extent) ?? img
-    }
-
-    private static func image(_ cg: CGImage) -> Image { Image(decorative: cg, scale: 1) }
-
-    /// Where the print has rubbed off: a gravity-weighted band, broken up into scuffs.
-    private static func band(_ k: Double, seed: Int) -> Image {
-        let c = context()
-        ring(c, center: C, radius: R, { a in
-            let g = gravity(a)
-            return (sw * 1.25 * (0.5 + 1.1 * g), grown(a, k) * (0.35 + 0.65 * g))
-        }, color: CGColor(gray: 1, alpha: 1))
-        let soft = blurred(c.makeImage()!, w * 0.006)
-        // Scuff: multiply by coarse noise (2px cells).
-        let n = px
-        let out = context(flipped: false)   // drawing an image into a flipped context would invert it
-        out.draw(soft, in: CGRect(x: 0, y: 0, width: n, height: n))
-        let bpr = out.bytesPerRow
-        let buf = out.data!.bindMemory(to: UInt8.self, capacity: n * bpr)
-        var s = UInt32(truncatingIfNeeded: 0x9E37_79B9 &+ seed &* 7919)
-        var cells = [UInt8](repeating: 0, count: (n / 2) * (n / 2))
-        for i in cells.indices { s = s &* 1_664_525 &+ 1_013_904_223; cells[i] = UInt8(s >> 24) }
-        for y in 0..<n { for x in 0..<n {
-            let v = UInt16(cells[(y / 2) * (n / 2) + x / 2]), i = y * bpr + x * 4
-            for ch in 0..<4 { buf[i + ch] = UInt8(UInt16(buf[i + ch]) * v / 255) }
-        } }
-        return image(out.makeImage()!)
-    }
-
-    /// The disc's raised outline: highlight up-left, shadow down-right, plus label and spindle.
-    private static func relief(_ k: Double) -> Image {
-        let c = context()
-        let lightAngle = -3 * Double.pi / 4
-        let lit = { (a: Double) in max(0, cos(a - lightAngle)) }, shd = { (a: Double) in max(0, -cos(a - lightAngle)) }
-        let o = w * 0.0045
-        let up = CGPoint(x: C.x - o, y: C.y - o), down = CGPoint(x: C.x + o, y: C.y + o)
-        let rim = R + sw * 0.55, label = R * 0.36
-        let white = CGColor(gray: 1, alpha: 1), black = CGColor(gray: 0, alpha: 1)
-        ring(c, center: up, radius: rim, { a in (w * 0.008, k * lit(a) * grown(a, k)) }, color: white)
-        ring(c, center: down, radius: rim, { a in (w * 0.009, k * shd(a) * grown(a, k)) }, color: black)
-        ring(c, center: up, radius: label, { a in (w * 0.006, k * 0.7 * lit(a)) }, color: white)
-        ring(c, center: down, radius: label, { a in (w * 0.006, k * 0.75 * shd(a)) }, color: black)
-        // Spindle bump.
-        let r = w * 0.018
-        let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [
-            CGColor(gray: 1, alpha: 0.22 * k), CGColor(gray: 1, alpha: 0.05 * k), CGColor(gray: 0, alpha: 0.16 * k),
-        ] as CFArray, locations: [0, 0.6, 1])!
-        c.saveGState()
-        c.addEllipse(in: CGRect(x: C.x - r, y: C.y - r, width: 2 * r, height: 2 * r)); c.clip()
-        c.drawRadialGradient(g, startCenter: up, startRadius: 0, endCenter: C, endRadius: r, options: [])
-        c.restoreGState()
-        return image(blurred(c.makeImage()!, w * 0.0025))
     }
 }
 

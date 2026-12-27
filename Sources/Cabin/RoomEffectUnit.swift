@@ -1,10 +1,10 @@
 import AVFoundation
 import CabinCore
 
-/// Hosts the EQ / room-and-vinyl DSP (`AudioEQ`) as an in-process audio unit, so the varispeed
+/// Hosts the EQ / room DSP (`AudioEQ`) as an in-process audio unit, so the varispeed
 /// (Slowed + Reverb) engine gets the same tone shaping the AVPlayer path applies through its
 /// `MTAudioProcessingTap`. Without this, engaging Slowed + Reverb on a downloaded track silently
-/// dropped the Room & vinyl effects and the EQ.
+/// dropped the Room effects and the EQ.
 ///
 /// Registered once as an in-process v3 component; `AVAudioUnitEffect(audioComponentDescription:)`
 /// then instantiates it synchronously, so it can sit in the chain from the engine's init.
@@ -18,7 +18,7 @@ final class RoomEffectAU: AUAudioUnit {
     /// Register the subclass with the system (idempotent — run before the first instantiation).
     static let register: Void = {
         AUAudioUnit.registerSubclass(RoomEffectAU.self, as: componentDescription,
-                                     name: "Cabin: Room & vinyl", version: 1)
+                                     name: "Cabin: Room", version: 1)
     }()
 
     /// The DSP. Push gains / room / amount here exactly as for the AVPlayer taps.

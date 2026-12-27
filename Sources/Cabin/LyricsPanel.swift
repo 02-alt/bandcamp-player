@@ -1,9 +1,9 @@
 import SwiftUI
 import CabinCore
 
-/// Scrolling time-synced lyrics, shown in place of the hero disc on Now Playing. The line for the
+/// Scrolling time-synced lyrics, shown on Now Playing. The line for the
 /// current playback position is bolded and kept centred; tapping any line seeks to it. Driven by
-/// `PlaybackClock.time`, so it re-highlights at the clock's tick rate without touching the disc.
+/// `PlaybackClock.time`, so it re-highlights at the clock’s tick rate without re-rendering the page.
 /// Untimed (imported plain) lyrics read as a static column instead: evenly lit, stanza gaps, no seek.
 struct LyricsPanel: View {
     let lyrics: SyncedLyrics
