@@ -26,8 +26,15 @@ enum WhatsNew {
     static let releaseName: String? = "Yukon"
     /// "Cabin Yukon" — the app and its release name.
     static var releaseTitle: String { "Cabin" + (releaseName.map { " \($0)" } ?? "") }
+    /// A quiet line under "Cabin Yukon" naming this particular update (release notes + About).
+    /// nil for none.
+    static let releaseSubtitle: String? = "New Year update"
 
     private static let lastSeenKey = "lastSeenWhatsNewVersion"
+
+    /// True when this launch is the first on a new build for someone who already had Cabin (not a
+    /// fresh install). Set by `shouldAutoShow()`, so read it after that runs.
+    @MainActor private(set) static var launchedAfterUpdate = false
 
     /// What the seen-marker records: version and build, so a build-only update shows its notes.
     private static var marker: String? {
@@ -68,11 +75,12 @@ enum WhatsNew {
 
     /// True when these notes haven't been seen on this build yet — and advances the marker so
     /// the next call returns false. A fresh install records the version silently (returns false).
-    static func shouldAutoShow() -> Bool {
+    @MainActor static func shouldAutoShow() -> Bool {
         guard let marker else { return false }   // dev build — nothing to show
         let defaults = UserDefaults.standard
         let last = defaults.string(forKey: lastSeenKey)
         defaults.set(marker, forKey: lastSeenKey)   // advance the marker either way
+        launchedAfterUpdate = last != nil && last != marker
         // nil marker = fresh install (skip); same build = already seen; empty notes = nothing.
         // (Build 10 stored the bare version, "1.12.26", so it differs and build 11 shows once.)
         guard let last, last != marker, !items.isEmpty else { return false }
@@ -105,6 +113,9 @@ struct WhatsNewView: View {
                         .foregroundStyle(p.text)
                         .lineLimit(1).minimumScaleFactor(0.6)
                         .accessibilityAddTraits(.isHeader)
+                    if let sub = WhatsNew.releaseSubtitle {
+                        Text(sub).font(.uiTitle3).foregroundStyle(.secondary)
+                    }
                     if let v = WhatsNew.version {
                         Text("Version \(v)").font(.uiSubheadline).foregroundStyle(p.muted2)
                     }
@@ -155,5 +166,65 @@ struct WhatsNewView: View {
         }
         .scrollEdgeEffectStyle(.soft, for: .bottom)
         .presentationBackground(p.page)
+    }
+}
+
+
+// MARK: - New Year welcome
+
+/// A one-time "Happy 2027" note for people who updated to the New Year build. Shown once, on the
+/// first launch after updating, before the release notes; never on a fresh install (a new player
+/// gets onboarding, not a thank-you for listening). Delete this block for the next release.
+enum NewYearWelcome {
+    static let title = "Happy 2027"
+    static let message = "Thank you for listening with Cabin. I hope 2027 is a great year for you, and for Cabin: a lot is coming."
+
+    /// Records the version + build it was first shown on, so it shows once and never again.
+    private static let seenKey = "newYearWelcomeSeenVersion"
+
+    /// True on the first launch of this build after an update — and marks it seen either way, so
+    /// a fresh install never gets it later either. Call after `WhatsNew.shouldAutoShow()`.
+    @MainActor static func shouldAutoShow() -> Bool {
+        guard let version = WhatsNew.version else { return false }   // dev build
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+        let defaults = UserDefaults.standard
+        guard defaults.string(forKey: seenKey) == nil else { return false }
+        defaults.set(build.map { "\(version) (\($0))" } ?? version, forKey: seenKey)
+        return WhatsNew.launchedAfterUpdate
+    }
+}
+
+/// A medium-detent sheet on the system's Liquid Glass: title, a short note, one Continue button.
+/// No custom motion — the system sheet animation already follows Reduce Motion.
+struct NewYearWelcomeView: View {
+    @Environment(\.palette) private var p
+    let onClose: () -> Void
+
+    var body: some View {
+        VStack(spacing: Space.s3) {
+            Spacer(minLength: 0)
+            Text(NewYearWelcome.title)
+                .font(.uiLargeTitle.weight(.bold))
+                .foregroundStyle(p.text)
+                .accessibilityAddTraits(.isHeader)
+            Text(NewYearWelcome.message)
+                .font(.uiBody).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 420)
+            Spacer(minLength: Space.s5)
+            Button(action: onClose) {
+                Text("Continue").font(.uiBody.weight(.semibold))
+                    .frame(maxWidth: 420)
+            }
+            .buttonStyle(.glassProminent).tint(p.accent).foregroundStyle(p.accentInk)
+            .controlSize(.large)
+            .keyboardShortcut(.defaultAction)
+        }
+        .padding(.horizontal, Space.s6)
+        .padding(.top, Space.s6)
+        .padding(.bottom, Space.s4)
+        .presentationDetents([.medium])
+        .presentationDragIndicator(.visible)
     }
 }

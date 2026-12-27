@@ -135,7 +135,12 @@ struct YoinApp: App {
                     if player.vinylCrackle { player.applyCrackle() }
                     // Pick up where you left off: last queue, paused at the saved moment.
                     state.restoreResumePoint(on: player)
-                    if WhatsNew.shouldAutoShow() { state.showWhatsNew = true }
+                    // After the New Year update, a one-time "Happy 2027" sheet comes first and hands
+                    // on to What's New when closed (RootView_iOS). The greeting check runs every
+                    // launch so a fresh install marks it seen without showing it.
+                    let notes = WhatsNew.shouldAutoShow()
+                    if NewYearWelcome.shouldAutoShow() { state.whatsNewAfterNewYear = notes; state.showNewYear = true }
+                    else if notes { state.showWhatsNew = true }
                     // Show last month's listening receipt once, at the start of a new month.
                     else if let m = MonthlyReceipt.shouldAutoShow() { state.receiptMonth = m }
                     // Pull imported songs the Mac uploaded to iCloud (+ register for push).
@@ -587,6 +592,9 @@ final class AppState: ObservableObject {
     enum SyncState: Equatable { case idle, syncing, done(Int), failed(String) }
     @Published var showLogin = false
     @Published var showWhatsNew = false
+    /// The one-time "Happy 2027" sheet, and whether What's New follows it when it closes.
+    @Published var showNewYear = false
+    var whatsNewAfterNewYear = false
     /// The month whose listening receipt is being shown (nil = hidden).
     @Published var receiptMonth: ReceiptMonth?
     /// Set to open the Recap screen on one month (from the monthly receipt); consumed by RecapView.
