@@ -669,7 +669,8 @@ struct AlbumMatchSheet: View {
         guard !q.isEmpty else { return }
         loading = true
         Task {
-            let found = await MetadataService().candidates(query: q)
+            let artist = state.albums.first { $0.id == albumID }.flatMap { state.seedQuery(for: $0).artist }
+            let found = await MetadataService().candidates(query: q, artist: artist)
             results = found
             loading = false
         }
