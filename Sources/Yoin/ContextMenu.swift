@@ -67,8 +67,12 @@ func albumMenuItems(for album: Album, state: AppState, player: PlayerEngine) -> 
     if album.canDownload {
         items.append(AppMenuItem(title: "Download in FLAC", systemImage: "arrow.down") { state.download(album) })
     }
+    items.append(AppMenuItem(title: "Fix match…", systemImage: "magnifyingglass") { state.openFixMatch(album.id) })
     if album.canResetToOriginal {
         items.append(AppMenuItem(title: "Reset to original", systemImage: "arrow.uturn.backward") { state.resetToOriginal(albumID: album.id) })
+    }
+    if album.canResetToFileTags {
+        items.append(AppMenuItem(title: "Reset to file tags", systemImage: "arrow.uturn.backward") { state.resetToFileTags(albumID: album.id) })
     }
     items.append(.divider())
     items.append(AppMenuItem(title: "Select", systemImage: "checkmark.circle") {

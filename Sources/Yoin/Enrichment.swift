@@ -1,24 +1,21 @@
 import SwiftUI
+import CabinCore
 
 /// Album metadata enrichment (covers, clean names, Tidal-style credits).
 extension AppState {
 
-    /// Auto-enrich an album after import. No-ops if it already has credits (unless forced).
+    /// Auto-match an album after import (or "Fetch credits"). Exact ids from the files first,
+    /// then a scored search; only an exact id or a confident score is applied, and only into
+    /// blanks. Otherwise an imported album is marked "Needs match". No-ops if it already has
+    /// credits (unless forced).
     func enrich(albumID: UUID, force: Bool = false) async {
         guard let album = self.album(id: albumID) else { return }
         if !force && album.enriched { return }
         if !force && !MetadataPrefs.autoEnrich { return }
-        let seed = seedQuery(for: album)
-        guard let meta = await MetadataService().enrich(artist: seed.artist, title: seed.title) else { return }
-        applyAutoMatch(meta, to: albumID)
-    }
-
-    /// Apply a candidate the user picked in the "wrong album?" sheet. Keeps the existing
-    /// cover — matching is for names/credits; the artwork only changes via Edit details.
-    func applyCandidate(_ c: MatchCandidate, to albumID: UUID) async {
-        guard let meta = await MetadataService().details(for: c) else { return }
-        let name = c.title.isEmpty ? "release" : c.title
-        applyMeta(meta, to: albumID, summary: "Matched \u{201C}\(name)\u{201D} · \(c.source.label)")
+        let outcome = await matchJob(for: album).run()
+        if await !applyOutcome(outcome, to: albumID), force {
+            showNotice("No sure match for \u{201C}\(album.title)\u{201D}. Use Fix Match to pick the release.")
+        }
     }
 
     /// Save a snapshot of the album's current metadata so a later change can be undone.
@@ -173,5 +170,67 @@ extension AppState {
             albums[i].artworkData = data
             persist()
         }
+    }
+}
+
+// MARK: - Matching v2: applying
+
+extension AppState {
+
+    /// Apply the matcher's decision. An exact or confident release goes through the auto path
+    /// (fill blanks, undoable). Anything else marks an imported album "Needs match".
+    /// Returns true when something was applied.
+    @discardableResult
+    func applyOutcome(_ outcome: AlbumMatchOutcome, to albumID: UUID) async -> Bool {
+        if outcome.shouldApply, let r = outcome.release, let meta = await MetadataService().details(for: r) {
+            applyAutoMatch(meta, to: albumID)
+            setNeedsMatch(false, albumID)
+            return true
+        }
+        if album(id: albumID)?.source == .local { setNeedsMatch(true, albumID) }
+        return false
+    }
+
+    private func setNeedsMatch(_ on: Bool, _ albumID: UUID) {
+        guard let i = albums.firstIndex(where: { $0.id == albumID }), (albums[i].needsMatch ?? false) != on else { return }
+        albums[i].needsMatch = on ? true : nil
+        persist()
+    }
+
+    /// What a Fix Match pick replaces.
+    struct MatchParts: OptionSet, Sendable {
+        let rawValue: Int
+        /// Title, artist and year.
+        static let name = MatchParts(rawValue: 1)
+        static let cover = MatchParts(rawValue: 2)
+        /// Credits, label, genre and the release ids (per-track credits follow the release).
+        static let credits = MatchParts(rawValue: 4)
+    }
+
+    /// The release the user picked in Fix Match. Replaces the chosen parts, records history.
+    func applyPick(_ meta: EnrichedMeta, source: String, parts: MatchParts, to albumID: UUID) {
+        guard let i = albums.firstIndex(where: { $0.id == albumID }), !parts.isEmpty else { return }
+        let name = meta.title.isEmpty ? "release" : meta.title
+        recordHistory("Matched \u{201C}\(name)\u{201D} · \(source)", forAlbumAt: i)
+        var a = albums[i]
+        if parts.contains(.name) {
+            if !meta.title.isEmpty { a.title = meta.title }
+            if !meta.artist.isEmpty { a.artist = meta.artist }
+            if !meta.year.isEmpty { a.year = meta.year }
+        }
+        if parts.contains(.credits) {
+            a.label = meta.label
+            if let g = meta.genre, !g.isEmpty { a.genre = g }
+            a.credits = meta.credits.isEmpty ? nil : meta.credits
+            a.discogsReleaseID = meta.discogsReleaseID
+            a.musicbrainzID = meta.musicbrainzID
+            a.trackCredits = nil   // cached for the previous release
+        }
+        let fetchCover = parts.contains(.cover) ? meta.artworkURL : nil
+        if let art = fetchCover { a.artworkURL = art; a.artworkData = nil }
+        a.needsMatch = nil
+        albums[i] = a
+        if let art = fetchCover { Task { await self.cacheCover(art, for: albumID) } }
+        persist()
     }
 }

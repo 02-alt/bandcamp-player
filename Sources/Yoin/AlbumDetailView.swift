@@ -311,6 +311,12 @@ struct AlbumDetailView: View {
                         HStack(spacing: Space.s2) {
                             if live.lossless { Pill(text: live.isDownloaded ? "FLAC · OFFLINE" : "LOSSLESS", filled: true) }
                             Pill(text: live.format)
+                            if live.needsMatch == true {
+                                Button { state.openFixMatch(live.id) } label: { Pill(text: "Needs match") }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("Needs match")
+                                    .accessibilityHint("Opens Fix Match")
+                            }
                         }.padding(.top, 2)
 
                         HStack(spacing: Space.s3) {
@@ -1016,9 +1022,15 @@ struct AlbumDetailView: View {
                 Menu {
                     Button { editShown = true } label: { Label("Edit details", systemImage: "pencil") }
                     Button { editCreditsShown = true } label: { Label("Album credits…", systemImage: "square.and.pencil") }
+                    Button { state.openFixMatch(live.id) } label: { Label("Fix match…", systemImage: "magnifyingglass") }
                     if live.canResetToOriginal {
                         Button { state.resetToOriginal(albumID: live.id) } label: {
                             Label("Reset to original", systemImage: "arrow.uturn.backward")
+                        }
+                    }
+                    if live.canResetToFileTags {
+                        Button { state.resetToFileTags(albumID: live.id) } label: {
+                            Label("Reset to file tags", systemImage: "arrow.uturn.backward")
                         }
                     }
                 } label: { Label("Manage", systemImage: "slider.horizontal.3") }
