@@ -16,6 +16,8 @@ struct PlaylistsView: View {
     @Environment(\.palette) private var p
     @Environment(\.pageMargin) private var pageMargin
     @Namespace private var albumNS
+    /// Set cards zoom into their set page (and the page back into its card).
+    @Namespace private var setZoomNS
 
     private var selected: Playlist? {
         state.playlists.first { $0.id == state.selectedPlaylistID } ?? state.playlists.first
@@ -69,6 +71,9 @@ struct PlaylistsView: View {
                         PlaylistDetail(playlist: pl)
                     }
                 }
+                // A set opens by zooming out of its card; Back and the swipe/pinch dismiss zoom it
+                // back in. Playlists keep the standard push.
+                .modifier(SetZoomTransition(id: isSetID(id) ? id : nil, ns: setZoomNS))
                 // Opening an album from a Set pushes it on top of this detail (not from the root,
                 // which would clash with this playlist destination and bounce to the list).
                 .albumDetailDestination(p, ns: albumNS)
@@ -231,6 +236,11 @@ struct PlaylistsView: View {
         }
         .task { await state.rebuildSmartPlaylistsIfStale() }
         .task(id: state.albums.count) { await state.refreshRadioSuggestions() }
+    }
+
+    /// Whether a playlist id is a set (or Liked Albums): those open with the zoom.
+    private func isSetID(_ id: UUID) -> Bool {
+        id == AppState.likedAlbumsID || state.playlists.contains { $0.id == id && $0.kind == .set }
     }
 
     private func railHeader(_ title: String) -> some View { railHeader(title) { EmptyView() } }
@@ -434,6 +444,10 @@ struct PlaylistsView: View {
                 }
             }
             .buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0))
+            // The card the set page zooms out of (corners matched, so the morph keeps its shape).
+            .matchedTransitionSource(id: pl.id, in: setZoomNS) { src in
+                src.clipShape(RoundedRectangle(cornerRadius: CoverGrid.corner, style: .continuous))
+            }
             .accessibilityLabel("\(pl.name), \(pl.itemCountLabel)")
             .overlay(alignment: .bottomTrailing) {
                 if !pl.isEmpty { playBubble(dark: true) { play(pl) }.padding(Space.s2) }
@@ -2151,6 +2165,24 @@ final class SetOpenBench: NSObject {
             let line = String(format: "[setbench] %@: %d frames, %d hitches, %d missed, worst %.1f ms, interval %.1f ms [%@]",
                               label, frames, hitches, missed, worst * 1000, expected * 1000, marks.joined(separator: " "))
             NSLog("%@", line)
+        }
+    }
+}
+#endif
+
+#if os(iOS)
+/// The set page's zoom out of its card (`id` = the set), or the standard push (`nil`).
+/// QA: CABIN_SET_PUSH=1 keeps the standard push for sets too (to compare frame pacing).
+private struct SetZoomTransition: ViewModifier {
+    let id: UUID?
+    let ns: Namespace.ID
+    private static let forcePush = ProcessInfo.processInfo.environment["CABIN_SET_PUSH"] != nil
+
+    func body(content: Content) -> some View {
+        if let id, !Self.forcePush {
+            content.navigationTransition(.zoom(sourceID: id, in: ns))
+        } else {
+            content
         }
     }
 }
