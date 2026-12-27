@@ -137,25 +137,21 @@ struct OnYourMacSection: View {
 /// "On your Mac" in the Profile list: its permanent home. A standard navigation row: the Mac's
 /// symbol and "On your Mac", with the Mac (or what's happening) as the value.
 struct OnYourMacProfileRow: View {
+    /// Pushes the page (`ProfileTab` owns the destination). A plain Button: a NavigationLink with a
+    /// simultaneous tap gesture in a Form row never fired on iOS 26 (the gesture took the tap).
+    var open: () -> Void
     @ObservedObject var transfer = MacTransfer.shared
     @ObservedObject private var downloads = MacDownloads.shared
-    @Environment(\.palette) private var p
 
     var body: some View {
-        NavigationLink {
-            OnYourMacPage()
-        } label: {
-            LabeledContent {
-                if let value { Text(value).foregroundStyle(p.muted).lineLimit(1).contentTransition(.opacity) }
-            } label: {
-                Label("On your Mac", systemImage: transfer.mac.map { MacSymbol.name(for: $0.name) } ?? "laptopcomputer")
-                    .settingsIcon()
-            }
-            .animation(.easeOut(duration: 0.2), value: value)
-        }
-        .simultaneousGesture(TapGesture().onEnded {
+        Button {
             OnYourMacMovedTip().invalidate(reason: .actionPerformed)
-        })
+            open()
+        } label: {
+            ProfileLinkRow("On your Mac", systemImage: transfer.mac.map { MacSymbol.name(for: $0.name) } ?? "laptopcomputer",
+                           value: value)
+                .animation(.easeOut(duration: 0.2), value: value)
+        }
         .accessibilityHint("Opens your Mac’s library")
     }
 
