@@ -34,6 +34,7 @@ struct SettingsView: View {
     @AppStorage("cabin.statsSync") private var statsSync = true
     @AppStorage(TransferHost.enabledKey) private var transferSharing = false
     @AppStorage(TransferHost.keepInMenuBarKey) private var keepInMenuBar = true
+    @AppStorage(TransferHost.saveSpaceKey) private var transferSaveSpace = false
     @ObservedObject private var transferHost = TransferHost.shared
     @State private var showPairSheet = false
     @State private var deviceToRemove: TrustedDevice?
@@ -605,7 +606,7 @@ struct SettingsView: View {
         card("Wi-Fi", icon: "wifi") {
             toggleRow("Share library with iPhone", isOn: $transferSharing)
             note(transferStatusNote)
-            if transferSharing, !transferHost.connected.isEmpty || !transferHost.sending.isEmpty {
+            if !transferHost.connected.isEmpty || !transferHost.batches.isEmpty {
                 Divider().overlay(p.edgeSoft)
                 ForEach(transferHost.connected) { d in
                     row(d.name) {
@@ -613,15 +614,18 @@ struct SettingsView: View {
                             .font(.uiSubheadline).foregroundStyle(p.muted2)
                     }
                 }
-                ForEach(transferHost.sending) { s in
-                    HStack(spacing: Space.s2) {
-                        ProgressView().controlSize(.small)
-                        Text("Sending \u{201C}\(transferHost.title(of: s.albumID))\u{201D}")
-                            .font(.uiSubheadline).foregroundStyle(p.muted)
-                        Spacer()
-                    }
+                ForEach(transferHost.batches) { batch in
+                    TransferBatchRows(batch: batch, album: transferHost.album, fileCount: transferHost.fileCount(of:))
                 }
             }
+        }
+
+        card("Format", icon: "waveform") {
+            toggleRow("Save space on iPhone", isOn: $transferSaveSpace)
+            note(transferSaveSpace
+                 ? "Lossless albums go as AAC 256 kbps, about a fifth of the size. MP3 and AAC files go as they are."
+                 : "Albums go as they are. WAV and AIFF go as Apple Lossless: the same sound, about half the size.")
+            note("Your files on this Mac aren't changed. Converted copies are kept in a cache, so sending again is quick.")
         }
 
         card("Trusted devices", icon: "checkmark.shield") {

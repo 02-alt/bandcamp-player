@@ -13,20 +13,40 @@ actor AppTransferLibrary: TransferLibrary {
     nonisolated let hashes: FileHashCache
     private let device: TransferDevice
     private let snapshot: @MainActor @Sendable () -> Unchecked<([Album], [Playlist])>
+    private let transcoder: TransferTranscoder
     private var files: [UUID: [URL]] = [:]
     private var covers: [UUID: Data] = [:]
 
-    init(device: TransferDevice, hashes: FileHashCache,
+    init(device: TransferDevice, hashes: FileHashCache, transcoder: TransferTranscoder = .shared,
          snapshot: @escaping @MainActor @Sendable () -> Unchecked<([Album], [Playlist])>) {
         self.device = device
         self.hashes = hashes
+        self.transcoder = transcoder
         self.snapshot = snapshot
     }
 
     func manifest() async throws -> LibraryManifest {
         let (albums, playlists) = await refresh()
-        return LibraryManifestBuilder(hashes: hashes, hashing: .ifCached)
+        var m = LibraryManifestBuilder(hashes: hashes, hashing: .ifCached)
             .manifest(device: device, albums: albums, playlists: playlists).manifest
+        m.options = TransferHost.currentOptions
+        return m
+    }
+
+    /// Originals as they are; conversions only from lossless sources (the rule in
+    /// `FileEntry.encoding(for:)`), made and cached by the transcoder.
+    func file(album: UUID, index: Int, encoding: TransferEncoding) async throws -> URL? {
+        guard let url = await fileURL(album: album, index: index) else { return nil }
+        guard encoding != .original else { return url }
+        let format = AudioFormat(fileExtension: url.pathExtension)
+        guard format.isLossless, encoding == .aac256 || format.isUncompressed else {
+            throw TransferFailure(code: .unsupportedEncoding, message: "\(url.pathExtension.uppercased()) isn't converted.")
+        }
+        do {
+            return try await transcoder.converted(url, to: encoding)
+        } catch {
+            throw TransferFailure(code: .internalError, message: "Couldn't convert \(url.lastPathComponent): \(error.localizedDescription)")
+        }
     }
 
     func fileURL(album: UUID, index: Int) async -> URL? {
