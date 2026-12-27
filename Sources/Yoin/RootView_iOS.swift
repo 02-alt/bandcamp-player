@@ -62,6 +62,8 @@ struct RootView_iOS: View {
         .modifier(QATypeSize())
         // "Received": albums from the Mac, once the whole batch is in.
         .modifier(ReceivedPresenter(p: p))
+        // "Receiving from Mac…" while an offer from the Mac comes in.
+        .modifier(MacPushBanner(p: p))
         .sheet(isPresented: $state.queueOpen) {
             QueueView().environment(\.palette, p)
         }

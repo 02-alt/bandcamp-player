@@ -128,6 +128,7 @@ final class MacTransfer: ObservableObject {
         session = .idle
         sessionMacID = nil
         resetLibrary()
+        MacPush.shared.sync(macs: [])
     }
 
     private func resetLibrary() {
@@ -215,7 +216,9 @@ final class MacTransfer: ObservableObject {
         session = .connecting
         do {
             switch try await service.connect(to: mac) {
-            case .trusted: session = .connected
+            case .trusted:
+                session = .connected
+                MacPush.shared.sync(macs: macs)   // just paired: receive pushes too
             case .needsCode: session = .needsCode
             }
         } catch {
@@ -259,6 +262,8 @@ final class MacTransfer: ObservableObject {
         var seen = Set<UUID>()
         let unique = found.filter { seen.insert($0.id).inserted }.sorted { $0.name < $1.name }
         if unique != macs { macs = unique }
+        // "Send to iPhone": keep a push connection to the trusted Mac in sight.
+        MacPush.shared.sync(macs: unique)
         // The Mac went away (asleep, Cabin quit): the next one found starts a new session.
         if let id = sessionMacID, !unique.contains(where: { $0.id == id }) {
             sessionMacID = nil

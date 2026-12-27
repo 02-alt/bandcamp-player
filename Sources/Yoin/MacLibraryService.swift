@@ -40,7 +40,35 @@ protocol MacLibraryService: AnyObject, Sendable {
     /// Cancelling the task stops it and keeps the partials.
     func download(_ album: UUID, from mac: NearbyMac, into folder: URL,
                   progress: @escaping @Sendable (_ received: Int64, _ total: Int64) -> Void) async throws -> MacDownload
+
+    // MARK: Push ("Send to iPhone" on the Mac)
+
+    /// Whether this phone holds a key for the Mac (same Apple Account, or paired by code), so it
+    /// can open a push connection without asking for a code.
+    func isTrusted(_ mac: NearbyMac) -> Bool
+
+    /// Open the push connection: connect, then `subscribe()`. Throws
+    /// `MacTransferError.pushUnsupported` for a Mac whose Cabin can't push.
+    func subscribe(to mac: NearbyMac) async throws -> any MacPushChannel
+
+    /// Download an album the Mac pushed (its entry is self-contained), in the format `options`
+    /// asks for, on a connection of its own. Same resume rules as `download(_:from:into:progress:)`.
+    func download(_ entry: AlbumEntry, options: TransferOptions, from mac: NearbyMac, into folder: URL,
+                  progress: @escaping @Sendable (_ received: Int64, _ total: Int64) -> Void) async throws -> MacDownload
 }
+
+/// The push connection to a Mac: offers and cancels come in on it, replies and progress go out.
+/// It carries nothing else (downloads use connections of their own).
+protocol MacPushChannel: AnyObject, Sendable {
+    /// The next offer or cancel. Throws when the connection ends.
+    func nextPush() async throws -> PushEvent
+    func reply(_ reply: PushReply) async throws
+    func report(_ progress: PushProgress) async throws
+    func cancelPush(_ offerID: UUID) async throws
+    func close()
+}
+
+extension TransferClient: MacPushChannel {}
 
 /// An album downloaded into its staging folder, ready to merge into the library.
 struct MacDownload: Sendable {
@@ -146,6 +174,8 @@ enum MacTransferError: LocalizedError, Equatable {
     case listingTooLarge
     /// The Mac answered, but not with what was asked (the detail is for the logs and the page).
     case failed(String)
+    /// The Mac's Cabin is older than "Send to iPhone".
+    case pushUnsupported
 
     var errorDescription: String? {
         switch self {
@@ -155,6 +185,7 @@ enum MacTransferError: LocalizedError, Equatable {
         case .notTrusted: "Your Mac doesn’t trust this iPhone anymore. Pair again with the code on your Mac."
         case .listingTooLarge: "Your Mac’s library listing is too large for this iPhone to read. Update Cabin on your Mac, then try again."
         case .failed(let detail): "Your Mac couldn’t send its library. (\(detail))"
+        case .pushUnsupported: "Update Cabin on your Mac to send albums from it."
         }
     }
 }
@@ -266,6 +297,50 @@ final class MockMacLibraryService: MacLibraryService, @unchecked Sendable {
         return MacDownload(album: a, folder: folder, contentHash: "mock-\(album)")
     }
 
+    // MARK: Push (`CABIN_ONMAC_PUSH=<seconds>`: the Mac offers `CABIN_ONMAC_PUSH_N` albums then)
+
+    func isTrusted(_ mac: NearbyMac) -> Bool { lock.withLock { paired } }
+
+    func subscribe(to mac: NearbyMac) async throws -> any MacPushChannel {
+        let env = ProcessInfo.processInfo.environment
+        guard let delay = env["CABIN_ONMAC_PUSH"].flatMap(Double.init) else { throw MacTransferError.pushUnsupported }
+        try await Task.sleep(for: .milliseconds(300))
+        let count = env["CABIN_ONMAC_PUSH_N"].flatMap(Int.init) ?? 3
+        let entries = Self.extras.prefix(max(1, min(count, Self.extras.count - 1))).enumerated().map { i, a in
+            Self.entry(for: a, files: 6 + i * 2)
+        }
+        return MockPushChannel(offer: PushOffer(from: TransferDevice(id: Self.macID, name: Self.mac.name), albums: entries),
+                               delay: delay)
+    }
+
+    func download(_ entry: AlbumEntry, options: TransferOptions, from mac: NearbyMac, into folder: URL,
+                  progress: @escaping @Sendable (Int64, Int64) -> Void) async throws -> MacDownload {
+        let total = AlbumFetch.expectedBytes(of: entry, options: options)
+        let steps = 40
+        for i in 1...steps {
+            try await Task.sleep(for: .milliseconds(Int(ProcessInfo.processInfo.environment["CABIN_ONMAC_STEP_MS"] ?? "100") ?? 100))
+            progress(total * Int64(i) / Int64(steps), total)
+        }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let files = (1...min(3, max(1, entry.files.count))).map { folder.appendingPathComponent(String(format: "%02d Track.wav", $0)) }
+        for f in files { try Self.silentWAV.write(to: f) }
+        guard var a = CloudSync.decodeAlbum(entry.metadata) else { throw MacTransferError.unreachable }
+        a.id = entry.id
+        a.source = .local
+        a.localTracks = files
+        return MacDownload(album: a, folder: folder, contentHash: entry.contentHash)
+    }
+
+    private static func entry(for album: Album, files: Int) -> AlbumEntry {
+        let list = (0..<files).map { i in
+            FileEntry(index: i, name: String(format: "%02d Track.flac", i + 1), size: 31_000_000 + Int64(i) * 1_700_000,
+                      sha256: "", format: .flac)
+        }
+        return AlbumEntry(id: album.id, source: .imported, title: album.title, artist: album.artist,
+                          dedupeKey: album.dedupeKey, metadata: (try? JSONEncoder().encode(album)) ?? Data(),
+                          cover: nil, files: list, singleFile: false, contentHash: "mock-push-\(album.id)")
+    }
+
     /// One second of 8 kHz mono silence.
     private static let silentWAV: Data = {
         let rate: UInt32 = 8000, samples = 8000
@@ -277,5 +352,31 @@ final class MockMacLibraryService: MacLibraryService, @unchecked Sendable {
         d.append(Data(count: samples * 2))
         return d
     }()
+}
+/// A Mac that offers one batch after a delay, then stays quiet until closed.
+final class MockPushChannel: MacPushChannel, @unchecked Sendable {
+    private let offer: PushOffer
+    private let delay: Double
+    private let lock = NSLock()
+    private var sent = false
+    private var closed = false
+
+    init(offer: PushOffer, delay: Double) { self.offer = offer; self.delay = delay }
+
+    func nextPush() async throws -> PushEvent {
+        let first = lock.withLock { () -> Bool in defer { sent = true }; return !sent }
+        if first {
+            try await Task.sleep(for: .seconds(delay))
+            return .offer(offer)
+        }
+        while !lock.withLock({ closed }) { try await Task.sleep(for: .seconds(1)) }
+        throw MacTransferError.unreachable
+    }
+    func reply(_ reply: PushReply) async throws { TransferLog.info("mock reply \(reply)") }
+    func report(_ progress: PushProgress) async throws {
+        TransferLog.info("mock report \(progress.state.rawValue) \(progress.received)/\(progress.total)")
+    }
+    func cancelPush(_ offerID: UUID) async throws { TransferLog.info("mock cancelPush \(offerID)") }
+    func close() { lock.withLock { closed = true } }
 }
 #endif
