@@ -128,7 +128,7 @@ final class MacDownloads: ObservableObject {
                 Task { @MainActor [weak self] in self?.progress(job.id, received, total) }
             }
             try Task.checkCancellation()
-            let local = try install(download, for: job)
+            let local = try install(download, target: job.target, replacing: job.replacing)
             update(job.id) { $0.phase = .done; $0.received = $0.total }
             if let local, !batchAdded.contains(local) {
                 batchAdded.append(local)
@@ -164,9 +164,10 @@ final class MacDownloads: ObservableObject {
     // MARK: Into the library
 
     /// Move the finished folder into the library in one rename, then merge the album. Returns the
-    /// phone's album it landed on (nil if it was already here with its files).
+    /// phone's album it landed on (nil if it was already here with its files). Pushes from the Mac
+    /// (`MacPush`) land the same way.
     @discardableResult
-    private func install(_ download: MacDownload, for job: Job) throws -> UUID? {
+    func install(_ download: MacDownload, target: UUID?, replacing: Bool) throws -> UUID? {
         guard let state else { throw MacTransferError.unreachable }
         let fm = FileManager.default
         let library = AppState.libraryFolder
@@ -185,11 +186,11 @@ final class MacDownloads: ObservableObject {
         album.url = album.url.map(repoint)
         album.localTracks = album.localTracks?.map(repoint)
 
-        let merge = state.mergeIncomingAlbum(album, into: job.target, replacingFiles: job.replacing)
-        TransferReceipts.record(download.contentHash, for: job.target ?? album.id)
+        let merge = state.mergeIncomingAlbum(album, into: target, replacingFiles: replacing)
+        TransferReceipts.record(download.contentHash, for: target ?? album.id)
         MacTransfer.shared.refreshMatches(local: state.albums)
         if case .duplicate = merge { return nil }
-        return [job.target, album.id].compactMap { $0 }.first { id in state.albums.contains { $0.id == id } }
+        return [target, album.id].compactMap { $0 }.first { id in state.albums.contains { $0.id == id } }
             ?? state.albums.first { $0.dedupeKey == album.dedupeKey }?.id
     }
 

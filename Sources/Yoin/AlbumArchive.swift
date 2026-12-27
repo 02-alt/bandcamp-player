@@ -102,7 +102,10 @@ extension AppState {
     /// read under coordination (it may be an iCloud placeholder) and never deleted.
     func openIncomingAlbum(_ url: URL) {
         guard UTType(filenameExtension: url.pathExtension)?.conforms(to: .cabinAlbum) == true else { return }
+        let viaInbox = Self.isSystemInboxCopy(url)
+        IncomingAlbumBatch.shared.begin()
         Task { @MainActor in
+            defer { IncomingAlbumBatch.shared.end() }
             let library = Self.libraryFolder
             let result: Result<Album, Error> = await Task.detached(priority: .userInitiated) {
                 let fm = FileManager.default
@@ -123,7 +126,7 @@ extension AppState {
 
             switch result {
             case .success(let album):
-                addIncomingAlbum(album)
+                addIncomingAlbum(album, viaInbox: viaInbox)
             case .failure(let error):
                 NSLog("openIncomingAlbum failed: \(error)")
                 showNotice("Couldn't add this album.")
@@ -131,14 +134,21 @@ extension AppState {
         }
     }
 
-    /// Merge an unpacked album: a copy you already have isn't added twice; a streaming-only
-    /// Bandcamp album gets the files (it becomes downloaded, same entry).
-    private func addIncomingAlbum(_ incoming: Album) {
+    /// Merge an unpacked album: a copy you already have isn't added twice (a notice says so); a
+    /// streaming-only Bandcamp album gets the files (it becomes downloaded, same entry). What
+    /// landed joins the "Received" moment, the same one as a Wi-Fi transfer from the Mac.
+    private func addIncomingAlbum(_ incoming: Album, viaInbox: Bool) {
+        // Read before the merge: a duplicate's files are discarded.
+        let files = incoming.localTracks ?? incoming.url.map { [$0] } ?? []
+        let bytes = files.reduce(Int64(0)) {
+            $0 + (((try? FileManager.default.attributesOfItem(atPath: $1.path))?[.size] as? NSNumber)?.int64Value ?? 0)
+        }
         switch mergeIncomingAlbum(incoming) {
         case .duplicate(let title): showNotice("“\(title)” is already in your Library")
         case .added, .attached, .replaced:
-            Haptics.success()
-            showNotice("Added “\(incoming.title)” to your Library")
+            guard let landed = albums.first(where: { $0.id == incoming.id })
+                    ?? albums.first(where: { $0.dedupeKey == incoming.dedupeKey }) else { return }
+            IncomingAlbumBatch.shared.add(landed.id, facts: ReceivedFacts.read(landed, bytes: bytes), viaInbox: viaInbox)
         }
     }
 
@@ -235,6 +245,52 @@ extension AppState {
         let files = album.localTracks ?? album.url.map { [$0] } ?? []
         guard let folder = files.first?.deletingLastPathComponent() else { return }
         try? FileManager.default.removeItem(at: folder)
+    }
+}
+/// Albums opened from `.cabinalbum` files, gathered into one "Received" moment: AirDropping
+/// several files opens them one after another, and they arrive together.
+@MainActor
+final class IncomingAlbumBatch {
+    static let shared = IncomingAlbumBatch()
+
+    /// Files still being unpacked.
+    private var pending = 0
+    private var added: [UUID] = []
+    private var facts: [UUID: ReceivedFacts] = [:]
+    private var anyViaFiles = false
+    private var flush: Task<Void, Never>?
+
+    func begin() {
+        pending += 1
+        flush?.cancel()
+    }
+
+    func add(_ id: UUID, facts f: ReceivedFacts, viaInbox: Bool) {
+        if !added.contains(id) { added.append(id) }
+        facts[id] = f
+        if !viaInbox { anyViaFiles = true }
+    }
+
+    /// One file is done. Once none are left, wait a moment for the next one AirDrop hands over,
+    /// then show what arrived.
+    func end() {
+        pending = max(0, pending - 1)
+        guard pending == 0 else { return }
+        flush?.cancel()
+        flush = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !Task.isCancelled, let self, self.pending == 0 else { return }
+            self.present()
+        }
+    }
+
+    private func present() {
+        defer { added = []; facts = [:]; anyViaFiles = false }
+        guard !added.isEmpty else { return }
+        // AirDrop and the Share sheet hand over a copy in the Inbox; Files opens the file in place.
+        MacDownloads.shared.received = anyViaFiles
+            ? ReceivedBatch(albumIDs: added, macName: "Files", facts: facts, symbol: "folder")
+            : ReceivedBatch(albumIDs: added, macName: "AirDrop", facts: facts, symbol: "square.and.arrow.down")
     }
 }
 #endif

@@ -62,7 +62,11 @@ struct LibraryView: View {
             }
             // Look for the Mac only while Cabin is on screen.
             .onChange(of: scenePhase, initial: true) { _, phase in
-                if phase == .active { transfer.start() } else if phase == .background { transfer.stop() }
+                if phase == .active {
+                    // Pushes from the Mac merge into this library while On your Mac is closed too.
+                    MacDownloads.shared.state = state
+                    transfer.start()
+                } else if phase == .background { transfer.stop() }
             }
             .toolbar {
                 if !state.albums.isEmpty {

@@ -42,8 +42,11 @@ struct ReceivedBatch: Identifiable, Equatable {
     let id = UUID()
     /// The phone's albums, in the order they arrived. The first is the hero.
     let albumIDs: [UUID]
+    /// Where they came from: the Mac's name, or "AirDrop" / "Files" for `.cabinalbum` files.
     let macName: String
     var facts: [UUID: ReceivedFacts] = [:]
+    /// The header's symbol; nil = the Mac's (`MacSymbol`).
+    var symbol: String? = nil
     /// QA: albums shown as they are, not looked up in the library (CABIN_RECEIVED_FILE).
     var previewAlbums: [Album] = []
 
@@ -116,7 +119,8 @@ struct ReceivedPresenter: ViewModifier {
             .fullScreenCover(item: $shown) { batch in
                 ReceivedView(batch: batch).environment(\.palette, p)
             }
-            .onChange(of: downloads.received) { _, batch in
+            // initial: an album opened from AirDrop can finish before the root first draws.
+            .onChange(of: downloads.received, initial: true) { _, batch in
                 guard let batch else { return }
                 downloads.received = nil
                 present(batch)
@@ -249,7 +253,7 @@ struct ReceivedView: View {
                             parameters: .init(amplitude: 14, frequency: 15, decay: 7, speed: 1500, glow: 0.8),
                             isEnabled: !reduceMotion)
 
-            ReceivedHero(albums: albums, covers: covers, macName: batch.macName, facts: batch.facts,
+            ReceivedHero(albums: albums, covers: covers, macName: batch.macName, symbol: batch.symbol, facts: batch.facts,
                          arrival: a, origin: origin, open: open, play: playHero, done: { dismiss() })
                 .padding(.top, insets.top)
                 .padding(.bottom, max(insets.bottom, Space.s3))
@@ -452,6 +456,7 @@ private struct ReceivedHero: View {
     /// Decoded before the screen shows (drawn from the first frame).
     let covers: [UUID: UIImage]
     let macName: String
+    let symbol: String?
     let facts: [UUID: ReceivedFacts]
     var arrival: ReceivedArrival
     var origin: CGPoint
@@ -496,7 +501,7 @@ private struct ReceivedHero: View {
 
     private var header: some View {
         VStack(spacing: Space.s1) {
-            Label(macName, systemImage: MacSymbol.name(for: macName))
+            Label(macName, systemImage: symbol ?? MacSymbol.name(for: macName))
                 .font(.uiSubheadline.weight(.semibold))
                 .foregroundStyle(p.muted)
             Text("Received").font(.uiLargeTitle.weight(.bold)).kerning(-0.4).foregroundStyle(p.text)
