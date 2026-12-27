@@ -126,44 +126,26 @@ final class LiveMacLibraryService: MacLibraryService, @unchecked Sendable {
 
     func download(_ album: UUID, from mac: NearbyMac, into folder: URL,
                   progress: @escaping @Sendable (Int64, Int64) -> Void) async throws -> MacDownload {
-        guard let entry = manifest(of: mac.id)?.album(album), entry.isTransferable else { throw MacTransferError.unreachable }
-        let keys = trust.clientKeys(server: mac.id)
-        guard !keys.isEmpty else { throw MacTransferError.unreachable }
-        let client: TransferClient
-        do {
-            client = try await TransferClient.connect(to: mac.endpoint, keys: keys, me: me)
-        } catch {
-            TransferLog.error("download connect failed: \(String(reflecting: error))")
-            throw Self.isTrustFailure(error) ? MacTransferError.notTrusted : MacTransferError.unreachable
-        }
+        let manifest = manifest(of: mac.id)
+        guard let entry = manifest?.album(album), entry.isTransferable else { throw MacTransferError.unreachable }
+        return try await download(entry, options: AlbumFetch.options(of: manifest), from: mac, into: folder, progress: progress)
+    }
+
+    func download(_ entry: AlbumEntry, options: TransferOptions, from mac: NearbyMac, into folder: URL,
+                  progress: @escaping @Sendable (Int64, Int64) -> Void) async throws -> MacDownload {
+        guard entry.isTransferable else { throw MacTransferError.unreachable }
+        let client = try await downloadClient(for: mac)
         defer { client.close() }
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
         // Closing the connection is what stops a transfer in flight (a receive doesn't watch
         // for task cancellation); the partial stays for the next attempt.
         return try await withTaskCancellationHandler {
-            let total = entry.totalBytes
-            var done: Int64 = 0
-            var urls: [URL] = []
-            for file in entry.files {
-                try Task.checkCancellation()
-                let dest = folder.appendingPathComponent(Self.safeName(file.name, index: file.index))
-                if Self.isComplete(dest, size: file.size) {
-                    // Finished by an earlier attempt (moved into place only after its hash checked).
-                } else {
-                    let base = done
-                    do {
-                        try await client.download(album: entry.id, fileIndex: file.index, to: dest) { received, _ in
-                            progress(base + received, total)
-                        }
-                    } catch {
-                        TransferLog.error("download \(entry.title) file \(file.index) failed: \(String(reflecting: error))")
-                        throw error
-                    }
-                }
-                done += file.size
-                progress(done, total)
-                urls.append(dest)
+            let urls: [URL]
+            do {
+                urls = try await AlbumFetch.files(of: entry, options: options, client: client, into: folder, progress: progress)
+            } catch {
+                TransferLog.error("download \(entry.title) failed: \(String(reflecting: error))")
+                throw error
             }
             let cover = entry.cover == nil ? nil : try? await client.cover(album: entry.id)
             let album = try Self.album(from: entry, artwork: cover, files: urls)
@@ -173,14 +155,35 @@ final class LiveMacLibraryService: MacLibraryService, @unchecked Sendable {
         }
     }
 
-    private static func isComplete(_ url: URL, size: Int64) -> Bool {
-        ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value == size
+    /// A trusted connection of its own, for one album's files (or the push connection).
+    private func downloadClient(for mac: NearbyMac) async throws -> TransferClient {
+        let keys = trust.clientKeys(server: mac.id)
+        guard !keys.isEmpty else { throw MacTransferError.unreachable }
+        do {
+            return try await TransferClient.connect(to: mac.endpoint, keys: keys, me: me)
+        } catch {
+            TransferLog.error("connect failed: \(String(reflecting: error))")
+            throw Self.isTrustFailure(error) ? MacTransferError.notTrusted : MacTransferError.unreachable
+        }
     }
 
-    /// The Mac's file name, as a plain name inside the folder (never a path).
-    private static func safeName(_ name: String, index: Int) -> String {
-        let plain = (name as NSString).lastPathComponent
-        return plain.isEmpty || plain.hasPrefix(".") ? String(format: "%02d.audio", index + 1) : plain
+    // MARK: Push
+
+    func isTrusted(_ mac: NearbyMac) -> Bool { !trust.clientKeys(server: mac.id).isEmpty }
+
+    func subscribe(to mac: NearbyMac) async throws -> any MacPushChannel {
+        let client = try await downloadClient(for: mac)
+        do {
+            try await client.subscribe()
+        } catch {
+            client.close()
+            TransferLog.error("subscribe to \(mac.name) failed: \(String(reflecting: error))")
+            if case TransferClient.ClientError.pushUnsupported = error { throw MacTransferError.pushUnsupported }
+            if Self.isTrustFailure(error) { throw MacTransferError.notTrusted }
+            throw MacTransferError.unreachable
+        }
+        TransferLog.info("subscribed to pushes from \(client.server.name)")
+        return client
     }
 
     /// The album rebuilt around the downloaded files, keeping the Mac's id. The two apps' album

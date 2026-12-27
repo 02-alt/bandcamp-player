@@ -101,6 +101,7 @@ struct ProfileTab: View {
     @Environment(\.palette) private var p
     @State private var month: MonthSummary?
     @State private var confirmDisconnect = false
+    @State private var macOpen = false
 
     var body: some View {
         Form {
@@ -119,7 +120,7 @@ struct ProfileTab: View {
 
             Section {
                 // "On your Mac" lives here (the Library card shows only the first time).
-                OnYourMacProfileRow()
+                OnYourMacProfileRow { macOpen = true }
             } header: { ProfileSectionHeader("Library") }
 
             if state.isConnected {
@@ -132,6 +133,7 @@ struct ProfileTab: View {
         }
         .settingsForm()
         .tint(p.accent)
+        .navigationDestination(isPresented: $macOpen) { OnYourMacPage() }
         .confirmationDialog("Disconnect Bandcamp?", isPresented: $confirmDisconnect, titleVisibility: .visible) {
             Button("Disconnect", role: .destructive) { state.disconnect() }
         } message: {
