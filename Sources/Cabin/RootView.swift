@@ -280,9 +280,12 @@ struct RootView: View {
             // Transient error/status banner.
             if let notice = state.notice {
                 VStack {
-                    Text(notice)
-                        .font(.uiBody.weight(.semibold))
-                        .foregroundStyle(p.text)
+                    HStack(spacing: Space.s3) {
+                        NoticeCovers(albums: state.noticeAlbums.prefix(3).compactMap { id in state.albums.first { $0.id == id } })
+                        Text(notice)
+                            .font(.uiBody.weight(.semibold))
+                            .foregroundStyle(p.text)
+                    }
                         .padding(.horizontal, Space.s4)
                         .padding(.vertical, Space.s3)
                         .background(.ultraThinMaterial, in: Capsule())
