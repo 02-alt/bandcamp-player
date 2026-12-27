@@ -435,7 +435,7 @@ struct SettingsView: View {
                                 }
                         }
                     }
-                    note("Optional. Radio works fully without it — this makes mood & artist radio smarter. Tap “Get a free key”, sign in, and paste the API key it shows.")
+                    note("Optional. Radio works fully without it — this makes artist radio smarter (similar artists). Tap “Get a free key”, sign in, and paste the API key it shows.")
                 }
 
                 // Downloads

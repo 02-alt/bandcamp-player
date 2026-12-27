@@ -108,23 +108,6 @@ enum Mood: String, CaseIterable, Identifiable, Codable {
         guard let g = genre?.lowercased(), !g.isEmpty else { return false }
         return keywords.contains { g.contains($0) }
     }
-
-    /// The Last.fm tag used to pull real-world "top artists" for this mood (online mode).
-    var lastfmTag: String {
-        switch self {
-        case .chill: return "chillout"
-        case .energetic: return "energetic"
-        case .focus: return "instrumental"
-        case .party: return "party"
-        case .latenight: return "late night"
-        case .melancholy: return "melancholy"
-        case .dreamy: return "dreamy"
-        case .groovy: return "funk"
-        case .heavy: return "heavy"
-        case .global: return "world"
-        case .uplifting: return "feel good"
-        }
-    }
 }
 
 // MARK: - Preferences
@@ -139,12 +122,6 @@ enum RadioPrefs {
             if let v = newValue, !v.isEmpty { Keychain.set(v, account: lastfmAccount) }
             else { Keychain.delete(account: lastfmAccount) }
         }
-    }
-
-    /// When on, mood radio ranks with real-world Last.fm mood data (needs a key). Off = local.
-    static var moodOnline: Bool {
-        get { UserDefaults.standard.bool(forKey: "cabin.moodOnline") }
-        set { UserDefaults.standard.set(newValue, forKey: "cabin.moodOnline") }
     }
 
     /// "Auto-DJ": while a station plays, blend tracks with a crossfade.
@@ -186,40 +163,6 @@ enum LastFMClient {
             var out: [String: Double] = [:]
             for a in decoded.similarartists?.artist ?? [] {
                 if let m = Double(a.match) { out[a.name.lowercased()] = m }
-            }
-            return out
-        } catch { return [:] }
-    }
-
-    private struct TagArtistsResponse: Decodable {
-        struct Wrapper: Decodable { let artist: [Artist]? }
-        struct Artist: Decodable { let name: String }
-        let topartists: Wrapper?
-    }
-
-    /// The globally most-representative artists for a mood tag, as `lowercasedName → boost`,
-    /// where boost decays with rank. Used to bias mood radio toward artists the wider world
-    /// files under that mood. Empty on any error (→ local-only ranking).
-    static func topArtists(forTag tag: String, key: String, limit: Int = 200) async -> [String: Double] {
-        guard !tag.isEmpty, var comps = URLComponents(string: "https://ws.audioscrobbler.com/2.0/") else { return [:] }
-        comps.queryItems = [
-            .init(name: "method", value: "tag.gettopartists"),
-            .init(name: "tag", value: tag),
-            .init(name: "api_key", value: key),
-            .init(name: "limit", value: String(limit)),
-            .init(name: "format", value: "json")
-        ]
-        guard let url = comps.url else { return [:] }
-        var req = URLRequest(url: url)
-        req.timeoutInterval = 8
-        do {
-            let (data, resp) = try await URLSession.shared.data(for: req)
-            guard (resp as? HTTPURLResponse)?.statusCode == 200 else { return [:] }
-            let decoded = try JSONDecoder().decode(TagArtistsResponse.self, from: data)
-            let names = decoded.topartists?.artist ?? []
-            var out: [String: Double] = [:]
-            for (i, a) in names.enumerated() {
-                out[a.name.lowercased()] = 1 - Double(i) / Double(max(1, names.count))  // 1 (top) … ~0
             }
             return out
         } catch { return [:] }
