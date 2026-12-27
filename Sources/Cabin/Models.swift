@@ -173,6 +173,14 @@ extension Album {
         }.map(\.element)
     }
 
+    /// Newest release year first; within a year, newest added first, so imports interleave with
+    /// Bandcamp purchases instead of always trailing them (the stored order puts imports last).
+    static func sortedByYear(_ list: [Album]) -> [Album] {
+        sortedByDateAdded(list).enumerated().sorted {
+            $0.element.year != $1.element.year ? $0.element.year > $1.element.year : $0.offset < $1.offset
+        }.map(\.element)
+    }
+
     /// Imports made before `dateAdded` was set on import have none, so they all sorted to the end.
     /// Recover the import date from the copied file: when it landed in the library folder (else its
     /// creation date). Only `.local` albums with no date are touched.

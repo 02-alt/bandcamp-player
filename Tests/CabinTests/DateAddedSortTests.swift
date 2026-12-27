@@ -38,6 +38,22 @@ final class DateAddedSortTests: XCTestCase {
         ])
     }
 
+    func testYearSortBreaksTiesByDateAdded() {
+        func y(_ a: Album, _ year: String) -> Album { var a = a; a.year = year; return a }
+        // Stored order after a sync: Bandcamp first, imports after.
+        let list = [
+            y(album("bc 2024 old", .bandcamp, daysAgo: 300), "2024"),
+            y(album("bc 2006", .bandcamp, daysAgo: 10), "2006"),
+            y(album("bc 2024 new", .bandcamp, daysAgo: 5), "2024"),
+            y(album("import 2024 today", .local, daysAgo: 0), "2024"),
+            y(album("import 2006", .local, daysAgo: 1), "2006"),
+            y(album("import no year", .local, daysAgo: 0), ""),
+        ]
+        XCTAssertEqual(Album.sortedByYear(list).map(\.title), [
+            "import 2024 today", "bc 2024 new", "bc 2024 old", "import 2006", "bc 2006", "import no year",
+        ])
+    }
+
     func testBackfillReadsImportDateFromFile() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
