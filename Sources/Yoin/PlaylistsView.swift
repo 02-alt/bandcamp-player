@@ -10,6 +10,7 @@ import PhotosUI
 struct PlaylistsView: View {
     /// Test-hook latch (YOIN_PLAYLIST): fire once per launch, not on every return to the list.
     private static var playlistHookFired = false
+    private static var benchFired = false
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
@@ -191,6 +192,40 @@ struct PlaylistsView: View {
                 state.selectedPlaylistID = nil   // stay on the home, not a restored playlist
                 try? await Task.sleep(nanoseconds: 800_000_000)
                 proxy.scrollTo(target == "sets" ? "sets" : "top", anchor: .top)
+            }
+            .task {
+                // QA: CABIN_SET_BENCH=auto|<name>,<name> opens sets the way a card tap does and logs
+                // the frame pacing of each open as "[setbench] …" (read via devicectl --console).
+                guard let spec = ProcessInfo.processInfo.environment["CABIN_SET_BENCH"], !Self.benchFired else { return }
+                Self.benchFired = true
+                let rounds = ProcessInfo.processInfo.environment["CABIN_SET_BENCH_ROUNDS"].flatMap(Int.init) ?? 2
+                let all = [state.likedAlbumsSet] + state.playlists.filter { $0.kind == .set }
+                var picks: [Playlist] = []
+                if spec == "auto" {
+                    if let big = all.max(by: { $0.albumRefs.count < $1.albumRefs.count }) { picks.append(big) }
+                    if let custom = all.first(where: { $0.coverImageData != nil }) { picks.append(custom) }
+                    if let plain = all.first(where: { s in s.coverImageData == nil && !picks.contains { $0.id == s.id } && !s.isEmpty }) { picks.append(plain) }
+                } else {
+                    picks = spec.split(separator: ",").compactMap { q in all.first { $0.name.localizedCaseInsensitiveContains(q) } }
+                }
+                state.selectedPlaylistID = nil
+                // Unstructured: pushing a set ends this view's .task (it would cancel the sleeps).
+                Task { @MainActor in
+                try? await Task.sleep(for: .seconds(3))
+                proxy.scrollTo("sets", anchor: .top)
+                try? await Task.sleep(for: .seconds(2))
+                for round in 1...rounds {
+                    for pl in picks {
+                        let label = "r\(round) \(pl.name) (\(pl.albumRefs.count) albums\(pl.coverImageData != nil ? ", custom cover" : ""))"
+                        SetOpenBench.shared.start(seconds: 1.5, label: "open " + label)
+                        state.selectedPlaylistID = pl.id
+                        try? await Task.sleep(for: .seconds(2.5))
+                        SetOpenBench.shared.start(seconds: 1.5, label: "back " + label)
+                        state.selectedPlaylistID = nil
+                        try? await Task.sleep(for: .seconds(2.5))
+                    }
+                }
+                }
             }
             }
         }
@@ -407,6 +442,10 @@ struct PlaylistsView: View {
             cardCaption(pl)
         }
         .frame(width: side, alignment: .leading)
+        // Ready the page's first covers while the card is on screen, before it's tapped.
+        .task(id: pl.albumRefs.prefix(SetCover.aboveTheFold).map(\.id)) {
+            await SetCover.prewarm(pl.albumRefs.prefix(SetCover.aboveTheFold))
+        }
     }
 
     /// A set's record as a library album for its spine: the live album, or (if a re-sync orphaned
@@ -660,7 +699,8 @@ private struct PlaylistDetail: View {
                 // The header rides inside the grid's scroll view so the whole page scrolls
                 // (like the album page), not just the covers under a pinned header.
                 SetGrid(playlist: playlist, onAdd: isReadOnly ? nil : { addAlbumsShown = true },
-                        header: AnyView(iosHeader.padding(.bottom, Space.s3)))
+                        header: AnyView(iosHeader.padding(.bottom, Space.s3)),
+                        initialWidth: SetGrid.windowWidth - pageMargin * 2)
             } else {
                 trackList { iosHeader.padding(.bottom, Space.s3) }
             }
@@ -1171,7 +1211,9 @@ private struct SetGrid: View {
                 .padding(.top, Space.s2)
                 .padding(.bottom, Space.s6)
                 #if os(iOS)
-                .measureWidth { gridWidth = $0 }
+                // (Starts at the window's content width, so the first layout already has the
+                // right columns; this only corrects it, e.g. in landscape or an iPad split.)
+                .measureWidth { w in if abs(w - gridWidth) > 0.5 { gridWidth = w } }
                 #endif
             }
             .scrollIndicators(.hidden)
@@ -1251,12 +1293,41 @@ private struct SetGrid: View {
     }
 }
 
+#if os(iOS)
+extension SetGrid {
+    init(playlist: Playlist, onAdd: (() -> Void)?, header: AnyView?, initialWidth: CGFloat) {
+        self.init(playlist: playlist, onAdd: onAdd, header: header)
+        _gridWidth = State(initialValue: max(0, initialWidth))
+    }
+
+    /// The key window's width: the set page's width before it has been laid out.
+    static var windowWidth: CGFloat {
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.keyWindow?.bounds.width ?? 0
+    }
+}
+#endif
+
 /// One album spine in a set: a square cover that fills its grid cell, with title/artist below.
 /// The currently-playing record gets an accent ring + a live equalizer badge.
 private struct SetCover: View {
     let ref: SetAlbum
     var nowPlaying: Bool = false
     @Environment(\.palette) private var p
+
+    /// The size a set's stored cover bytes decode to (the cache key `prewarm` fills).
+    static let decodePixel: CGFloat = 600
+    /// How many records a set page shows before you scroll (header + about two rows), and so
+    /// how many covers the Playlists home decodes ahead of a tap.
+    static let aboveTheFold = 6
+
+    /// Decodes the first covers a set page shows, off the main thread, so opening it doesn't
+    /// decode them while the push starts. Same bytes, same size: the page looks exactly the same.
+    static func prewarm(_ refs: ArraySlice<SetAlbum>) async {
+        for ref in refs {
+            guard !Task.isCancelled else { return }
+            if let data = ref.artworkData { await ArtworkCache.prewarm(data: data, maxPixel: decodePixel) }
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -1266,7 +1337,7 @@ private struct SetCover: View {
                 .fill(gradient)
                 .aspectRatio(1, contentMode: .fit)
                 .overlay {
-                    if let data = ref.artworkData, let img = ArtworkCache.image(data: data, maxPixel: 600) {
+                    if let data = ref.artworkData, let img = ArtworkCache.image(data: data, maxPixel: Self.decodePixel) {
                         Image(platformImage: img).resizable().scaledToFill()
                     } else if let url = ref.artworkURL {
                         CachedRemoteImage(url: url) { Color.clear }
@@ -2034,6 +2105,53 @@ struct SetCoverSheet: View {
         a.artworkURL = ref.artworkURL
         a.artworkData = ref.artworkData
         return a
+    }
+}
+#endif
+
+#if os(iOS)
+/// QA: frame pacing over one set open (CADisplayLink), logged as "[setbench] …": frames, hitches
+/// (a frame later than 1.5 intervals), missed frames, the worst frame and each hitch's offset.
+@MainActor
+final class SetOpenBench: NSObject {
+    static let shared = SetOpenBench()
+    private var link: CADisplayLink?
+    private var start: CFTimeInterval = 0, last: CFTimeInterval = 0, end: CFTimeInterval = 0
+    private var frames = 0, hitches = 0, missed = 0
+    private var worst: CFTimeInterval = 0
+    private var label = ""
+    private var marks: [String] = []
+
+    func start(seconds: Double, label: String) {
+        link?.invalidate()
+        frames = 0; hitches = 0; missed = 0; worst = 0; marks = []
+        self.label = label
+        start = CACurrentMediaTime()
+        // The tap itself counts: a page that holds the main thread delays the very first frame.
+        last = start
+        end = start + seconds
+        let l = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        l.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+        l.add(to: .main, forMode: .common)
+        link = l
+    }
+
+    @objc private func tick(_ l: CADisplayLink) {
+        let expected = l.targetTimestamp - l.timestamp
+        let dt = l.timestamp - last
+        frames += 1
+        worst = max(worst, dt)
+        if dt > expected * 1.5 {
+            hitches += 1; missed += max(1, Int((dt / expected).rounded()) - 1)
+            marks.append(String(format: "%.0f:%.0f", (last - start) * 1000, dt * 1000))
+        }
+        last = l.timestamp
+        if l.timestamp >= end {
+            l.invalidate(); link = nil
+            let line = String(format: "[setbench] %@: %d frames, %d hitches, %d missed, worst %.1f ms, interval %.1f ms [%@]",
+                              label, frames, hitches, missed, worst * 1000, expected * 1000, marks.joined(separator: " "))
+            NSLog("%@", line)
+        }
     }
 }
 #endif
