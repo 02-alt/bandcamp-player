@@ -364,7 +364,7 @@ struct AlbumDetailView: View {
                     // crowds them.
                     .padding(.top, Space.s2 + Self.topControl + Self.topControlGap)
                     .padding(.bottom, Space.s6 + Space.s5)
-                // The tracklist/extras/receipt sit straight on the shared background (its veil and
+                // The tracklist/extras/footer sit straight on the shared background (its veil and
                 // wall keep the grey text legible), like every other page. One row each, so the
                 // lazy stack builds them as they scroll in.
                 Group {
@@ -372,7 +372,7 @@ struct AlbumDetailView: View {
                     playedStat.padding(.top, Space.s5)
                     moreFromArtist
                     aboutSection
-                    receiptStrip
+                    albumFooter
                     Color.clear.frame(height: 48)
                 }
                 .padding(.horizontal, pageMargin)
@@ -423,6 +423,7 @@ struct AlbumDetailView: View {
                         playedStat.padding(.top, Space.s5)
                         moreFromArtist
                         aboutSection
+                        albumFooter
                     }
                     .padding(.trailing, pageMargin)
                     .padding(.bottom, 96)   // last tracks clear the mini-player when scrolled up
@@ -1190,11 +1191,10 @@ struct AlbumDetailView: View {
     private static let sectionGap: CGFloat = Space.s6
 
     /// Where the artist's from (Bandcamp's page, else the collection map's MusicBrainz cache — tap to
-    /// fly the map there), the record label, how often you've played it, and — when every song's
-    /// length is known — the song count and running time.
+    /// fly the map there) and how often you've played it. The label, song count and running time
+    /// live in the footer (`albumFooter`), like Music's album page.
     private var playedStat: some View {
         let loc = extras?.location ?? ArtistLocationStore.shared.location(forArtist: live.artist)
-        let label = extras?.label ?? live.label
         return VStack(alignment: .leading, spacing: Space.s2) {
             if let loc {
                 Button { state.mapFocusLocation = loc; state.showCollectionMap = true } label: {
@@ -1203,11 +1203,7 @@ struct AlbumDetailView: View {
                 .buttonStyle(.plain)
                 .accessibilityHint("Shows it on the collection map")
             }
-            if let label { statLine("tag", label) }
             statLine("play.circle", albumHist.hasPlayed ? historySummary : "Not played yet")
-            if let total = totalDuration {
-                statLine("clock", "\(songCount) song\(songCount == 1 ? "" : "s"), \(albumLength(total))")
-            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -1288,69 +1284,79 @@ struct AlbumDetailView: View {
         return m >= 60 ? "\(m / 60) hr\(m % 60 == 0 ? "" : " \(m % 60) min")" : "\(max(m, 1)) min"
     }
 
-    /// A receipt/ticket at the foot of the page: how this record entered your library. For a
-    /// Bandcamp purchase it records the date, format and that you paid the artist directly —
-    /// something a streaming catalog page can never show. (Bandcamp doesn't expose the price paid.)
-    @ViewBuilder private var receiptStrip: some View {
-        let bought = live.source == .bandcamp
-        VStack(alignment: .leading, spacing: Space.s3) {
-            // Perforated ticket edge — a dashed rule that fits any width (no fixed dot count).
-            DashedRule().stroke(p.edgeSoft, style: StrokeStyle(lineWidth: 3, lineCap: .round, dash: [3, 7]))
-                .frame(height: 3).frame(maxWidth: .infinity)
-
-            HStack {
-                Text(bought ? "RECEIPT" : "IN YOUR LIBRARY")
-                    .scaledFont(11, weight: .bold).kerning(1.5).foregroundStyle(p.muted2)
-                Spacer()
-                Image(systemName: bought ? "bag.fill" : "tray.full.fill")
-                    .scaledFont(12).foregroundStyle(p.muted2)
-            }
-
-            receiptRow("Source", bought ? "Bandcamp" : (live.format == "Apple Music" ? "Apple Music" : "Imported"))
-            if let added = live.dateAdded {
-                receiptRow(bought ? "Purchased" : "Added", Self.longDate.string(from: added))
-            }
-            receiptRow("Format", formatLine)
-            if albumHist.hasPlayed {
-                receiptRow("Listens", "\(albumHist.count)")
-            }
-
-            if bought {
-                HStack(spacing: 6) {
-                    Image(systemName: "heart.fill").scaledFont(11).foregroundStyle(.pink)
-                    Text("You bought this directly from the artist.")
-                        .scaledFont(12, weight: .medium).foregroundStyle(p.muted)
-                }
-                .padding(.top, 2)
-                if let url = shareURL {
-                    Link(destination: url) {
-                        HStack(spacing: 5) {
-                            Text("View on Bandcamp").scaledFont(12, weight: .semibold)
-                            Image(systemName: "arrow.up.right").scaledFont(11, weight: .semibold)
-                        }.foregroundStyle(p.text)
-                    }
-                }
-            }
-        }
-        .padding(Space.s4)
-        .cardSurface()
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, Space.s6)
+    /// Music-style footer at the foot of the page: quiet footnote lines (year · songs · length, the
+    /// label, and how this copy entered your library), with a Details disclosure for the rest.
+    /// Monochrome and link-free; play counts stay in `playedStat` above. (Bandcamp doesn't expose
+    /// the price paid, so there's no price.)
+    private var albumFooter: some View {
+        AlbumFooter(lines: footerLines, details: footerDetails, files: footerFiles,
+                    streamsFrom: footerStreamsFrom)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, Self.sectionGap)
     }
 
-    private func receiptRow(_ label: String, _ value: String) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(label).scaledFont(13).foregroundStyle(p.muted)
-            Spacer(minLength: Space.s4)
-            Text(value).scaledFont(13, weight: .semibold).foregroundStyle(p.text)
-                .multilineTextAlignment(.trailing)
-        }
+    /// Where the album came from: Bandcamp, Apple Music, or an import.
+    private var footerSource: String {
+        if live.source == .bandcamp { return "Bandcamp" }
+        return live.format == "Apple Music" ? "Apple Music" : "Imported"
     }
 
-    /// e.g. "FLAC · offline", "Lossless", or the raw stored format.
-    private var formatLine: String {
-        if live.lossless { return live.isDownloaded ? "FLAC · offline" : "Lossless" }
-        return live.format.isEmpty ? "—" : live.format
+    /// "FLAC", "Lossless", or the stored format ("MP3", "AAC"…); nil when it adds nothing.
+    private var footerFormat: String? {
+        if live.lossless { return live.isDownloaded ? "FLAC" : "Lossless" }
+        let f = live.format
+        return f.isEmpty || f == "Apple Music" ? nil : f
+    }
+
+    /// e.g. "2024 · 9 songs, 42 min" / "Quiet Field Records" / "Bought on Bandcamp, 14 March 2024 · FLAC".
+    private var footerLines: [String] {
+        var lines: [String] = []
+        var release: [String] = []
+        let year = live.year.isEmpty ? (extras?.year ?? "") : live.year
+        if !year.isEmpty { release.append(year) }
+        if let total = totalDuration {
+            release.append("\(songCount) song\(songCount == 1 ? "" : "s"), \(albumLength(total))")
+        }
+        if !release.isEmpty { lines.append(release.joined(separator: " · ")) }
+        if let label = extras?.label ?? live.label, !label.isEmpty { lines.append(label) }
+
+        let date = live.dateAdded.map { Self.longDate.string(from: $0) }
+        var owned: String
+        switch footerSource {
+        case "Bandcamp": owned = date.map { "Bought on Bandcamp, \($0)" } ?? "Bought on Bandcamp"
+        case "Apple Music": owned = date.map { "Added from Apple Music, \($0)" } ?? "From Apple Music"
+        default: owned = date.map { "Imported \($0)" } ?? "Imported"
+        }
+        if let f = footerFormat { owned += " · \(f)" }
+        lines.append(owned)
+        return lines
+    }
+
+    /// The rows under Details (storage is added by the footer, once it has summed the files).
+    private var footerDetails: [AlbumFooter.Row] {
+        var rows = [AlbumFooter.Row(label: "Source", value: footerSource)]
+        if let added = live.dateAdded {
+            rows.append(.init(label: live.source == .bandcamp ? "Purchased" : "Added",
+                              value: Self.longDate.string(from: added)))
+        }
+        if live.lossless {
+            rows.append(.init(label: "Format", value: live.isDownloaded ? "FLAC (lossless)" : "Lossless download"))
+        } else if let f = footerFormat {
+            rows.append(.init(label: "Format", value: f))
+        }
+        if let genre = live.genre, !genre.isEmpty { rows.append(.init(label: "Genre", value: genre)) }
+        return rows
+    }
+
+    /// The audio files on this device backing the album (a download or an import).
+    private var footerFiles: [URL] {
+        if let local = live.localTracks, !local.isEmpty { return local }
+        return live.url.map { [$0] } ?? []
+    }
+
+    /// Where it plays from when nothing's on this device.
+    private var footerStreamsFrom: String? {
+        footerFiles.isEmpty && live.source == .bandcamp ? "Bandcamp" : nil
     }
 
     private static let longDate: DateFormatter = {
@@ -1360,6 +1366,91 @@ struct AlbumDetailView: View {
 }
 
 #if os(iOS)
+/// The album page's footer, after Music's: a few secondary footnote lines, then a native Details
+/// disclosure with the rest as label/value rows. System text styles throughout (Dynamic Type), and
+/// the lines read as one VoiceOver element. The size of the album's files on this device is
+/// summed off the main thread.
+private struct AlbumFooter: View {
+    struct Row: Identifiable, Hashable {
+        let label: String
+        let value: String
+        var id: String { label }
+    }
+
+    let lines: [String]
+    let details: [Row]
+    /// Audio files on this device (a download or an import); empty when it streams.
+    let files: [URL]
+    /// Where it streams from when there are no files ("Bandcamp"), else nil.
+    let streamsFrom: String?
+
+    @State private var expanded = false
+    @State private var bytes: Int64?
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var rows: [Row] {
+        var rows = details
+        if !files.isEmpty {
+            let size = bytes.map { " · " + ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? ""
+            rows.append(Row(label: "Storage", value: "On this iPhone" + size))
+        } else if let streamsFrom {
+            rows.append(Row(label: "Storage", value: "Streams from \(streamsFrom)"))
+        }
+        return rows
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                ForEach(Array(lines.enumerated()), id: \.offset) { Text($0.element) }
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .combine)
+
+            DisclosureGroup(isExpanded: $expanded) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(rows) { row in
+                        Divider()
+                        rowView(row).padding(.vertical, 9)
+                    }
+                }
+                .font(.subheadline)
+                .padding(.top, 6)
+            } label: {
+                Text("Details").font(.footnote.weight(.semibold))
+            }
+            .tint(.primary)   // a monochrome chevron, never the accent colour
+        }
+        .task(id: files) { bytes = await Self.totalSize(of: files) }
+    }
+
+    /// Label leading, value trailing; stacked at accessibility sizes so neither truncates.
+    @ViewBuilder private func rowView(_ row: Row) -> some View {
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.label)
+                Text(row.value).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+        } else {
+            LabeledContent(row.label, value: row.value)
+        }
+    }
+
+    private static func totalSize(of files: [URL]) async -> Int64? {
+        guard !files.isEmpty else { return nil }
+        return await Task.detached(priority: .utility) {
+            let total = files.reduce(Int64(0)) { sum, url in
+                sum + Int64((try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+            }
+            return total > 0 ? total : nil
+        }.value
+    }
+}
+
 /// Text clamped to `lineLimit` lines with a "More"/"Show less" toggle — shown only when the
 /// text actually overflows (measured by comparing the clamped vs full rendered height).
 private struct ExpandableText: View {
@@ -1507,16 +1598,6 @@ private struct PlayBackground: ViewModifier {
         } else {
             content.background(Capsule().fill(fill))
         }
-    }
-}
-
-/// A single horizontal line, dashed via the caller's stroke style — fits whatever width it's given.
-private struct DashedRule: Shape {
-    func path(in rect: CGRect) -> Path {
-        var p = Path()
-        p.move(to: CGPoint(x: 0, y: rect.midY))
-        p.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
-        return p
     }
 }
 
