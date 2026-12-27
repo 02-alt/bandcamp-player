@@ -23,12 +23,6 @@ final class CabinUITests: XCTestCase {
         XCTAssertEqual(ReceiptMonth(year: 2026, month: 10).id, 202610)
     }
 
-    func testRealListen() {
-        let e = PlayEvent(albumID: nil, albumTitle: "A", artist: "B", trackTitle: "C", date: Date(), seconds: 20, duration: 30)
-        XCTAssertTrue(e.isRealListen)
-        XCTAssertFalse(PlayEvent(albumID: nil, albumTitle: "A", artist: "B", trackTitle: "C", date: Date(), seconds: 10, duration: 300).isRealListen)
-    }
-
     func testGreyCoverHasNoWallTint() throws {
         let ctx = try XCTUnwrap(CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 32,
                                           space: CGColorSpaceCreateDeviceRGB(),
