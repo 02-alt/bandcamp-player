@@ -754,6 +754,8 @@ final class AppState: ObservableObject {
 
     /// Whether the Mac "Send to iPhone" picker sheet is open.
     @Published var cloudSendOpen = false
+    /// The album whose Fix Match sheet is open (RootView presents it).
+    @Published var fixMatchRequest: FixMatchRequest?
     /// Imported albums that have been sent to iCloud (drives the picker's per-album state).
     @Published var cloudUploadedIDs: Set<UUID> = []
     /// Imported albums currently uploading (drives per-row progress in the picker).
@@ -3222,6 +3224,7 @@ final class AppState: ObservableObject {
                 if let art = meta.artwork { self.albums[idx].artworkData = art }
                 self.persist()
             }
+            await self.captureMatchIDs(albumID: album.id, files: [local])
             await self.enrich(albumID: album.id)
         }
     }
@@ -3260,7 +3263,44 @@ final class AppState: ObservableObject {
                     self.persist()
                 }
             }
+            await self.captureMatchIDs(albumID: album.id, files: tracks)
             await self.enrich(albumID: album.id)
+        }
+    }
+
+    /// "Reset to File Tags": put an imported album back to what its files say (album and
+    /// album-artist tags, folder name and track artist as fallbacks, embedded cover) and drop
+    /// everything a match added. Undoable through history.
+    func resetToFileTags(albumID: UUID) {
+        guard let album = album(id: albumID), album.canResetToFileTags else { return }
+        let files = album.localTracks ?? album.url.map { [$0] } ?? []
+        guard let first = files.first else { return }
+        Task { @MainActor in
+            let meta = await Self.loadMetadata(url: first)
+            guard let i = self.albums.firstIndex(where: { $0.id == albumID }) else { return }
+            self.recordHistory("Reset to file tags", forAlbumAt: i)
+            var a = self.albums[i]
+            if a.localTracks == nil {
+                let parsed = FilenameCleaner.parse(first.deletingPathExtension().lastPathComponent)
+                a.title = meta.title ?? parsed.title
+                a.artist = meta.artist ?? parsed.artist ?? "Unknown Artist"
+            } else {
+                a.title = meta.album ?? first.deletingLastPathComponent().lastPathComponent
+                a.artist = meta.albumArtist ?? meta.artist ?? "Unknown Artist"
+            }
+            a.artworkData = meta.artwork
+            a.artworkURL = nil
+            a.year = ""
+            a.label = nil
+            a.genre = nil
+            a.credits = nil
+            a.trackCredits = nil
+            a.geniusCredits = nil
+            a.discogsReleaseID = nil
+            a.musicbrainzID = nil
+            a.needsMatch = nil
+            self.albums[i] = a
+            self.persist()
         }
     }
 

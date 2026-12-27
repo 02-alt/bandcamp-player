@@ -83,6 +83,9 @@ struct RootView_iOS: View {
         // present from beneath a cover, so the 30s cap used to stop silently).
         .previewWallHost(state, active: !player.expanded && !mapShown && !recapShown
                                         && !peopleShown && !state.recapOpen)
+        .sheet(item: $state.fixMatchRequest) { r in
+            FixMatchSheet(albumID: r.id).environmentObject(state).environment(\.palette, p)
+        }
         .sheet(isPresented: $state.cloudSyncOpen) {
             CloudSyncView().environmentObject(state).environment(\.palette, p)
         }
