@@ -906,6 +906,10 @@ final class AppState: ObservableObject {
     @Published var isOnline = true
     let networkMonitor = NetworkMonitor()
 
+    /// "Prep for trip" is hidden in Yukon pending its Montana redesign (it'll get its own place in
+    /// the app): Settings drops the section. The code, its saved budget and every album it already
+    /// downloaded stay as they are — flip this to bring it back.
+    static let tripPrepEnabled = false
     /// Progress of a running "Prep for trip" bulk download, nil when idle.
     struct TripPrepState: Equatable { var done: Int; var total: Int }
     @Published var tripPrep: TripPrepState? = nil
