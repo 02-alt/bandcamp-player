@@ -416,8 +416,8 @@ struct SettingsView: View {
                 Button { state.showCollectionMap = true } label: {
                     Label("Collection map", systemImage: "globe.europe.africa.fill")
                 }
-                Button { shareTopTen() } label: {
-                    Label(shareCopied ? "Link copied" : "Share top 10",
+                Button { shareTopFive() } label: {
+                    Label(shareCopied ? "Link copied" : "Share top 5",
                           systemImage: shareCopied ? "checkmark" : "square.and.arrow.up")
                         .contentTransition(.symbolEffect(.replace))
                 }
@@ -854,7 +854,7 @@ struct SettingsView: View {
 
     // MARK: Sharing
 
-    private func shareTopTen() {
+    private func shareTopFive() {
         let recap = RecapBuilder.build(year: year, albums: state.albums)
         // Your name rides in the link only if you opt in (it may be a real name, and the link is
         // copied to a clipboard that syncs across devices).
