@@ -63,8 +63,12 @@ struct MiniPlayerView: View {
     private var content: some View {
         VStack(spacing: 0) {
             HStack {
-                Button(action: onExpand) { glyph("arrow.up.forward") }
-                    .buttonStyle(.plain).tip("Expand").accessibilityLabel("Expand player")
+                Button(action: onExpand) {
+                    Image(systemName: "arrow.up.forward").font(.uiCallout.weight(.semibold))
+                        .frame(width: 16, height: 16)
+                }
+                .modifier(OverArtButton())
+                .tip("Expand").accessibilityLabel("Expand player")
                 Spacer()
             }
             Spacer(minLength: 0)
@@ -128,11 +132,11 @@ struct MiniPlayerView: View {
             Button { playOrToggle() } label: {
                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                     .font(.uiTitle.weight(.semibold))
-                    .foregroundStyle(.black)
-                    .frame(width: 52, height: 52)
-                    .background(Circle().fill(.white))
+                    .frame(width: 30, height: 30)
                     .contentTransition(.symbolEffect(.replace))
-            }.buttonStyle(.plain).tip(player.isPlaying ? "Pause" : "Play")
+            }
+            .modifier(OverArtButton(prominent: true))
+            .tip(player.isPlaying ? "Pause" : "Play")
             MiniControl(system: "forward.fill", size: 19, label: "Next track") { player.next() }
             MiniControl(system: "repeat", size: 15, dim: true, active: player.repeatOne, label: "Repeat") { player.repeatOne.toggle() }
         }
@@ -144,37 +148,15 @@ struct MiniPlayerView: View {
         HStack(spacing: 8) {
             Image(systemName: "speaker.fill").font(.uiCaption.weight(.semibold))
                 .foregroundStyle(.white.opacity(0.7))
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(.white.opacity(0.25))
-                    Capsule().fill(.white).frame(width: max(0, geo.size.width * player.volume))
-                }
-                .frame(maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0).onChanged { v in
-                    player.volume = min(1, max(0, v.location.x / geo.size.width))
-                })
-            }
-            .frame(height: 3)
-            .accessibilityElement()
-            .accessibilityLabel("Volume")
-            .accessibilityValue("\(Int(player.volume * 100)) percent")
-            .accessibilityAdjustableAction { direction in
-                switch direction {
-                case .increment: player.volume = min(1, player.volume + 0.05)
-                case .decrement: player.volume = max(0, player.volume - 0.05)
-                @unknown default: break
-                }
-            }
+            // The system slider (native glass thumb on macOS 26), white over the art.
+            Slider(value: Binding(get: { player.volume }, set: { player.volume = min(1, max(0, $0)) }))
+                .controlSize(.mini)
+                .tint(.white)
+                .accessibilityLabel("Volume")
+                .accessibilityValue("\(Int(player.volume * 100)) percent")
             Image(systemName: "speaker.wave.3.fill").font(.uiCaption.weight(.semibold))
                 .foregroundStyle(.white.opacity(0.7))
         }
-    }
-
-    private func glyph(_ system: String) -> some View {
-        Image(systemName: system).font(.uiCallout.weight(.semibold)).foregroundStyle(.white)
-            .frame(width: 28, height: 28).background(.black.opacity(0.35), in: Circle())
-            .overlay(Circle().strokeBorder(.white.opacity(0.12), lineWidth: 1)).contentShape(Circle())
     }
 
     private func playOrToggle() {
@@ -212,5 +194,27 @@ private struct MiniControl: View {
         .onHover { hovering = $0 }
         .accessibilityLabel(label)
         .accessibilityAddTraits(active ? [.isSelected] : [])
+    }
+}
+
+/// A control over the cover art: native Liquid Glass circles on macOS 26 (`.glassProminent` in
+/// white for Play, `.glass` for the rest); the system bordered styles before that.
+private struct OverArtButton: ViewModifier {
+    var prominent = false
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            if prominent {
+                content.buttonStyle(.glassProminent).buttonBorderShape(.circle).controlSize(.extraLarge)
+                    .tint(.white).foregroundStyle(.black)
+            } else {
+                content.buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.regular)
+                    .tint(nil).foregroundStyle(.white)
+            }
+        } else if prominent {
+            content.buttonStyle(.borderedProminent).buttonBorderShape(.circle).controlSize(.large)
+                .tint(.white).foregroundStyle(.black)
+        } else {
+            content.buttonStyle(.bordered).buttonBorderShape(.circle).foregroundStyle(.white)
+        }
     }
 }
