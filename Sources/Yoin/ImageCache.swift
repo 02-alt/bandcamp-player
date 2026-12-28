@@ -43,12 +43,26 @@ enum ArtworkCache {
     /// to `maxPixel` px); every later render is a cache hit — instead of a full JPEG decode on the
     /// main thread on every body pass.
     static func image(data: Data, maxPixel: CGFloat) -> PlatformImage? {
-        let head = data.prefix(64).base64EncodedString(), tail = data.suffix(64).base64EncodedString()
-        let key = "raw:\(data.count):\(head):\(tail):\(Int(maxPixel))" as NSString
+        let key = rawKey(data, maxPixel)
         if let hit = cached(key) { return hit }
         guard let img = downsample(data, maxPixel: maxPixel) else { return nil }
         put(img, key)
         return img
+    }
+
+    private static func rawKey(_ data: Data, _ maxPixel: CGFloat) -> NSString {
+        let head = data.prefix(64).base64EncodedString(), tail = data.suffix(64).base64EncodedString()
+        return "raw:\(data.count):\(head):\(tail):\(Int(maxPixel))" as NSString
+    }
+
+    /// Decodes raw image bytes OFF the main thread into the cache `image(data:maxPixel:)` reads,
+    /// so a page that is about to show them finds them decoded (same key, same pixels).
+    static func prewarm(data: Data, maxPixel: CGFloat) async {
+        let key = rawKey(data, maxPixel)
+        guard cached(key) == nil else { return }
+        if let img = await Task.detached(priority: .utility, operation: { downsample(data, maxPixel: maxPixel) }).value {
+            put(img, key)
+        }
     }
 
     /// Decoded + downsampled embedded artwork, cached by album id + a cheap fingerprint of the
