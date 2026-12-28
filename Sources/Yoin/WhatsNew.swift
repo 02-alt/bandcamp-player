@@ -34,7 +34,7 @@ enum WhatsNew {
     /// (TestFlight's What to Test, passed to release_build.py).
     static let note: (lead: String?, body: String)? = (
         lead: "Happy 2027",
-        body: "Thank you for listening with Cabin. I hope 2027 is a great year for you, and for Cabin: a lot is coming."
+        body: "Thank you for listening with Cabin. I hope 2027 will be a great year for you, and for Cabin: a lot is coming."
     )
 
     private static let lastSeenKey = "lastSeenWhatsNewVersion"
