@@ -49,7 +49,8 @@ struct FriendsView: View {
         }
         .padding(Space.s5)
         .frame(maxHeight: .infinity, alignment: .top)
-        .glass(glow: true)
+        // Plain native glass (no scrim, glow or shadow); the controls on it are bordered.
+        .panelGlass(in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
     }
 
     private func close() {
@@ -63,7 +64,11 @@ struct FriendsView: View {
         HStack(spacing: Space.s2) {
             tabButton("Profile", .profile)
             tabButton("Friends", .friends, news: state.isConnected ? state.friendsWithNews : 0)
-            IconButton(system: "xmark", label: "Close", tip: "Close") { close() }
+            Button { close() } label: {
+                Image(systemName: "xmark").font(.uiTitle3.weight(.medium)).frame(width: 22, height: 22)
+            }
+            .modifier(OnGlassButton(shape: .circle)).controlSize(.large)
+            .tip("Close")
         }
     }
 
@@ -83,7 +88,7 @@ struct FriendsView: View {
             }
             .frame(maxWidth: .infinity)
         }
-        .modifier(GlassButton(prominent: on)).controlSize(.large)
+        .modifier(OnGlassButton(prominent: on)).controlSize(.large)
         .accessibilityLabel(news > 0 ? "\(label), \(news) with new music" : label)
         .accessibilityAddTraits(on ? [.isSelected] : [])
     }
@@ -427,7 +432,7 @@ private struct FriendDetail: View {
                 Image(systemName: "chevron.left").font(.system(size: 14, weight: .semibold))
                     .frame(width: 20, height: 20)
             }
-            .glassIconButton(side: 30)
+            .modifier(OnGlassButton(shape: .circle))
             .tip("Back to friends")
 
             Avatar(friend: friend, size: 34)
@@ -438,10 +443,14 @@ private struct FriendDetail: View {
                 }
             }
             Spacer(minLength: 0)
-            IconButton(system: "xmark", label: "Close friends", tip: "Close friends") {
+            Button {
                 state.markFriendSeen(friend.id)
                 state.friendsOpen = false
+            } label: {
+                Image(systemName: "xmark").font(.uiTitle3.weight(.medium)).frame(width: 22, height: 22)
             }
+            .modifier(OnGlassButton(shape: .circle)).controlSize(.large)
+            .tip("Close friends")
         }
     }
 
@@ -462,7 +471,7 @@ private struct FriendDetail: View {
             Text(label).font(.uiCallout.weight(.semibold))
                 .frame(maxWidth: .infinity)
         }
-        .modifier(GlassButton(prominent: on))
+        .modifier(OnGlassButton(prominent: on))
         .accessibilityAddTraits(on ? [.isSelected] : [])
     }
 
@@ -524,7 +533,7 @@ private struct FriendDetail: View {
                             }
                             .frame(maxWidth: .infinity)
                         }
-                        .modifier(GlassButton())
+                        .modifier(OnGlassButton())
                         .controlSize(.large)
                         .disabled(items.loading)
                         .padding(.top, Space.s3)
@@ -633,7 +642,7 @@ private struct FriendAlbumRow: View {
                         Image(systemName: "bag").font(.uiSubheadline.weight(.semibold))
                             .frame(width: 16, height: 16)
                     }
-                    .modifier(GlassButton(shape: .circle))
+                    .modifier(OnGlassButton(shape: .circle))
                     .controlSize(.small)
                     .tip("Open on Bandcamp")
                 }
@@ -742,11 +751,15 @@ private struct FriendRecapTab: View {
             Text(r.receivedAt.formatted(.relative(presentation: .named)))
                 .font(.uiCallout).foregroundStyle(p.muted2).lineLimit(1)
             Spacer(minLength: 0)
-            IconButton(system: "arrowshape.turn.up.left", tip: "Send your \(r.shortPeriod) back") {
+            Button {
                 guard !sharing else { return }
                 sharing = true
                 Task { await state.shareRecapBack(r, from: replyAnchor.view); sharing = false }
+            } label: {
+                Image(systemName: "arrowshape.turn.up.left").font(.uiTitle3.weight(.medium)).frame(width: 22, height: 22)
             }
+            .modifier(OnGlassButton(shape: .circle)).controlSize(.large)
+            .tip("Send your \(r.shortPeriod) back")
             .background(NSViewAnchorRep(anchor: replyAnchor))
             .disabled(sharing)
         }

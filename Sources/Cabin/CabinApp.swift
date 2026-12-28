@@ -223,6 +223,7 @@ struct CabinApp: App {
                             state.wishlistLoad = .loaded
                         }
                     case "friends": state.openFriends()
+                    case "queue": state.queueOpen = true
                     case "profile": state.openProfile()
                     case "search": state.searchOpen = true; state.searchQuery = ProcessInfo.processInfo.environment["CABIN_QUERY"] ?? "carrot"
                     default: break
