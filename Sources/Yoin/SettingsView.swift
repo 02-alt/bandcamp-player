@@ -52,7 +52,8 @@ struct SettingsView: View {
         state.cloudCatalog.filter { item in !state.albums.contains { $0.id == item.id } }.count
     }
 
-    /// Space between sections: every concept sits apart, as in the Apple Account sheet.
+    /// Space between sections: every concept sits apart, as in the Apple Account sheet. Each section
+    /// below the account card and tiles has a title in the system (iOS 26) header style.
     private static let sectionGap: CGFloat = 32
 
     var body: some View {
@@ -106,7 +107,7 @@ struct SettingsView: View {
                         row("Appearance", "circle.lefthalf.filled", state.scheme == .light ? "Light" : "Dark")
                     }
                 }
-            }
+            } header: { Text("Sound") }
 
             // Library
             Section {
@@ -128,7 +129,7 @@ struct SettingsView: View {
                 NavigationLink { metadataScreen } label: {
                     row("Metadata & Credits", "text.badge.plus", "Credits from \(creditsSource.label)")
                 }
-            } footer: {
+            } header: { Text("Library") } footer: {
                 if !state.isOnline { Text("You're offline — streaming is paused; downloaded music still plays.") }
             }
 
@@ -138,14 +139,14 @@ struct SettingsView: View {
                     row("Sharing & iCloud", "lock",
                         "Stats sync \(statsSync ? "on" : "off") · name \(shareWithName ? "shared" : "hidden")")
                 }
-            }
+            } header: { Text("Privacy") }
 
             // About
             Section {
                 NavigationLink { aboutScreen } label: {
                     row("About Cabin", "info.circle", "\(WhatsNew.releaseTitle) · v\(appVersion)")
                 }
-            }
+            } header: { Text("About") }
         }
         .settingsForm()
         .listSectionSpacing(Self.sectionGap)
