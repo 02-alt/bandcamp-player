@@ -424,7 +424,7 @@ struct SettingsView: View {
                 Toggle(isOn: $shareWithName) {
                     Label("Include my name when sharing", systemImage: "person.text.rectangle").settingsIcon()
                 }
-            } header: { SettingsHeader("You") } footer: {
+            } header: { Text("You") } footer: {
                 Text("Share copies a private link — your listening data rides inside the URL, so nothing is uploaded.")
             }
 
@@ -436,7 +436,7 @@ struct SettingsView: View {
                 if AppState.lightModeEnabled {
                     NavigationLink { appearanceScreen } label: { Label("Appearance", systemImage: "paintbrush") }
                 }
-            } header: { SettingsHeader("Playback") }
+            } header: { Text("Playback") }
 
             // Library
             Section {
@@ -463,7 +463,7 @@ struct SettingsView: View {
                 NavigationLink { LazyView { tripPrepScreen } } label: { Label("Prep for trip", systemImage: "airplane") }
                 NavigationLink { LazyView { libraryHealthScreen } } label: { Label("Library health", systemImage: "stethoscope") }
                 NavigationLink { metadataScreen } label: { Label("Metadata", systemImage: "text.badge.plus") }
-            } header: { SettingsHeader("Library") } footer: {
+            } header: { Text("Library") } footer: {
                 if !state.isOnline { Text("You're offline — streaming is paused; downloaded music still plays.") }
             }
 
@@ -544,6 +544,15 @@ struct SettingsView: View {
         .tint(p.accent)
     }
 
+    private static let speedPresets: [Double] = [0.75, 0.80, 1.0, 1.25]
+    /// The segment matching the current speed (none while the slider sits between presets).
+    private var speedPreset: Binding<Double?> {
+        Binding(
+            get: { Self.speedPresets.first { abs($0 - player.speed) < 0.005 } },
+            set: { if let v = $0 { player.speed = v } }
+        )
+    }
+
     @ViewBuilder private var djScreen: some View {
         Form {
             Section {
@@ -561,15 +570,15 @@ struct SettingsView: View {
                     }
                     Slider(value: $player.speed, in: 0.5...1.5, step: 0.01)
                         .accessibilityLabel("Playback speed")
-                    HStack(spacing: Space.s2) {
-                        Button("0.80×") { player.speed = 0.80 }
-                        Button("0.75×") { player.speed = 0.75 }
-                        Button("1.0×") { player.speed = 1.0 }
-                        Button("1.25×") { player.speed = 1.25 }
+                    Picker("Preset", selection: speedPreset) {
+                        ForEach(Self.speedPresets, id: \.self) { v in
+                            Text(v == 1 ? "1.0×" : String(format: "%.2f×", v)).tag(Optional(v))
+                        }
                     }
-                    .buttonStyle(.bordered).controlSize(.small)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                } header: { SettingsHeader("Speed") }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .accessibilityLabel("Speed preset")
+                } header: { Text("Speed") }
                 Section {
                     HStack {
                         Text("Extra pitch")
@@ -591,7 +600,7 @@ struct SettingsView: View {
                     }
                     Slider(value: $player.reverbMix, in: 0...100, step: 1)
                         .accessibilityLabel("Reverb wet/dry mix")
-                } header: { SettingsHeader("Reverb") }
+                } header: { Text("Reverb") }
                 Section {
                     Button("Slowed + reverb") {
                         player.speed = 0.80; player.pitch = 0; player.reverbMix = 40
@@ -674,7 +683,7 @@ struct SettingsView: View {
             }
             Section {
                 Toggle("Fetch credits on cellular", isOn: $creditsOnCellular)
-            } header: { SettingsHeader("Credit profiles") } footer: {
+            } header: { Text("Credit profiles") } footer: {
                 Text("Cabin slowly gathers who played on, produced and wrote your music, so tapping a credited name shows everything they did in your library. It only works while Cabin is open and not in Low Power Mode — and on Wi-Fi unless this is on.")
             }
         }
@@ -761,7 +770,7 @@ struct SettingsView: View {
                                 }
                             }
                         }
-                    } header: { SettingsHeader("\(issues.count) issue\(issues.count == 1 ? "" : "s")") }
+                    } header: { Text("\(issues.count) issue\(issues.count == 1 ? "" : "s")") }
                 }
             }
         }
@@ -800,7 +809,7 @@ struct SettingsView: View {
                     Label("Buy me a coffee", systemImage: "cup.and.saucer.fill")
                 }
             } header: {
-                SettingsHeader("Support")
+                Text("Support")
             } footer: {
                 Text("Cabin is made by one person. If it earns a spot in your rotation, a coffee keeps it going 💛")
             }
@@ -815,7 +824,7 @@ struct SettingsView: View {
                     Label("Contact", systemImage: "envelope.fill")
                 }
             } header: {
-                SettingsHeader("Contact")
+                Text("Contact")
             } footer: {
                 Text("Questions, bugs, or just to say hi? Drop me a line — it opens a pre-addressed email.")
             }
@@ -1064,15 +1073,6 @@ private struct SettingsSwitch: View {
     }
 }
 
-/// A standard grouped-list section header: footnote, secondary, all caps.
-struct SettingsHeader: View {
-    let title: String
-    init(_ title: String) { self.title = title }
-    @Environment(\.palette) private var p
-    var body: some View {
-        Text(title).font(.footnote).foregroundStyle(p.muted).textCase(.uppercase)
-    }
-}
 #endif
 
 #if os(iOS)

@@ -72,6 +72,14 @@ struct ProfileCropSheet: View {
                 .scaledFont(11).foregroundStyle(p.muted2)
 
             HStack(spacing: Space.s3) {
+                #if os(iOS)
+                Button("Cancel", action: onCancel)
+                    .buttonStyle(.glass).foregroundStyle(p.text)
+                Button { crop() } label: {
+                    Text("Use photo").scaledFont(13, weight: .bold)
+                }
+                .buttonStyle(.glassProminent).tint(p.text).foregroundStyle(p.accentInk)
+                #else
                 Button("Cancel", action: onCancel)
                     .buttonStyle(.soft)
                     .foregroundStyle(p.muted)
@@ -81,6 +89,7 @@ struct ProfileCropSheet: View {
                         .padding(.vertical, 9).padding(.horizontal, Space.s5)
                         .background(Capsule().fill(p.accent))
                 }.buttonStyle(.soft)
+                #endif
             }
         }
         .padding(Space.s7)

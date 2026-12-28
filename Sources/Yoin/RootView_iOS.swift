@@ -573,6 +573,7 @@ struct RootView_iOS: View {
                         LibraryView(coverNS: zoomNS).underAlbumOverlay(state.albumMorph, scope: .library)
                             .tabEntrance(.library, selected: tab)
                             .cabinPage()
+                            .modifier(LibraryFilterTitle())
                             .navigationBarTitleDisplayMode(.inline)
                             // iPad/Files: drop audio files or folders onto the library to import them,
                             // routing through the same security-scoped sink as the file picker.
@@ -582,12 +583,6 @@ struct RootView_iOS: View {
                                 return imported
                             }
                             .toolbar {
-                                // An empty library has nothing to filter.
-                                if !state.albums.isEmpty {
-                                    ToolbarItem(placement: .principal) {
-                                        LibraryFilterMenu().environment(\.palette, p)
-                                    }
-                                }
                                 libraryProfileToolbarItem
                                 connectToolbarItem
                             }
@@ -805,9 +800,7 @@ struct RootView_iOS: View {
                     .scaledFont(13, weight: .semibold)
                     .foregroundStyle(p.text)
                     .padding(.horizontal, Space.s4).padding(.vertical, Space.s3)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .overlay(Capsule().strokeBorder(p.text.opacity(0.12)))
-                    .shadow(color: .black.opacity(0.2), radius: 12, y: 6)
+                    .glassEffect(.regular.interactive(), in: .capsule)
                     .padding(.top, Space.s3)
                     .onTapGesture { state.notice = nil }
                     .gesture(DragGesture(minimumDistance: 8).onEnded { v in
@@ -1242,11 +1235,11 @@ private struct MiniProgressLine: View {
     }
 }
 
-/// Nav-bar pill that shows the current library filter and opens a menu to change it
-/// (replaces the "Library" title and the old filter chips).
-private struct LibraryFilterMenu: View {
+/// The library filter as the native title menu: the nav title shows the current filter and
+/// tapping it opens the system menu to change it (replaces the old filter chips). An empty
+/// library has nothing to filter, so it gets no title and no menu.
+private struct LibraryFilterTitle: ViewModifier {
     @EnvironmentObject var state: AppState
-    @Environment(\.palette) private var p
 
     private let filters: [(AppState.Filter, String)] = [
         (.all, "All"), (.new, "New"), (.favourites, "Favourites"), (.downloaded, "Downloaded"),
@@ -1254,21 +1247,19 @@ private struct LibraryFilterMenu: View {
     ]
     private var currentLabel: String { filters.first { $0.0 == state.filter }?.1 ?? "All" }
 
-    var body: some View {
-        Menu {
-            Picker("Filter", selection: $state.filter) {
-                ForEach(filters, id: \.0) { f in
-                    Text("\(f.1)   \(state.count(for: f.0))").tag(f.0)
+    func body(content: Content) -> some View {
+        if state.albums.isEmpty {
+            content
+        } else {
+            content
+                .navigationTitle(currentLabel)
+                .toolbarTitleMenu {
+                    Picker("Filter", selection: $state.filter) {
+                        ForEach(filters, id: \.0) { f in
+                            Text("\(f.1)   \(state.count(for: f.0))").tag(f.0)
+                        }
+                    }
                 }
-            }
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "square.grid.2x2.fill").scaledFont(12, weight: .semibold)
-                Text(currentLabel).scaledFont(15, weight: .semibold)
-            }
-            .foregroundStyle(p.text)
-            .padding(.vertical, 7).padding(.horizontal, 14)
-            .glass(in: Capsule(), interactive: true)
         }
     }
 }
@@ -1531,10 +1522,8 @@ struct ExternalAlbumDetailView: View {
         HStack(spacing: Space.s3) {
             Button { if tracks.isEmpty { state.play(album, on: player) } else { player.play(tracks) } } label: {
                 pairLabel { Label("Play", systemImage: "play.fill") }
-                    .foregroundStyle(p.text)
-                    .background(Capsule().fill(p.glassFill))
-                    .overlay(Capsule().strokeBorder(p.edgeSoft, lineWidth: 1))
-            }.buttonStyle(.plain)
+            }
+            .buttonStyle(.glass).foregroundStyle(p.text)
             if let url = buyURL {
                 Button { openURL(url) } label: {
                     pairLabel {
@@ -1543,22 +1532,19 @@ struct ExternalAlbumDetailView: View {
                             Label("Buy", systemImage: "bag.fill")
                         }
                     }
-                    .foregroundStyle(p.accentInk)
-                    .background(Capsule().fill(p.accent))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.glassProminent).tint(p.text).foregroundStyle(p.accentInk)
                 .accessibilityLabel("Buy on Bandcamp")
             }
         }
+        .controlSize(.extraLarge)
     }
 
     private func pairLabel<L: View>(@ViewBuilder _ label: () -> L) -> some View {
         label()
             .scaledFont(16, weight: .bold)
             .lineLimit(1).minimumScaleFactor(0.8)
-            .padding(.horizontal, Space.s4)
-            .frame(maxWidth: .infinity, minHeight: 48)
-            .contentShape(Capsule())
+            .frame(maxWidth: .infinity)
     }
 
     /// The owned album page's tracklist (`AlbumTrackRow`): same rows, type, playing bars and
@@ -1681,10 +1667,11 @@ struct PreviewWallView: View {
                 if let url = wall.url {
                     Button { openURL(url); dismiss() } label: {
                         Label("Buy on Bandcamp", systemImage: "bag.fill")
-                            .scaledFont(16, weight: .bold).foregroundStyle(p.accentInk)
-                            .frame(maxWidth: .infinity).padding(.vertical, 14)
-                            .background(Capsule().fill(p.accent))
-                    }.buttonStyle(.plain)
+                            .scaledFont(16, weight: .bold)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.glassProminent).tint(p.text).foregroundStyle(p.accentInk)
+                    .controlSize(.extraLarge)
                 }
                 Button { dismiss() } label: {
                     Text("Maybe later").scaledFont(15, weight: .semibold)

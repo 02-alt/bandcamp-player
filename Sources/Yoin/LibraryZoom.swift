@@ -282,14 +282,11 @@ struct CratePlayButton: View {
                     .scaledFont(compact ? 14 : 15, weight: .bold)
                     .contentTransition(.interpolate)
             }
-            .foregroundStyle(p.accentInk)
-            .padding(.vertical, compact ? 9 : 11).padding(.horizontal, compact ? Space.s5 : Space.s6)
-            .frame(minWidth: compact ? 96 : 110)
-            .background(Capsule().fill(p.accent))
+            .frame(minWidth: compact ? 72 : 86)
             .fixedSize()
         }
-        .buttonStyle(.soft(press: Press.medium))
-        .opacity(album.isPlayable ? 1 : 0.4)
+        .buttonStyle(.glassProminent).tint(p.text).foregroundStyle(p.accentInk)
+        .controlSize(compact ? .regular : .large)
         .disabled(!album.isPlayable)
         .animation(Motion.press, value: pausing)
         .animation(Motion.press, value: loading)

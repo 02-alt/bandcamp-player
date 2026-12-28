@@ -200,14 +200,12 @@ struct CollectionMapView: View {
             placeSheet(place)
                 .environment(\.palette, p)
                 .presentationDetents([.medium, .large])
-                .presentationBackground(.ultraThinMaterial)
                 .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $browseShown) {
             browseSheet
                 .environment(\.palette, p)
                 .presentationDetents([.medium, .large])
-                .presentationBackground(.ultraThinMaterial)
                 .presentationDragIndicator(.visible)
         }
         .task {

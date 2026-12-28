@@ -110,33 +110,27 @@ struct ReceiptView: View {
 
     private var actions: some View {
         VStack(spacing: Space.s4) {
-            HStack(spacing: Space.s3) {
-                Button { addPlaylist() } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "text.badge.plus").scaledFont(12)
-                        Text("Add \(SmartRule.monthName(month.month)) playlist").scaledFont(13, weight: .bold).lineLimit(1)
+            GlassEffectContainer(spacing: Space.s3) {
+                HStack(spacing: Space.s3) {
+                    Button { addPlaylist() } label: {
+                        Label("Add \(SmartRule.monthName(month.month)) playlist", systemImage: "text.badge.plus")
+                            .scaledFont(13, weight: .bold).lineLimit(1)
                     }
-                    .foregroundStyle(p.accentInk)
-                    .padding(.vertical, 11).padding(.horizontal, Space.s5)
-                    .background(Capsule().fill(p.accent))
-                }
-                .buttonStyle(.plain).disabled(recap.isEmpty)
+                    .buttonStyle(.glassProminent).tint(p.text).foregroundStyle(p.accentInk)
+                    .disabled(recap.isEmpty)
 
-                Button { share() } label: {
-                    Image(systemName: "square.and.arrow.up").scaledFont(14).foregroundStyle(p.text)
-                        .frame(width: 42, height: 42)
-                        .background(Circle().fill(p.glassFill))
-                        .overlay(Circle().strokeBorder(p.edgeSoft, lineWidth: 1))
-                }
-                .buttonStyle(.plain).accessibilityLabel("Share receipt")
+                    Button { share() } label: {
+                        Image(systemName: "square.and.arrow.up").scaledFont(14)
+                    }
+                    .buttonStyle(.glass).buttonBorderShape(.circle).foregroundStyle(p.text)
+                    .accessibilityLabel("Share receipt")
 
-                Button { close() } label: {
-                    Text("Done").scaledFont(13, weight: .semibold).foregroundStyle(p.text)
-                        .padding(.vertical, 11).padding(.horizontal, Space.s4)
-                        .background(Capsule().fill(p.glassFill))
-                        .overlay(Capsule().strokeBorder(p.edgeSoft, lineWidth: 1))
+                    Button { close() } label: {
+                        Text("Done").scaledFont(13, weight: .semibold)
+                    }
+                    .buttonStyle(.glass).foregroundStyle(p.text)
                 }
-                .buttonStyle(.plain)
+                .controlSize(.large)
             }
             // The whole month, card by card — the Recap screen opened on this month.
             Button { openFullRecap() } label: {

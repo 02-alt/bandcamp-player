@@ -143,12 +143,9 @@ struct LibraryWheel: View {
                 Button { state.connect() } label: {
                     Text("Log in to Bandcamp")
                         .scaledFont(16, weight: .semibold)
-                        .foregroundStyle(p.accentInk)
-                        .padding(.horizontal, Space.s6)
-                        .padding(.vertical, Space.s3)
-                        .background(Capsule().fill(p.accent))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.glassProminent).tint(p.text).foregroundStyle(p.accentInk)
+                .controlSize(.large)
                 .padding(.top, Space.s2)
             }
             Spacer()
