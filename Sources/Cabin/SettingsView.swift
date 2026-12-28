@@ -509,7 +509,7 @@ struct SettingsView: View {
                     if tab == .about {
                 // About
                 card("About", icon: "info.circle") {
-                    row(WhatsNew.productTitle) {
+                    row(WhatsNew.productTitle, subtitle: WhatsNew.releaseSubtitle) {
                         HStack(spacing: Space.s3) {
                             Text("v\(appVersion) · macOS").font(.uiCallout).foregroundStyle(p.muted)
                             #if !APPSTORE
@@ -909,9 +909,16 @@ struct SettingsView: View {
         }
     }
 
-    private func row(_ label: String, @ViewBuilder _ trailing: () -> some View) -> some View {
+    private func row(_ label: String, subtitle: String? = nil,
+                     @ViewBuilder _ trailing: () -> some View) -> some View {
         HStack {
-            Text(label).font(.system(size: 14, weight: .medium))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(label).font(.system(size: 14, weight: .medium))
+                if let subtitle {
+                    Text(subtitle).font(.uiCallout).foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityElement(children: .combine)
             Spacer()
             trailing()
         }
