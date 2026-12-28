@@ -1,7 +1,7 @@
 import SwiftUI
 import CabinCore
 
-/// A Liquid Glass segmented switch with the header tabs' look (see `ScreenSwitch`): a glass bar
+/// A Liquid Glass segmented switch: a glass bar
 /// and a glass selection pill that slides between the options. For in-page choices such as the
 /// Recap's Year | Month and its month row — the stock segmented `Picker` draws the classic,
 /// non-glass control inside content.
