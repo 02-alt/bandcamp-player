@@ -685,6 +685,7 @@ final class AppState: ObservableObject {
         // If we already have a saved session, refresh the collection on launch.
         if identity != nil { Task { await syncBandcamp() } }
         #if os(iOS)
+        attachBackgroundDownloads()
         // A CloudKit silent push (relayed by CloudPushDelegate) → refresh what's available.
         NotificationCenter.default.addObserver(forName: .cloudSyncShouldPull, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.refreshCloudCatalog(announce: true) }
@@ -2098,8 +2099,11 @@ final class AppState: ObservableObject {
     func startNetworkMonitoring() {
         networkMonitor.onChange = { [weak self] online, cellular in
             guard let self else { return }
+            // Back online (or onto Wi-Fi): batches waiting for the network carry on.
+            let resume = (online && !self.isOnline) || (self.isCellular && !cellular && online)
             if self.isOnline != online { self.isOnline = online }
             if self.isCellular != cellular { self.isCellular = cellular }
+            if resume { BackgroundDownloads.shared.kick() }
         }
         networkMonitor.start()
     }
@@ -2179,21 +2183,212 @@ final class AppState: ObservableObject {
         return chosen
     }
 
-    /// Download a trip-sized selection, one at a time, reporting progress via `tripPrep`.
-    func prepForTrip(count: Int) {
+    /// Download a trip-sized selection as a background batch, reporting progress via `tripPrep`.
+    /// The picks become the trip (`trip`), so a clean-up later removes only them. `ends` = when
+    /// the trip is over (default two weeks).
+    func prepForTrip(count: Int, ends: Date? = nil) {
         guard tripPrep == nil else { return }
         let picks = tripPrepCandidates(count: count)
         guard !picks.isEmpty else { showNotice("Everything's already downloaded — you're trip-ready."); return }
-        tripPrep = TripPrepState(done: 0, total: picks.count)
-        Task {
-            for a in picks {
-                await downloadOne(a)
-                if var st = tripPrep { st.done += 1; tripPrep = st }
+        requestBatchDownload(picks, trip: true, ends: ends ?? Date().addingTimeInterval(Self.defaultTripLength))
+    }
+
+    // MARK: - Trip set (what a clean-up may remove)
+
+    /// Two weeks: the hidden Prep for Trip has no length picker; Trip Mix will pass its own.
+    static let defaultTripLength: TimeInterval = 14 * 86_400
+    private let tripStore = TripStore()
+    /// The albums Cabin picked for the current trip and when it ends — this device only.
+    @Published private(set) var trip = TripStore().load()
+
+    private func saveTrip(_ new: TripSet) {
+        guard new != trip else { return }
+        trip = new
+        tripStore.save(new)
+    }
+
+    /// The user downloaded these themselves: they leave the trip and survive its clean-up.
+    func claimFromTrip(_ ids: some Sequence<UUID>) {
+        var t = trip
+        for id in ids { t.claim(id) }
+        saveTrip(t)
+    }
+
+    /// Trip albums saved on this device (what `clearTrip` would remove).
+    var tripAlbumsOnDevice: [Album] {
+        let ids = trip.cleanupTargets(downloaded: Set(offlineAlbums.map(\.id)))
+        return albums.filter { ids.contains($0.id) }
+    }
+
+    /// End the trip: delete the downloads Cabin picked for it — never the ones the user made —
+    /// and drop its unfinished downloads. Returns how many albums were removed.
+    @discardableResult
+    func clearTrip() -> Int {
+        let targets = tripAlbumsOnDevice
+        BackgroundDownloads.shared.cancel(trip.albumIDs.intersection(BackgroundDownloads.shared.pendingAlbumIDs))
+        let fm = FileManager.default
+        for a in targets {
+            if let first = a.localTracks?.first {
+                try? fm.removeItem(at: first.deletingLastPathComponent())
             }
-            let n = picks.count
-            tripPrep = nil
-            showNotice("Trip-ready — \(n) album\(n == 1 ? "" : "s") saved offline.")
+            if let i = albums.firstIndex(where: { $0.id == a.id }) {
+                albums[i].localTracks = nil
+                albums[i].format = "FLAC"
+            }
+            downloads[a.id] = nil
         }
+        for id in trip.albumIDs where downloads[id] == .downloading { downloads[id] = nil; downloadProgressStore.set(id, nil) }
+        var t = trip; t.end(); saveTrip(t)
+        tripPrep = nil
+        if !targets.isEmpty { persist() }
+        let n = targets.count
+        if n > 0 { showNotice("Cleared \(n) trip download\(n == 1 ? "" : "s") — space reclaimed.") }
+        return n
+    }
+
+    // MARK: - Batch downloads (background session)
+
+    /// A question before a batch starts, shown as a system alert (`BatchDownloadPrompts`).
+    struct BatchDownloadAsk: Identifiable {
+        enum Kind { case cellular, noSpace }
+        let id = UUID()
+        let kind: Kind
+        let albums: [Album]
+        let trip: Bool
+        let ends: Date?
+        let bytes: Int64
+        /// Free space (noSpace) and how many of `albums`, from the front, fit in it.
+        var freeBytes: Int64 = 0
+        var fitting: Int = 0
+    }
+    @Published var batchAsk: BatchDownloadAsk?
+
+    /// Free space for the downloads (what the system would make available for them).
+    nonisolated static func freeBytes() -> Int64? {
+        let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+        return (try? base?.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
+            .volumeAvailableCapacityForImportantUsage
+    }
+
+    private func batchSizes(_ list: [Album]) -> [Int64] {
+        list.map { downloadSizes[$0.id] ?? estimatedSizeBytes($0) }
+    }
+
+    /// Start a batch after the checks: not enough space → offer the ones that fit; on cellular →
+    /// ask first (or wait for Wi-Fi). On Wi-Fi with room, it just starts.
+    func requestBatchDownload(_ list: [Album], trip isTrip: Bool, ends: Date? = nil, spaceChecked: Bool = false) {
+        let list = list.filter { $0.canDownload && downloads[$0.id] != .downloading }
+        guard !list.isEmpty else { return }
+        let sizes = batchSizes(list)
+        let bytes = sizes.reduce(0, +)
+        if !spaceChecked, let free = Self.freeBytes(), DownloadBudget.bytesNeeded(sizes) > free {
+            batchAsk = BatchDownloadAsk(kind: .noSpace, albums: list, trip: isTrip, ends: ends, bytes: bytes,
+                                        freeBytes: free, fitting: DownloadBudget.fittingCount(sizes, free: free))
+            return
+        }
+        if isCellular {
+            batchAsk = BatchDownloadAsk(kind: .cellular, albums: list, trip: isTrip, ends: ends, bytes: bytes)
+            return
+        }
+        startBatch(list, trip: isTrip, ends: ends, allowCellular: false)
+    }
+
+    /// The user's answer to `batchAsk`.
+    func answerBatchAsk(_ ask: BatchDownloadAsk, download: Bool, allowCellular: Bool = false) {
+        batchAsk = nil
+        guard download else { return }
+        switch ask.kind {
+        case .noSpace:
+            let subset = Array(ask.albums.prefix(ask.fitting))
+            guard !subset.isEmpty else { return }
+            // The cellular question may follow: let this alert finish closing first.
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(400))
+                self.requestBatchDownload(subset, trip: ask.trip, ends: ask.ends, spaceChecked: true)
+            }
+        case .cellular:
+            startBatch(ask.albums, trip: ask.trip, ends: ask.ends, allowCellular: allowCellular)
+        }
+    }
+
+    /// Queue albums on the background session. Trip picks join the trip set; anything else is
+    /// the user's own download and leaves it.
+    private func startBatch(_ list: [Album], trip isTrip: Bool, ends: Date?, allowCellular: Bool) {
+        if isTrip {
+            var t = trip
+            t.add(list.map(\.id), alreadyDownloaded: Set(offlineAlbums.map(\.id)), ends: ends)
+            saveTrip(t)
+        } else {
+            claimFromTrip(list.map(\.id))
+        }
+        let jobs = list.compactMap { a -> BatchDownloadJob? in
+            guard let page = a.bandcampDownloadURL else { return nil }
+            return BatchDownloadJob(id: a.id, pageURL: page, artist: a.artist, title: a.title,
+                                    allowsCellular: allowCellular, isTrip: isTrip, expectedBytes: downloadSizes[a.id])
+        }
+        for j in BackgroundDownloads.shared.enqueue(jobs) {
+            downloads[j.id] = .downloading
+            downloadProgressStore.set(j.id, DownloadProgress(received: 0, total: downloadSizes[j.id] ?? 0))
+        }
+        if isTrip { tripBatchActive = true }
+        refreshTripProgress()
+        if !allowCellular && isCellular {
+            showNotice("Downloads will start on Wi-Fi.")
+        }
+    }
+
+    /// A trip batch is (or was, at launch) in flight — so its end gets a "trip-ready" notice.
+    private var tripBatchActive = false
+
+    /// `tripPrep` from the queue: done = trip albums on disk, total = those + still on the way.
+    private func refreshTripProgress() {
+        let pending = trip.albumIDs.intersection(BackgroundDownloads.shared.pendingAlbumIDs)
+        if pending.isEmpty {
+            if tripBatchActive {
+                tripBatchActive = false
+                tripPrep = nil
+                let n = tripAlbumsOnDevice.count
+                if n > 0 { showNotice("Trip-ready — \(n) album\(n == 1 ? "" : "s") saved offline.") }
+            }
+            return
+        }
+        tripBatchActive = true
+        let done = tripAlbumsOnDevice.count
+        let st = TripPrepState(done: done, total: done + pending.count)
+        if tripPrep != st { tripPrep = st }
+    }
+
+    /// Wire up the background session at launch: show what's still downloading, pick up albums
+    /// installed while the app was away, and carry on with the queue.
+    private func attachBackgroundDownloads() {
+        let bg = BackgroundDownloads.shared
+        bg.delegate = self
+        for id in bg.transferringAlbumIDs where downloads[id] == nil { downloads[id] = .downloading }
+        // Albums deleted from the library meanwhile: stop downloading them.
+        let known = Set(albums.map(\.id))
+        bg.cancel(bg.pendingAlbumIDs.subtracting(known))
+        pickUpInstalledDownloads()
+        if !trip.isEmpty && !trip.albumIDs.intersection(bg.pendingAlbumIDs).isEmpty { tripBatchActive = true }
+        refreshTripProgress()
+        bg.kick()
+    }
+
+    /// Move albums the background batch installed onto their files.
+    private func pickUpInstalledDownloads() {
+        let done = BackgroundDownloads.shared.takeInstalled()
+        guard !done.isEmpty else { return }
+        var picked = Set<UUID>()
+        for d in done {
+            picked.insert(d.albumID)
+            guard let idx = albums.firstIndex(where: { $0.id == d.albumID }) else { continue }
+            albums[idx].localTracks = d.files
+            albums[idx].format = "FLAC (offline)"
+            downloads[d.albumID] = .done
+            downloadProgressStore.set(d.albumID, nil)
+            onAlbumDownloaded?(d.albumID, d.files)
+        }
+        persist()
+        BackgroundDownloads.shared.markPickedUp(picked)
     }
 
     // MARK: - Library health (local scan: missing files / no source)
@@ -2858,17 +3053,17 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// One album, the user's own choice: a foreground download with live progress (the callers
+    /// ask about cellular first). If Cabin had picked it for a trip, it's the user's now.
     func download(_ album: Album) {
+        claimFromTrip([album.id])
         Task { await downloadOne(album) }
     }
 
-    /// Download every not-yet-downloaded Bandcamp album, one at a time.
+    /// Download every not-yet-downloaded Bandcamp album — as a background batch, after the
+    /// space and cellular checks (`requestBatchDownload`).
     func downloadAll() {
-        Task {
-            for album in albums where album.canDownload {
-                await downloadOne(album)
-            }
-        }
+        requestBatchDownload(albums.filter { $0.canDownload }, trip: false)
     }
 
     private func downloadOne(_ album: Album) async {
@@ -2940,7 +3135,16 @@ final class AppState: ObservableObject {
         if let http = resp as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw BandcampError.badResponse(http.statusCode)
         }
+        return try installDownloadedFile(tmp, mimeType: (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type"),
+                                         artist: artist, title: title)
+    }
 
+    /// Put a downloaded file in the library: a zip (album) is unzipped into its own
+    /// "Artist - Title" folder, a single track is moved there. Returns the audio files in track
+    /// order. Shared by single downloads and background batches (`BackgroundDownloads`); the
+    /// caller deletes `file` afterwards if it's still there.
+    nonisolated static func installDownloadedFile(_ tmp: URL, mimeType: String?,
+                                                  artist: String, title: String) throws -> [URL] {
         let fm = FileManager.default
         let safe = { (s: String) in s.replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: ":", with: "-").trimmingCharacters(in: .whitespaces) }
@@ -2955,12 +3159,11 @@ final class AppState: ObservableObject {
         let isZip = (magic.prefix(2) == Data([0x50, 0x4B]))   // "PK"
 
         if isZip {
-            try unzip(tmp, to: dest)
+            do { try unzip(tmp, to: dest) } catch { try? fm.removeItem(at: dest); throw error }
         } else {
             // Guard against Bandcamp answering with a 200 HTML/JSON error page (e.g. an
             // expired session) — don't save that verbatim as a ".flac" that won't play.
-            let mime = (resp as? HTTPURLResponse)?
-                .value(forHTTPHeaderField: "Content-Type")?.lowercased() ?? ""
+            let mime = mimeType?.lowercased() ?? ""
             let looksLikeText = magic.first == 0x3C          // '<' → HTML/XML
                 || magic.first == 0x7B                       // '{' → JSON
                 || mime.contains("text/") || mime.contains("json")
@@ -3289,6 +3492,49 @@ final class AlbumRoute: ObservableObject {
     /// The open album is on a tab's overlay (it came out of a cover, see `AlbumMorph`): not pushed.
     @Published var overlay = false
 }
+
+#if os(iOS)
+extension AppState: BackgroundDownloadsDelegate {
+    func batchDownloadStarted(_ albumID: UUID, bytes: Int64?) {
+        if let bytes, downloadSizes[albumID] == nil { downloadSizes[albumID] = bytes }
+        downloads[albumID] = .downloading
+    }
+
+    func batchDownload(_ albumID: UUID, received: Int64, total: Int64) {
+        let store = downloadProgressStore
+        let t = total > 0 ? total : (downloadSizes[albumID] ?? 0)
+        let old = store.progress[albumID]
+        let step = t > 0 ? Double(t) * 0.005 : 262_144
+        let first = old == nil || old?.received == 0, last = t > 0 && received >= t
+        if first || last || (abs(Double(received - (old?.received ?? 0))) >= step && store.mayPublish(albumID)) {
+            store.set(albumID, DownloadProgress(received: received, total: t))
+        }
+    }
+
+    func batchDownloadsInstalled() {
+        pickUpInstalledDownloads()
+        refreshTripProgress()
+    }
+
+    func batchDownloadFailed(_ job: BatchDownloadJob, error: Error) {
+        downloadProgressStore.set(job.id, nil)
+        if case BandcampError.notAuthenticated = error {
+            downloads[job.id] = nil
+        } else {
+            downloads[job.id] = .failed(error.localizedDescription)
+            showNotice("Couldn't download “\(job.title)”.")
+        }
+        refreshTripProgress()
+    }
+
+    func batchDownloadsNeedSignIn() {
+        refreshTripProgress()
+        sessionExpired()
+    }
+
+    func batchDownloadsChanged() { refreshTripProgress() }
+}
+#endif
 
 /// Live byte progress of running album downloads (album page, Effects "Hear it now"). Only the
 /// progress UI observes it, so its frequent updates don't re-render the rest of the app.
