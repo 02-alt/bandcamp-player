@@ -117,8 +117,10 @@ struct SettingsView: View {
                 card("Offline & travel", icon: "airplane") {
                     toggleRow("Offline mode", isOn: $offlineMode)
                     note("Auto-downloads albums in FLAC as you play them, so recently-played music keeps working without a connection.")
-                    Divider().overlay(p.edgeSoft)
-                    tripPrepSection
+                    if AppState.tripPrepEnabled {
+                        Divider().overlay(p.edgeSoft)
+                        tripPrepSection
+                    }
                 }
 
                 // Cover carousel — the new switch, shown as two visual choices.
