@@ -544,6 +544,8 @@ struct AlbumLine: View {
     @EnvironmentObject var player: PlayerEngine
     @EnvironmentObject var clock: PlaybackClock
     @Environment(\.palette) private var p
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The song under the pointer — exactly the one a click there would play (or the playing one).
     @State private var hoverPiece: Int?
     /// The playing song is widened, and `magX` is the pointer along the line while it is.
     @State private var mag = false
@@ -583,7 +585,7 @@ struct AlbumLine: View {
                 ForEach(Array(run.tracks.enumerated()), id: \.offset) { i, t in
                     let f = pieces[i]
                     Button { if i != run.current { player.jump(to: run.offset + i) } } label: {
-                        piece(i: i, current: run.current, thick: mix(3, 5, mg))
+                        piece(i: i, current: run.current, thick: mix(3, 5, mg), state: pieceState(i, current: run.current))
                             .frame(width: max(0, f.w), height: 13).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -663,10 +665,11 @@ struct AlbumLine: View {
                         .id(i)
                 }
             }
-            .animation(Motion.hover, value: hoverPiece)
+            .animation(reduceMotion ? nil : Motion.hover, value: hoverPiece)
             .onAppear {
                 switch ProcessInfo.processInfo.environment["CABIN_PLAYER"] {
                 case "tip": hoverPiece = min(2, run.tracks.count - 1)
+                case let v? where v.hasPrefix("tip"): hoverPiece = Int(v.dropFirst(3)).map { min($0, run.tracks.count - 1) }
                 case "mag":
                     mag = true
                     let wide = AlbumPieces.layout(lengths, current: run.current, width: width, mg: 1)[run.current]
@@ -680,7 +683,8 @@ struct AlbumLine: View {
                 // Read through the line as drawn: coming back to a song still shrinking from
                 // widened finds it where it's seen, not where it's heading.
                 let now = drawnPieces(lengths, current: run.current), here = now[run.current]
-                hoverPiece = now.firstIndex { pt.x >= $0.x - 1 && pt.x <= $0.x + $0.w + 1 }
+                // The same map a click reads, so what's lit (and named) is what a click plays.
+                hoverPiece = AlbumPieces.target(pt.x, pieces: now, current: run.current, slack: mix(1, 8, drawn.mg))
                 // Widen on reaching the playing song; stay widened while the pointer is on it
                 // (with a little slack at its ends so the edges don't flicker).
                 let slack: CGFloat = mag ? 8 : 1
@@ -697,14 +701,35 @@ struct AlbumLine: View {
         AlbumPieces.layout(lengths, current: current, width: width, mg: drawn.mg)
     }
 
-    private func piece(i: Int, current: Int, thick: CGFloat) -> some View {
-        Capsule().fill(i < current ? p.text : p.text.opacity(0.16))
-            .overlay(alignment: .leading) {
-                if i == current {
-                    GeometryReader { g in Capsule().fill(p.text).frame(width: g.size.width * clock.progress) }
+    /// Another song under the pointer is lit; held down, it's pressed. The playing song keeps its
+    /// own magnifier.
+    private func pieceState(_ i: Int, current: Int) -> PieceState {
+        guard i != current else { return .rest }
+        if case .play(let j) = press, j == i { return .pressed }
+        return hoverPiece == i ? .hover : .rest
+    }
+
+    private func piece(i: Int, current: Int, thick: CGFloat, state: PieceState) -> some View {
+        // Hover: the piece brightens and lifts (a 1 pt soft rim each side); pressed: a step back
+        // from that, so a click visibly lands. Only opacities animate, over a quick macOS-like
+        // ease (none with Reduce Motion) — never the geometry, which the magnifier's spring and the
+        // click map own.
+        let ease: Animation? = reduceMotion ? nil : .easeInOut(duration: 0.14)
+        let rim: Double = state == .hover ? 1 : state == .pressed ? 0.55 : 0
+        let lift: Double = state == .hover ? (i < current ? 0 : 0.34) : state == .pressed ? (i < current ? 0 : 0.16) : 0
+        return ZStack {
+            Capsule().fill(p.text.opacity(0.3)).frame(height: thick + 2)
+                .animation(ease) { $0.opacity(rim) }
+            Capsule().fill(i < current ? p.text : p.text.opacity(0.16))
+                .overlay(Capsule().fill(p.text).animation(ease) { $0.opacity(lift) })
+                .overlay(alignment: .leading) {
+                    if i == current {
+                        GeometryReader { g in Capsule().fill(p.text).frame(width: g.size.width * clock.progress) }
+                    }
                 }
-            }
-            .frame(height: thick).frame(maxHeight: .infinity)
+                .frame(height: thick)
+        }
+        .frame(maxHeight: .infinity)
     }
 }
 
@@ -740,6 +765,9 @@ private struct DrawnMagProbe: GeometryEffect {
     }
 }
 
+/// How a song's piece on the album line is drawn.
+enum PieceState: Equatable { case rest, hover, pressed }
+
 /// What a press on the album line lands on.
 enum AlbumHit: Equatable {
     /// A point in the playing song, 0…1.
@@ -762,6 +790,16 @@ enum AlbumPieces {
         }
         if let i = pieces.firstIndex(where: { x >= $0.x - 1 && x <= $0.x + $0.w + 1 }) { return .play(i) }
         return .none
+    }
+
+    /// The song under the pointer at `x`: the one a click there would play, the playing one where a
+    /// click seeks, nil off the line. Hover reads this, clicks read `hit`, so they never disagree.
+    static func target(_ x: CGFloat, pieces: [(x: CGFloat, w: CGFloat)], current: Int, slack: CGFloat) -> Int? {
+        switch hit(x, pieces: pieces, current: current, slack: slack) {
+        case .seek: return current
+        case .play(let i): return i
+        case .none: return nil
+        }
     }
 
     static func layout(_ lengths: [CGFloat], current: Int, width: CGFloat, mg: CGFloat) -> [(x: CGFloat, w: CGFloat)] {
