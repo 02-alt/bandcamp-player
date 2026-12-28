@@ -804,10 +804,11 @@ struct FirstListenView: View {
                 Text("Hold to skip any song").scaledFont(20, weight: .bold).kerning(-0.3)
                     .foregroundStyle(p.text).multilineTextAlignment(.center)
                 Button { dismissIntro() } label: {
-                    Text("Start listening").scaledFont(16, weight: .bold).foregroundStyle(p.accentInk)
-                        .frame(maxWidth: .infinity).padding(.vertical, 14)
-                        .background(Capsule().fill(p.accent))
-                }.buttonStyle(.soft(press: Press.large))
+                    Text("Start listening").scaledFont(16, weight: .bold)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.glassProminent).tint(p.text).foregroundStyle(p.accentInk)
+                .controlSize(.extraLarge)
             }
             .padding(Space.s5)
             .background(RoundedRectangle(cornerRadius: 28, style: .continuous).fill(.regularMaterial))
@@ -870,25 +871,26 @@ struct FirstListenView: View {
                         if let url = album.bandcampItemURL.flatMap(URL.init) {
                             Link(destination: url) {
                                 Label("Thank the artist on Bandcamp", systemImage: "heart")
-                                    .scaledFont(15, weight: .bold).foregroundStyle(p.accentInk)
-                                    .frame(maxWidth: .infinity).padding(.vertical, 14)
-                                    .background(Capsule().fill(p.accent))
+                                    .scaledFont(15, weight: .bold)
+                                    .frame(maxWidth: .infinity)
                             }
+                            .buttonStyle(.glassProminent).tint(p.text).foregroundStyle(p.accentInk)
                         }
                         Button {
                             finished = false; elapsed = 0; state.firstListenDone = false
                             state.nowPlayingAlbumID = album.id; state.play(album, on: player)
                         } label: {
                             Label("Listen again", systemImage: "arrow.counterclockwise")
-                                .scaledFont(15, weight: .semibold).foregroundStyle(p.text)
-                                .frame(maxWidth: .infinity).padding(.vertical, 14)
-                                .background(Capsule().fill(p.glassFill))
-                        }.buttonStyle(.soft)
+                                .scaledFont(15, weight: .semibold)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.glass).foregroundStyle(p.text)
                         Button { state.endFirstListen(); dismiss() } label: {
                             Text("Done").scaledFont(15, weight: .medium).foregroundStyle(p.muted)
                                 .frame(maxWidth: .infinity).padding(.vertical, 10)
                         }.buttonStyle(.plain)
                     }
+                    .controlSize(.extraLarge)
                 }
                 .padding(.horizontal, Space.s5)
                 .padding(.vertical, Space.s7)

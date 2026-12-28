@@ -820,21 +820,20 @@ private struct PlaylistDetail: View {
             HStack(spacing: Space.s3) {
                 Button { play() } label: {
                     Label("Play", systemImage: "play.fill")
-                        .scaledFont(17, weight: .bold).foregroundStyle(p.accentInk)
-                        .frame(maxWidth: .infinity).padding(.vertical, 15)
-                        .background(Capsule().fill(p.accent))
+                        .scaledFont(17, weight: .bold)
+                        .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.plain).disabled(playlist.isEmpty)
+                .buttonStyle(.glassProminent).tint(p.text).foregroundStyle(p.accentInk)
+                .disabled(playlist.isEmpty)
                 Button { play(shuffled: true) } label: {
                     Image(systemName: "shuffle")
-                        .scaledFont(17, weight: .bold).foregroundStyle(p.text)
-                        .frame(width: 54, height: 54)
-                        .background(Circle().fill(p.glassFill))
-                        .overlay(Circle().strokeBorder(p.edgeSoft, lineWidth: 1))
+                        .scaledFont(17, weight: .bold)
                 }
-                .buttonStyle(.plain).disabled(playlist.isEmpty)
+                .buttonStyle(.glass).buttonBorderShape(.circle).foregroundStyle(p.text)
+                .disabled(playlist.isEmpty)
                 .accessibilityLabel("Shuffle")
             }
+            .controlSize(.extraLarge)
         }
         .frame(maxWidth: .infinity)
         .padding(.top, Space.s2)

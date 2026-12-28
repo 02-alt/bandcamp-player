@@ -113,21 +113,23 @@ struct UnboxRevealView: View {
                     Image(systemName: "record.circle").scaledFont(16, weight: .bold)
                     Text("First Listen").scaledFont(17, weight: .bold)
                 }
-                .foregroundStyle(p.accentInk)
-                .frame(maxWidth: .infinity).padding(.vertical, 15)
-                .background(Capsule().fill(p.accent))
+                .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.soft(press: Press.large))
-            .opacity(current.isPlayable ? 1 : 0.4).disabled(!current.isPlayable)
+            .buttonStyle(.glassProminent).tint(p.text).foregroundStyle(p.accentInk)
+            .controlSize(.extraLarge)
+            .disabled(!current.isPlayable)
 
-            HStack(spacing: Space.s3) {
-                Button { state.openedAlbumID = current.id; dismiss() } label: {
-                    label("View album", "square.stack")
-                }.buttonStyle(.soft)
-                if let url = current.bandcampItemURL.flatMap(URL.init) {
-                    Button { openURL(url) } label: { label("Thank the artist", "heart") }
-                        .buttonStyle(.soft)
+            GlassEffectContainer(spacing: Space.s3) {
+                HStack(spacing: Space.s3) {
+                    Button { state.openedAlbumID = current.id; dismiss() } label: {
+                        label("View album", "square.stack")
+                    }
+                    if let url = current.bandcampItemURL.flatMap(URL.init) {
+                        Button { openURL(url) } label: { label("Thank the artist", "heart") }
+                    }
                 }
+                .buttonStyle(.glass).foregroundStyle(p.text)
+                .controlSize(.large)
             }
         }
         .opacity(revealed ? 1 : 0)
@@ -138,10 +140,7 @@ struct UnboxRevealView: View {
             Image(systemName: icon).scaledFont(14, weight: .semibold)
             Text(text).scaledFont(15, weight: .semibold)
         }
-        .foregroundStyle(p.text)
-        .frame(maxWidth: .infinity).padding(.vertical, 12)
-        .background(Capsule().fill(p.glassFill))
-        .overlay(Capsule().strokeBorder(p.edgeSoft, lineWidth: 1))
+        .frame(maxWidth: .infinity)
     }
 }
 #endif

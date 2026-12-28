@@ -117,14 +117,9 @@ struct ArtistDetailView: View {
                     Text("\(albums.count) album\(albums.count == 1 ? "" : "s") in your library")
                         .scaledFont(13).foregroundStyle(p.muted)
                     Button { if let first = albums.first { state.play(first, on: player) } } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "play.fill").scaledFont(12, weight: .bold)
-                            Text("Play").scaledFont(14, weight: .bold)
-                        }
-                        .foregroundStyle(p.accentInk)
-                        .padding(.vertical, 8).padding(.horizontal, Space.s4)
-                        .background(Capsule().fill(p.accent))
-                    }.buttonStyle(.soft)
+                        Label("Play", systemImage: "play.fill").scaledFont(14, weight: .bold)
+                    }
+                    .buttonStyle(.glassProminent).tint(p.text).foregroundStyle(p.accentInk)
                 }
             } else if let url = buyURL {
                 // Nothing owned — nudge toward supporting them on Bandcamp.
@@ -132,10 +127,9 @@ struct ArtistDetailView: View {
                     Text("Not in your library yet").scaledFont(13).foregroundStyle(p.muted)
                     Button { openURL(url) } label: {
                         Label("Buy on Bandcamp", systemImage: "bag.fill")
-                            .scaledFont(14, weight: .bold).foregroundStyle(p.accentInk)
-                            .padding(.vertical, 8).padding(.horizontal, Space.s4)
-                            .background(Capsule().fill(p.accent))
-                    }.buttonStyle(.soft)
+                            .scaledFont(14, weight: .bold)
+                    }
+                    .buttonStyle(.glassProminent).tint(p.text).foregroundStyle(p.accentInk)
                 }
             }
         }

@@ -71,11 +71,18 @@ struct AlbumCreditsView: View {
                                 else { Image(systemName: "sparkles").scaledFont(12) }
                                 Text(loading ? "Looking up…" : "Fetch credits").scaledFont(13, weight: .bold)
                             }
+                            #if os(macOS)
                             .foregroundStyle(p.accentInk)
                             .padding(.vertical, 9).padding(.horizontal, Space.s4)
                             .background(Capsule().fill(p.accent))
+                            #endif
                         }
-                        .buttonStyle(.soft).disabled(loading)
+                        #if os(iOS)
+                        .buttonStyle(.glassProminent).tint(p.text).foregroundStyle(p.accentInk)
+                        #else
+                        .buttonStyle(.soft)
+                        #endif
+                        .disabled(loading)
 
                         if MetadataPrefs.creditsSource == .discogs && MetadataPrefs.discogsToken == nil {
                             Text("Discogs needs a token — or switch Credits source to MusicBrainz (no account) in Settings.")
@@ -141,12 +148,18 @@ struct AlbumCreditsView: View {
                 Image(systemName: icon).scaledFont(11, weight: .semibold)
                 Text(title).scaledFont(12, weight: .semibold)
             }
+            #if os(macOS)
             .foregroundStyle(p.muted)
             .padding(.vertical, 6).padding(.horizontal, Space.s3)
             .background(Capsule().fill(p.glassFill))
             .overlay(Capsule().strokeBorder(p.edgeSoft, lineWidth: 1))
+            #endif
         }
+        #if os(iOS)
+        .buttonStyle(.glass).foregroundStyle(p.text).controlSize(.small)
+        #else
         .buttonStyle(.soft)
+        #endif
     }
 
     private func initialQuery(for album: Album) -> String {
@@ -200,11 +213,18 @@ struct EditDetailsSheet: View {
                                 Image(systemName: "photo").scaledFont(11, weight: .semibold)
                                 Text("Choose image file…").scaledFont(12, weight: .semibold)
                             }
+                            #if os(macOS)
                             .foregroundStyle(p.text)
                             .padding(.vertical, 7).padding(.horizontal, Space.s3)
                             .background(Capsule().fill(p.glassFill))
                             .overlay(Capsule().strokeBorder(p.edgeSoft, lineWidth: 1))
-                        }.buttonStyle(.soft)
+                            #endif
+                        }
+                        #if os(iOS)
+                        .buttonStyle(.glass).foregroundStyle(p.text)
+                        #else
+                        .buttonStyle(.soft)
+                        #endif
                         if pickedImageData != nil {
                             HStack(spacing: 5) {
                                 Image(systemName: "checkmark.circle.fill").foregroundStyle(p.text)
@@ -219,12 +239,19 @@ struct EditDetailsSheet: View {
 
             Button { save() } label: {
                 Text("Save changes").scaledFont(13, weight: .bold)
-                    .foregroundStyle(p.accentInk)
                     .frame(maxWidth: .infinity)
+                    #if os(macOS)
+                    .foregroundStyle(p.accentInk)
                     .padding(.vertical, 10)
                     .background(Capsule().fill(p.accent))
+                    #endif
             }
+            #if os(iOS)
+            .buttonStyle(.glassProminent).tint(p.text).foregroundStyle(p.accentInk)
+            .controlSize(.large)
+            #else
             .buttonStyle(.soft)
+            #endif
             .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
         }
         .padding(Space.s5)

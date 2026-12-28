@@ -1531,10 +1531,8 @@ struct ExternalAlbumDetailView: View {
         HStack(spacing: Space.s3) {
             Button { if tracks.isEmpty { state.play(album, on: player) } else { player.play(tracks) } } label: {
                 pairLabel { Label("Play", systemImage: "play.fill") }
-                    .foregroundStyle(p.text)
-                    .background(Capsule().fill(p.glassFill))
-                    .overlay(Capsule().strokeBorder(p.edgeSoft, lineWidth: 1))
-            }.buttonStyle(.plain)
+            }
+            .buttonStyle(.glass).foregroundStyle(p.text)
             if let url = buyURL {
                 Button { openURL(url) } label: {
                     pairLabel {
@@ -1543,22 +1541,19 @@ struct ExternalAlbumDetailView: View {
                             Label("Buy", systemImage: "bag.fill")
                         }
                     }
-                    .foregroundStyle(p.accentInk)
-                    .background(Capsule().fill(p.accent))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.glassProminent).tint(p.text).foregroundStyle(p.accentInk)
                 .accessibilityLabel("Buy on Bandcamp")
             }
         }
+        .controlSize(.extraLarge)
     }
 
     private func pairLabel<L: View>(@ViewBuilder _ label: () -> L) -> some View {
         label()
             .scaledFont(16, weight: .bold)
             .lineLimit(1).minimumScaleFactor(0.8)
-            .padding(.horizontal, Space.s4)
-            .frame(maxWidth: .infinity, minHeight: 48)
-            .contentShape(Capsule())
+            .frame(maxWidth: .infinity)
     }
 
     /// The owned album page's tracklist (`AlbumTrackRow`): same rows, type, playing bars and
@@ -1681,10 +1676,11 @@ struct PreviewWallView: View {
                 if let url = wall.url {
                     Button { openURL(url); dismiss() } label: {
                         Label("Buy on Bandcamp", systemImage: "bag.fill")
-                            .scaledFont(16, weight: .bold).foregroundStyle(p.accentInk)
-                            .frame(maxWidth: .infinity).padding(.vertical, 14)
-                            .background(Capsule().fill(p.accent))
-                    }.buttonStyle(.plain)
+                            .scaledFont(16, weight: .bold)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.glassProminent).tint(p.text).foregroundStyle(p.accentInk)
+                    .controlSize(.extraLarge)
                 }
                 Button { dismiss() } label: {
                     Text("Maybe later").scaledFont(15, weight: .semibold)

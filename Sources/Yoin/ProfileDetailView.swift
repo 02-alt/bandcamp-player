@@ -21,11 +21,8 @@ struct ProfileDetailView: View {
                     PhotosPicker(selection: $photoItem, matching: .images, photoLibrary: .shared()) {
                         Text("Edit Photo")
                             .scaledFont(15, weight: .semibold)
-                            .foregroundStyle(p.text)
-                            .padding(.vertical, 8).padding(.horizontal, Space.s5)
-                            .background(Capsule().fill(p.glassFill))
-                            .overlay(Capsule().strokeBorder(p.edgeSoft, lineWidth: 1))
                     }
+                    .buttonStyle(.glass).foregroundStyle(p.text)
                     if state.profile.avatar != nil {
                         Button("Remove Photo", role: .destructive) {
                             state.profile.avatar = nil; state.saveProfile()
