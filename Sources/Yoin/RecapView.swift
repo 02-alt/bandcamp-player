@@ -1542,7 +1542,7 @@ struct RecapPoster: View {
                     .scaledFont(12, weight: .semibold)
                     .foregroundStyle(palette.muted)
             }
-            Text("cabin.fm")
+            Text("Cabin")
                 .scaledFont(11, weight: .bold).kerning(1.5)
                 .foregroundStyle(palette.muted2)
         }
