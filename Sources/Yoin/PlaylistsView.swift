@@ -284,6 +284,12 @@ struct PlaylistsView: View {
     private var stationCards: some View {
         ScrollView(.horizontal) {
             HStack(alignment: .top, spacing: Space.s3) {
+                // QA hook: CABIN_QA_STATION=1 adds an idle and an on-air station tile built from the
+                // first library covers (screenshots of the badge without history or real playback).
+                if ProcessInfo.processInfo.environment["CABIN_QA_STATION"] != nil {
+                    StationArt(covers: Array(state.albums.prefix(4)), side: 148)
+                    StationArt(covers: Array(state.albums.dropFirst(4).prefix(4)), side: 148, live: true)
+                }
                 if state.radioSuggestionsLoaded && state.radioSuggestions.isEmpty {
                     emptyCard("Library radio", detail: "Endless mix from everything you own",
                               symbol: "antenna.radiowaves.left.and.right") { state.startLibraryRadio(on: player) }
@@ -427,17 +433,17 @@ struct PlaylistsView: View {
         }
     }
 
-    /// Round ▶ that plays a record without opening it.
+    /// Round ▶ that plays a record without opening it: the system's circular glass button, over
+    /// the cover (a control on art is a valid place for glass). `dark` keeps the old call sites'
+    /// meaning: a white ▶ on dark art; on the light mix wash it uses the palette ink.
     private func playBubble(dark: Bool, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: "play.fill").scaledFont(14, weight: .bold)
-                .foregroundStyle(dark ? .white : .black)
-                .frame(width: 38, height: 38)
-                .background(Circle().fill(dark ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(Color.white)))
-                .overlay(Circle().strokeBorder(.white.opacity(dark ? 0.25 : 0), lineWidth: 1))
-                .shadow(color: .black.opacity(0.3), radius: 6, y: 3)
+                .foregroundStyle(dark ? .white : p.text)
+                .frame(width: 22, height: 22)
         }
-        .buttonStyle(.soft(hover: 1.0, press: Press.small, brighten: 0))
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
         .accessibilityLabel("Play")
     }
 
@@ -1532,7 +1538,9 @@ struct StationArt: View {
                 }
                 .foregroundStyle(.white)
                 .padding(.horizontal, 7).padding(.vertical, 5)
-                .background(Capsule().fill(live ? AnyShapeStyle(p.accent) : AnyShapeStyle(.ultraThinMaterial)))
+                // Native glass over the covers; on air, a dark tint so the white label always reads
+                // (the old accent fill was white-on-white in dark mode).
+                .glassEffect(live ? .regular.tint(.black.opacity(0.45)) : .regular, in: Capsule())
                 .padding(Space.s2)
             }
         }

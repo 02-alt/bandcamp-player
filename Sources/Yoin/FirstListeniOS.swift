@@ -146,7 +146,6 @@ struct FirstListenView: View {
                 SessionFinishWatcher { t in detectFinish(at: t) }
             }
             if finished { endCard.transition(.opacity) }
-            if showIntro { introCard.transition(.opacity).zIndex(2).accessibilityAddTraits(.isModal) }
         }
         // The redesign's one ambient background, full-bleed so no bare strip shows at the edges.
         // The Effects sheet at full height hides it: an animated album skin holds still meanwhile.
@@ -167,6 +166,11 @@ struct FirstListenView: View {
                 }
             }
             if ProcessInfo.processInfo.environment["YOIN_RESET_INTRO"] != nil { introSeen = false }
+            // QA hook: CABIN_SKIP_HOLD=next|prev shows the hold-to-skip indicator half filled (screenshots).
+            if let d = ProcessInfo.processInfo.environment["CABIN_SKIP_HOLD"] {
+                activeSkip = d == "prev" ? .prev : .next
+                skipProgress = 0.5
+            }
             // Test hook: YOIN_FL_PANEL=lyrics | info opens that page; fx | fxlarge opens the Effects sheet.
             switch ProcessInfo.processInfo.environment["YOIN_FL_PANEL"] {
             case "lyrics": heroPage = 2; landIndex = 1
@@ -213,6 +217,14 @@ struct FirstListenView: View {
                 .presentationDragIndicator(.visible)
         }
         .sheet(item: $addChooser) { chooser in AddToChooserSheet(chooser: chooser).environment(\.palette, p) }
+        // The one-time "hold to skip" intro: a small system sheet (its own Liquid Glass, grabber
+        // and swipe-to-dismiss) instead of a hand-drawn card on a dimmer.
+        .sheet(isPresented: $showIntro, onDismiss: { introSeen = true }) {
+            introSheet
+                .environment(\.palette, p)
+                .presentationDetents([.height(360)])
+                .presentationDragIndicator(.visible)
+        }
     }
 
     /// Pull down anywhere to close (fullScreenCover has no built-in interactive dismiss), with the
@@ -775,49 +787,39 @@ struct FirstListenView: View {
                     .scaledFont(12, weight: .semibold)
             }
             .foregroundStyle(p.text)
-            Capsule().fill(p.text.opacity(0.15))
-                .overlay(alignment: .leading) {
-                    GeometryReader { g in Capsule().fill(p.accent).frame(width: g.size.width * skipProgress) }
-                }
-                .frame(width: 140, height: 4)
+            ProgressView(value: min(1, max(0, skipProgress)))
+                .progressViewStyle(.linear)
+                .tint(p.text)
+                .frame(width: 140)
         }
         .padding(.vertical, 8).padding(.horizontal, 16)
-        .background(Capsule().fill(.ultraThinMaterial))
-        .overlay(Capsule().strokeBorder(p.edgeSoft, lineWidth: 1))
+        .glassEffect(.regular, in: Capsule())
         .fixedSize()
         .opacity(activeSkip == nil ? 0 : 1)
         .scaleEffect(activeSkip == nil ? 0.9 : 1)
         .animation(.easeOut(duration: 0.16), value: activeSkip)
     }
 
-    /// One-time floating card the first time a First Listen opens — explains hold-to-skip.
-    private var introCard: some View {
-        ZStack(alignment: .bottom) {
-            Color.black.opacity(0.5).ignoresSafeArea().onTapGesture { dismissIntro() }
-            VStack(spacing: Space.s4) {
-                Text("FIRST LISTEN").scaledFont(11, weight: .bold).kerning(1.5).foregroundStyle(p.muted2)
-                ZStack {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous).fill(p.accent.opacity(0.12))
-                    Image(systemName: "hand.tap.fill").scaledFont(46).foregroundStyle(p.accent)
-                }
-                .frame(height: 150)
-                Text("Hold to skip any song").scaledFont(20, weight: .bold).kerning(-0.3)
-                    .foregroundStyle(p.text).multilineTextAlignment(.center)
-                Button { dismissIntro() } label: {
-                    Text("Start listening").scaledFont(16, weight: .bold)
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.glassProminent).tint(p.text).foregroundStyle(p.accentInk)
-                .controlSize(.extraLarge)
+    /// The one-time sheet the first time a First Listen opens — explains hold-to-skip.
+    private var introSheet: some View {
+        VStack(spacing: Space.s4) {
+            Text("FIRST LISTEN").scaledFont(11, weight: .bold).kerning(1.5).foregroundStyle(p.muted2)
+            Image(systemName: "hand.tap.fill").scaledFont(46).foregroundStyle(p.text)
+                .frame(maxWidth: .infinity, minHeight: 110)
+                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(p.text.opacity(0.08)))
+                .accessibilityHidden(true)
+            Text("Hold to skip any song").scaledFont(20, weight: .bold).kerning(-0.3)
+                .foregroundStyle(p.text).multilineTextAlignment(.center)
+            Button { dismissIntro() } label: {
+                Text("Start listening").scaledFont(16, weight: .bold)
+                    .frame(maxWidth: .infinity)
             }
-            .padding(Space.s5)
-            .background(RoundedRectangle(cornerRadius: 28, style: .continuous).fill(.regularMaterial))
-            .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
-            .shadow(color: .black.opacity(0.4), radius: 30, y: 12)
-            .padding(.horizontal, Space.s5)
-            .padding(.bottom, Space.s5)
-            .frame(maxWidth: 420)
+            .buttonStyle(.glassProminent).tint(p.text).foregroundStyle(p.accentInk)
+            .controlSize(.extraLarge)
         }
+        .padding(.horizontal, Space.s5)
+        .padding(.top, Space.s6)
+        .frame(maxWidth: 420, maxHeight: .infinity, alignment: .top)
     }
 
     private func dismissIntro() {

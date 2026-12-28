@@ -1,8 +1,9 @@
+#if os(iOS)
 import SwiftUI
 
-/// The playback queue. On iOS it's an Apple-Music-style "Playing Next" sheet (compact now-playing
-/// header, shuffle/repeat, a reorderable up-next list, and transport at the bottom). On macOS it's
-/// the "Up Next" side panel. Tap a row to jump, drag to reorder, swipe / ✕ to remove.
+/// The playback queue: an Apple-Music-style "Playing Next" sheet (compact now-playing header,
+/// shuffle/repeat, a reorderable up-next list, and transport at the bottom). Tap a row to jump,
+/// drag to reorder, swipe to remove.
 struct QueueView: View {
     /// Shows the playhead — re-renders on position ticks (nothing else in the tree does).
     @EnvironmentObject private var clock: PlaybackClock
@@ -10,13 +11,7 @@ struct QueueView: View {
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
 
-    var body: some View {
-        #if os(iOS)
-        iosQueue
-        #else
-        macPanel
-        #endif
-    }
+    var body: some View { iosQueue }
 
     // MARK: - Shared bits
 
@@ -34,10 +29,6 @@ struct QueueView: View {
         guard player.index + 1 <= player.queue.count else { return [] }
         return Array(player.queue.enumerated()).filter { $0.offset > player.index }
             .map { (offset: $0.offset, track: $0.element) }
-    }
-
-    private func close() {
-        withAnimation(.easeInOut(duration: 0.2)) { state.queueOpen = false }
     }
 
     private func queueMenu(_ i: Int, _ track: Track) -> [AppMenuItem] {
@@ -61,8 +52,7 @@ struct QueueView: View {
         return items
     }
 
-    // MARK: - iOS: Apple-Music-style "Playing Next"
-    #if os(iOS)
+    // MARK: - Apple-Music-style "Playing Next"
     private var iosQueue: some View {
         GeometryReader { geo in
             // Landscape disabled for now
@@ -136,23 +126,29 @@ struct QueueView: View {
     }
 
     private var modePills: some View {
-        HStack(spacing: Space.s3) {
-            pill("shuffle", on: player.shuffle) { player.shuffle.toggle() }
-            pill("repeat", on: player.repeatOne) { player.repeatOne.toggle() }
-            Spacer(minLength: 0)
+        GlassEffectContainer(spacing: Space.s3) {
+            HStack(spacing: Space.s3) {
+                pill("shuffle", on: player.shuffle) { player.shuffle.toggle() }
+                pill("repeat", on: player.repeatOne) { player.repeatOne.toggle() }
+                Spacer(minLength: 0)
+            }
         }
     }
 
-    private func pill(_ icon: String, on: Bool, _ action: @escaping () -> Void) -> some View {
-        Button { action(); Haptics.selection() } label: {
+    /// A mode toggle as a native glass capsule: `.glassProminent` in Cabin's ink while on.
+    @ViewBuilder private func pill(_ icon: String, on: Bool, _ action: @escaping () -> Void) -> some View {
+        let button = Button { action(); Haptics.selection() } label: {
             Image(systemName: icon).scaledFont(15, weight: .semibold)
-                .foregroundStyle(on ? p.accentInk : p.text)
-                .frame(width: 64, height: 34)
-                .background(Capsule().fill(on ? p.accent : p.glassFill))
-                .overlay(Capsule().strokeBorder(on ? .clear : p.edgeSoft, lineWidth: 1))
-                // The mode flipping is the feedback: fill and ink settle together.
-                .animation(Motion.press, value: on)
-        }.buttonStyle(.soft(press: Press.small))
+                .frame(width: 40, height: 20)
+        }
+        Group {
+            if on {
+                button.buttonStyle(.glassProminent).tint(p.text).foregroundStyle(p.accentInk)
+            } else {
+                button.buttonStyle(.glass).foregroundStyle(p.text)
+            }
+        }
+        .buttonBorderShape(.capsule)
         .symbolButtonAccessibility(icon)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
@@ -199,17 +195,9 @@ struct QueueView: View {
     private var transport: some View {
         VStack(spacing: Space.s3) {
             VStack(spacing: 4) {
-                GeometryReader { g in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(p.text.opacity(0.22)).frame(height: 4)
-                        Capsule().fill(p.text).frame(width: g.size.width * player.progress, height: 4)
-                    }
-                    .frame(maxHeight: .infinity)
-                    .contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 0).onChanged { v in
-                        player.seek(fraction: min(1, max(0, v.location.x / g.size.width)))
-                    })
-                }.frame(height: 16)
+                // The system slider scrubs (and reads as one adjustable element, ±10 s).
+                Slider(value: Binding(get: { player.progress }, set: { player.seek(fraction: min(1, max(0, $0))) }))
+                    .tint(p.text)
                 .accessibleSeekBar(player)
                 HStack {
                     Text(timeString(player.currentTime))
@@ -227,16 +215,8 @@ struct QueueView: View {
             }.foregroundStyle(p.text).buttonStyle(.plain)
             HStack(spacing: Space.s3) {
                 Image(systemName: "speaker.fill").scaledFont(11).foregroundStyle(p.text.opacity(0.6))
-                GeometryReader { g in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(p.text.opacity(0.22)).frame(height: 4)
-                        Capsule().fill(p.text).frame(width: g.size.width * player.volume, height: 4)
-                    }
-                    .frame(maxHeight: .infinity).contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 0).onChanged { v in
-                        player.volume = min(1, max(0, v.location.x / g.size.width))
-                    })
-                }.frame(height: 16)
+                Slider(value: Binding(get: { player.volume }, set: { player.volume = min(1, max(0, $0)) }))
+                    .tint(p.text)
                 .accessibleVolumeBar(player)
                 Image(systemName: "speaker.wave.3.fill").scaledFont(11).foregroundStyle(p.text.opacity(0.6))
             }
@@ -248,70 +228,14 @@ struct QueueView: View {
         let s = Int(t)
         return String(format: "%d:%02d", s / 60, s % 60)
     }
-    #endif
-
-    // MARK: - macOS: side panel (unchanged)
-    #if os(macOS)
-    private var macPanel: some View {
-        ZStack(alignment: .topTrailing) {
-            Color.black.opacity(0.001).contentShape(Rectangle()).onTapGesture { close() }
-            panel
-                .frame(width: 360).frame(maxHeight: .infinity).padding(Space.s4)
-                .transition(.move(edge: .trailing).combined(with: .opacity))
-        }
-        .ignoresSafeArea()
-        .background(Button("") { close() }.keyboardShortcut(.escape, modifiers: []).hidden())
-    }
-
-    private var panel: some View {
-        VStack(alignment: .leading, spacing: Space.s4) {
-            HStack {
-                Text("Up Next").scaledFont(17, weight: .bold).kerning(-0.3)
-                Spacer()
-                if player.queue.count > 1 {
-                    Button { player.clearQueue() } label: {
-                        Text("Clear").scaledFont(12, weight: .semibold).foregroundStyle(p.muted)
-                    }.buttonStyle(.soft)
-                }
-                IconButton(system: "xmark") { close() }
-            }
-            if player.queue.isEmpty {
-                Text("Nothing queued").scaledFont(13).foregroundStyle(p.muted)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                List {
-                    ForEach(Array(player.queue.enumerated()), id: \.element.id) { i, track in
-                        QueueRow(track: track, playing: i == player.index && player.isPlaying,
-                                 isCurrent: i == player.index,
-                                 onTap: { player.jump(to: i) },
-                                 onRemove: { player.removeFromQueue(at: i) })
-                            .nativeContextMenu { queueMenu(i, track) }
-                            .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-                    }
-                    .onMove { from, to in player.moveInQueue(from: from, to: to) }
-                    .onDelete { offsets in offsets.sorted(by: >).forEach { player.removeFromQueue(at: $0) } }
-                }
-                .listStyle(.plain).scrollContentBackground(.hidden).scrollIndicators(.hidden)
-            }
-        }
-        .padding(Space.s5).frame(maxHeight: .infinity, alignment: .top).glass(glow: true)
-    }
-    #endif
 }
 
-/// One track row: cover, title, artist. `playing`/`isCurrent`/`onRemove` are used by the macOS
-/// panel; the iOS list drives play via `onTap` and remove/reorder via List swipe + edit mode.
+/// One track row: cover, title, artist; play via `onTap`, remove/reorder via List swipe + drag.
 private struct QueueRow: View {
     let track: Track
-    var playing: Bool = false
-    var isCurrent: Bool = false
     var showHandle: Bool = false
     let onTap: () -> Void
-    var onRemove: (() -> Void)? = nil
     @Environment(\.palette) private var p
-    @State private var hovering = false
 
     var body: some View {
         // Capped: a dense row / fixed layout that breaks past this text size.
@@ -323,30 +247,20 @@ private struct QueueRow: View {
             HStack(spacing: Space.s3) {
                 cover
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(track.title).scaledFont(15, weight: isCurrent ? .bold : .medium)
-                        .foregroundStyle(isCurrent ? p.text : p.text).lineLimit(1)
+                    Text(track.title).scaledFont(15, weight: .medium)
+                        .foregroundStyle(p.text).lineLimit(1)
                     Text(track.artist).scaledFont(12).foregroundStyle(p.muted).lineLimit(1)
                 }
                 Spacer(minLength: 0)
-                if playing {
-                    Image(systemName: "speaker.wave.2.fill").scaledFont(11).foregroundStyle(p.muted)
-                } else if hovering, let onRemove {
-                    Button(action: onRemove) {
-                        Image(systemName: "xmark").scaledFont(10, weight: .bold).foregroundStyle(p.muted)
-                            .frame(width: 22, height: 22).background(Circle().fill(p.glassFill))
-                    }.buttonStyle(.soft)
-                } else if showHandle {
+                if showHandle {
                     Image(systemName: "line.3.horizontal").scaledFont(15).foregroundStyle(p.muted2)
                 }
             }
             .padding(.vertical, 5).padding(.horizontal, Space.s2)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(p.glassFill).opacity(isCurrent ? 1 : (hovering ? 0.6 : 0)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0))
-        .onHover { hovering = $0 }
     }
 
     private var cover: some View { trackCoverView(track, side: 40, corner: 8, p: p) }
@@ -375,3 +289,4 @@ extension QueueView {
         trackCoverView(track, side: side, corner: corner, p: p)
     }
 }
+#endif
