@@ -359,6 +359,12 @@ struct FloatGeometry {
     var smallY: CGFloat { Self.fullHeight - Self.smallHeight }
 }
 
+private extension View {
+    @ViewBuilder func compositingGroup(_ on: Bool) -> some View {
+        if on { compositingGroup() } else { self }
+    }
+}
+
 @inline(__always) private func mix(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat { a + (b - a) * t }
 /// 0 → 1 between `e0` and `e1` (either order), eased at both ends.
 @inline(__always) private func smoothstep(_ e0: CGFloat, _ e1: CGFloat, _ x: CGFloat) -> CGFloat {
@@ -368,8 +374,12 @@ struct FloatGeometry {
 /// Fading *into* the glass, not just fading: opacity, a little blur and scale together.
 private struct Materialize: ViewModifier {
     let v: CGFloat
+    /// Flatten the content first so the fade and blur run on one layer, not on each of its parts.
+    /// The album line needs it: blurring its many pieces one by one cost 10 ms a frame in the
+    /// window server mid-morph (84 of 720 frames late at 144 Hz → 2).
+    var flatten = false
     func body(content: Content) -> some View {
-        content.opacity(v).blur(radius: (1 - v) * 5).scaleEffect(0.9 + 0.1 * v)
+        content.compositingGroup(flatten).opacity(v).blur(radius: (1 - v) * 5).scaleEffect(0.9 + 0.1 * v)
             .allowsHitTesting(v > 0.5)
             .accessibilityHidden(v < 0.5)
     }
@@ -427,7 +437,7 @@ struct FloatStage: View, Animatable {
                     .modifier(Materialize(v: column)).offset(x: titleX, y: 26)
                 time.frame(width: 120, height: 13, alignment: .trailing).modifier(Materialize(v: column))
                     .offset(x: titleX + g.columnWidth - 120, y: 26)
-                line.frame(width: g.columnWidth, height: 13, alignment: .leading).modifier(Materialize(v: column))
+                line.frame(width: g.columnWidth, height: 13, alignment: .leading).modifier(Materialize(v: column, flatten: true))
                     .offset(x: titleX, y: 39)
                 prev.modifier(Materialize(v: fullOnly)).frame(width: 32, height: 32)
                     .offset(x: playX - 8 - 32, y: playY + (play - 32) / 2)
