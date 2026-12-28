@@ -3,7 +3,7 @@ import CabinCore
 
 /// Prep for Trip, as it stood in Settings (PR #120). Not shown anywhere for now: the trip tool is
 /// getting its own place in the app. Kept so it can return as is; the logic lives on `AppState`
-/// (`prepForTrip`, `tripPrepCandidates`, `refreshOfflineAlbums`, `deleteOfflineAlbums`) and the
+/// (`prepForTrip`, `tripPrepCandidates`, `refreshOfflineAlbums`, `clearTrip`) and the
 /// budget in the `tripBudget` default.
 struct TripPrepPanel: View {
     @EnvironmentObject var state: AppState
@@ -122,18 +122,23 @@ struct TripPrepPanel: View {
                 state.refreshOfflineAlbums()
             }
         case .delete:
-            Button("Delete \(offline.count) Download\(offline.count == 1 ? "" : "s")…", role: .destructive) {
+            // Only the albums Cabin picked for the trip; your own downloads stay.
+            let tripAlbums = state.tripAlbumsOnDevice
+            let tripSize = ByteCountFormatter.string(
+                fromByteCount: tripAlbums.reduce(Int64(0)) { $0 + state.estimatedSizeBytes($1) }, countStyle: .file)
+            Button("Delete \(tripAlbums.count) Trip Download\(tripAlbums.count == 1 ? "" : "s")…", role: .destructive) {
                 confirmingTripDelete = true
             }
-            .confirmationDialog("Delete all offline downloads?",
+            .disabled(tripAlbums.isEmpty)
+            .confirmationDialog("Delete the trip downloads?",
                                 isPresented: $confirmingTripDelete, titleVisibility: .visible) {
-                Button("Delete \(offline.count) Download\(offline.count == 1 ? "" : "s")", role: .destructive) {
-                    state.deleteOfflineAlbums()
+                Button("Delete \(tripAlbums.count) Download\(tripAlbums.count == 1 ? "" : "s")", role: .destructive) {
+                    state.clearTrip()
                     tripMode = .new
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Frees ~\(offlineSize). The albums stay in your library and can be downloaded again.")
+                Text("Frees ~\(tripSize). Albums you downloaded yourself stay. The albums stay in your library and can be downloaded again.")
             }
         }
     }

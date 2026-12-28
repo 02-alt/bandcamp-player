@@ -3697,14 +3697,20 @@ final class AppState: ObservableObject {
 
     // MARK: - Bandcamp download (lossless, offline)
 
+    /// One album, the user's own choice. If Cabin had picked it for a trip, it's the user's now
+    /// (it leaves the trip set, so the trip's clean-up keeps it).
     func download(_ album: Album) {
+        claimFromTrip([album.id])
         Task { await downloadOne(album) }
     }
 
-    /// Download every not-yet-downloaded Bandcamp album, one at a time.
+    /// Download every not-yet-downloaded Bandcamp album, one at a time. The user's own
+    /// downloads, so none of them belong to a trip.
     func downloadAll() {
+        let targets = albums.filter { $0.canDownload }
+        claimFromTrip(targets.map(\.id))
         Task {
-            for album in albums where album.canDownload {
+            for album in targets {
                 await downloadOne(album)
             }
         }
@@ -3713,13 +3719,19 @@ final class AppState: ObservableObject {
     /// Download a trip-sized selection of albums (most-listened + recently-played + a few
     /// never-heard picks, see `tripPrepCandidates`), one at a time, reporting progress via
     /// `tripPrep`. Call from the "Prep for trip" button.
-    func prepForTrip(count: Int) {
+    /// The picks become the trip (`trip`), so its clean-up removes only them; `ends` = when the
+    /// trip is over (default two weeks).
+    func prepForTrip(count: Int, ends: Date? = nil) {
         guard tripPrep == nil else { return }
         let picks = tripPrepCandidates(count: count)
         guard !picks.isEmpty else {
             showNotice("Everything's already downloaded — you're trip-ready.")
             return
         }
+        var t = trip
+        t.add(picks.map(\.id), alreadyDownloaded: Set(offlineAlbums.map(\.id)),
+              ends: ends ?? Date().addingTimeInterval(Self.defaultTripLength))
+        saveTrip(t)
         tripPrep = TripPrepState(done: 0, total: picks.count)
         Task {
             for a in picks {
@@ -3758,11 +3770,43 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// Delete every offline download — removes the local FLAC files and frees the space. Each
-    /// Bandcamp download lives in its own folder under the library, so the folder goes wholesale.
-    func deleteOfflineAlbums() {
-        let targets = offlineAlbums
-        guard !targets.isEmpty else { return }
+    // MARK: Trip set — what a clean-up may remove
+
+    /// Two weeks: the hidden Prep for Trip has no length picker; Trip Mix will pass its own.
+    static let defaultTripLength: TimeInterval = 14 * 86_400
+    private let tripStore = TripStore()
+    /// The albums Cabin picked for the current trip and when it ends — this Mac only.
+    @Published private(set) var trip = TripStore().load()
+
+    private func saveTrip(_ new: TripSet) {
+        guard new != trip else { return }
+        trip = new
+        tripStore.save(new)
+    }
+
+    /// The user downloaded these themselves: they leave the trip and survive its clean-up.
+    func claimFromTrip(_ ids: some Sequence<UUID>) {
+        var t = trip
+        for id in ids { t.claim(id) }
+        saveTrip(t)
+    }
+
+    /// Trip albums saved on this Mac — what `clearTrip` removes.
+    var tripAlbumsOnDevice: [Album] { Self.tripCleanupTargets(in: albums, trip: trip) }
+
+    /// The albums a trip clean-up deletes: the trip's picks that are downloaded. The user's own
+    /// downloads — anything not in the trip set — are never in it.
+    nonisolated static func tripCleanupTargets(in albums: [Album], trip: TripSet) -> [Album] {
+        let ids = trip.cleanupTargets(downloaded: Set(albums.filter(\.isDownloaded).map(\.id)))
+        return albums.filter { ids.contains($0.id) }
+    }
+
+    /// End the trip: delete the downloads Cabin picked for it and free the space. Each Bandcamp
+    /// download lives in its own folder under the library, so the folder goes wholesale. Albums
+    /// the user downloaded themselves stay. Returns how many were removed.
+    @discardableResult
+    func clearTrip() -> Int {
+        let targets = tripAlbumsOnDevice
         let fm = FileManager.default
         for a in targets {
             if let first = a.localTracks?.first {
@@ -3774,9 +3818,11 @@ final class AppState: ObservableObject {
             }
             downloads[a.id] = nil
         }
-        persist()
+        var t = trip; t.end(); saveTrip(t)
+        if !targets.isEmpty { persist() }
         let n = targets.count
-        showNotice("Deleted \(n) offline download\(n == 1 ? "" : "s") — space reclaimed.")
+        if n > 0 { showNotice("Cleared \(n) trip download\(n == 1 ? "" : "s") — space reclaimed.") }
+        return n
     }
 
     private func downloadOne(_ album: Album) async {
