@@ -53,7 +53,7 @@ struct CloudSyncView: View {
                             ForEach(state.cloudCatalog) { row($0) }
                         } header: {
                             HStack {
-                                SettingsHeader("Available")
+                                Text("Available")
                                 Spacer()
                                 if !pending.isEmpty {
                                     Button("Get all (\(pending.count))") { state.downloadAllCloud() }

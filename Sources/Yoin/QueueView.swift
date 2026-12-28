@@ -93,7 +93,6 @@ struct QueueView: View {
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
-        .presentationBackground(.ultraThinMaterial)
     }
 
     /// Portrait header: a small cover thumbnail beside the title/artist and the star + menu.
