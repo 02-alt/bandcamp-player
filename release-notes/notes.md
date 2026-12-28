@@ -1,7 +1,7 @@
 ## Cabin Yukon
 New Year update
 
-**Happy 2027.** Thank you for listening with Cabin. I hope 2027 is a great year for you, and for Cabin: a lot is coming.
+**Happy 2027.** Thank you for listening with Cabin. I hope 2027 will be a great year for you, and for Cabin: a lot is coming.
 
 - **A Real Equalizer**: In Effects or the right-click menu: pick a preset, or hold a band to hear just that part.
 - **Sets Look Like Record Piles**: Sets show their records’ spines under a sky, and Edit Cover takes a photo you drop in.

@@ -42,7 +42,7 @@ enum WhatsNew {
     /// notes and the Sparkle appcast item, passed to mac-publish.sh).
     static let note: (lead: String?, body: String)? = (
         lead: "Happy 2027",
-        body: "Thank you for listening with Cabin. I hope 2027 is a great year for you, and for Cabin: a lot is coming."
+        body: "Thank you for listening with Cabin. I hope 2027 will be a great year for you, and for Cabin: a lot is coming."
     )
 
     /// The highlights of the latest update. Keep it short — three or four rows, each detail a
