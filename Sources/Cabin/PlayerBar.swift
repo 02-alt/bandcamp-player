@@ -377,7 +377,7 @@ private struct Materialize: ViewModifier {
 
 /// Places every part of the player from two spring values: `m` small, `h` pointer on the small
 /// player. SwiftUI interpolates them, so the whole capsule morphs as one.
-private struct FloatStage: View, Animatable {
+struct FloatStage: View, Animatable {
     var m: CGFloat, h: CGFloat
     let g: FloatGeometry
     let canExpand: Bool
@@ -528,7 +528,7 @@ private struct ProgressRing: View {
 /// another song plays it. Pointing at the playing song widens it in place, like the Dock — it takes
 /// 60 % of the line, the others squeeze, the line thickens 3 → 5 pt with a playhead — and a click or
 /// drag on it jumps there, with the time shown above the player.
-private struct AlbumLine: View {
+struct AlbumLine: View {
     let width: CGFloat
     @ObservedObject var float: FloatState
     @EnvironmentObject var player: PlayerEngine
@@ -541,8 +541,10 @@ private struct AlbumLine: View {
     /// `mag` as it is on screen this frame — mid-spring too — so clicks and hover read the line
     /// where it's drawn, not where it's heading.
     @State private var drawn = DrawnMag()
-    /// What the press under way does, decided where it went down.
+    /// What the press under way does, decided where it went down (at `pressStart`). A press
+    /// SwiftUI cancels never ends, so a new start point means a new press, never a stale decision.
     @State private var press: AlbumHit?
+    @State private var pressStart: CGFloat?
 
     /// The run of queued songs from the playing one's album (the whole queue when it has no album).
     private var run: (tracks: [Track], current: Int, offset: Int)? {
@@ -597,9 +599,10 @@ private struct AlbumLine: View {
                     .gesture(DragGesture(minimumDistance: 0)
                         .onChanged { v in
                             let now = drawnPieces(lengths, current: run.current)
-                            if press == nil {
+                            if press == nil || pressStart != v.startLocation.x {
                                 press = AlbumPieces.hit(v.startLocation.x, pieces: now, current: run.current,
                                                         slack: mix(1, 8, drawn.mg))
+                                pressStart = v.startLocation.x
                             }
                             guard case .seek = press else { return }
                             float.dragging = true
@@ -616,7 +619,7 @@ private struct AlbumLine: View {
                                                current: run.current, slack: mix(1, 8, drawn.mg)) == .play(i) {
                                 player.jump(to: run.offset + i)
                             }
-                            press = nil
+                            press = nil; pressStart = nil
                             float.dragging = false
                         })
                     .accessibilityHidden(true)
@@ -696,22 +699,34 @@ private struct AlbumLine: View {
 }
 
 /// Holds the album line's magnification as last drawn. Not observed: written while drawing, read
-/// on hover and click.
-@MainActor private final class DrawnMag { var mg: CGFloat = 0 }
+/// on hover and click. Locked, since SwiftUI may evaluate geometry effects off the main thread.
+final class DrawnMag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: CGFloat = 0
+    var mg: CGFloat {
+        get { lock.withLock { value } }
+        set { lock.withLock { value = newValue } }
+    }
+}
 
 /// Reports the in-between values of the magnify spring to `box`, frame by frame. The pieces move
 /// by the same spring and `AlbumPieces.layout` is linear in `mg`, so laying them out at `box.mg`
 /// gives exactly the geometry on screen.
-private struct DrawnMagProbe: ViewModifier, Animatable {
+///
+/// A geometry effect (identity transform), not a plain modifier: SwiftUI never calls the `body` of
+/// a modifier that only returns its content, so the old probe never ran and `box` stayed at 0 —
+/// every click and hover was read through the line at rest while it was drawn widened.
+/// `effectValue` runs for every frame drawn, mid-spring included.
+private struct DrawnMagProbe: GeometryEffect {
     var mg: CGFloat
     let box: DrawnMag
     nonisolated var animatableData: CGFloat {
         get { mg }
         set { mg = newValue }
     }
-    func body(content: Content) -> some View {
+    nonisolated func effectValue(size: CGSize) -> ProjectionTransform {
         box.mg = mg
-        return content
+        return ProjectionTransform()
     }
 }
 
