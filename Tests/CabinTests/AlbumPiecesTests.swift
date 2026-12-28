@@ -65,5 +65,24 @@ final class AlbumPiecesTests: XCTestCase {
         XCTAssertEqual(seek(AlbumPieces.hit(cur.x + cur.w / 2, pieces: mid, current: 2, slack: 4.5)) ?? -1, 0.5, accuracy: 0.0001)
     }
 
+    /// What hover lights is exactly what a click plays — at rest, widened and mid-spring, at
+    /// every point along the line (gaps and the playing song's slack included).
+    func testHoverTargetMatchesClick() {
+        for (mg, slack) in [(0, 1), (0.4, 3.8), (1, 8)] as [(CGFloat, CGFloat)] {
+            let p = AlbumPieces.layout(lengths, current: 2, width: 200, mg: mg)
+            for x in stride(from: -4 as CGFloat, through: 204, by: 0.25) {
+                let target = AlbumPieces.target(x, pieces: p, current: 2, slack: slack)
+                switch AlbumPieces.hit(x, pieces: p, current: 2, slack: slack) {
+                case .play(let i): XCTAssertEqual(target, i, "x=\(x) mg=\(mg)")
+                case .seek: XCTAssertEqual(target, 2, "x=\(x) mg=\(mg)")
+                case .none: XCTAssertNil(target, "x=\(x) mg=\(mg)")
+                }
+            }
+        }
+        // A song's own middle lights that song, never a neighbour.
+        let rest = AlbumPieces.layout(lengths, current: 2, width: 200, mg: 0)
+        for i in [0, 1, 3] { XCTAssertEqual(AlbumPieces.target(rest[i].x + rest[i].w / 2, pieces: rest, current: 2, slack: 1), i) }
+    }
+
     private func seek(_ h: AlbumHit) -> Double? { if case .seek(let f) = h { return f }; return nil }
 }
