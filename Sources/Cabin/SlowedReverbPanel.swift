@@ -22,8 +22,13 @@ struct SlowedReverbPanel: View {
         // macOS 26 sheet: the view switch on top, the form, the actions as large glass capsules at
         // the bottom right. The bars sit outside the scrolling form, so nothing scrolls under them.
         VStack(spacing: 0) {
-            GlassSegmented(options: [FXPanelPage.slowed, .equalizer], selection: $page,
-                           label: { $0 == .slowed ? "Slowed + Reverb" : "Equalizer" })
+            Picker("View", selection: $page) {
+                Text("Slowed + Reverb").tag(FXPanelPage.slowed)
+                Text("Equalizer").tag(FXPanelPage.equalizer)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
                 .padding(.top, 16)
                 .padding(.bottom, 2)
                 .frame(maxWidth: .infinity)

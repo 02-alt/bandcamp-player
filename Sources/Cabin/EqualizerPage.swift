@@ -86,9 +86,14 @@ struct EqualizerPage: View {
                         .id("presets")
                 }
             } header: {
-                GlassSegmented(options: [Tab.genre, .classic], selection: $tab,
-                               label: { $0 == .genre ? "By Genre" : "Classic Sounds" })
-                    .frame(maxWidth: .infinity)
+                Picker("Presets", selection: $tab) {
+                    Text("By Genre").tag(Tab.genre)
+                    Text("Classic Sounds").tag(Tab.classic)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .frame(maxWidth: .infinity)
                     .padding(.bottom, 4)
             }
         }
