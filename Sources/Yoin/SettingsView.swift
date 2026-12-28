@@ -783,13 +783,19 @@ struct SettingsView: View {
         Form {
             Section {
                 // The release, big, above the version number (same name as the release notes).
-                Text(WhatsNew.releaseTitle)
-                    .scaledFont(34, weight: .bold).kerning(-0.6)
-                    .foregroundStyle(p.text)
-                    .lineLimit(1).minimumScaleFactor(0.6)
-                    .frame(maxWidth: .infinity)
-                    .listRowBackground(Color.clear)
-                    .accessibilityAddTraits(.isHeader)
+                VStack(spacing: 2) {
+                    Text(WhatsNew.releaseTitle)
+                        .scaledFont(34, weight: .bold).kerning(-0.6)
+                        .foregroundStyle(p.text)
+                        .lineLimit(1).minimumScaleFactor(0.6)
+                        .accessibilityAddTraits(.isHeader)
+                    if let sub = WhatsNew.releaseSubtitle {
+                        Text(sub).font(.uiSubheadline).foregroundStyle(.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .listRowBackground(Color.clear)
+                .accessibilityElement(children: .combine)
             }
             Section {
                 LabeledContent("Version", value: "v\(appVersion) · iOS")
