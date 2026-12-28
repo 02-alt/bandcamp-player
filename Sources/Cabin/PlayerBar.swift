@@ -566,10 +566,10 @@ struct FloatStage: View, Animatable {
             .accessibilityHidden(opacity < 0.5)
     }
 
-    /// Regular glass alone let busy covers show straight through the controls. A frosted,
-    /// page-tinted layer under it keeps them legible over anything (HIG: legibility first) while
-    /// the glass keeps its edge light and press response. Reduce Transparency: a solid capsule.
-    /// Offscreen renders (FloatMorphFrames) can't draw materials: they get the solid capsule.
+    /// The bar is Liquid Glass alone: nothing stacked under it, so it refracts the page like the
+    /// system's own floating bars (the glass adapts its own contrast over busy covers). Reduce
+    /// Transparency: a solid capsule. Offscreen renders (FloatMorphFrames) can't draw glass: they
+    /// get the solid capsule.
     static var solidForRenders = false
 
     @ViewBuilder private var glass: some View {
@@ -578,8 +578,6 @@ struct FloatStage: View, Animatable {
             Capsule().fill(p.page).overlay(Capsule().strokeBorder(p.edgeSoft, lineWidth: 1)).overlay(lit)
         } else if #available(macOS 26.0, *) {
             Color.clear.glassEffect(.regular.interactive(), in: Capsule())
-                .background(Capsule().fill(.thickMaterial))
-                .background(Capsule().fill(p.page.opacity(p.scheme == .dark ? 0.55 : 0.5)))
                 .overlay(lit)
         } else {
             Capsule().fill(.thickMaterial).overlay(lit)
@@ -828,11 +826,10 @@ struct CoverThumb: View {
     }
 }
 
-/// Speaker icon (level-aware) + a thin draggable volume bar.
+/// Speaker icon (level-aware) + the system volume slider.
 private struct VolumeControl: View {
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
-    @State private var sliderHover = false
 
     private var icon: String {
         if player.volume <= 0.001 { return "speaker.slash.fill" }
@@ -854,37 +851,15 @@ private struct VolumeControl: View {
             }.buttonStyle(.well)
                 .tip(player.volume <= 0.001 ? "Unmute" : "Mute")
 
-            GeometryReader { geo in
-                let bar: CGFloat = sliderHover ? 6 : 4
-                ZStack(alignment: .leading) {
-                    Capsule().fill(p.text.opacity(sliderHover ? 0.2 : 0.14)).frame(height: bar)
-                    Capsule().fill(p.text).frame(width: geo.size.width * player.volume, height: bar)
+            Slider(value: $player.volume, in: 0...1) { Text("Volume") }
+                .labelsHidden()
+                .controlSize(.mini)
+                .tint(p.text)
+                .frame(width: 72, height: 20)
+                .onScrollWheel { dx, dy, precise, _ in
+                    let raw = abs(dx) >= abs(dy) ? dx : -dy
+                    player.volume = PlayerControls.scrollNudge(base: player.volume, raw: raw, precise: precise, divisor: PlayerControls.volumeDivisor)
                 }
-                .animation(Motion.hover, value: sliderHover)
-                .frame(maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 0).onChanged { v in
-                        player.volume = min(1, max(0, v.location.x / geo.size.width))
-                    }
-                )
-            }
-            .frame(width: 72, height: 20)
-            .onHover { sliderHover = $0 }
-            .accessibilityElement()
-            .accessibilityLabel("Volume")
-            .accessibilityValue("\(Int(player.volume * 100)) percent")
-            .accessibilityAdjustableAction { direction in
-                switch direction {
-                case .increment: player.volume = min(1, player.volume + 0.05)
-                case .decrement: player.volume = max(0, player.volume - 0.05)
-                @unknown default: break
-                }
-            }
-            .onScrollWheel { dx, dy, precise, _ in
-                let raw = abs(dx) >= abs(dy) ? dx : -dy
-                player.volume = PlayerControls.scrollNudge(base: player.volume, raw: raw, precise: precise, divisor: PlayerControls.volumeDivisor)
-            }
         }
     }
 }

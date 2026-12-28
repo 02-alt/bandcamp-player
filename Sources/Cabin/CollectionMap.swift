@@ -248,7 +248,7 @@ struct CollectionMapView: View {
                 Button { close() } label: {
                     Image(systemName: "chevron.left").font(.uiTitle3.weight(.semibold))
                         .frame(width: 20, height: 20)
-                }.glassIconButton().tip("Back")
+                }.modifier(OnGlassButton(shape: .circle)).controlSize(.large).tip("Back")
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Collection map").font(.system(size: 18, weight: .bold)).foregroundStyle(p.text)
                     HStack(spacing: Space.s2) {
@@ -264,17 +264,15 @@ struct CollectionMapView: View {
                     Image(systemName: "chevron.down").font(.system(size: 14, weight: .bold))
                         .rotationEffect(.degrees(listExpanded ? 180 : 0))
                         .frame(width: 20, height: 20)
-                }.glassIconButton().tip(listExpanded ? "Hide albums" : "Show all albums")
+                }.modifier(OnGlassButton(shape: .circle)).controlSize(.large).tip(listExpanded ? "Hide albums" : "Show all albums")
             }
             sourcePicker
             if listExpanded { albumList }
         }
         .padding(Space.s4)
         .frame(maxWidth: 340, alignment: .leading)   // shrinks with the window instead of clipping
-        // Liquid-glass floating bar over the map.
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
-        .shadow(color: .black.opacity(0.28), radius: 18, y: 8)
+        // Liquid Glass floating panel over the map; the controls inside are not glass.
+        .panelGlass(in: RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
     }
 
     /// The chevron-deployed list. For Owned/Wishlist it's a flat list of located albums; for
@@ -363,7 +361,7 @@ struct CollectionMapView: View {
             }
             .frame(maxWidth: .infinity)
         }
-        .modifier(GlassButton())
+        .modifier(OnGlassButton())
         .controlSize(.large)
         .disabled(anyFriendLoading)
         .padding(.top, Space.s2)
@@ -420,19 +418,12 @@ struct CollectionMapView: View {
 
     /// Owned · Wishlist · Friends segmented control (matches the main nav's gliding pill).
     private var sourcePicker: some View {
-        HStack(spacing: Space.s2) {
-            ForEach(MapSource.allCases) { s in
-                let on = source == s
-                Button {
-                    withAnimation(Motion.glide) { source = s }
-                } label: {
-                    Text(s.label)
-                        .font(.uiCallout.weight(.semibold)).lineLimit(1).fixedSize()
-                }
-                .modifier(GlassButton(prominent: on))
-                .accessibilityAddTraits(on ? [.isSelected] : [])
-            }
+        Picker("Show", selection: Binding(get: { source }, set: { s in withAnimation(Motion.glide) { source = s } })) {
+            ForEach(MapSource.allCases) { s in Text(s.label).tag(s) }
         }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
     }
 
     /// Fetch the source's albums if needed, then resolve + geocode their artist origins. Geocodes
@@ -670,13 +661,13 @@ struct CollectionMapView: View {
                         Text("Radio").font(.uiCallout.weight(.semibold))
                     }
                 }
-                .modifier(GlassButton(prominent: true))
+                .modifier(OnGlassButton(prominent: true))
                 .tip("Start a station from \(place.name)")
                 Button { selected = nil } label: {
                     Image(systemName: "xmark").font(.uiCallout.weight(.semibold))
                         .frame(width: 16, height: 16)
                 }
-                .modifier(GlassButton(shape: .circle)).controlSize(.small)
+                .modifier(OnGlassButton(shape: .circle)).controlSize(.small)
                 .tip("Close")
             }
             // On the Friends map: who from here — avatars + names of the contributing friends.
@@ -695,8 +686,7 @@ struct CollectionMapView: View {
             .frame(maxHeight: min(240, max(140, state.windowHeight * 0.34)))
         }
         .padding(Space.s4)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
+        .panelGlass(in: RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
         .frame(maxWidth: 420)
         .padding(Space.s5)
     }
@@ -736,7 +726,7 @@ struct CollectionMapView: View {
                     Image(systemName: "play.fill").font(.uiSubheadline)
                         .frame(width: 16, height: 16)
                 }
-                .modifier(GlassButton(prominent: true, shape: .circle))
+                .modifier(OnGlassButton(prominent: true, shape: .circle))
                 .tip("Play album")
             }
 
@@ -796,7 +786,7 @@ struct CollectionMapView: View {
                 Text(title).font(.uiSubheadline.weight(.semibold))
             }
         }
-        .modifier(GlassButton(prominent: tint))
+        .modifier(OnGlassButton(prominent: tint))
         .controlSize(.small)
     }
 

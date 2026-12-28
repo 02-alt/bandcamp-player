@@ -155,6 +155,38 @@ struct GlassButton: ViewModifier {
     }
 }
 
+/// A button that sits on a glass panel (toast, map panels, Crate caption, select bar). Glass on glass
+/// is out, so these use the system bordered styles on every macOS: `.borderedProminent` in the
+/// monochrome accent for the panel's main action, `.bordered` otherwise. `destructive` fills red.
+struct OnGlassButton: ViewModifier {
+    var prominent = false
+    var destructive = false
+    var shape: ButtonBorderShape = .capsule
+    @Environment(\.palette) private var p
+    @Environment(\.controlActiveState) private var activeState
+
+    func body(content: Content) -> some View {
+        if destructive {
+            content.buttonStyle(.borderedProminent).buttonBorderShape(shape)
+                .tint(.red).foregroundStyle(.white)
+        } else if prominent {
+            content.buttonStyle(.borderedProminent).buttonBorderShape(shape)
+                .tint(p.accent).foregroundStyle(activeState == .inactive ? p.text : p.accentInk)
+        } else {
+            content.buttonStyle(.bordered).buttonBorderShape(shape).foregroundStyle(p.text)
+        }
+    }
+}
+
+extension View {
+    /// Native Liquid Glass for a floating panel, nothing painted around it: `.glassEffect(.regular)`
+    /// on macOS 26, the old material + hairline + shadow before it, an opaque fill under Reduce
+    /// Transparency (see GlassSurface `pure`).
+    func panelGlass<S: Shape>(in shape: S) -> some View {
+        glass(in: shape, pure: true)
+    }
+}
+
 /// Groups neighbouring glass controls in one `GlassEffectContainer` (macOS 26) so they sample and
 /// render as a set — consistent blending, cheaper. `blend` is the gap below which shapes start to
 /// merge; keep it under the row's spacing so buttons stay distinct. A no-op before macOS 26.

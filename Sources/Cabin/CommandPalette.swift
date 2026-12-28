@@ -62,9 +62,8 @@ struct CommandPalette: View {
                 .frame(maxHeight: 380)
             }
             .frame(width: 560)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(p.edgeSoft, lineWidth: 1))
-            .shadow(color: .black.opacity(0.4), radius: 40, y: 20)
+            // Liquid Glass, like Spotlight.
+            .panelGlass(in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
             .padding(.top, 90)
         }
         .onAppear { focused = true; buildIndex() }

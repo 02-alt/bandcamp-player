@@ -170,7 +170,7 @@ struct GridView: View {
                     Text("Find credits").font(.uiBody.weight(.semibold))
                 }
             }
-            .modifier(GlassButton())
+            .modifier(OnGlassButton())
             .controlSize(.large)
             .disabled(state.selection.isEmpty)
             Button { confirmDelete = true } label: {
@@ -179,15 +179,13 @@ struct GridView: View {
                     Text("Delete").font(.uiBody.weight(.bold))
                 }
             }
-            .modifier(DestructiveGlassButton())
+            .modifier(OnGlassButton(destructive: true))
             .controlSize(.large)
             .disabled(state.selection.isEmpty)
         }
         .padding(.vertical, Space.s3).padding(.horizontal, Space.s5)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(p.edge, lineWidth: 1))
+        .panelGlass(in: Capsule())
         .padding(.bottom, Space.s4)
-        .shadow(color: .black.opacity(0.4), radius: 20, y: 8)
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 }
@@ -435,18 +433,6 @@ struct FilterChips: View {
             .padding(.vertical, 4)
         }
         .scrollIndicators(.never)
-    }
-}
-
-/// Red-tinted native glass button for destructive bulk actions (falls back to `.soft` pre-26).
-private struct DestructiveGlassButton: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(macOS 26.0, *) {
-            content.buttonStyle(.glassProminent).buttonBorderShape(.capsule)
-                .tint(.red).foregroundStyle(.white)
-        } else {
-            content.modifier(LegacyGlassChrome(fill: .red, ink: .white))
-        }
     }
 }
 
