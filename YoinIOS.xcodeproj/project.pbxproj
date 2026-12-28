@@ -15,7 +15,6 @@
 		15D37A0022919B577F5D60E0 /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B509E88269E2636F1834DFD /* Components.swift */; };
 		1B12316DCFFC32DDF236CDB7 /* Playlist.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64DEA0BAB2EFEBB4B846D991 /* Playlist.swift */; };
 		1EE755566BE7E6AEF081F01D /* Scripting.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1F019F85A2F163BEADC2701 /* Scripting.swift */; };
-		1F7ECC28BCF6D5A026B2D6D9 /* SearchOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = EEA575406156195CC9FCAE04 /* SearchOverlay.swift */; };
 		242BCAD630BA775981D4C017 /* VarispeedPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE9EDBCF3387CB3E8B3E5922 /* VarispeedPlayer.swift */; };
 		252BF97E56FBFF3A28D62143 /* ContextMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = A71DF764EBE90302D019C7A5 /* ContextMenu.swift */; };
 		29B9967A5E5A1F69D6B79FC7 /* Enrichment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 404D38B1685D700FA71B6555 /* Enrichment.swift */; };
@@ -47,7 +46,6 @@
 		8FD0B3E372A7769865AAAAD4 /* QueueView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4D92B0CBEFC297295945FA3 /* QueueView.swift */; };
 		9594B92DB11E7F1B98FAD388 /* NowPlayingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF755E1B528505DF2CEFA88C /* NowPlayingView.swift */; };
 		C5DC9D74FBFAF84E85E27A42 /* Orb.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AB33A5E0F1B9D62E11C81A6 /* Orb.swift */; };
-		D347DC0BCAB3942A899E2E1F /* PlayerBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1913509C4C7B2405D301A9F5 /* PlayerBar.swift */; };
 		D41C74198D1362DE3D37518E /* Recap.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9BDB3D1FFB33229EF5A86C3 /* Recap.swift */; };
 		D6C6F8F504D18DDF528E6619 /* LibraryWheel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15257BDD122B828FE92C291D /* LibraryWheel.swift */; };
 		A1A1A1A1A1A1A1A1A1A1A101 /* GeoStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B1B1B1B1B1B1B1B1B1B101 /* GeoStore.swift */; };
@@ -142,7 +140,6 @@
 		B1B1B1B1B1B1B1B1B1B1B1D0 /* ProfileDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileDetailView.swift; sourceTree = "<group>"; };
 		B1B1B1B1B1B1B1B1B1B1B1D1 /* ArtistDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtistDetailView.swift; sourceTree = "<group>"; };
 		1666934C06FF30439DFE332F /* Metadata.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Metadata.swift; sourceTree = "<group>"; };
-		1913509C4C7B2405D301A9F5 /* PlayerBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerBar.swift; sourceTree = "<group>"; };
 		1AF1CDB9BC070B35A045C53F /* Library.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Library.swift; sourceTree = "<group>"; };
 		1E8A6F02DB2C3D05A53C18B2 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		36D2CAEAABAE6CEF0ADB936B /* RootView_iOS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView_iOS.swift; sourceTree = "<group>"; };
@@ -181,7 +178,6 @@
 		DB8F100665DE97B21BAA679B /* AlbumDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlbumDetailView.swift; sourceTree = "<group>"; };
 		EA23B7C5C16907D2E85CA6AF /* MiniPlayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiniPlayerView.swift; sourceTree = "<group>"; };
 		EB952CD32DD88ABB4F663221 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
-		EEA575406156195CC9FCAE04 /* SearchOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchOverlay.swift; sourceTree = "<group>"; };
 		EFBA001F7032147FC6C6F498 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		39ed61c9afc175035f337af0 /* CloudSendView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudSendView.swift; sourceTree = "<group>"; };
 		2b5c85fc8a3a964247ba357d /* CloudSyncView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudSyncView.swift; sourceTree = "<group>"; };
@@ -253,7 +249,6 @@
 				FF755E1B528505DF2CEFA88C /* NowPlayingView.swift */,
 				3AB33A5E0F1B9D62E11C81A6 /* Orb.swift */,
 				7D81CC8FCE2123BCD7B501BE /* Platform.swift */,
-				1913509C4C7B2405D301A9F5 /* PlayerBar.swift */,
 				9BD9F15EA6A7FC35DDDD5E94 /* PlayerEngine.swift */,
 				C0FFEE00C0FFEE00CABC0F02 /* CrackleLoop.swift */,
 				C0FFEE00C0FFEE00CABC0F04 /* vinyl-crackle.mp3 */,
@@ -269,7 +264,6 @@
 				A1B2C3D4E5F60718293A4B6D /* ReceiptView.swift */,
 				36D2CAEAABAE6CEF0ADB936B /* RootView_iOS.swift */,
 				D1F019F85A2F163BEADC2701 /* Scripting.swift */,
-				EEA575406156195CC9FCAE04 /* SearchOverlay.swift */,
 				EB952CD32DD88ABB4F663221 /* SettingsView.swift */,
 				1E8A6F02DB2C3D05A53C18B2 /* Theme.swift */,
 				6D7DB298CFDD7EE7AEAD1F69 /* Updater.swift */,
@@ -466,7 +460,6 @@
 				9594B92DB11E7F1B98FAD388 /* NowPlayingView.swift in Sources */,
 				C5DC9D74FBFAF84E85E27A42 /* Orb.swift in Sources */,
 				8E3A327943C5B6C67C6BD53E /* Platform.swift in Sources */,
-				D347DC0BCAB3942A899E2E1F /* PlayerBar.swift in Sources */,
 				EF0F82E2A2CAA7EAA4A91CA0 /* PlayerEngine.swift in Sources */,
 				C0FFEE00C0FFEE00CABC0F01 /* CrackleLoop.swift in Sources */,
 				1B12316DCFFC32DDF236CDB7 /* Playlist.swift in Sources */,
@@ -481,7 +474,6 @@
 				A1B2C3D4E5F60718293A4B6C /* ReceiptView.swift in Sources */,
 				4D240FF4BC85E7C55F439DA3 /* RootView_iOS.swift in Sources */,
 				1EE755566BE7E6AEF081F01D /* Scripting.swift in Sources */,
-				1F7ECC28BCF6D5A026B2D6D9 /* SearchOverlay.swift in Sources */,
 				DC8D7050834AA48EF52861F6 /* SettingsView.swift in Sources */,
 				E2B0CAB436C4B11B188490F4 /* Theme.swift in Sources */,
 				4C71C76D1FF8960FAAC6CC76 /* Updater.swift in Sources */,
