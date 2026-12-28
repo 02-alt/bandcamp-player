@@ -2153,6 +2153,11 @@ final class AppState: ObservableObject {
 
     // MARK: - Trip prep (bulk offline download)
 
+    /// "Prep for trip" is hidden in Yukon pending its Montana redesign (it'll get its own place in
+    /// the app): Settings drops the row. The code and every album it already downloaded stay as
+    /// they are — flip this to bring it back.
+    static let tripPrepEnabled = false
+
     struct TripPrepState: Equatable { var done: Int; var total: Int }
     @Published var tripPrep: TripPrepState? = nil
 

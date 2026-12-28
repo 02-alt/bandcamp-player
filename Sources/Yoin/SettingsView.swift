@@ -460,7 +460,9 @@ struct SettingsView: View {
                 NavigationLink { LazyView { downloadsScreen } } label: { Label("Downloads", systemImage: "arrow.down.circle") }
                 // Lazy: a NavigationLink builds its destination with the row, and this one reads the
                 // whole listening history — it ran on every Settings redraw.
-                NavigationLink { LazyView { tripPrepScreen } } label: { Label("Prep for trip", systemImage: "airplane") }
+                if AppState.tripPrepEnabled {
+                    NavigationLink { LazyView { tripPrepScreen } } label: { Label("Prep for trip", systemImage: "airplane") }
+                }
                 NavigationLink { LazyView { libraryHealthScreen } } label: { Label("Library health", systemImage: "stethoscope") }
                 NavigationLink { metadataScreen } label: { Label("Metadata", systemImage: "text.badge.plus") }
             } header: { SettingsHeader("Library") } footer: {
