@@ -1,117 +1,327 @@
 {
-  "features" : [
-    "refractivity"
-  ],
-  "fill" : {
-    "solid" : "srgb:0.95686,0.94510,0.90980,1.00000"
-  },
-  "groups" : [
+  "fill-specializations": [
     {
-      "blend-mode" : "normal",
-      "blur-material" : 0.07,
-      "layers" : [
-        {
-          "fill" : {
-            "solid" : "extended-srgb:0.81569,0.33333,0.18431,1.00000"
+      "value": {
+        "linear-gradient": [
+          "srgb:0.06275,0.07843,0.07843,1.00000",
+          "srgb:0.01569,0.01961,0.02353,1.00000"
+        ],
+        "orientation": {
+          "start": {
+            "x": 0.5,
+            "y": 0.0
           },
-          "glass" : true,
-          "hidden" : false,
-          "image-name" : "stripe_red.png",
-          "name" : "red",
-          "position" : {
-            "scale" : 1,
-            "translation-in-points" : [
-              0,
-              0
-            ]
-          }
-        },
-        {
-          "fill" : {
-            "solid" : "extended-srgb:0.90980,0.63922,0.22745,1.00000"
-          },
-          "glass" : true,
-          "hidden" : false,
-          "image-name" : "stripe_amber.png",
-          "name" : "amber",
-          "position" : {
-            "scale" : 1,
-            "translation-in-points" : [
-              0,
-              0
-            ]
-          }
-        },
-        {
-          "fill" : {
-            "solid" : "extended-srgb:0.48235,0.65882,0.41569,1.00000"
-          },
-          "glass" : true,
-          "hidden" : false,
-          "image-name" : "stripe_green.png",
-          "name" : "green",
-          "position" : {
-            "scale" : 1,
-            "translation-in-points" : [
-              0,
-              0
-            ]
-          }
-        },
-        {
-          "fill" : {
-            "solid" : "extended-srgb:0.23137,0.54510,0.65882,1.00000"
-          },
-          "glass" : true,
-          "hidden" : false,
-          "image-name" : "stripe_teal.png",
-          "name" : "teal",
-          "position" : {
-            "scale" : 1,
-            "translation-in-points" : [
-              0,
-              0
-            ]
-          }
-        },
-        {
-          "fill" : {
-            "solid" : "extended-srgb:0.23137,0.23137,0.56078,1.00000"
-          },
-          "glass" : true,
-          "hidden" : false,
-          "image-name" : "stripe_indigo.png",
-          "name" : "indigo",
-          "position" : {
-            "scale" : 1,
-            "translation-in-points" : [
-              0,
-              0
-            ]
+          "stop": {
+            "x": 0.5,
+            "y": 1.0
           }
         }
-      ],
-      "lighting" : "individual",
-      "opacity" : 1,
-      "refractivity" : {
-        "depth" : 0.005,
-        "enabled" : true,
-        "strength" : 1
-      },
-      "shadow" : {
-        "kind" : "neutral",
-        "opacity" : 0.3
-      },
-      "translucency" : {
-        "enabled" : true,
-        "value" : 0.42
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "linear-gradient": [
+          "srgb:0.03137,0.03529,0.03922,1.00000",
+          "srgb:0.00000,0.00000,0.00000,1.00000"
+        ],
+        "orientation": {
+          "start": {
+            "x": 0.5,
+            "y": 0.0
+          },
+          "stop": {
+            "x": 0.5,
+            "y": 1.0
+          }
+        }
       }
     }
   ],
-  "supported-platforms" : {
-    "circles" : [
+  "groups": [
+    {
+      "name": "Grille on bars",
+      "layers": [
+        {
+          "name": "grille",
+          "image-name": "grille.png",
+          "glass": false,
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          },
+          "hidden-specializations": [
+            {
+              "value": false
+            },
+            {
+              "appearance": "tinted",
+              "value": true
+            }
+          ]
+        }
+      ],
+      "blend-mode": "multiply",
+      "opacity": 1,
+      "lighting": "combined",
+      "shadow": {
+        "kind": "none",
+        "opacity": 0.5
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "name": "Phosphor glass",
+      "layers": [
+        {
+          "name": "bar red",
+          "image-name": "bar_red.png",
+          "glass": true,
+          "hidden": false,
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          },
+          "fill": {
+            "solid": "display-p3:0.94118,0.36078,0.17255,1.00000"
+          },
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "display-p3:0.94118,0.36078,0.17255,1.00000"
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
+              }
+            }
+          ]
+        },
+        {
+          "name": "bar amber",
+          "image-name": "bar_amber.png",
+          "glass": true,
+          "hidden": false,
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          },
+          "fill": {
+            "solid": "display-p3:0.94902,0.80000,0.21961,1.00000"
+          },
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "display-p3:0.94902,0.80000,0.21961,1.00000"
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
+              }
+            }
+          ]
+        },
+        {
+          "name": "bar green",
+          "image-name": "bar_green.png",
+          "glass": true,
+          "hidden": false,
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          },
+          "fill": {
+            "solid": "display-p3:0.57255,0.92549,0.42353,1.00000"
+          },
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "display-p3:0.57255,0.92549,0.42353,1.00000"
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
+              }
+            }
+          ]
+        },
+        {
+          "name": "bar teal",
+          "image-name": "bar_teal.png",
+          "glass": true,
+          "hidden": false,
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          },
+          "fill": {
+            "solid": "display-p3:0.25882,0.80000,0.93333,1.00000"
+          },
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "display-p3:0.25882,0.80000,0.93333,1.00000"
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
+              }
+            }
+          ]
+        },
+        {
+          "name": "bar indigo",
+          "image-name": "bar_indigo.png",
+          "glass": true,
+          "hidden": false,
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          },
+          "fill": {
+            "solid": "display-p3:0.61961,0.50196,0.95686,1.00000"
+          },
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "display-p3:0.61961,0.50196,0.95686,1.00000"
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
+              }
+            }
+          ]
+        }
+      ],
+      "blend-mode": "normal",
+      "opacity": 1,
+      "lighting": "individual",
+      "shadow": {
+        "kind": "none",
+        "opacity": 0.5
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": true,
+        "value": 0.25
+      },
+      "blur-material": 0.1
+    },
+    {
+      "name": "Bloom",
+      "layers": [
+        {
+          "name": "bloom",
+          "image-name": "glow.png",
+          "glass": false,
+          "hidden": false,
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          },
+          "opacity-specializations": [
+            {
+              "value": 1
+            },
+            {
+              "appearance": "tinted",
+              "value": 0.5
+            }
+          ]
+        }
+      ],
+      "blend-mode": "plus-lighter",
+      "opacity": 1,
+      "lighting": "combined",
+      "shadow": {
+        "kind": "none",
+        "opacity": 0.5
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "name": "Tube",
+      "layers": [
+        {
+          "name": "vignette",
+          "image-name": "vignette.png",
+          "glass": false,
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          },
+          "hidden-specializations": [
+            {
+              "value": false
+            },
+            {
+              "appearance": "tinted",
+              "value": true
+            }
+          ]
+        }
+      ],
+      "blend-mode": "normal",
+      "opacity": 1,
+      "lighting": "combined",
+      "shadow": {
+        "kind": "none",
+        "opacity": 0.5
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    }
+  ],
+  "supported-platforms": {
+    "circles": [
       "watchOS"
     ],
-    "squares" : "shared"
+    "squares": "shared"
   }
 }
