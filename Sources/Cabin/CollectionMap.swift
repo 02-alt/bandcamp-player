@@ -416,14 +416,10 @@ struct CollectionMapView: View {
         return "\(n) place\(n == 1 ? "" : "s") · \(mapped) of \(total) albums located"
     }
 
-    /// Owned · Wishlist · Friends segmented control (matches the main nav's gliding pill).
+    /// Owned · Wishlist · Friends switch: Cabin's glass bar with a sliding pill (GlassSegmented).
     private var sourcePicker: some View {
-        Picker("Show", selection: Binding(get: { source }, set: { s in withAnimation(Motion.glide) { source = s } })) {
-            ForEach(MapSource.allCases) { s in Text(s.label).tag(s) }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .fixedSize()
+        GlassSegmented(options: MapSource.allCases, selection: $source) { $0.label }
+            .accessibilityLabel("Show")
     }
 
     /// Fetch the source's albums if needed, then resolve + geocode their artist origins. Geocodes
