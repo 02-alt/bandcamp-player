@@ -57,6 +57,7 @@ struct TripPrepPanel: View {
                     ForEach(TripMode.allCases) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
+                .controlSize(.large)   // the macOS 26 glass capsule (regular size is the flat control)
                 LabeledContent("Saved offline") {
                     Text("\(offline.count) album\(offline.count == 1 ? "" : "s") · ~\(offlineSize)").monospacedDigit()
                 }

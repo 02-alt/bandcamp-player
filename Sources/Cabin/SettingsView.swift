@@ -783,7 +783,9 @@ private struct SettingsPlaybackPage: View {
                                                                 set: { m in withAnimation(.easeInOut(duration: 0.2)) { player.transitionMode = m } })) {
                         ForEach(TransitionMode.allCases) { Text($0.label).tag($0) }
                     }
-                    .labelsHidden().pickerStyle(.segmented).fixedSize()
+                    // .large: macOS 26 draws a segmented control as the Liquid Glass capsule only at
+                    // large / extra large; at regular size it stays the flat rounded-rect control.
+                    .labelsHidden().pickerStyle(.segmented).controlSize(.large).fixedSize()
                     .disabled(player.djMode)
                 }
             }
@@ -968,7 +970,7 @@ private struct SettingsAppearancePage: View {
                         Text("Dark").tag(AppState.AppearanceMode.dark)
                         Text("Auto").tag(AppState.AppearanceMode.system)
                     }
-                    .labelsHidden().pickerStyle(.segmented).fixedSize()
+                    .labelsHidden().pickerStyle(.segmented).controlSize(.large).fixedSize()
                 }
                 RowDivider()
             }
@@ -988,7 +990,7 @@ private struct SettingsCratePage: View {
                                                             set: { s in withAnimation(.easeInOut(duration: 0.2)) { state.crateStyle = s } })) {
                     ForEach(CrateStyle.allCases) { Text($0.label).tag($0) }
                 }
-                .labelsHidden().pickerStyle(.segmented).fixedSize()
+                .labelsHidden().pickerStyle(.segmented).controlSize(.large).fixedSize()
             }
             RowDivider()
             ToggleRow(title: "Album navigation arrows", symbol: "arrow.left.arrow.right", isOn: $crateArrows)
