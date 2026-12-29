@@ -154,6 +154,7 @@ struct PlaylistsView: View {
                         TipView(tripTip) { action in
                             if action.id == "add" { tripIntroShown = true }
                         }
+                        .tipViewStyle(TripTipStyle())
                         .tipCornerRadius(24)
                         .tint(p.text)
                     }

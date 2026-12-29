@@ -27,6 +27,38 @@ struct TripMixTip: Tip {
     var options: [any TipOption] { MaxDisplayCount(3) }
 }
 
+/// The tip's layout: the airplane on the title's first baseline, 10 pt from the text (HIG icon +
+/// label spacing), message and action under the title, a close button top-right.
+struct TripTipStyle: TipViewStyle {
+    @Environment(\.palette) private var p
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            configuration.image?
+                .font(.title3.weight(.semibold)).foregroundStyle(p.text)
+                .frame(minWidth: 24)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: Space.s1) {
+                configuration.title?.font(.headline).foregroundStyle(p.text)
+                configuration.message?.font(.subheadline).foregroundStyle(p.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                ForEach(configuration.actions) { action in
+                    Button(action: action.handler) { action.label().frame(maxWidth: .infinity) }
+                        .buttonStyle(.glass)
+                        .tint(nil).foregroundStyle(p.text)
+                        .padding(.top, Space.s2)
+                }
+            }
+            Button { configuration.tip.invalidate(reason: .tipClosed) } label: {
+                Image(systemName: "xmark").font(.footnote.weight(.semibold)).foregroundStyle(p.muted)
+                    .frame(width: 28, height: 28).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close")
+        }
+        .padding(Space.s4)
+    }
+}
+
 /// The + menu's entry: the intro the first time, then the lengths straight away. Hidden while a
 /// Trip Mix exists (its row offers Remove Trip Mix).
 struct AddTripMixMenuItem: View {
@@ -319,7 +351,7 @@ struct TripMixIntro: View {
                 .font(.title3.weight(.semibold)).foregroundStyle(p.text)
                 .frame(width: 52, height: 52)
                 .glass(in: Circle())
-                .offset(y: -84)
+                .offset(y: -98)   // clear of the covers' top edge
         }
         .accessibilityHidden(true)
     }
@@ -355,21 +387,23 @@ struct TripMixIntro: View {
     /// Step 3: what the clean-up does.
     private var tidyArt: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Label {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Image(systemName: "calendar").frame(minWidth: 22)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("For a week").font(.body.weight(.semibold))
                     Text("Clears \(Date().addingTimeInterval(7 * 86_400).formatted(.dateTime.month(.abbreviated).day()))")
                         .font(.subheadline).foregroundStyle(p.muted)
                 }
-            } icon: { Image(systemName: "calendar") }
+            }
             .padding(Space.s4)
             Divider().overlay(p.edgeSoft).padding(.horizontal, Space.s4)
-            Label {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Image(systemName: "trash").frame(minWidth: 22)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Frees the space").font(.body.weight(.semibold))
                     Text("Your own downloads stay").font(.subheadline).foregroundStyle(p.muted)
                 }
-            } icon: { Image(systemName: "trash") }
+            }
             .padding(Space.s4)
         }
         .foregroundStyle(p.text)
@@ -469,7 +503,11 @@ struct TripMixPage: View {
                     Button(role: .destructive) { confirmRemoveMix = true } label: {
                         Label("Remove Trip Mix", systemImage: "xmark.circle")
                     }
-                } label: { Image(systemName: "ellipsis") }
+                } label: {
+                    // The album page's ••• glyph; the toolbar gives it the round glass.
+                    Image(systemName: "ellipsis").scaledFont(17, weight: .semibold)
+                }
+                .tint(p.text)
                 .accessibilityLabel("More")
             }
         }
