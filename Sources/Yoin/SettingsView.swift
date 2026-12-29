@@ -154,10 +154,15 @@ struct SettingsView: View {
         .navigationBarTitleDisplayMode(.large)
         .tint(p.accent)
         .navigationDestination(isPresented: $qaAbout) { aboutScreen }
+        .navigationDestination(isPresented: $qaDJ) { FXObserving { djScreen } }
+        .navigationDestination(isPresented: $qaAppearance) { appearanceScreen }
     }
 
     /// QA hook (YOIN_TAB=settings-about): push About as Settings opens.
     @State private var qaAbout = ProcessInfo.processInfo.environment["YOIN_TAB"] == "settings-about"
+    /// QA hooks (YOIN_TAB=settings-dj | settings-appearance): push Slowed + Reverb / Appearance.
+    @State private var qaDJ = ProcessInfo.processInfo.environment["YOIN_TAB"] == "settings-dj"
+    @State private var qaAppearance = ProcessInfo.processInfo.environment["YOIN_TAB"] == "settings-appearance"
 
     /// You and your Bandcamp account: photo, name, and what the account holds. Opens the
     /// Bandcamp page (sync, removed albums, disconnect).
