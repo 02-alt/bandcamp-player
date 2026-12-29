@@ -36,16 +36,17 @@ struct CrateView: View {
                 Label(action.title, systemImage: action.icon).font(.uiBody.weight(.semibold))
                     .contentTransition(.symbolEffect(.replace))
             }
-            .modifier(GlassButton(prominent: true))
+            .modifier(OnGlassButton(prominent: true))
             .disabled(!a.isPlayable)
             Button { state.toggleFavourite(a.id) } label: {
                 Image(systemName: a.isFavourite ? "heart.fill" : "heart").font(.uiBody.weight(.semibold))
                     .frame(width: 18, height: 18)
             }
-            .modifier(GlassButton(shape: .circle))
+            .modifier(OnGlassButton(shape: .circle))
             .accessibilityLabel(a.isFavourite ? "Remove favourite" : "Favourite")
         }
         .padding(.leading, Space.s5).padding(.trailing, Space.s3).padding(.vertical, Space.s3)
+        // One glass layer: the caption capsule. The buttons inside are bordered, not glass.
         .glass(in: Capsule())
         .padding(.bottom, Space.s5)
         .id(a.id)

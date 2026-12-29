@@ -285,9 +285,7 @@ struct RootView: View {
                         .foregroundStyle(p.text)
                         .padding(.horizontal, Space.s4)
                         .padding(.vertical, Space.s3)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(Capsule().strokeBorder(p.text.opacity(0.12)))
-                        .shadow(color: .black.opacity(0.2), radius: 12, y: 6)
+                        .panelGlass(in: Capsule())
                         .padding(.top, Space.s5)
                         .onTapGesture { withAnimation { state.notice = nil } }
                     Spacer()
