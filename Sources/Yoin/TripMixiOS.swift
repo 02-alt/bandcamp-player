@@ -318,8 +318,8 @@ struct TripMixIntro: View {
     private func step(art: AnyView, title: String, text: String) -> some View {
         VStack(spacing: Space.s5) {
             Spacer(minLength: 0)
+            // Art and title as one group, a standard gap apart, centred in the page.
             art.frame(maxHeight: 280)
-            Spacer(minLength: 0)
             VStack(spacing: Space.s2) {
                 Text(title).font(.title.weight(.bold)).foregroundStyle(p.text)
                     .multilineTextAlignment(.center)
@@ -336,22 +336,25 @@ struct TripMixIntro: View {
     /// Step 1: a fan of the user's own covers under an airplane badge.
     private var fanArt: some View {
         let covers = Array((loved + fresh).prefix(7))
-        return ZStack {
-            ForEach(Array(covers.enumerated()), id: \.element.id) { i, a in
-                let mid = Double(covers.count - 1) / 2
-                let off = Double(i) - mid
-                AlbumArt(album: a, corner: 12)
-                    .frame(width: 120, height: 120)
-                    .shadow(color: .black.opacity(0.25), radius: 8, y: 4)
-                    .offset(x: off * 38)
-                    .zIndex(-abs(off))
-                    .scaleEffect(1 - abs(off) * 0.06)
-            }
+        // Badge above, then a bigger fan (52 + 12 + 156 ≈ 220 pt), clear of each other.
+        return VStack(spacing: Space.s3) {
             Image(systemName: "airplane")
                 .font(.title3.weight(.semibold)).foregroundStyle(p.text)
                 .frame(width: 52, height: 52)
                 .glass(in: Circle())
-                .offset(y: -98)   // clear of the covers' top edge
+            ZStack {
+                ForEach(Array(covers.enumerated()), id: \.element.id) { i, a in
+                    let mid = Double(covers.count - 1) / 2
+                    let off = Double(i) - mid
+                    AlbumArt(album: a, corner: 14)
+                        .frame(width: 156, height: 156)
+                        .shadow(color: .black.opacity(0.25), radius: 8, y: 4)
+                        .offset(x: off * 38)
+                        .zIndex(-abs(off))
+                        .scaleEffect(1 - abs(off) * 0.06)
+                }
+            }
+            .frame(height: 156)
         }
         .accessibilityHidden(true)
     }
