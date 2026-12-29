@@ -876,6 +876,17 @@ final class PlayerEngine: ObservableObject {
         if djMode { switchEngineForDJChange() }
     }
 
+    /// An album's download was removed: queued songs that point at its (now deleted) files go
+    /// back to streaming. The song playing keeps its already-open file until it ends.
+    func releaseLocalFiles(albumID: UUID, streams: [Track]) {
+        for i in queue.indices where queue[i].albumID == albumID && queue[i].streamURL.isFileURL
+            && queue[i].id != activeTrack?.id {
+            guard let ti = queue[i].trackIndex, streams.indices.contains(ti),
+                  !streams[ti].streamURL.isFileURL else { continue }
+            queue[i].streamURL = streams[ti].streamURL
+        }
+    }
+
     private func switchEngineForDJChange() {
         guard let track = activeTrack ?? current, activeTrack != nil else { return }
         let shouldDJ = wantsDJ(track)

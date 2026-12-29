@@ -1023,8 +1023,14 @@ struct AlbumDetailView: View {
                     }
                 } label: { Label("Manage", systemImage: "slider.horizontal.3") }
                 Divider()
+                if live.isDownloaded {
+                    Button { state.removeDownloadAlbumID = live.id } label: {
+                        Label("Remove Download", systemImage: "arrow.down.circle.badge.xmark")
+                    }
+                }
+                // Confirmed by the root view's "Remove from Library?" alert (names the download too).
                 Button(role: .destructive) {
-                    state.deleteAlbums([live.id]); state.openedAlbumID = nil
+                    state.removeFromLibraryAlbumID = live.id
                 } label: { Label("Remove from library", systemImage: "trash") }
             } label: {
                 Image(systemName: "ellipsis").scaledFont(17, weight: .semibold)
