@@ -500,6 +500,8 @@ struct HeaderTrailing: View {
                 if state.screen == .playlists {
                     Button("New Playlist", systemImage: "music.note.list") { state.createPlaylistAndOpen(set: false) }
                     Button("New Set", systemImage: "square.stack.3d.up") { state.createPlaylistAndOpen(set: true) }
+                    // Trip Mix: the intro the first time, then the lengths (hidden once one exists).
+                    AddTripMixMenuItems()
                     let periods = state.bestOfPeriods()
                     Menu("Best of Month", systemImage: "trophy") {
                         ForEach(periods.months.map { $0.year * 100 + $0.month }, id: \.self) { key in

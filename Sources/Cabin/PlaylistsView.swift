@@ -1,4 +1,5 @@
 import SwiftUI
+import TipKit
 import AppKit
 import AVFoundation
 import UniformTypeIdentifiers
@@ -14,6 +15,7 @@ struct PlaylistsView: View {
     @Environment(\.palette) private var p
     /// The set whose Edit Cover sheet is open from its card's menu.
     @State private var setCover: SetCoverTarget?
+    private let tripTip = TripMixTip()
 
     /// The record whose page is open over the hub, if any (Liked Songs / Liked Albums are virtual).
     private var opened: Playlist? {
@@ -29,6 +31,8 @@ struct PlaylistsView: View {
         Group {
             if state.playlistsShowStations {
                 RadioStationsView()
+            } else if state.tripMixOpen, state.hasTripMix {
+                TripMixPage()
             } else if let pl = opened {
                 PlaylistDetail(playlist: pl).id(pl.id)
             } else {
@@ -59,6 +63,24 @@ struct PlaylistsView: View {
         .sheet(item: $setCover) { t in
             SetCoverSheet(playlistID: t.id).environmentObject(state).environment(\.palette, p)
         }
+        .sheet(isPresented: $state.tripMixIntroOpen) {
+            TripMixIntro().environmentObject(state).environment(\.palette, p)
+        }
+        .task(id: state.albums.count) {
+            TripMixTip.libraryCount = state.albums.count
+            if state.hasTripMix { TripMixTip.created = true }
+        }
+        .task {
+            // QA hook: CABIN_TRIPMIX=intro opens the intro (CABIN_TRIPMIX_STEP=0…2 picks the step);
+            // =page creates a Week mix if none and opens its page.
+            guard let q = ProcessInfo.processInfo.environment["CABIN_TRIPMIX"] else { return }
+            try? await Task.sleep(for: .milliseconds(900))
+            if q == "intro" { state.tripMixIntroOpen = true }
+            if q == "page" {
+                if !state.hasTripMix { state.createTripMix(.week) }
+                state.tripMixOpen = true
+            }
+        }
     }
 
     private func select(_ id: UUID?) {
@@ -82,6 +104,16 @@ struct PlaylistsView: View {
         ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: Space.s7) {
+                // Trip Mix: the small row once it exists; until then a one-time tip pointing at +.
+                if state.hasTripMix {
+                    TripMixRow()
+                } else {
+                    TipView(tripTip) { action in
+                        if action.id == "add" { state.tripMixIntroOpen = true }
+                    }
+                    .tint(p.text)
+                    .frame(maxWidth: 560, alignment: .leading)
+                }
                 if !made.isEmpty {
                     VStack(alignment: .leading, spacing: Space.s3) {
                         railHeader("Made for You")
