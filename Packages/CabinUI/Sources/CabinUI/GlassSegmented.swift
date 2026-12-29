@@ -43,7 +43,7 @@ public struct GlassSegmented<Value: Hashable>: View {
                 ForEach(options, id: \.self) { segment($0) }
             }
             .padding(3)
-            .background { bar }
+            .modifier(Bar(fill: p.glassFill, edge: p.edgeSoft, reduceTransparency: reduceTransparency))
         }
         .fixedSize(horizontal: !fill, vertical: true)
         .opacity(enabled ? 1 : 0.45)
@@ -60,7 +60,7 @@ public struct GlassSegmented<Value: Hashable>: View {
                 .font(font)
                 .lineLimit(1).minimumScaleFactor(0.75)
                 .foregroundStyle(on ? p.text : p.muted)
-                .padding(.horizontal, 14)
+                .padding(.horizontal, fill ? 8 : 14)
                 .frame(maxWidth: fill ? .infinity : nil)
                 .frame(height: segmentHeight)
                 .background { if on { pill.matchedGeometryEffect(id: "pill", in: ns) } }
@@ -73,13 +73,18 @@ public struct GlassSegmented<Value: Hashable>: View {
     }
 
     /// The track: real Liquid Glass on iOS 26 / macOS 26, an opaque fill with Reduce Transparency.
-    @ViewBuilder private var bar: some View {
-        if reduceTransparency {
-            Capsule().fill(p.glassFill).overlay(Capsule().strokeBorder(p.edgeSoft, lineWidth: 1))
-        } else if #available(iOS 26.0, macOS 26.0, *) {
-            Color.clear.glassEffect(.regular, in: Capsule())
-        } else {
-            Capsule().fill(p.glassFill).background(.ultraThinMaterial, in: Capsule())
+    /// Applied to the row itself (not a background view) so the labels and the pill draw on top of
+    /// the glass inside the container — as a `.background`, the container drew the glass over them.
+    private struct Bar: ViewModifier {
+        let fill: Color, edge: Color, reduceTransparency: Bool
+        func body(content: Content) -> some View {
+            if reduceTransparency {
+                content.background(Capsule().fill(fill).overlay(Capsule().strokeBorder(edge, lineWidth: 1)))
+            } else if #available(iOS 26.0, macOS 26.0, *) {
+                content.glassEffect(.regular, in: Capsule())
+            } else {
+                content.background(Capsule().fill(fill).background(.ultraThinMaterial, in: Capsule()))
+            }
         }
     }
 
