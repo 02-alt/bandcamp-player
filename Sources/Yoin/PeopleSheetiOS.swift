@@ -39,15 +39,16 @@ struct PeopleSheet: View {
                     NavigationLink { SettingsView() } label: { Image(systemName: "gearshape") }
                         .accessibilityLabel("Settings")
                 }
+                // Cabin's glass segmented switch carries its own glass, so the toolbar's shared
+                // capsule is hidden behind it (no glass on glass).
                 ToolbarItem(placement: .principal) {
-                    Picker("", selection: $tab) {
-                        Text("Profile").tag(PeopleTab.profile)
-                        Text(friendsWithNews > 0 ? "Friends •" : "Friends").tag(PeopleTab.friends)
+                    GlassSegmented(options: [PeopleTab.profile, .friends], selection: $tab, fill: true) {
+                        $0 == .profile ? "Profile" : (friendsWithNews > 0 ? "Friends •" : "Friends")
                     }
-                    .pickerStyle(.segmented)
                     .frame(width: 220)
                     .accessibilityLabel(friendsWithNews > 0 ? "Profile or Friends, \(friendsWithNews) with new music" : "Profile or Friends")
                 }
+                .sharedBackgroundVisibility(.hidden)
                 ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
             }
             .navigationDestination(item: $selectedFriend) { FriendDetailView(friend: $0) }

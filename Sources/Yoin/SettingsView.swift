@@ -260,14 +260,13 @@ struct SettingsView: View {
     @ViewBuilder private var appearanceScreen: some View {
         Form {
             Section {
-                // A real choice between two modes → segmented.
-                Picker("Theme", selection: Binding(
+                // A real choice between two modes → Cabin's glass segmented switch.
+                GlassSegmented(options: [ColorScheme.light, .dark], selection: Binding(
                     get: { state.scheme },
-                    set: { if $0 != state.scheme { state.toggleScheme() } })) {
-                    Text("Light").tag(ColorScheme.light)
-                    Text("Dark").tag(ColorScheme.dark)
+                    set: { if $0 != state.scheme { state.toggleScheme() } }), fill: true) {
+                    $0 == .light ? "Light" : "Dark"
                 }
-                .pickerStyle(.segmented)
+                .accessibilityLabel("Theme")
             }
         }
         .settingsPage("Appearance", tint: p.accent)
@@ -331,13 +330,11 @@ struct SettingsView: View {
                         Slider(value: $player.speed, in: 0.5...1.5, step: 0.01)
                             .accessibilityLabel("Playback speed")
                     }
-                    Picker("Preset", selection: speedPreset) {
-                        ForEach(Self.speedPresets, id: \.self) { v in
-                            Text(v == 1 ? "1.0×" : String(format: "%.2f×", v)).tag(Optional(v))
-                        }
+                    // No segment lit while the speed sits between presets.
+                    GlassSegmented(options: Self.speedPresets.map { Optional($0) }, selection: speedPreset, fill: true) { v in
+                        guard let v else { return "" }
+                        return v == 1 ? "1.0×" : String(format: "%.2f×", v)
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
                     .accessibilityLabel("Speed preset")
                 } header: { Text("Speed") }
                 Section {

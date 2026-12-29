@@ -351,10 +351,8 @@ struct CollectionMapView: View {
                 .disabled(places.isEmpty)
                 .opacity(places.isEmpty ? 0.4 : 1)
             }
-            Picker("Source", selection: $source) {
-                ForEach(MapSource.allCases) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
+            GlassSegmented(options: MapSource.allCases, selection: $source, fill: true) { $0.rawValue }
+                .accessibilityLabel("Source")
         }
         .padding(.horizontal, Space.s3).padding(.vertical, Space.s2)
         .glass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), glow: true)

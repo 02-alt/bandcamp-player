@@ -349,20 +349,16 @@ struct RecapView: View {
                                       "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
     private var scopePicker: some View {
-        Picker("Recap period", selection: Binding(
+        GlassSegmented(options: [0, 1], selection: Binding(
             get: { selectedMonth == nil ? 0 : 1 },
             set: { mode in
                 if mode == 0 { select(YearMonth(year: selectedYear, month: 0)); return }
                 // Into Month mode: the latest listened month of the year on screen.
                 let inYear = allMonths.filter { $0.year == selectedYear }
                 if let ym = inYear.last ?? allMonths.last { select(ym) }
-            })) {
-            Text("Year").tag(0)
-            Text("Month").tag(1)
-        }
-        .pickerStyle(.segmented)
-        .fixedSize()
+            })) { $0 == 0 ? "Year" : "Month" }
         .disabled(allMonths.isEmpty)
+        .accessibilityLabel("Recap period")
     }
 
     /// The periods the navigator steps through, oldest first.

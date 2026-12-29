@@ -630,7 +630,7 @@ struct NowPlayingInfoPanel: View {
     let album: Album
     let title: String
     let artist: String
-    /// Put the Artist / Album / Credits switcher at the bottom as a native segmented control —
+    /// Put the Artist / Album / Credits switcher at the bottom on Cabin's GlassSegmented —
     /// within thumb reach when the panel is a tall bottom sheet.
     var tabsAtBottom = false
 
@@ -673,12 +673,9 @@ struct NowPlayingInfoPanel: View {
             }
             .scrollIndicators(.hidden)
             if tabsAtBottom {
-                Picker("Section", selection: $tab.animation(Motion.glide)) {
-                    ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .controlSize(.large)
-                .padding(.bottom, Space.s3)
+                GlassSegmented(options: Tab.allCases, selection: $tab.animation(Motion.glide), fill: true) { $0.rawValue }
+                    .accessibilityLabel("Section")
+                    .padding(.bottom, Space.s3)
             }
         }
         .task(id: "\(artist)|\(title)|\(tab.rawValue)") { await loadForTab() }
@@ -992,11 +989,10 @@ private struct EQCurvePage: View {
                     .disabled(player.current?.albumID == nil)
                 }
                 FXCard {
-                    Picker("Presets", selection: $tab) {
-                        Text("By genre").tag(Tab.genre)
-                        Text("Classic sounds").tag(Tab.classic)
+                    GlassSegmented(options: [Tab.genre, .classic], selection: $tab, fill: true) {
+                        $0 == .genre ? "By genre" : "Classic sounds"
                     }
-                    .pickerStyle(.segmented)
+                    .accessibilityLabel("Presets")
                     .padding(.horizontal, Space.s4)
                     .padding(.vertical, Space.s3)
                     if tab == .genre {

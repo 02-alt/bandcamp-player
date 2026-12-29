@@ -85,11 +85,9 @@ struct MacLibraryView: View {
         let albums = filtered(library.albums)
         return ScrollView {
             VStack(alignment: .leading, spacing: Space.s4) {
-                Picker("Show", selection: $section) {
-                    ForEach(Section.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .disabled(selecting)
+                GlassSegmented(options: Section.allCases, selection: $section, fill: true) { $0.rawValue }
+                    .disabled(selecting)
+                    .accessibilityLabel("Show")
 
                 Text(summary(library))
                     .font(.uiSubheadline).foregroundStyle(p.muted)
