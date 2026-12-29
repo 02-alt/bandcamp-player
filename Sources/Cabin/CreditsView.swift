@@ -473,6 +473,8 @@ struct TrackCreditsSheet: View {
     let albumID: UUID
     let title: String
     let index: Int
+    /// The album's track count, so per-track credits only fall back to position on a same-length release.
+    var trackCount: Int? = nil
     @EnvironmentObject var state: AppState
     @Environment(\.palette) private var p
     @Environment(\.dismiss) private var dismiss
@@ -557,7 +559,7 @@ struct TrackCreditsSheet: View {
         }
         loading = true
         if let album {
-            let fetched = await MetadataService().trackCredits(for: album, index: index, title: title)
+            let fetched = await MetadataService().trackCredits(for: album, index: index, title: title, trackCount: trackCount)
             credits = fetched
             state.cacheTrackCredits(albumID: albumID, key: cacheKey, credits: fetched)
         }
