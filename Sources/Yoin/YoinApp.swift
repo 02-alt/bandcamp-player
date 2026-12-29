@@ -121,6 +121,7 @@ struct YoinApp: App {
                     NowPlayingCenter.shared.configure(player: player, state: state)
                     // A finished download moves a playing stream of that album onto its files.
                     state.onAlbumDownloaded = { [weak player] id, files in player?.adoptLocalFiles(albumID: id, files: files) }
+                    state.onDownloadRemoved = { [weak player] id, streams in player?.releaseLocalFiles(albumID: id, streams: streams) }
                     // Log every finished track to listening history for the recap.
                     player.trackFinished = { [weak state] track, elapsed, duration in
                         state?.recordPlay(track, elapsed: elapsed, duration: duration)
@@ -612,6 +613,15 @@ final class AppState: ObservableObject {
     /// Called when an album finishes downloading, so the player can move a playing stream onto
     /// the new local files (wired to `PlayerEngine.adoptLocalFiles`).
     var onAlbumDownloaded: ((UUID, [URL]) -> Void)?
+    /// Called when an album's download is removed, with its streaming tracks, so the player's
+    /// queue stops pointing at the deleted files (wired to `PlayerEngine.releaseLocalFiles`).
+    var onDownloadRemoved: ((UUID, [Track]) -> Void)?
+    /// The album waiting on the "Remove Download?" confirmation (presented by the root view).
+    @Published var removeDownloadAlbumID: UUID?
+    /// Running album downloads, so Remove Download can cancel one mid-transfer.
+    private var downloadJobs: [UUID: Task<[URL], Error>] = [:]
+    /// Bumped by Remove All Downloads: a running "Download all" / trip queue stops at the next album.
+    private var downloadQueueGeneration = 0
 
     // Multi-select (for bulk delete from the grid)
     @Published var selecting = false
@@ -2237,8 +2247,10 @@ final class AppState: ObservableObject {
         let picks = tripPrepCandidates(count: count)
         guard !picks.isEmpty else { showNotice("Everything's already downloaded — you're trip-ready."); return }
         tripPrep = TripPrepState(done: 0, total: picks.count)
+        let generation = downloadQueueGeneration
         Task {
             for a in picks {
+                guard generation == downloadQueueGeneration else { break }
                 await downloadOne(a)
                 if var st = tripPrep { st.done += 1; tripPrep = st }
             }
@@ -2916,8 +2928,12 @@ final class AppState: ObservableObject {
 
     /// Download every not-yet-downloaded Bandcamp album, one at a time.
     func downloadAll() {
+        let generation = downloadQueueGeneration
         Task {
             for album in albums where album.canDownload {
+                guard generation == downloadQueueGeneration else { break }
+                // Re-check: it may have been downloaded (or removed) since the loop started.
+                guard self.album(id: album.id)?.canDownload == true else { continue }
                 await downloadOne(album)
             }
         }
@@ -2931,8 +2947,9 @@ final class AppState: ObservableObject {
         let store = downloadProgressStore
         store.set(id, DownloadProgress(received: 0, total: downloadSizes[id] ?? 0))
         defer { store.set(id, nil) }
+        var running: Task<[URL], Error>?
         do {
-            let files = try await Self.performDownload(identity: identity, pageURL: page,
+            let job = Task { try await Self.performDownload(identity: identity, pageURL: page,
                                                        artist: album.artist, title: album.title,
                                                        size: { [weak self] bytes in
                 Task { @MainActor in if self?.downloadSizes[id] == nil { self?.downloadSizes[id] = bytes } }
@@ -2951,7 +2968,16 @@ final class AppState: ObservableObject {
                         store.set(id, DownloadProgress(received: got, total: t))
                     }
                 }
-            })
+            }) }
+            running = job
+            downloadJobs[id] = job
+            defer { downloadJobs[id] = nil }
+            let files = try await job.value
+            // Removed while the files were being unpacked: throw them away rather than keep them.
+            if job.isCancelled {
+                if let dir = files.first?.deletingLastPathComponent() { Self.discard([dir]) }
+                throw CancellationError()
+            }
             guard !files.isEmpty else { throw BandcampError.decode }
             if let idx = albums.firstIndex(where: { $0.id == album.id }) {
                 albums[idx].localTracks = files
@@ -2963,6 +2989,10 @@ final class AppState: ObservableObject {
             persist()
             onAlbumDownloaded?(album.id, files)
         } catch {
+            if running?.isCancelled == true || error is CancellationError {
+                downloads[album.id] = nil   // cancelled by Remove Download: not a failure
+                return
+            }
             NSLog("Bandcamp download failed: \(logSafe(error))")
             downloads[album.id] = .failed(error.localizedDescription)
             if case BandcampError.notAuthenticated = error {
@@ -3042,6 +3072,133 @@ final class AppState: ObservableObject {
         #else
         throw BandcampError.decode   // no zip backend available
         #endif
+    }
+
+    // MARK: - Remove download (frees space; the album stays in the library and streams)
+
+    /// Path of a file relative to the library folder, split into components (nil when outside it).
+    /// Both sides come from the same Documents base (see `Library.rebased`), so standardised paths
+    /// compare; a mismatch only means the files are deleted one by one instead of by folder.
+    private static func libraryRelativeParts(_ u: URL) -> [Substring]? {
+        let root = libraryFolder.standardizedFileURL.path + "/"
+        let path = u.standardizedFileURL.path
+        guard path.hasPrefix(root) else { return nil }
+        return path.dropFirst(root.count).split(separator: "/")
+    }
+
+    /// The album folder (a direct child of the library folder) a file sits in, if any.
+    /// "Cloud" and "Imports" hold many albums' files, so they never count as one album's folder.
+    private static func albumFolderName(_ u: URL) -> String? {
+        guard let parts = libraryRelativeParts(u), parts.count >= 2, let first = parts.first,
+              !["Cloud", "Imports"].contains(first) else { return nil }
+        return String(first)
+    }
+
+    /// Which albums have files in each album folder.
+    private func folderOwners() -> [String: Set<UUID>] {
+        var owners: [String: Set<UUID>] = [:]
+        for a in albums {
+            for u in (a.localTracks ?? []) + (a.url.map { [$0] } ?? []) {
+                if let f = Self.albumFolderName(u) { owners[f, default: []].insert(a.id) }
+            }
+        }
+        return owners
+    }
+
+    /// What deleting an album's download removes on disk: its own folder under the library folder
+    /// (the unpacked download, cover and extras included), or only its track files when they live
+    /// elsewhere or share the folder with an album that keeps its files. `removing`: albums whose
+    /// files go in the same pass.
+    private func downloadFootprint(_ album: Album, owners: [String: Set<UUID>], removing: Set<UUID>) -> [URL] {
+        guard album.isDownloaded, let tracks = album.localTracks else { return [] }
+        var out: [URL] = [], seen = Set<String>()
+        for t in tracks {
+            if let f = Self.albumFolderName(t), owners[f, default: []].isSubset(of: removing) {
+                if seen.insert(f).inserted { out.append(Self.libraryFolder.appendingPathComponent(f, isDirectory: true)) }
+            } else {
+                out.append(t)
+            }
+        }
+        return out
+    }
+
+    /// What removing each album's download (on its own) deletes, keyed by album.
+    func downloadFootprints(_ albums: [Album]) -> [UUID: [URL]] {
+        let owners = folderOwners()
+        var out: [UUID: [URL]] = [:]
+        for a in albums { out[a.id] = downloadFootprint(a, owners: owners, removing: [a.id]) }
+        return out
+    }
+
+    /// Bytes on disk an album's download takes (what removing it frees).
+    func downloadedBytes(_ album: Album) -> Int64 { Self.bytesOnDisk(downloadFootprints([album])[album.id] ?? []) }
+
+    nonisolated static func bytesOnDisk(_ urls: [URL]) -> Int64 {
+        let keys: Set<URLResourceKey> = [.totalFileAllocatedSizeKey, .fileSizeKey, .isDirectoryKey]
+        func size(_ u: URL) -> Int64 {
+            let v = try? u.resourceValues(forKeys: keys)
+            return Int64(v?.totalFileAllocatedSize ?? v?.fileSize ?? 0)
+        }
+        var total: Int64 = 0
+        for u in urls {
+            if (try? u.resourceValues(forKeys: keys))?.isDirectory == true {
+                let e = FileManager.default.enumerator(at: u, includingPropertiesForKeys: Array(keys))
+                while let f = e?.nextObject() as? URL { total += size(f) }
+            } else {
+                total += size(u)
+            }
+        }
+        return total
+    }
+
+    /// Delete the downloaded files of these albums (and stop any download of them still running).
+    /// The albums stay in the library and go back to streaming.
+    func removeDownloads(_ ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        for id in ids { downloadJobs[id]?.cancel() }
+        let owners = folderOwners()
+        var doomed: [URL] = [], removed: [UUID] = []
+        for i in albums.indices where ids.contains(albums[i].id) {
+            downloads[albums[i].id] = nil
+            guard albums[i].isDownloaded else { continue }
+            doomed += downloadFootprint(albums[i], owners: owners, removing: ids)
+            albums[i].localTracks = nil
+            albums[i].format = "Bandcamp"
+            removed.append(albums[i].id)
+        }
+        Self.discard(doomed)
+        persist()
+        // Re-point a queue that still holds these files at the streams (fetched if not cached).
+        for id in removed {
+            guard let album = album(id: id) else { continue }
+            Task { [weak self] in
+                guard let self else { return }
+                let tracks = await self.resolveTracks(for: album)
+                if !tracks.isEmpty { self.onDownloadRemoved?(id, tracks) }
+            }
+        }
+    }
+
+    /// Delete every download, and stop a running "Download all" / trip queue.
+    func removeAllDownloads() {
+        downloadQueueGeneration += 1
+        let ids = Set(offlineAlbums.map(\.id)).union(downloadJobs.keys)
+        removeDownloads(ids)
+    }
+
+    /// Move the files out of the library right away (a rename — instant, and a re-download into
+    /// the same folder can't race with it), then delete them in the background.
+    nonisolated private static func discard(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        let fm = FileManager.default
+        let bin = fm.temporaryDirectory.appendingPathComponent("cabin-removed-\(UUID().uuidString)", isDirectory: true)
+        try? fm.createDirectory(at: bin, withIntermediateDirectories: true)
+        for (i, u) in urls.enumerated() {
+            if (try? fm.moveItem(at: u, to: bin.appendingPathComponent("\(i)-\(u.lastPathComponent)"))) == nil {
+                try? fm.removeItem(at: u)
+            }
+        }
+        Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: bin) }
     }
 
     // MARK: - Drag & drop import

@@ -96,6 +96,8 @@ struct RootView_iOS: View {
         }
         .overlay(alignment: .top) { noticeBanner(p) }
         .overlay { ContextMenuLayer().environment(\.palette, p) }
+        // "Remove Download?" for an album's context menu and its page's ••• menu.
+        .modifier(RemoveDownloadConfirmation())
         // One hidden album page, built and dropped after launch, so the first cover morph
         // doesn't pay SwiftUI's first-time setup.
         .background { PageWarmup().environment(\.palette, p) }
@@ -1756,6 +1758,31 @@ private struct QATypeSize: ViewModifier {
                 scene.traitOverrides.preferredContentSizeCategory = c
             }
         }
+    }
+}
+/// The "Remove Download?" alert, asked for through `state.removeDownloadAlbumID`: names the space it
+/// frees, deletes only the album's files, and keeps the album in the library (it streams again).
+struct RemoveDownloadConfirmation: ViewModifier {
+    @EnvironmentObject var state: AppState
+
+    private var album: Album? { state.removeDownloadAlbumID.flatMap { state.album(id: $0) } }
+
+    func body(content: Content) -> some View {
+        content
+            .alert("Remove Download?", isPresented: Binding(
+                get: { state.removeDownloadAlbumID != nil },
+                set: { if !$0 { state.removeDownloadAlbumID = nil } }
+            ), presenting: album) { album in
+                Button("Remove Download", role: .destructive) {
+                    state.removeDownloads([album.id])
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { album in
+                let bytes = state.downloadedBytes(album)
+                Text(bytes > 0
+                     ? "Frees \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)). “\(album.title)” stays in your library and streams."
+                     : "“\(album.title)” stays in your library and streams.")
+            }
     }
 }
 #endif

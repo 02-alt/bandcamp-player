@@ -67,6 +67,14 @@ func albumMenuItems(for album: Album, state: AppState, player: PlayerEngine) -> 
     if album.canDownload {
         items.append(AppMenuItem(title: "Download in FLAC", systemImage: "arrow.down") { state.download(album) })
     }
+    #if os(iOS)
+    // Confirmed by the root view's "Remove Download?" alert (it shows the space freed).
+    if album.isDownloaded {
+        items.append(AppMenuItem(title: "Remove Download", systemImage: "arrow.down.circle.badge.xmark") {
+            state.removeDownloadAlbumID = album.id
+        })
+    }
+    #endif
     if album.canResetToOriginal {
         items.append(AppMenuItem(title: "Reset to original", systemImage: "arrow.uturn.backward") { state.resetToOriginal(albumID: album.id) })
     }
