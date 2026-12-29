@@ -12,6 +12,7 @@ struct GlassSegmented<Value: Hashable>: View {
     var isEnabled: (Value) -> Bool = { _ in true }
 
     @Environment(\.palette) private var p
+    @Environment(\.isEnabled) private var enabled
     @Namespace private var ns
 
     var body: some View {
@@ -23,6 +24,7 @@ struct GlassSegmented<Value: Hashable>: View {
             .glass(in: Capsule(), pure: true)
         }
         .fixedSize()
+        .opacity(enabled ? 1 : 0.45)   // .disabled(...) at the call site reads as unavailable
     }
 
     private func segment(_ value: Value) -> some View {
