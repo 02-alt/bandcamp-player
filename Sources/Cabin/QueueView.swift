@@ -42,7 +42,12 @@ struct QueueView: View {
                         Text("Clear").font(.uiCallout.weight(.semibold)).foregroundStyle(p.muted)
                     }.buttonStyle(.soft)
                 }
-                IconButton(system: "xmark", label: "Close queue", tip: "Close queue") { close() }
+                // On the panel's glass: a bordered circle, not a second layer of glass.
+                Button { close() } label: {
+                    Image(systemName: "xmark").font(.uiTitle3.weight(.medium)).frame(width: 22, height: 22)
+                }
+                .modifier(OnGlassButton(shape: .circle)).controlSize(.large)
+                .tip("Close queue")
             }
 
             if state.radioActive {
@@ -58,14 +63,14 @@ struct QueueView: View {
                         Button { state.saveCurrentRadio() } label: {
                             Image(systemName: "plus").font(.uiSubheadline.weight(.bold))
                                 .frame(width: 20, height: 20)
-                        }.modifier(GlassButton(shape: .circle)).controlSize(.small).tip("Save this station")
+                        }.modifier(OnGlassButton(shape: .circle)).controlSize(.small).tip("Save this station")
                     } else {
                         Image(systemName: "checkmark").font(.uiSubheadline.weight(.bold)).opacity(0.7)
                             .frame(width: 24, height: 24)
                     }
                     Button { state.stopRadio() } label: {
                         Text("Stop").font(.uiCallout.weight(.semibold))
-                    }.modifier(GlassButton(prominent: true)).controlSize(.small)
+                    }.modifier(OnGlassButton(prominent: true)).controlSize(.small)
                 }
                 .foregroundStyle(p.accent)
                 .padding(.vertical, 6).padding(.horizontal, Space.s3)
@@ -101,7 +106,8 @@ struct QueueView: View {
         }
         .padding(Space.s5)
         .frame(maxHeight: .infinity, alignment: .top)
-        .glass(glow: true)
+        // Plain native glass (no scrim, glow or shadow); the controls on it are bordered.
+        .panelGlass(in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
     }
 
     private func close() {

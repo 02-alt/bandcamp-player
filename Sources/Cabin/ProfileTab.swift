@@ -36,7 +36,7 @@ struct ProfileTab: View {
                     .contentTransition(.symbolEffect(.replace))
                     .frame(maxWidth: .infinity)
             }
-            .modifier(GlassButton(prominent: true)).controlSize(.large)
+            .modifier(OnGlassButton(prominent: true)).controlSize(.large)
             .tip("Copies a link to your \(String(year)) recap that anyone can open, no app needed")
         }
         .task { await loadMonth() }
@@ -72,13 +72,13 @@ struct ProfileTab: View {
                     Button(state.profile.avatar == nil ? "Add Photo…" : "Change Photo…") {
                         pickImageFile { img in cropTarget = CropTarget(image: img) }
                     }
-                    .modifier(GlassButton())
+                    .modifier(OnGlassButton())
                     if state.profile.avatar != nil {
                         Button("Remove Photo") { state.profile.avatar = nil; state.saveProfile() }
-                            .modifier(GlassButton())
+                            .modifier(OnGlassButton())
                     }
                     Button("Done") { finishEditing() }
-                        .modifier(GlassButton(prominent: true))
+                        .modifier(OnGlassButton(prominent: true))
                         .keyboardShortcut(.defaultAction)
                 }
                 .font(.uiCallout.weight(.semibold))
@@ -93,7 +93,7 @@ struct ProfileTab: View {
                     withAnimation(.easeInOut(duration: 0.18)) { editing = true }
                     nameFocused = true
                 }
-                .modifier(GlassButton())
+                .modifier(OnGlassButton())
                 .font(.uiCallout.weight(.semibold))
                 .padding(.top, Space.s1)
             }
@@ -206,7 +206,7 @@ struct ProfileTab: View {
         } label: {
             Label("Music Map", systemImage: "map").frame(maxWidth: .infinity)
         }
-        .modifier(GlassButton())
+        .modifier(OnGlassButton())
         .font(.uiCallout.weight(.semibold))
         .controlSize(.large)
         .tip("Where the music you own comes from")

@@ -241,18 +241,24 @@ struct RecapView: View {
                                       "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
     private var scopeSwitch: some View {
-        GlassSegmented(
-            options: [0, 1],
-            selection: Binding(
+        // The system segmented control (macOS 26 draws the capsule itself). No months yet → the
+        // whole switch is off, since Year is then the only choice.
+        Picker("Period", selection: Binding(
                 get: { selectedMonth == nil ? 0 : 1 },
                 set: { mode in
                     if mode == 0 { selectedMonth = nil; return }
                     // Into Month mode: the latest listened month of the year on screen.
                     let inYear = allMonths.filter { $0.year == selectedYear }
                     if let ym = inYear.last ?? allMonths.last { select(ym) }
-                }),
-            label: { $0 == 0 ? "Year" : "Month" },
-            isEnabled: { $0 == 0 || !allMonths.isEmpty })
+                })) {
+            Text("Year").tag(0)
+            Text("Month").tag(1)
+        }
+        .pickerStyle(.segmented)
+        .controlSize(.large)   // the macOS 26 Liquid Glass capsule (regular size is the flat control)
+        .labelsHidden()
+        .fixedSize()
+        .disabled(allMonths.isEmpty)
     }
 
     /// The periods the navigator steps through, oldest first.
@@ -498,10 +504,14 @@ struct RecapView: View {
     private func topFiveCard(_ r: Recap) -> some View {
         let list = Array((boughtOnly ? r.items.filter(\.owned) : r.items).prefix(5))
         return card("Most played", accessory: {
-            GlassSegmented(options: [false, true], selection: $boughtOnly.animation(Motion.glide)) {
-                $0 ? "Bandcamp" : "Everything"
+            Picker("Show", selection: $boughtOnly.animation(Motion.glide)) {
+                Text("Everything").tag(false)
+                Text("Bandcamp").tag(true)
             }
-            .controlSize(.small)
+            .pickerStyle(.segmented)
+            .controlSize(.large)   // the macOS 26 Liquid Glass capsule (regular size is the flat control)
+            .labelsHidden()
+            .fixedSize()
         }) {
             VStack(alignment: .leading, spacing: Space.s3) {
                 Text(boughtOnly

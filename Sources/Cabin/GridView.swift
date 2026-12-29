@@ -39,7 +39,7 @@ struct GridView: View {
     private var gridBody: some View {
         VStack(spacing: Space.s4) {
             HStack(spacing: Space.s3) {
-                FilterChips()
+                FilterMenu()
                     .modifier(ZoomControls(edge: .leading, flight: state.zoomFlight, driver: state.zoom))
                 Spacer(minLength: Space.s3)
                 GridSortSelect()
@@ -403,10 +403,10 @@ struct CoverChip: View {
     }
 }
 
-/// Horizontal filter chips for the Grid (All / Favourites / Downloaded / Bandcamp / Imported).
-struct FilterChips: View {
+/// The Grid's filter as one native menu, "All 199 ⌄" (the same filters and counts as the iOS title
+/// menu), instead of a row of glass chips.
+struct FilterMenu: View {
     @EnvironmentObject var state: AppState
-    @Environment(\.palette) private var p
 
     private let rows: [(AppState.Filter, String)] = [
         (.all, "All"), (.new, "New"), (.favourites, "Favourites"),
@@ -414,25 +414,16 @@ struct FilterChips: View {
     ]
 
     var body: some View {
-        ScrollView(.horizontal) {
-            GlassGroup(blend: 2) { HStack(spacing: Space.s2) {
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, r in
-                    let on = state.filter == r.0
-                    Button {
-                        state.filter = r.0
-                    } label: {
-                        HStack(spacing: 5) {
-                            Text(r.1).font(.uiCallout.weight(.semibold))
-                            Text("\(state.count(for: r.0))").font(.uiSubheadline).foregroundStyle(on ? p.accentInk.opacity(0.7) : p.muted2)
-                        }
-                    }
-                    .modifier(GlassButton(prominent: on))
-                    .accessibilityAddTraits(on ? [.isSelected] : [])
-                }
-            } }
-            .padding(.vertical, 4)
+        Picker("Filter", selection: $state.filter) {
+            ForEach(rows, id: \.0) { r in
+                Text("\(r.1)  \(state.count(for: r.0))").tag(r.0)
+            }
         }
-        .scrollIndicators(.never)
+        .pickerStyle(.menu)
+        .labelsHidden()
+        .controlSize(.large)
+        .fixedSize()
+        .accessibilityLabel("Filter")
     }
 }
 
