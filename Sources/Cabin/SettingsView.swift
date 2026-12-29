@@ -779,12 +779,12 @@ private struct SettingsPlaybackPage: View {
                     ? "Unavailable while Slowed + Reverb is on: its engine plays one track at a time, so tracks can’t overlap."
                     : "\(player.transitionMode.blurb). Manual skips still cut instantly.") {
                 ControlRow(title: "Between tracks", symbol: "shuffle") {
-                    Picker("Between tracks", selection: Binding(get: { player.transitionMode },
-                                                                set: { m in withAnimation(.easeInOut(duration: 0.2)) { player.transitionMode = m } })) {
-                        ForEach(TransitionMode.allCases) { Text($0.label).tag($0) }
-                    }
-                    .labelsHidden().pickerStyle(.segmented).fixedSize()
-                    .disabled(player.djMode)
+                    GlassSegmented(options: Array(TransitionMode.allCases),
+                                   selection: Binding(get: { player.transitionMode },
+                                                      set: { m in withAnimation(.easeInOut(duration: 0.2)) { player.transitionMode = m } }),
+                                   label: { $0.label })
+                        .disabled(player.djMode)
+                        .accessibilityLabel("Between tracks")
                 }
             }
             SettingsCard(header: "Lyrics", footer: "Fetches time-synced lyrics from LRCLIB for a scrolling, tap-to-seek panel on Now Playing. Plain lyrics you import yourself show unsynced.") {
@@ -963,12 +963,10 @@ private struct SettingsAppearancePage: View {
             // Light / Auto are off pending the light-mode redesign (AppState.lightModeEnabled).
             if AppState.lightModeEnabled {
                 ControlRow(title: "Appearance", symbol: "circle.lefthalf.filled") {
-                    Picker("Appearance", selection: $state.appearanceMode) {
-                        Text("Light").tag(AppState.AppearanceMode.light)
-                        Text("Dark").tag(AppState.AppearanceMode.dark)
-                        Text("Auto").tag(AppState.AppearanceMode.system)
-                    }
-                    .labelsHidden().pickerStyle(.segmented).fixedSize()
+                    GlassSegmented(options: [AppState.AppearanceMode.light, .dark, .system],
+                                   selection: $state.appearanceMode,
+                                   label: { $0 == .light ? "Light" : $0 == .dark ? "Dark" : "Auto" })
+                        .accessibilityLabel("Appearance")
                 }
                 RowDivider()
             }
@@ -984,11 +982,11 @@ private struct SettingsCratePage: View {
     var body: some View {
         SettingsCard(footer: "The arrows add ◀ ▶ buttons next to Play for stepping through albums. The deck is also swipeable, scrollable and clickable, and ← / → always flip it.") {
             ControlRow(title: "Cover carousel", subtitle: state.crateStyle.blurb, symbol: "square.stack") {
-                Picker("Cover carousel", selection: Binding(get: { state.crateStyle },
-                                                            set: { s in withAnimation(.easeInOut(duration: 0.2)) { state.crateStyle = s } })) {
-                    ForEach(CrateStyle.allCases) { Text($0.label).tag($0) }
-                }
-                .labelsHidden().pickerStyle(.segmented).fixedSize()
+                GlassSegmented(options: Array(CrateStyle.allCases),
+                               selection: Binding(get: { state.crateStyle },
+                                                  set: { s in withAnimation(.easeInOut(duration: 0.2)) { state.crateStyle = s } }),
+                               label: { $0.label })
+                    .accessibilityLabel("Cover carousel")
             }
             RowDivider()
             ToggleRow(title: "Album navigation arrows", symbol: "arrow.left.arrow.right", isOn: $crateArrows)
