@@ -2250,6 +2250,86 @@ final class AppState: ObservableObject {
         return n
     }
 
+    // MARK: - Remove downloads (keep the album, free the space)
+
+    /// A pending "Remove Download?" question (album menus, the album page): shown at the root.
+    struct RemoveDownloadAsk: Identifiable {
+        let id = UUID()
+        let albumIDs: Set<UUID>
+        let title: String
+        let bytes: Int64
+    }
+    @Published var removeDownloadAsk: RemoveDownloadAsk?
+
+    /// Bytes an album's downloaded files take (its tracks plus the rest of its folder — cover,
+    /// booklet). Reads file sizes only; fine on the main thread for one album.
+    nonisolated static func downloadedBytes(_ tracks: [URL]?) -> Int64 {
+        guard let tracks, !tracks.isEmpty else { return 0 }
+        let fm = FileManager.default
+        let keys: Set<URLResourceKey> = [.totalFileAllocatedSizeKey, .fileSizeKey, .isRegularFileKey]
+        func size(_ u: URL) -> Int64 {
+            guard let v = try? u.resourceValues(forKeys: keys), v.isRegularFile == true else { return 0 }
+            return Int64(v.totalFileAllocatedSize ?? v.fileSize ?? 0)
+        }
+        if let folder = ownFolder(tracks),
+           let files = fm.enumerator(at: folder, includingPropertiesForKeys: Array(keys)) {
+            return files.compactMap { $0 as? URL }.reduce(Int64(0)) { $0 + size($1) }
+        }
+        return tracks.reduce(Int64(0)) { $0 + size($1) }
+    }
+
+    /// The album's own folder inside the library (all its tracks in one sub-folder), if it has one.
+    nonisolated private static func ownFolder(_ tracks: [URL]) -> URL? {
+        let parents = Set(tracks.map { $0.deletingLastPathComponent().standardizedFileURL })
+        guard parents.count == 1, let folder = parents.first else { return nil }
+        let base = libraryFolder.standardizedFileURL
+        guard folder != base, folder.path.hasPrefix(base.path + "/") else { return nil }
+        return folder
+    }
+
+    /// Ask before removing one album's download (the confirmation shows the space it frees).
+    func askRemoveDownload(_ album: Album) {
+        guard album.isDownloaded else { return }
+        removeDownloadAsk = RemoveDownloadAsk(albumIDs: [album.id], title: album.title,
+                                              bytes: Self.downloadedBytes(album.localTracks))
+    }
+
+    /// Delete these albums' downloaded files (and any unfinished download of them). The albums
+    /// stay in the library and stream again; Saved offline, the trip set and the album pages
+    /// update at once. Returns the bytes freed.
+    @discardableResult
+    func removeDownloads(_ ids: Set<UUID>, notice: Bool = true) -> Int64 {
+        guard !ids.isEmpty else { return 0 }
+        BackgroundDownloads.shared.cancel(ids.intersection(BackgroundDownloads.shared.pendingAlbumIDs))
+        let fm = FileManager.default
+        var freed: Int64 = 0, removed = 0
+        for id in ids {
+            guard let i = albums.firstIndex(where: { $0.id == id }) else { continue }
+            if albums[i].source == .bandcamp, let tracks = albums[i].localTracks, !tracks.isEmpty {
+                freed += Self.downloadedBytes(tracks)
+                if let folder = Self.ownFolder(tracks) {
+                    try? fm.removeItem(at: folder)
+                } else {
+                    for t in tracks { try? fm.removeItem(at: t) }
+                }
+                albums[i].localTracks = nil
+                albums[i].format = "FLAC"
+                removed += 1
+            }
+            downloads[id] = nil
+            downloadProgressStore.set(id, nil)
+        }
+        claimFromTrip(ids)   // out of the trip set too: nothing left for its clean-up to do
+        if removed > 0 { persist() }
+        refreshTripProgress()
+        refreshBatchStatus()
+        if notice, removed > 0 {
+            let size = ByteCountFormatter.string(fromByteCount: freed, countStyle: .file)
+            showNotice(removed == 1 ? "Download removed — \(size) freed." : "\(removed) downloads removed — \(size) freed.")
+        }
+        return freed
+    }
+
     // MARK: - Batch downloads (background session)
 
     /// A question before a batch starts, shown as a system alert (`BatchDownloadPrompts`).

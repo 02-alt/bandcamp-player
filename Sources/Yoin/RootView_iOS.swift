@@ -83,6 +83,8 @@ struct RootView_iOS: View {
         // present from beneath a cover, so the 30s cap used to stop silently).
         .previewWallHost(state, active: !player.expanded && !mapShown && !recapShown
                                         && !peopleShown && !state.recapOpen)
+        // "Remove Download?" from an album menu or the album page.
+        .removeDownloadPrompt()
         // Settings ▸ Downloads, from the downloads Live Activity.
         .sheet(isPresented: $state.downloadsOpen) {
             NavigationStack {

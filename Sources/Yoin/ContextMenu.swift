@@ -67,6 +67,12 @@ func albumMenuItems(for album: Album, state: AppState, player: PlayerEngine) -> 
     if album.canDownload {
         items.append(AppMenuItem(title: "Download in FLAC", systemImage: "arrow.down") { state.download(album) })
     }
+    if album.isDownloaded {
+        // Apple Music's "Remove Download": the files go, the album stays (and streams).
+        items.append(AppMenuItem(title: "Remove Download", systemImage: "arrow.down.circle.badge.xmark") {
+            state.askRemoveDownload(album)
+        })
+    }
     if album.canResetToOriginal {
         items.append(AppMenuItem(title: "Reset to original", systemImage: "arrow.uturn.backward") { state.resetToOriginal(albumID: album.id) })
     }
