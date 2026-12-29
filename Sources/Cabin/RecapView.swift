@@ -512,7 +512,6 @@ struct RecapView: View {
             .controlSize(.large)   // the macOS 26 Liquid Glass capsule (regular size is the flat control)
             .labelsHidden()
             .fixedSize()
-            .controlSize(.small)
         }) {
             VStack(alignment: .leading, spacing: Space.s3) {
                 Text(boughtOnly

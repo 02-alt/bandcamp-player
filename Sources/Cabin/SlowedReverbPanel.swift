@@ -90,9 +90,11 @@ struct SlowedReverbPanel: View {
             Section("Presets") {
                 LabeledContent("Slowed + Reverb") {
                     Button("Apply") { player.speed = 0.80; player.pitch = 0; player.reverbMix = 40 }
+                        .modifier(GlassButton())   // native .glass, monochrome
                 }
                 LabeledContent("Normal") {
                     Button("Apply") { player.speed = 1.0; player.pitch = 0; player.reverbMix = 0 }
+                        .modifier(GlassButton())   // native .glass, monochrome
                 }
             }
         }
