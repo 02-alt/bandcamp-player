@@ -57,7 +57,7 @@ struct OwnersMacaron: View {
 
 // MARK: - Friends browser
 
-/// Friends' two halves, switched by Cabin's GlassSegmented under the sheet's own.
+/// Friends' two halves, switched by a system segmented control under the sheet's own.
 enum FriendsSection: Hashable { case following, recaps }
 
 /// The Friends half of the people sheet: a Following | Recaps switch over a native inset-grouped
@@ -86,10 +86,11 @@ struct FriendsList: View {
     }
 
     private var sectionPicker: some View {
-        GlassSegmented(options: [FriendsSection.following, .recaps], selection: $section, fill: true) {
-            $0 == .following ? "Following" : "Recaps"
+        Picker("Friends", selection: $section) {
+            Text("Following").tag(FriendsSection.following)
+            Text("Recaps").tag(FriendsSection.recaps)
         }
-        .accessibilityLabel("Friends")
+        .pickerStyle(.segmented)
         .padding(.horizontal, 20)
         .padding(.bottom, Space.s2)
     }
