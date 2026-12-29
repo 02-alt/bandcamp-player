@@ -42,6 +42,8 @@ struct StackDeck: View {
     @State private var didDrag = false
     @State private var appeared = false
     @State private var deckHeight: CGFloat = 600
+    /// The deck's size, for the long-press preview's outline (`frontSleeveOutline`).
+    @State private var deckSize: CGSize = .zero
     @State private var lastPreview: Int?
     /// Pushing on past the first album = pull to re-sync with Bandcamp.
     @EnvironmentObject var pull: CratePull
@@ -97,11 +99,13 @@ struct StackDeck: View {
             // which crossfades to the next album) and the intro rises in from below it, like
             // flipping records out of a crate's front. A clip here showed as a hard black band.
             // Its height is the pull's rubber-band dimension.
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { deckHeight = $0 }
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { deckHeight = $0.height; deckSize = $0 }
             .contentShape(Rectangle())
             .gesture(dragGesture(w: w))
             .simultaneousGesture(SpatialTapGesture().onEnded { tap($0.location, w: w, size: size) })
         }
+        // Long-press lifts only the front sleeve (face + spine), not the whole crate.
+        .contentShape(.contextMenuPreview, Self.frontSleeveOutline(in: deckSize, share: widthShare))
         .nativeContextMenu { state.visibleAlbums.isEmpty ? [] : albumMenuItems(for: state.current, state: state, player: player) }
         .onAppear(perform: appear)
         .onChange(of: state.front) { _, new in follow(front: new) }
@@ -176,6 +180,37 @@ struct StackDeck: View {
         let pts = [CGPoint(x: 0, y: 0), CGPoint(x: w, y: 0), CGPoint(x: w, y: w), CGPoint(x: 0, y: w)].map { $0.applying(face) }
         let xs = pts.map(\.x), ys = pts.map(\.y)
         return (face, top, CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!))
+    }
+
+    /// The front sleeve at rest (spine + face, outer corners rounded like the sleeve) in a deck
+    /// of `size`: the long-press preview's outline, so the menu lifts that one sleeve.
+    static func frontSleeveOutline(in size: CGSize, share: CGFloat) -> Path {
+        guard size.width > 0, size.height > 0 else { return Path() }
+        let w = cardWidth(for: size, share: share)
+        let t = w * boardShare
+        let s = restingSleeve(W: Double(w))
+        // Each view is laid out centred in the deck; the projections are in its own frame.
+        func face(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            let p = CGPoint(x: x, y: y).applying(s.face)
+            return CGPoint(x: p.x + (size.width - w) / 2, y: p.y + (size.height - w) / 2)
+        }
+        func spine(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            let p = CGPoint(x: x, y: y).applying(s.top)
+            return CGPoint(x: p.x + (size.width - w) / 2, y: p.y + (size.height - t) / 2)
+        }
+        let backL = spine(0, 0), backR = spine(w, 0)
+        let foldL = face(0, 0), foldR = face(w, 0)
+        let botR = face(w, w), botL = face(0, w)
+        var path = Path()
+        path.move(to: CGPoint(x: (backL.x + backR.x) / 2, y: (backL.y + backR.y) / 2))
+        path.addArc(tangent1End: backR, tangent2End: foldR, radius: corner)
+        path.addLine(to: foldR)
+        path.addArc(tangent1End: botR, tangent2End: botL, radius: corner)
+        path.addArc(tangent1End: botL, tangent2End: foldL, radius: corner)
+        path.addLine(to: foldL)
+        path.addArc(tangent1End: backL, tangent2End: backR, radius: corner)
+        path.closeSubpath()
+        return path
     }
 
     /// Light from above: the top of each sleeve catches it, the bottom falls off a touch, and
