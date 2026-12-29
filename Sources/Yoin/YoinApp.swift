@@ -2325,12 +2325,16 @@ final class AppState: ObservableObject {
         } else {
             claimFromTrip(list.map(\.id))
         }
+        // Listed size, else the same estimate the space check used (so the batch's own space
+        // checks and "MB left" agree with it).
         let jobs = list.compactMap { a -> BatchDownloadJob? in
             guard let page = a.bandcampDownloadURL else { return nil }
             return BatchDownloadJob(id: a.id, pageURL: page, artist: a.artist, title: a.title,
-                                    allowsCellular: allowCellular, isTrip: isTrip, expectedBytes: downloadSizes[a.id])
+                                    allowsCellular: allowCellular, isTrip: isTrip,
+                                    expectedBytes: downloadSizes[a.id] ?? estimatedSizeBytes(a))
         }
-        for j in BackgroundDownloads.shared.enqueue(jobs) {
+        let artwork = Dictionary(list.compactMap { a in a.artworkURL.map { (a.id, $0) } }, uniquingKeysWith: { a, _ in a })
+        for j in BackgroundDownloads.shared.enqueue(jobs, artwork: artwork) {
             downloads[j.id] = .downloading
             downloadProgressStore.set(j.id, DownloadProgress(received: 0, total: downloadSizes[j.id] ?? 0))
         }
@@ -2404,6 +2408,7 @@ final class AppState: ObservableObject {
         // Albums deleted from the library meanwhile: stop downloading them.
         let known = Set(albums.map(\.id))
         bg.cancel(bg.pendingAlbumIDs.subtracting(known))
+        bg.fillArtwork { [albumIndex] id in albumIndex[id]?.artworkURL }
         pickUpInstalledDownloads()
         if !trip.isEmpty && !trip.albumIDs.intersection(bg.pendingAlbumIDs).isEmpty { tripBatchActive = true }
         refreshTripProgress()

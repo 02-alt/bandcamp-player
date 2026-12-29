@@ -48,9 +48,30 @@ struct DownloadActivityAttributes: ActivityAttributes {
         /// The album downloading now.
         var currentTitle: String?
         var currentArtist: String?
+        /// Bytes still to fetch for the whole batch (0 = unknown).
+        var bytesLeft: Int64 = 0
+        /// Overall progress by bytes when sizes are known, else by albums.
+        var progress: Double = 0
+        /// While downloading at a measured rate: when the batch started / should finish at that
+        /// rate. The bar then moves on its own between updates (the app is suspended while
+        /// locked, so it can only update when an album finishes). Nil = show `progress` as is.
+        var estimateStart: Date?
+        var estimateEnd: Date?
+        /// The current album's cover, a ~60 px JPEG (kept under ~2 KB: the whole state must stay
+        /// under ActivityKit's 4 KB).
+        var cover: Data?
 
-        var fraction: Double { total > 0 ? min(1, Double(done) / Double(total)) : 0 }
+        var fraction: Double { max(0, min(1, progress)) }
         var countText: String { "\(done) of \(total) album\(total == 1 ? "" : "s")" }
+        /// "1 of 3 albums · 240 MB left".
+        var detailText: String {
+            guard bytesLeft > 0, !phase.isFinal else { return countText }
+            return "\(countText) · \(ByteCountFormatter.string(fromByteCount: bytesLeft, countStyle: .file)) left"
+        }
+        var estimate: ClosedRange<Date>? {
+            guard phase == .downloading, let s = estimateStart, let e = estimateEnd, s < e else { return nil }
+            return s...e
+        }
     }
 
     /// "Downloads" or "Trip".
