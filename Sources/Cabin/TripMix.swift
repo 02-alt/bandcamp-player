@@ -317,19 +317,23 @@ struct TripMixIntro: View {
 
     private var fanArt: some View {
         let covers = Array((loved + fresh).prefix(7))
-        return ZStack {
-            ForEach(Array(covers.enumerated()), id: \.element.id) { i, a in
-                let off = Double(i) - Double(covers.count - 1) / 2
-                AlbumArt(album: a, corner: 10)
-                    .frame(width: 120, height: 120)
-                    .tileShadow()
-                    .offset(x: off * 40)
-                    .zIndex(-abs(off))
-                    .scaleEffect(1 - abs(off) * 0.06)
-            }
+        // Badge above, then the fan filling the art area (46 + 12 + 160 = the 220 pt slot), so the
+        // covers sit one standard gap above the title.
+        return VStack(spacing: Space.s3) {
             Image(systemName: "airplane").font(.uiTitle2.weight(.semibold)).foregroundStyle(p.text)
                 .frame(width: 46, height: 46).glass(in: Circle())
-                .offset(y: -96)   // clear of the covers' top edge
+            ZStack {
+                ForEach(Array(covers.enumerated()), id: \.element.id) { i, a in
+                    let off = Double(i) - Double(covers.count - 1) / 2
+                    AlbumArt(album: a, corner: 12)
+                        .frame(width: 160, height: 160)
+                        .tileShadow()
+                        .offset(x: off * 50)
+                        .zIndex(-abs(off))
+                        .scaleEffect(1 - abs(off) * 0.06)
+                }
+            }
+            .frame(height: 160)
         }
         .accessibilityHidden(true)
     }
