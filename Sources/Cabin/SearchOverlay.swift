@@ -153,6 +153,7 @@ struct SearchOverlay: View {
                 .runsUnderPlayer()
                 .scrollIndicators(.never)
                 .pageBleed()
+                .dissolveTop()   // under the toolbar, like Playlists and Wishlist
                 .measureWidth { gridWidth = $0 }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(CrateCoverSource.space)) } action: {
                     GridCoverSource.search.viewport = $0
@@ -166,8 +167,8 @@ struct SearchOverlay: View {
             .padding(.horizontal, Space.page).padding(.top, Space.s5)
 
         }
-        // Flat, full-bleed screen (see AlbumDetailView) — no rounded card corners.
-        .clipShape(Rectangle())
+        // (No clip here: a clip lays out inside the safe area, so it ended the results at the
+        // floating player's top, over a bare strip that looked like the old docked bar.)
         // Escape closes search even when the title-bar field doesn't have focus.
         .background(
             Button("") { state.closeSearch() }
