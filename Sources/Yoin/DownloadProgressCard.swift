@@ -346,7 +346,7 @@ struct DownloadProgressCard: View {
             HStack(spacing: 12) {
                 if status.phase.isFinal {
                     Button { state.dismissBatch() } label: {
-                        Text("Done").frame(maxWidth: .infinity)
+                        Text("Done").oneLineButtonText().frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.glassProminent).tint(p.text).foregroundStyle(p.accentInk)
                 } else {
@@ -365,7 +365,7 @@ struct DownloadProgressCard: View {
                         .buttonStyle(.glassProminent).tint(p.text).foregroundStyle(p.accentInk)
                     }
                     Button { confirmCancel = true } label: {
-                        Text("Cancel").frame(maxWidth: .infinity)
+                        Text("Cancel").oneLineButtonText().frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.glass).foregroundStyle(p.text)
                 }
@@ -375,7 +375,7 @@ struct DownloadProgressCard: View {
 
             if !liveActivitiesOn, !status.phase.isFinal {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("Live Activities are off for Cabin, so downloads don't show on the Lock Screen.")
+                    Text("Live Activities are off for \(Self.appName), so downloads don't show on the Lock Screen. Turn them on in Settings ▸ \(Self.appName) ▸ Live Activities.")
                         .font(.footnote)
                         .foregroundStyle(p.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -410,11 +410,15 @@ struct DownloadProgressCard: View {
         }
     }
 
+    /// The name on the Home Screen ("Cabin", or "Cabin Montana" in the side-by-side test build).
+    static let appName: String = (Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+        ?? (Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String) ?? "Cabin"
+
     /// Label for the prominent button: the icon gets the ink explicitly — `.glassProminent`
     /// otherwise draws the symbol in the tint, which vanished on the light capsule.
     private func inkLabel(_ title: String, symbol: String) -> some View {
         Label {
-            Text(title)
+            Text(title).oneLineButtonText()
         } icon: {
             Image(systemName: symbol).foregroundStyle(p.accentInk)
         }
@@ -441,6 +445,17 @@ struct DownloadProgressCard: View {
             checkingSpace = false
             if short != nil { stillShort += 1 }
         }
+    }
+}
+#endif
+
+
+#if os(iOS)
+private extension Text {
+    /// The card's two buttons stay one line and the same height at every text size: the label
+    /// shrinks a little before it would wrap ("Try / Again" grew taller than Cancel).
+    func oneLineButtonText() -> some View {
+        lineLimit(1).minimumScaleFactor(0.7).allowsTightening(true)
     }
 }
 #endif
