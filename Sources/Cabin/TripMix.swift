@@ -24,6 +24,38 @@ struct TripMixTip: Tip {
     var options: [any TipOption] { MaxDisplayCount(3) }
 }
 
+/// The tip's layout: the airplane on the title's first baseline, 10 pt from the text (HIG icon +
+/// label spacing), message and action under the title, a close button top-right.
+struct TripTipStyle: TipViewStyle {
+    @Environment(\.palette) private var p
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            configuration.image?
+                .font(.uiTitle3.weight(.semibold)).foregroundStyle(p.text)
+                .frame(width: 22)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: Space.s1) {
+                configuration.title?.font(.uiTitle3.weight(.semibold)).foregroundStyle(p.text)
+                configuration.message?.font(.uiBody).foregroundStyle(p.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                ForEach(configuration.actions) { action in
+                    Button(action: action.handler) { action.label() }
+                        .modifier(GlassButton())
+                        .controlSize(.large)
+                        .padding(.top, Space.s2)
+                }
+            }
+            Spacer(minLength: 0)
+            Button { configuration.tip.invalidate(reason: .tipClosed) } label: {
+                Image(systemName: "xmark").font(.uiCallout.weight(.semibold)).frame(width: 16, height: 16)
+            }
+            .glassIconButton(side: 28)
+            .accessibilityLabel("Close")
+        }
+        .padding(Space.s4)
+    }
+}
+
 /// The + menu's entries on Playlists: the intro the first time, then the lengths straight away.
 /// Hidden while a Trip Mix exists.
 struct AddTripMixMenuItems: View {
@@ -297,7 +329,7 @@ struct TripMixIntro: View {
             }
             Image(systemName: "airplane").font(.uiTitle2.weight(.semibold)).foregroundStyle(p.text)
                 .frame(width: 46, height: 46).glass(in: Circle())
-                .offset(y: -86)
+                .offset(y: -96)   // clear of the covers' top edge
         }
         .accessibilityHidden(true)
     }
@@ -331,21 +363,23 @@ struct TripMixIntro: View {
 
     private var tidyArt: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Label {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Image(systemName: "calendar").frame(width: 20)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("For a week").font(.uiTitle3.weight(.semibold))
                     Text("Clears \(Date().addingTimeInterval(7 * 86_400).formatted(.dateTime.month(.abbreviated).day()))")
                         .font(.uiBody).foregroundStyle(p.muted)
                 }
-            } icon: { Image(systemName: "calendar") }
+            }
             .padding(Space.s4)
             Divider().padding(.horizontal, Space.s4)
-            Label {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Image(systemName: "trash").frame(width: 20)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Frees the space").font(.uiTitle3.weight(.semibold))
                     Text("Your own downloads stay").font(.uiBody).foregroundStyle(p.muted)
                 }
-            } icon: { Image(systemName: "trash") }
+            }
             .padding(Space.s4)
         }
         .foregroundStyle(p.text)
@@ -463,12 +497,15 @@ struct TripMixPage: View {
                         Button(bytes > 0 ? "Back? Clear \(size(bytes))…" : "Back? Clear Trip Mix…", systemImage: "trash") { confirmClear = true }
                         Divider()
                         Button("Remove Trip Mix…", systemImage: "xmark.circle", role: .destructive) { confirmClear = true }
-                    } label: { Image(systemName: "ellipsis") }
+                    } label: {
+                        // The album page's ••• (circleButton): same glyph size and round glass.
+                        Image(systemName: "ellipsis").font(.system(size: 14)).frame(width: 22, height: 22)
+                    }
                     .menuStyle(.button)
                     .menuIndicator(.hidden)
-                    .modifier(GlassButton())
+                    .glassIconButton(side: 40)
                     .fixedSize()
-                    .accessibilityLabel("More")
+                    .accessibilityLabel("More actions")
                 }
                 .controlSize(.large)
                 .disabled(mix.isEmpty && state.tripMixLength == nil)

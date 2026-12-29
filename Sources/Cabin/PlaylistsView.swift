@@ -111,6 +111,7 @@ struct PlaylistsView: View {
                     TipView(tripTip) { action in
                         if action.id == "add" { state.tripMixIntroOpen = true }
                     }
+                    .tipViewStyle(TripTipStyle())
                     .tint(p.text)
                     .frame(maxWidth: 560, alignment: .leading)
                 }
