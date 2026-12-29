@@ -96,7 +96,7 @@ struct RootView_iOS: View {
         }
         .overlay(alignment: .top) { noticeBanner(p) }
         .overlay { ContextMenuLayer().environment(\.palette, p) }
-        // "Remove Download?" for an album's context menu and its page's ••• menu.
+        // "Remove Download?" / "Remove from Library?" for an album's context menu and its page's ••• menu.
         .modifier(RemoveDownloadConfirmation())
         // One hidden album page, built and dropped after launch, so the first cover morph
         // doesn't pay SwiftUI's first-time setup.
@@ -1762,6 +1762,7 @@ private struct QATypeSize: ViewModifier {
 }
 /// The "Remove Download?" alert, asked for through `state.removeDownloadAlbumID`: names the space it
 /// frees, deletes only the album's files, and keeps the album in the library (it streams again).
+/// Also "Remove from Library?" (`state.removeFromLibraryAlbumID`), which takes the download with it.
 struct RemoveDownloadConfirmation: ViewModifier {
     @EnvironmentObject var state: AppState
 
@@ -1769,6 +1770,24 @@ struct RemoveDownloadConfirmation: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .alert("Remove from Library?", isPresented: Binding(
+                get: { state.removeFromLibraryAlbumID != nil },
+                set: { if !$0 { state.removeFromLibraryAlbumID = nil } }
+            ), presenting: state.removeFromLibraryAlbumID.flatMap { state.album(id: $0) }) { album in
+                Button("Remove from Library", role: .destructive) {
+                    state.deleteAlbums([album.id])
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { album in
+                if album.isDownloaded {
+                    let bytes = state.downloadedBytes(album)
+                    Text(bytes > 0
+                         ? "“\(album.title)” leaves your library. Also removes its download (\(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)))."
+                         : "“\(album.title)” leaves your library. Also removes its download.")
+                } else {
+                    Text("“\(album.title)” leaves your library.")
+                }
+            }
             .alert("Remove Download?", isPresented: Binding(
                 get: { state.removeDownloadAlbumID != nil },
                 set: { if !$0 { state.removeDownloadAlbumID = nil } }

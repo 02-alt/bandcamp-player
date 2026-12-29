@@ -83,9 +83,16 @@ func albumMenuItems(for album: Album, state: AppState, player: PlayerEngine) -> 
         state.screen = .grid
         state.enterSelection(true); state.selection.insert(album.id)
     })
+    #if os(iOS)
+    // Confirmed by the root view's "Remove from Library?" alert (it names the download it removes).
+    items.append(AppMenuItem(title: "Remove from Library", systemImage: "trash", role: .destructive) {
+        state.removeFromLibraryAlbumID = album.id
+    })
+    #else
     items.append(AppMenuItem(title: "Delete", systemImage: "trash", role: .destructive, holdToConfirm: true) {
         state.deleteAlbums([album.id])
     })
+    #endif
     return items
 }
 

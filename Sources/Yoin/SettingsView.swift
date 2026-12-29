@@ -1089,12 +1089,19 @@ private struct FXObserving<Content: View>: View {
 /// albums with their size (swipe one to remove its download) and Remove All Downloads. Removing
 /// deletes only the files; the albums stay in the library and stream.
 private struct DownloadsSettingsScreen: View {
+    private struct MeasureKey: Equatable { var ids: [UUID]; var pass: Int }
     @EnvironmentObject private var state: AppState
     @Environment(\.palette) private var p
     /// Bytes each downloaded album takes on disk, measured off the main thread.
     @State private var sizes: [UUID: Int64] = [:]
     @State private var pendingRemove: Album?
     @State private var confirmRemoveAll = false
+    /// Leftover downloads of albums no longer in the library, and the bytes they take.
+    @State private var orphans: [URL] = []
+    @State private var orphanBytes: Int64 = 0
+    @State private var confirmOrphans = false
+    /// Bumped after leftovers are deleted, to measure again.
+    @State private var remeasure = 0
 
     private var downloaded: [Album] {
         state.offlineAlbums.sorted { l, r in
@@ -1105,7 +1112,7 @@ private struct DownloadsSettingsScreen: View {
         }
     }
     private var downloadableCount: Int { state.albums.filter { $0.canDownload }.count }
-    private var totalBytes: Int64 { state.offlineAlbums.reduce(0) { $0 + (sizes[$1.id] ?? 0) } }
+    private var totalBytes: Int64 { state.offlineAlbums.reduce(0) { $0 + (sizes[$1.id] ?? 0) } + orphanBytes }
     private func size(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
 
     var body: some View {
@@ -1131,6 +1138,19 @@ private struct DownloadsSettingsScreen: View {
                             }
                     }
                 } header: { SettingsHeader("Downloaded") }
+            }
+            if !orphans.isEmpty {
+                Section {
+                    Button(role: .destructive) { confirmOrphans = true } label: {
+                        LabeledContent("Removed albums still on iPhone") {
+                            if orphanBytes > 0 { Text(size(orphanBytes)).monospacedDigit() }
+                        }
+                    }
+                } footer: {
+                    Text("Downloads of albums you removed from your library. Cabin can't play them anymore.")
+                }
+            }
+            if !albums.isEmpty || !orphans.isEmpty {
                 Section {
                     Button("Remove All Downloads", role: .destructive) { confirmRemoveAll = true }
                 } footer: {
@@ -1142,7 +1162,7 @@ private struct DownloadsSettingsScreen: View {
         .navigationTitle("Downloads")
         .navigationBarTitleDisplayMode(.inline)
         .tint(p.accent)
-        .task(id: albums.map(\.id)) { await measure(albums) }
+        .task(id: MeasureKey(ids: albums.map(\.id), pass: remeasure)) { await measure(albums) }
         .alert("Remove Download?", isPresented: Binding(get: { pendingRemove != nil },
                                                        set: { if !$0 { pendingRemove = nil } }),
                presenting: pendingRemove) { album in
@@ -1155,11 +1175,22 @@ private struct DownloadsSettingsScreen: View {
                  : "“\(album.title)” stays in your library and streams.")
         }
         .confirmationDialog("Remove All Downloads?", isPresented: $confirmRemoveAll, titleVisibility: .visible) {
-            Button("Remove All Downloads", role: .destructive) { state.removeAllDownloads() }
+            Button("Remove All Downloads", role: .destructive) { state.removeAllDownloads(); remeasure += 1 }
             Button("Cancel", role: .cancel) {}
         } message: {
             let n = albums.count
-            Text("\(totalBytes > 0 ? "Frees \(size(totalBytes)). " : "")The \(n) album\(n == 1 ? "" : "s") stay in your library and stream.")
+            let freed = totalBytes > 0 ? "Frees \(size(totalBytes)). " : ""
+            Text(n == 0 ? "\(freed)Deletes the downloads of albums you removed."
+                        : "\(freed)The \(n) album\(n == 1 ? "" : "s") stay in your library and stream.")
+        }
+        .confirmationDialog("Delete Removed Albums' Downloads?", isPresented: $confirmOrphans, titleVisibility: .visible) {
+            Button("Delete \(orphanBytes > 0 ? size(orphanBytes) : "Downloads")", role: .destructive) {
+                state.removeOrphanedDownloads(); remeasure += 1
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            let n = orphans.count
+            Text("\(n) album\(n == 1 ? "" : "s") you removed from your library \(n == 1 ? "is" : "are") still on this iPhone. Your library doesn't change.")
         }
     }
 
@@ -1184,9 +1215,13 @@ private struct DownloadsSettingsScreen: View {
     /// Sizes from the files on disk, read off the main thread.
     private func measure(_ albums: [Album]) async {
         let footprints = state.downloadFootprints(albums)
-        sizes = await Task.detached(priority: .utility) {
-            footprints.mapValues { AppState.bytesOnDisk($0) }
+        let leftovers = state.orphanedDownloadFolders()
+        let (measured, extra) = await Task.detached(priority: .utility) {
+            (footprints.mapValues { AppState.bytesOnDisk($0) }, AppState.bytesOnDisk(leftovers))
         }.value
+        sizes = measured
+        orphans = leftovers
+        orphanBytes = extra
     }
 }
 #endif

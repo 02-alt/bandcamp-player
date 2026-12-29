@@ -618,6 +618,8 @@ final class AppState: ObservableObject {
     var onDownloadRemoved: ((UUID, [Track]) -> Void)?
     /// The album waiting on the "Remove Download?" confirmation (presented by the root view).
     @Published var removeDownloadAlbumID: UUID?
+    /// The album waiting on the "Remove from Library?" confirmation (presented by the root view).
+    @Published var removeFromLibraryAlbumID: UUID?
     /// Running album downloads, so Remove Download can cancel one mid-transfer.
     private var downloadJobs: [UUID: Task<[URL], Error>] = [:]
     /// Bumped by Remove All Downloads: a running "Download all" / trip queue stops at the next album.
@@ -1055,6 +1057,11 @@ final class AppState: ObservableObject {
 
     func deleteAlbums(_ ids: Set<UUID>) {
         guard !ids.isEmpty else { return }
+        #if os(iOS)
+        // Their downloads go too (like Apple Music's Delete from Library): left behind, the files
+        // filled the phone with no way to reach them. Also stops a download still running.
+        removeDownloads(ids)
+        #endif
         let removed = albums.filter { ids.contains($0.id) }
         var hidden = Self.hiddenBandcamp
         for a in removed where a.source == .bandcamp {
@@ -1683,6 +1690,10 @@ final class AppState: ObservableObject {
             )
 
             let hidden = Self.hiddenBandcamp
+            // The folders Cabin would have downloaded the removed albums into: what Settings ▸
+            // Downloads may clean up as leftovers (see `orphanedDownloadFolders`).
+            Self.removedDownloadFolderNames = Set(items.filter { $0.itemURL.map(hidden.contains) ?? false }
+                .map { Self.downloadFolderName(artist: $0.artist, title: $0.title) })
             let remembered = UserDefaults.standard.dictionary(forKey: Self.rememberedIDsKey) as? [String: String] ?? [:]
             let bandcampAlbums = items.filter { item in
                 // Skip albums the user has deleted from the library.
@@ -3026,7 +3037,7 @@ final class AppState: ObservableObject {
         let fm = FileManager.default
         let safe = { (s: String) in s.replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: ":", with: "-").trimmingCharacters(in: .whitespaces) }
-        let dest = libraryFolder.appendingPathComponent("\(safe(artist)) - \(safe(title))", isDirectory: true)
+        let dest = libraryFolder.appendingPathComponent(downloadFolderName(artist: artist, title: title), isDirectory: true)
         try? fm.removeItem(at: dest)
         try fm.createDirectory(at: dest, withIntermediateDirectories: true)
 
@@ -3170,20 +3181,76 @@ final class AppState: ObservableObject {
         persist()
         // Re-point a queue that still holds these files at the streams (fetched if not cached).
         for id in removed {
-            guard let album = album(id: id) else { continue }
             Task { [weak self] in
-                guard let self else { return }
+                // Looked up when the task runs: a Remove from Library has taken it out by then.
+                guard let self, let album = self.album(id: id) else { return }
                 let tracks = await self.resolveTracks(for: album)
                 if !tracks.isEmpty { self.onDownloadRemoved?(id, tracks) }
             }
         }
     }
 
-    /// Delete every download, and stop a running "Download all" / trip queue.
+    /// Delete every download (leftovers of removed albums included), and stop a running
+    /// "Download all" / trip queue.
     func removeAllDownloads() {
         downloadQueueGeneration += 1
         let ids = Set(offlineAlbums.map(\.id)).union(downloadJobs.keys)
         removeDownloads(ids)
+        removeOrphanedDownloads()
+    }
+
+    /// The folder Cabin downloads an album into, under the library folder.
+    nonisolated static func downloadFolderName(artist: String, title: String) -> String {
+        "\(safeName(artist)) - \(safeName(title))"
+    }
+
+    /// Download folder names of Bandcamp albums the user removed from the library, learned at
+    /// each sync (from the collection, matched against the removed list).
+    private static let removedFoldersKey = "cabin.removedDownloadFolders"
+    static var removedDownloadFolderNames: Set<String> {
+        get { Set(UserDefaults.standard.stringArray(forKey: removedFoldersKey) ?? []) }
+        set { UserDefaults.standard.set(Array(newValue), forKey: removedFoldersKey) }
+    }
+
+    /// Leftover downloads: folders Cabin downloaded for Bandcamp albums since removed from the
+    /// library (older builds' "Remove from library" left the files). Deliberately narrow — when
+    /// in doubt a folder stays:
+    /// - a direct child of the library folder, never `Cloud`/`Imports` (Mac transfers, imports);
+    /// - no album in the library has a file in it, and no library album would download into it;
+    /// - its name is exactly where Cabin downloads a Bandcamp album you removed (learned at sync)
+    ///   — an imported folder is only ever named after the folder you imported;
+    /// - it looks like an unpacked Bandcamp download: no subfolders, at least one audio file,
+    ///   and every audio file named the Bandcamp way ("<Artist> - <Album> - 01 …"), or one
+    ///   "<Album>.flac" for a single.
+    func orphanedDownloadFolders() -> [URL] {
+        guard isConnected else { return [] }   // signed out: the Bandcamp albums are just away
+        var keep = Set(folderOwners().keys)
+        for a in albums { keep.insert(Self.downloadFolderName(artist: a.artist, title: a.title)) }
+        return Self.findOrphanedDownloads(candidates: Self.removedDownloadFolderNames.subtracting(keep))
+    }
+
+    nonisolated private static func findOrphanedDownloads(candidates: Set<String>) -> [URL] {
+        let fm = FileManager.default
+        var out: [URL] = []
+        for name in candidates where !["Cloud", "Imports", "", ".", ".."].contains(name) && !name.contains("/") {
+            let dir = libraryFolder.appendingPathComponent(name, isDirectory: true)
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: dir.path, isDirectory: &isDir), isDir.boolValue,
+                  let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey])
+            else { continue }
+            if items.contains(where: { (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true }) { continue }
+            let audio = items.filter { audioExtensions.contains($0.pathExtension.lowercased()) }
+            guard !audio.isEmpty else { continue }
+            let bandcampNamed = audio.allSatisfy { $0.lastPathComponent.hasPrefix(name + " - ") }
+            let single = audio.count == 1 && name.hasSuffix(" - " + audio[0].deletingPathExtension().lastPathComponent)
+            if bandcampNamed || single { out.append(dir) }
+        }
+        return out
+    }
+
+    /// Delete the leftover downloads of removed albums (see `orphanedDownloadFolders`).
+    func removeOrphanedDownloads() {
+        Self.discard(orphanedDownloadFolders())
     }
 
     /// Move the files out of the library right away (a rename — instant, and a re-download into
