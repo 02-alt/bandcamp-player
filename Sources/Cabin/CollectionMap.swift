@@ -422,6 +422,7 @@ struct CollectionMapView: View {
             ForEach(MapSource.allCases) { s in Text(s.label).tag(s) }
         }
         .pickerStyle(.segmented)
+        .controlSize(.large)   // macOS 26 draws the Liquid Glass capsule only at large+; regular is the flat control
         .labelsHidden()
         .fixedSize()
     }
