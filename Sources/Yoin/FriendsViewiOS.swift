@@ -57,18 +57,42 @@ struct OwnersMacaron: View {
 
 // MARK: - Friends browser
 
-/// The Friends half of the people sheet, as a native inset-grouped list: the fans you follow (those
-/// with new music first, in their own group), a system search field, and clear empty states. Pushes a friend's page
-/// onto the sheet's navigation stack.
+/// Friends' two halves, switched by a system segmented control under the sheet's own.
+enum FriendsSection: Hashable { case following, recaps }
+
+/// The Friends half of the people sheet: a Following | Recaps switch over a native inset-grouped
+/// list. Following = the fans you follow (those with new music first, in their own group), a system
+/// search field, and clear empty states; pushes a friend's page onto the sheet's navigation stack.
+/// Recaps = the recaps people sent you (ReceivedRecapsList).
 struct FriendsList: View {
     @Binding var selectedFriend: Friend?
+    @Binding var section: FriendsSection
+    @Binding var selectedRecap: RecapRoute?
     @EnvironmentObject var state: AppState
     @Environment(\.palette) private var p
     @State private var query = ""
 
     var body: some View {
-        content
-            .task { if state.isConnected { await state.syncFriends() } }
+        Group {
+            switch section {
+            case .following: content
+            case .recaps: ReceivedRecapsList(selected: $selectedRecap)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Pinned under the navigation bar; the list scrolls beneath it with the system edge effect.
+        .safeAreaBar(edge: .top) { sectionPicker }
+        .task { if state.isConnected { await state.syncFriends() } }
+    }
+
+    private var sectionPicker: some View {
+        Picker("Friends", selection: $section) {
+            Text("Following").tag(FriendsSection.following)
+            Text("Recaps").tag(FriendsSection.recaps)
+        }
+        .pickerStyle(.segmented)
+        .padding(.horizontal, 20)
+        .padding(.bottom, Space.s2)
     }
 
     @ViewBuilder private var content: some View {
@@ -149,6 +173,11 @@ struct FriendsList: View {
                 if newCount > 0 {
                     Text(newCount == 1 ? "1 new record" : "\(newCount) new records")
                         .font(.uiSubheadline.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
+                } else if let r = state.recaps(from: friend).first,
+                          r.receivedAt > Date().addingTimeInterval(-7 * 86_400) {
+                    // A recap they sent this week (as on the Mac).
+                    Text("Sent you their \(r.period) recap")
+                        .font(.uiSubheadline.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
                 } else if let loc = friend.location {
                     Text(loc).font(.uiSubheadline).foregroundStyle(p.muted).lineLimit(1)
                 }
@@ -198,6 +227,8 @@ struct FriendDetailView: View {
     @State private var list: FriendList?
     /// External (not-owned) album to push.
     @State private var route: ExternalRoute?
+    /// A recap they sent you, pushed from "Their listening".
+    @State private var recapRoute: RecapRoute?
 
     enum FriendList: String, Identifiable, Hashable { case collection, wishlist; var id: String { rawValue } }
 
@@ -217,6 +248,8 @@ struct FriendDetailView: View {
                     ProfileLinkRow("Wishlist", systemImage: "heart", subtitle: count(wishlist))
                 }
             } header: { ProfileSectionHeader("Their music") }
+
+            recapsSection
 
             latest
 
@@ -243,11 +276,40 @@ struct FriendDetailView: View {
             ExternalAlbumDetailView(album: r.album, note: "In \(friend.name)'s library")
                 .environment(\.palette, p)
         }
+        .navigationDestination(item: $recapRoute) { ReceivedRecapPage(id: $0.id).environment(\.palette, p) }
         .task {
             state.startFriendList(friend, wishlist: false)
             state.startFriendList(friend, wishlist: true)
         }
-        .onDisappear { if list == nil, route == nil { state.markFriendSeen(friend.id) } }   // shown = seen
+        .onAppear(perform: takeRecapRequest)
+        .onDisappear {   // shown = seen
+            if list == nil, route == nil, recapRoute == nil { state.markFriendSeen(friend.id) }
+        }
+    }
+
+    // MARK: Recaps
+
+    /// The recaps they sent you, newest first (the Mac's Recap tab on a friend's page).
+    @ViewBuilder private var recapsSection: some View {
+        let recaps = state.recaps(from: friend)
+        if !recaps.isEmpty {
+            Section {
+                ForEach(recaps) { r in
+                    Button { recapRoute = RecapRoute(id: r.id) } label: {
+                        ProfileLinkRow("\(r.period) Recap", systemImage: "sparkles",
+                                       subtitle: "Sent \(r.receivedAt.formatted(.relative(presentation: .named)))")
+                    }
+                }
+            } header: { ProfileSectionHeader("Their listening") }
+        }
+    }
+
+    /// Opened from a recap link they sent: go straight on to that recap.
+    private func takeRecapRequest() {
+        guard let id = state.friendRecapRequest else { return }
+        state.friendRecapRequest = nil
+        guard state.recaps(from: friend).contains(where: { $0.id == id }) else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { recapRoute = RecapRoute(id: id) }
     }
 
     // MARK: Header
