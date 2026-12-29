@@ -488,24 +488,8 @@ struct SettingsView: View {
         .settingsPage("Metadata & Credits", tint: p.accent)
     }
 
-    @ViewBuilder private var downloadsScreen: some View {
-        Form {
-            Section {
-                LabeledContent("Saved offline", value: downloadedCount.formatted())
-                LabeledContent("Not downloaded", value: downloadableCount.formatted())
-            } footer: {
-                Text("Downloads are saved to the Files app, in the highest quality available. Streaming is 128 kbps.")
-            }
-            Section {
-                wideButton("Download All in FLAC", "arrow.down.circle") { state.downloadAll() }
-                    .disabled(downloadableCount == 0)
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
-            }
-        }
-        .settingsPage("Downloads", tint: p.accent)
-        .batchDownloadPrompts()
-    }
+    /// Settings ▸ Downloads (its own view: the downloads Live Activity opens it too).
+    private var downloadsScreen: some View { DownloadsPage() }
 
     @ViewBuilder private var privacyScreen: some View {
         Form {
@@ -539,9 +523,19 @@ struct SettingsView: View {
             } footer: {
                 Text("A mix of your most-played, recently-played, and a few never-heard records — downloaded as FLAC for offline listening.")
             }
+            if let status = state.batchStatus, status.isTrip {
+                // The trip batch's progress card (same as Settings ▸ Downloads).
+                Section {
+                    DownloadProgressCard(status: status, store: state.downloadProgressStore)
+                        .environment(\.palette, p)
+                }
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+            }
             Section {
                 if let tp = state.tripPrep {
                     HStack { Text("Downloading… \(tp.done)/\(tp.total)"); Spacer(); ProgressView() }
+                        .accessibilityElement(children: .combine)
                 } else {
                     Button {
                         state.prepForTrip(count: tripBudget)

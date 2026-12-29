@@ -1,5 +1,7 @@
 #if os(iOS)
+import ActivityKit
 import Foundation
+import Network
 import SwiftUI
 import UIKit
 
@@ -51,6 +53,18 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
     private var eventsCompletion: (() -> Void)?
     /// Serial chain for installs + batch starts.
     private var chain: Task<Void, Never>?
+    /// The batch the progress card and Live Activity describe (persisted next to the ledger, so
+    /// both come back after a relaunch). Behind `lock`.
+    private var batch: BatchSession?
+    private let batchFile: URL
+    /// Tasks started from resume data (after Pause): any failure retries with a fresh link.
+    private var resumedTaskIDs: Set<Int> = []
+    /// Network, for the Waiting for Wi-Fi / connection states. Behind `lock`.
+    private let pathMonitor = NWPathMonitor()
+    private var pathOnline = true
+    private var pathExpensive = false
+    /// Size assumed for an album whose size Bandcamp didn't list (space check mid-batch).
+    static let fallbackAlbumBytes: Int64 = 350_000_000
 
     private override init() {
         let fm = FileManager.default
@@ -63,6 +77,8 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
         stagingFolder = support
         store = DownloadLedgerStore(fileURL: support.appendingPathComponent("ledger.json"))
         ledger = store.load()
+        batchFile = support.appendingPathComponent("batch.json")
+        batch = (try? Data(contentsOf: batchFile)).flatMap { try? JSONDecoder().decode(BatchSession.self, from: $0) }
         super.init()
 
         let config = URLSessionConfiguration.background(withIdentifier: Self.sessionIdentifier)
@@ -80,6 +96,177 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
         // be resolved offline, a batch that ended while suspended).
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification,
                                                object: nil, queue: nil) { [weak self] _ in self?.kick() }
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            guard let self else { return }
+            let online = path.status == .satisfied
+            let expensive = path.isExpensive || path.isConstrained
+            let changed = self.lock.withLock { () -> Bool in
+                defer { self.pathOnline = online; self.pathExpensive = expensive }
+                return self.pathOnline != online || self.pathExpensive != expensive
+            }
+            guard changed else { return }
+            self.publishStatus()
+            if online { self.kick() }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "Cabin batch network"))
+    }
+
+    // MARK: - Batch session (progress card + Live Activity)
+
+    /// One run of batch downloads: every album it covers, which failed, and whether the user
+    /// paused it. Stays after it finishes (the card shows Done / Failed) until dismissed or a new
+    /// batch starts.
+    struct BatchSession: Codable, Equatable {
+        var albumIDs: [UUID]
+        var failedIDs: [UUID] = []
+        var paused = false
+        var blockedNoSpace = false
+        var isTrip = false
+    }
+
+    /// What the card and the Live Activity show, computed from the session + ledger + network.
+    struct BatchStatus: Equatable, Sendable {
+        var phase: DownloadPhase
+        var done: Int
+        var total: Int
+        var failed: Int
+        var isTrip: Bool
+        /// Albums not finished yet (queued, transferring or installing).
+        var remainingIDs: Set<UUID>
+        var currentID: UUID?
+        var currentTitle: String?
+        var currentArtist: String?
+
+        var fraction: Double { total > 0 ? min(1, Double(done) / Double(total)) : 0 }
+        var activityState: DownloadActivityAttributes.ContentState {
+            .init(phase: phase, done: done, total: total, failed: failed,
+                  currentTitle: currentTitle, currentArtist: currentArtist)
+        }
+    }
+
+    private func withBatch<T>(_ body: (inout BatchSession?) -> T) -> T {
+        lock.lock(); defer { lock.unlock() }
+        let before = batch
+        let out = body(&batch)
+        if batch != before { saveBatchLocked() }
+        return out
+    }
+    private func saveBatchLocked() {
+        if let batch, let data = try? JSONEncoder().encode(batch) { try? data.write(to: batchFile, options: .atomic) }
+        else { try? FileManager.default.removeItem(at: batchFile) }
+    }
+
+    /// Albums still on their way for `b` (queued, transferring or staged — installed counts as done).
+    private static func remaining(_ b: BatchSession, _ l: DownloadLedger) -> Set<UUID> {
+        Set(b.albumIDs).intersection(l.transferringAlbumIDs.union(l.staged.map(\.job.id)))
+    }
+
+    var status: BatchStatus? {
+        lock.lock(); defer { lock.unlock() }
+        guard let b = batch else { return nil }
+        let l = ledger
+        let rest = Self.remaining(b, l)
+        let failed = Set(b.failedIDs).subtracting(rest).intersection(b.albumIDs).count
+        let total = b.albumIDs.count
+        let done = max(0, total - failed - rest.count)
+        let running = l.running.values
+        let current = b.albumIDs.lazy.compactMap { id in running.first { $0.id == id } }.first
+            ?? l.queued.first { rest.contains($0.id) }
+        let pending = Array(running) + l.queued
+        let phase: DownloadPhase
+        if rest.isEmpty { phase = failed > 0 ? .failed : .done }
+        else if b.paused { phase = .paused }
+        else if b.blockedNoSpace { phase = .noSpace }
+        else if !pathOnline { phase = .waitingForNetwork }
+        else if pathExpensive && !pending.isEmpty && !pending.contains(where: \.allowsCellular) { phase = .waitingForWiFi }
+        else { phase = .downloading }
+        return BatchStatus(phase: phase, done: done, total: total, failed: failed, isTrip: b.isTrip,
+                           remainingIDs: rest, currentID: rest.isEmpty ? nil : current?.id,
+                           currentTitle: rest.isEmpty ? nil : current?.title,
+                           currentArtist: rest.isEmpty ? nil : current?.artist)
+    }
+
+    /// Tell the app and the Live Activity (fire and forget).
+    private func publishStatus() {
+        let s = status
+        Task { @MainActor in
+            await DownloadActivityController.shared.apply(s)
+            self.delegate?.batchDownloadsChanged()
+        }
+    }
+    /// Same, awaited — before telling the system a background wake is handled.
+    private func publishStatusNow() async {
+        let s = status
+        await MainActor.run { self.delegate?.batchDownloadsChanged() }
+        await DownloadActivityController.shared.apply(s)
+    }
+
+    private func recordFailures(_ ids: [UUID]) {
+        withBatch { b in
+            guard var x = b else { return }
+            for id in ids where x.albumIDs.contains(id) && !x.failedIDs.contains(id) { x.failedIDs.append(id) }
+            b = x
+        }
+    }
+
+    /// Pause: stop the transfers (keeping what they got, to resume from) and start nothing new.
+    func pause() {
+        let running = withLedger { l -> [(Int, BatchDownloadJob)] in
+            let r = l.running.map { ($0.key, $0.value) }
+            _ = l.cancel(Set(r.map(\.1.id)))
+            for (_, j) in r.sorted(by: { $0.0 > $1.0 }) { l.requeue(j) }
+            return r
+        }
+        withBatch { $0?.paused = true }
+        let byTask = Dictionary(uniqueKeysWithValues: running.map { ($0.0, $0.1.id) })
+        let folder = stagingFolder
+        session.getAllTasks { tasks in
+            for t in tasks {
+                guard let id = byTask[t.taskIdentifier] else { continue }
+                if let dt = t as? URLSessionDownloadTask {
+                    dt.cancel { data in try? data?.write(to: Self.resumeFile(id, in: folder)) }
+                } else { t.cancel() }
+            }
+        }
+        publishStatus()
+    }
+
+    func resume() {
+        withBatch { $0?.paused = false; $0?.blockedNoSpace = false }
+        publishStatus()
+        kick()
+    }
+
+    /// Cancel the rest of the batch: queued and transferring albums are dropped (what's already
+    /// saved stays). Returns the dropped albums.
+    @discardableResult
+    func cancelAll() -> Set<UUID> {
+        let ids = snapshot.transferringAlbumIDs
+        cancel(ids)
+        for id in ids { try? FileManager.default.removeItem(at: Self.resumeFile(id, in: stagingFolder)) }
+        withBatch { $0 = nil }
+        publishStatus()
+        return ids
+    }
+
+    /// Clear a finished batch's card.
+    func dismissFinished() {
+        let finished = lock.withLock { batch.map { Self.remaining($0, ledger).isEmpty } ?? false }
+        guard finished else { return }
+        withBatch { $0 = nil }
+        publishStatus()
+    }
+
+    private static func resumeFile(_ id: UUID, in folder: URL) -> URL {
+        folder.appendingPathComponent("\(id.uuidString).resume")
+    }
+
+    private static func isOutOfSpace(_ error: Error) -> Bool {
+        let ns = error as NSError
+        if ns.domain == NSCocoaErrorDomain && ns.code == NSFileWriteOutOfSpaceError { return true }
+        if ns.domain == NSPOSIXErrorDomain && ns.code == Int(ENOSPC) { return true }
+        if let under = ns.userInfo[NSUnderlyingErrorKey] as? Error { return isOutOfSpace(under) }
+        return false
     }
 
     // MARK: - Ledger access
@@ -111,6 +298,7 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
             let live = Set(tasks.map(\.taskIdentifier))
             let lost = self.withLedger { $0.reconcile(liveTaskIDs: live) }
             if !lost.isEmpty { NSLog("Cabin batch: \(lost.count) download(s) resumed after relaunch") }
+            self.publishStatus()
             self.kick()
         }
     }
@@ -128,6 +316,7 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
             guard let self else { return }
             await self.installStaged()
             await self.startNextBatchIfIdle()
+            await self.publishStatusNow()
             await done?()
         }
     }
@@ -169,7 +358,23 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
     @discardableResult
     func enqueue(_ jobs: [BatchDownloadJob]) -> [BatchDownloadJob] {
         let added = withLedger { $0.enqueue(jobs) }
-        if !added.isEmpty { kick() }
+        guard !added.isEmpty else { return added }
+        let l = snapshot
+        withBatch { b in
+            let ids = added.map(\.id)
+            if var x = b, !Self.remaining(x, l).subtracting(ids).isEmpty {
+                // Joins the running batch.
+                x.albumIDs += ids.filter { !x.albumIDs.contains($0) }
+                x.failedIDs.removeAll { ids.contains($0) }
+                x.isTrip = x.isTrip || added.contains(where: \.isTrip)
+                x.paused = false
+                b = x
+            } else {
+                b = BatchSession(albumIDs: ids, isTrip: added.contains(where: \.isTrip))
+            }
+        }
+        publishStatus()
+        kick()
         return added
     }
 
@@ -194,9 +399,18 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
     func markPickedUp(_ albumIDs: Set<UUID>) { withLedger { $0.consumeInstalled(albumIDs) } }
 
     private func startNextBatchIfIdle() async {
-        guard snapshot.runningTaskIDs.isEmpty else { return }
+        guard snapshot.runningTaskIDs.isEmpty, !(lock.withLock { self.batch?.paused ?? false }) else { return }
         let batch = withLedger { $0.nextBatch(size: Self.batchSize) }
         guard !batch.isEmpty else { await notifyChanged(); return }
+        // Room for this batch (zip + unzip)? If not, hold it: the card says Not enough space and
+        // the next pass (Resume, foreground, network change) checks again.
+        let sizes = batch.map { $0.expectedBytes ?? Self.fallbackAlbumBytes }
+        if let free = AppState.freeBytes(), DownloadBudget.bytesNeeded(sizes) > free {
+            withLedger { l in for j in batch.reversed() { l.requeue(j) } }
+            withBatch { $0?.blockedNoSpace = true }
+            return
+        }
+        withBatch { if $0?.blockedNoSpace == true { $0?.blockedNoSpace = false } }
         guard let identity = Keychain.get(account: "identity") else {
             // Not signed in (or the keychain is locked): keep the queue for later.
             withLedger { l in for j in batch.reversed() { l.requeue(j) } }
@@ -204,10 +418,23 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
         }
         let client = BandcampClient(identity: identity)
         var waiting: [BatchDownloadJob] = []
-        for (i, job) in batch.enumerated() {
+        for (i, var job) in batch.enumerated() {
+            // Paused earlier: carry on from the bytes already fetched.
+            let resumeURL = Self.resumeFile(job.id, in: stagingFolder)
+            if let data = try? Data(contentsOf: resumeURL) {
+                try? FileManager.default.removeItem(at: resumeURL)
+                let task = session.downloadTask(withResumeData: data)
+                task.taskDescription = (try? JSONEncoder().encode(job)).flatMap { String(data: $0, encoding: .utf8) }
+                withLedger { $0.start(job, taskID: task.taskIdentifier) }
+                lock.withLock { _ = resumedTaskIDs.insert(task.taskIdentifier) }
+                task.resume()
+                await MainActor.run { self.delegate?.batchDownloadStarted(job.id, bytes: job.expectedBytes) }
+                continue
+            }
             do {
                 // Resolved now, right before the task starts: Bandcamp's file links expire.
                 let resolved = try await client.resolveDownloadURL(pageURL: job.pageURL)
+                if let b = resolved.bytes { job.expectedBytes = b }
                 let task = session.downloadTask(with: request(for: resolved.url, job: job, client: client))
                 task.taskDescription = (try? JSONEncoder().encode(job)).flatMap { String(data: $0, encoding: .utf8) }
                 if let bytes = resolved.bytes ?? job.expectedBytes { task.countOfBytesClientExpectsToReceive = bytes }
@@ -223,6 +450,7 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
                     return queued
                 }
                 let dropped = [job] + batch.dropFirst(i + 1) + rest
+                recordFailures(dropped.map(\.id))
                 await MainActor.run {
                     for j in dropped { self.delegate?.batchDownloadFailed(j, error: BandcampError.notAuthenticated) }
                     self.delegate?.batchDownloadsNeedSignIn()
@@ -232,6 +460,7 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
                 waiting.append(job)   // offline right now: try again when we're back
             } catch {
                 NSLog("Cabin batch: couldn't resolve a download link: \(logSafe(error))")
+                recordFailures([job.id])
                 await MainActor.run { self.delegate?.batchDownloadFailed(job, error: error) }
             }
         }
@@ -269,9 +498,7 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
                 NSURLErrorBackgroundSessionWasDisconnected].contains(ns.code)
     }
 
-    private func notifyChanged() async {
-        await MainActor.run { self.delegate?.batchDownloadsChanged() }
-    }
+    private func notifyChanged() async { await publishStatusNow() }
 
     // MARK: - Install
 
@@ -299,6 +526,12 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
                 installedAny = true
             } catch {
                 var job = s.job
+                if Self.isOutOfSpace(error) {
+                    // The phone filled up mid-install: hold the batch until there's room again.
+                    withLedger { l in l.unstage(albumID: job.id, installed: nil); l.requeue(job) }
+                    withBatch { $0?.blockedNoSpace = true }
+                    continue
+                }
                 job.attempts += 1
                 let retry = [403, 410, 500, 502, 503, 504].contains(s.statusCode) && job.attempts < DownloadLedger.maxAttempts
                 withLedger { l in
@@ -306,6 +539,7 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
                     if retry { l.requeue(job) }
                 }
                 if !retry {
+                    recordFailures([job.id])
                     NSLog("Cabin batch: install failed: \(logSafe(error))")
                     await MainActor.run { self.delegate?.batchDownloadFailed(job, error: error) }
                 }
@@ -347,8 +581,10 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
         let taskID = task.taskIdentifier
         if snapshot.job(forTask: taskID) != nil {
             // Still "running" = no file was staged: an error, or the move above failed.
-            let transient = error.map(Self.isTransient) ?? false
+            let resumed = lock.withLock { resumedTaskIDs.remove(taskID) != nil }
+            let transient = (error.map(Self.isTransient) ?? false) || (resumed && error != nil)
             if let failed = withLedger({ $0.finish(taskID: taskID, transient: transient) }) {
+                recordFailures([failed.id])
                 let err = error ?? URLError(.cannotCreateFile)
                 NSLog("Cabin batch: download failed: \(logSafe(err))")
                 Task { @MainActor in self.delegate?.batchDownloadFailed(failed, error: err) }
@@ -357,7 +593,7 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
         // Last of the batch → install it and resolve the next batch's links. While woken in the
         // background, `urlSessionDidFinishEvents` does this instead (and then tells the system).
         lock.lock(); let inEvents = eventsCompletion != nil; lock.unlock()
-        if !inEvents && snapshot.runningTaskIDs.isEmpty { kick() }
+        if !inEvents && snapshot.runningTaskIDs.isEmpty { kick() } else if !inEvents { publishStatus() }
     }
 
     private func takeEventsCompletion() -> (() -> Void)? {
@@ -370,6 +606,58 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
             let done = self.takeEventsCompletion()
             await MainActor.run { done?() }
         }
+    }
+}
+
+/// The batch-download Live Activity: starts with a batch (the app must be in the foreground to
+/// start one), follows every album-level change — also from a background wake — and ends on
+/// Done / Failed (left on the Lock Screen a while) or right away on Cancel. Found again after a
+/// relaunch via `Activity.activities`.
+@MainActor final class DownloadActivityController {
+    static let shared = DownloadActivityController()
+    private var last: DownloadActivityAttributes.ContentState?
+
+    private typealias LA = Activity<DownloadActivityAttributes>
+
+    func apply(_ status: BackgroundDownloads.BatchStatus?) async {
+        guard let status else {
+            // Cancelled or dismissed.
+            last = nil
+            await Self.endAll(nil, after: nil)
+            return
+        }
+        let state = status.activityState
+        let content = ActivityContent(state: state, staleDate: nil)
+        if Self.hasLive {
+            guard state != last else { return }
+            last = state
+            if status.phase.isFinal {
+                await Self.endAll(content, after: Date().addingTimeInterval(15 * 60))
+            } else {
+                await Self.updateAll(content)
+            }
+        } else if !status.phase.isFinal, ActivityAuthorizationInfo().areActivitiesEnabled {
+            do {
+                _ = try LA.request(attributes: DownloadActivityAttributes(title: status.isTrip ? "Trip" : "Downloads"),
+                                   content: content, pushType: nil)
+                last = state
+            } catch {
+                // Not allowed from the background; the next foreground update starts it.
+                NSLog("Cabin batch: Live Activity not started: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    // Activity isn't Sendable: touch it only inside these nonisolated helpers.
+    nonisolated private static var hasLive: Bool {
+        LA.activities.contains { $0.activityState == .active || $0.activityState == .stale }
+    }
+    nonisolated private static func updateAll(_ content: ActivityContent<DownloadActivityAttributes.ContentState>) async {
+        for a in LA.activities where a.activityState == .active || a.activityState == .stale { await a.update(content) }
+    }
+    nonisolated private static func endAll(_ content: ActivityContent<DownloadActivityAttributes.ContentState>?,
+                                           after date: Date?) async {
+        for a in LA.activities { await a.end(content, dismissalPolicy: date.map { .after($0) } ?? .immediate) }
     }
 }
 

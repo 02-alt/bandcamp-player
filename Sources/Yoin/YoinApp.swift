@@ -131,7 +131,11 @@ struct YoinApp: App {
                 .environmentObject(player.fx)
                 .preferredColorScheme(state.scheme)
                 // A .cabinalbum sent from the Mac (AirDrop, Files, Share sheet).
-                .onOpenURL { url in state.openIncomingAlbum(url) }
+                .onOpenURL { url in
+                    // The downloads Live Activity → Settings ▸ Downloads.
+                    if url.scheme == "cabin", url.host == "downloads" { state.downloadsOpen = true; return }
+                    state.openIncomingAlbum(url)
+                }
                 .onAppear {
                     // System Now Playing panel + remote controls (lock screen / Control Center).
                     NowPlayingCenter.shared.configure(player: player, state: state)
@@ -2337,6 +2341,39 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// The batch the Downloads progress card shows (nil = nothing running or left to dismiss).
+    /// Album-level only; byte progress for the current album lives in `downloadProgressStore`.
+    @Published private(set) var batchStatus: BackgroundDownloads.BatchStatus?
+    /// Settings ▸ Downloads opened from the Live Activity.
+    @Published var downloadsOpen = false
+
+    func refreshBatchStatus() {
+        let s = BackgroundDownloads.shared.status
+        if s != batchStatus { batchStatus = s }
+    }
+
+    /// Bytes still to fetch for the batch: listed (or estimated) sizes of the albums left, minus
+    /// what the running ones already have.
+    func batchBytesLeft(_ status: BackgroundDownloads.BatchStatus, progress: [UUID: DownloadProgress]) -> Int64 {
+        status.remainingIDs.reduce(Int64(0)) { sum, id in
+            let size = downloadSizes[id] ?? album(id: id).map(estimatedSizeBytes) ?? BackgroundDownloads.fallbackAlbumBytes
+            return sum + max(0, size - (progress[id]?.received ?? 0))
+        }
+    }
+
+    func pauseBatch() { BackgroundDownloads.shared.pause() }
+    func resumeBatch() { BackgroundDownloads.shared.resume() }
+    func dismissBatch() { BackgroundDownloads.shared.dismissFinished(); refreshBatchStatus() }
+    /// Stop the rest of the batch; albums already saved stay.
+    func cancelBatch() {
+        for id in BackgroundDownloads.shared.cancelAll() {
+            if downloads[id] == .downloading { downloads[id] = nil }
+            downloadProgressStore.set(id, nil)
+        }
+        refreshTripProgress()
+        refreshBatchStatus()
+    }
+
     /// A trip batch is (or was, at launch) in flight — so its end gets a "trip-ready" notice.
     private var tripBatchActive = false
 
@@ -2370,6 +2407,7 @@ final class AppState: ObservableObject {
         pickUpInstalledDownloads()
         if !trip.isEmpty && !trip.albumIDs.intersection(bg.pendingAlbumIDs).isEmpty { tripBatchActive = true }
         refreshTripProgress()
+        refreshBatchStatus()
         bg.kick()
     }
 
@@ -3532,7 +3570,10 @@ extension AppState: BackgroundDownloadsDelegate {
         sessionExpired()
     }
 
-    func batchDownloadsChanged() { refreshTripProgress() }
+    func batchDownloadsChanged() {
+        refreshTripProgress()
+        refreshBatchStatus()
+    }
 }
 #endif
 
