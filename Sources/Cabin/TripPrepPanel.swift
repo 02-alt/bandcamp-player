@@ -53,9 +53,10 @@ struct TripPrepPanel: View {
 
         Section {
             if hasOffline {
-                GlassSegmented(options: Array(TripMode.allCases), selection: $tripMode, label: { $0.label })
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityLabel("Action")
+                Picker("Action", selection: $tripMode) {
+                    ForEach(TripMode.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
                 LabeledContent("Saved offline") {
                     Text("\(offline.count) album\(offline.count == 1 ? "" : "s") · ~\(offlineSize)").monospacedDigit()
                 }
