@@ -1,5 +1,6 @@
 #if os(iOS)
 import SwiftUI
+import ActivityKit
 
 /// Settings ▸ Downloads: the counts, then either the batch progress card (while a batch runs or
 /// until its Done card is dismissed) or the Download All button. Also opened on its own from the
@@ -12,6 +13,14 @@ struct DownloadsPage: View {
     @State private var confirmRemoveAll = false
     /// What every download takes on this iPhone (measured off the main thread).
     @State private var savedBytes: Int64?
+    /// Leftover downloads of albums no longer in the library (same rule as Yukon), and their size.
+    @State private var orphans: [URL] = []
+    @State private var orphanBytes: Int64 = 0
+    @State private var confirmOrphans = false
+    /// Bumped after deleting, to measure again.
+    @State private var remeasure = 0
+    private struct MeasureKey: Equatable { var ids: [UUID]; var pass: Int }
+    private var totalBytes: Int64? { savedBytes.map { $0 + orphanBytes } }
 
     var body: some View {
         let downloadable = state.albums.filter { $0.canDownload }.count
@@ -53,11 +62,22 @@ struct DownloadsPage: View {
             .listRowInsets(EdgeInsets())
             .listRowBackground(Color.clear)
 
-            if downloaded > 0 {
+            if !orphans.isEmpty {
+                Section {
+                    Button(role: .destructive) { confirmOrphans = true } label: {
+                        LabeledContent("Removed albums still on iPhone") {
+                            if orphanBytes > 0 { Text(Self.size(orphanBytes)).monospacedDigit() }
+                        }
+                    }
+                } footer: {
+                    Text("Downloads of albums you removed from your library. Cabin can't play them anymore.")
+                }
+            }
+            if downloaded > 0 || !orphans.isEmpty {
                 Section {
                     Button("Remove All Downloads", role: .destructive) { confirmRemoveAll = true }
                 } footer: {
-                    Text(savedBytes.map { "Downloads take \(Self.size($0)) on this iPhone. Removing them keeps the albums in your library, ready to stream." }
+                    Text(totalBytes.map { "Downloads take \(Self.size($0)) on this iPhone. Removing them keeps the albums in your library, ready to stream." }
                          ?? "Removing downloads keeps the albums in your library, ready to stream.")
                 }
             }
@@ -65,21 +85,35 @@ struct DownloadsPage: View {
         .animation(.smooth(duration: 0.35), value: state.batchStatus == nil)
         .settingsPage("Downloads", tint: p.accent)
         .batchDownloadPrompts()
-        .task(id: saved.map(\.id)) {
-            let tracks = saved.map(\.localTracks)
-            savedBytes = await Task.detached(priority: .utility) {
-                tracks.reduce(Int64(0)) { $0 + AppState.downloadedBytes($1) }
+        .task(id: MeasureKey(ids: saved.map(\.id), pass: remeasure)) {
+            let footprints = Array(state.downloadFootprints(saved).values)
+            let leftovers = state.orphanedDownloadFolders()
+            let (measured, extra) = await Task.detached(priority: .utility) {
+                (footprints.reduce(Int64(0)) { $0 + AppState.bytesOnDisk($1) }, AppState.bytesOnDisk(leftovers))
             }.value
+            savedBytes = measured
+            orphans = leftovers
+            orphanBytes = extra
         }
         .confirmationDialog("Remove All Downloads?", isPresented: $confirmRemoveAll, titleVisibility: .visible) {
             Button("Remove All Downloads", role: .destructive) {
-                // Unfinished batch downloads go too, so nothing lands again afterwards.
-                if state.batchStatus.map({ !$0.phase.isFinal }) == true { state.cancelBatch() }
-                state.removeDownloads(Set(state.offlineAlbums.map(\.id)))
+                // Unfinished downloads and removed albums' leftovers go too.
+                state.removeAllDownloads(); remeasure += 1
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("\(downloaded) album\(downloaded == 1 ? "" : "s")\(savedBytes.map { " · frees \(Self.size($0))" } ?? ""). They stay in your library and stream when you're online.")
+            let freed = totalBytes.map { $0 > 0 ? "Frees \(Self.size($0)). " : "" } ?? ""
+            Text(downloaded == 0 ? "\(freed)Deletes the downloads of albums you removed."
+                 : "\(freed)The \(downloaded) album\(downloaded == 1 ? "" : "s") stay in your library and stream when you're online.")
+        }
+        .confirmationDialog("Delete Removed Albums' Downloads?", isPresented: $confirmOrphans, titleVisibility: .visible) {
+            Button("Delete \(orphanBytes > 0 ? Self.size(orphanBytes) : "Downloads")", role: .destructive) {
+                state.removeOrphanedDownloads(); remeasure += 1
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            let n = orphans.count
+            Text("\(n) album\(n == 1 ? "" : "s") you removed from your library \(n == 1 ? "is" : "are") still on this iPhone. Your library doesn't change.")
         }
         .environment(\.palette, p)
     }
@@ -105,9 +139,12 @@ struct SavedOfflineList: View {
                 ForEach(ordered) { album in
                     row(album)
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            Button(role: .destructive) { asking = album } label: {
+                            // No `.destructive` role: that animates the row away before the
+                            // confirmation has been answered.
+                            Button { asking = album } label: {
                                 Label("Remove Download", systemImage: "arrow.down.circle.badge.xmark")
                             }
+                            .tint(.red)
                         }
                         .contextMenu {
                             Button(role: .destructive) { asking = album } label: {
@@ -125,9 +162,9 @@ struct SavedOfflineList: View {
         .settingsPage("Saved Offline", tint: p.accent)
         .animation(.smooth(duration: 0.3), value: saved.map(\.id))
         .task(id: saved.map(\.id)) {
-            let items = saved.map { ($0.id, $0.localTracks) }
+            let footprints = state.downloadFootprints(saved)
             sizes = await Task.detached(priority: .utility) {
-                Dictionary(items.map { ($0.0, AppState.downloadedBytes($0.1)) }, uniquingKeysWith: { a, _ in a })
+                footprints.mapValues { AppState.bytesOnDisk($0) }
             }.value
         }
         .confirmationDialog(asking.map { "Remove “\($0.title)” download?" } ?? "",
@@ -171,7 +208,28 @@ struct RemoveDownloadPrompt: ViewModifier {
 
     func body(content: Content) -> some View {
         let ask = state.removeDownloadAsk
-        content.confirmationDialog(ask.map { "Remove “\($0.title)” download?" } ?? "",
+        content
+            // "Remove from Library?" (album menus, the album page): the download goes with it.
+            .alert("Remove from Library?", isPresented: Binding(
+                get: { state.removeFromLibraryAlbumID != nil },
+                set: { if !$0 { state.removeFromLibraryAlbumID = nil } }
+            ), presenting: state.removeFromLibraryAlbumID.flatMap { state.album(id: $0) }) { album in
+                Button("Remove from Library", role: .destructive) {
+                    state.deleteAlbums([album.id])
+                    if state.openedAlbumID == album.id { state.openedAlbumID = nil }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { album in
+                if album.isDownloaded {
+                    let bytes = state.downloadedBytes(album)
+                    Text(bytes > 0
+                         ? "“\(album.title)” leaves your library. Also removes its download (\(DownloadsPage.size(bytes)))."
+                         : "“\(album.title)” leaves your library. Also removes its download.")
+                } else {
+                    Text("“\(album.title)” leaves your library.")
+                }
+            }
+            .confirmationDialog(ask.map { "Remove “\($0.title)” download?" } ?? "",
                                    isPresented: Binding(get: { state.removeDownloadAsk != nil },
                                                         set: { if !$0, state.removeDownloadAsk != nil { state.removeDownloadAsk = nil } }),
                                    titleVisibility: .visible, presenting: ask) { ask in
@@ -201,6 +259,9 @@ struct DownloadProgressCard: View {
     /// Try Again (held for space): checking now / still short after the last check.
     @State private var checkingSpace = false
     @State private var stillShort = 0
+    /// Live Activities allowed for Cabin (else the Lock Screen shows nothing: say so).
+    @State private var liveActivitiesOn = DownloadActivityController.enabled
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         let progress = store.progress
@@ -311,6 +372,30 @@ struct DownloadProgressCard: View {
             }
             .font(.body.weight(.semibold))
             .controlSize(.large)
+
+            if !liveActivitiesOn, !status.phase.isFinal {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("Live Activities are off for Cabin, so downloads don't show on the Lock Screen.")
+                        .font(.footnote)
+                        .foregroundStyle(p.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button("Settings") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(p.text)
+                    .buttonStyle(.plain)
+                }
+                .transition(.opacity)
+            }
+        }
+        .task {
+            // Turned on in Settings: show the activity right away.
+            for await on in ActivityAuthorizationInfo().activityEnablementUpdates {
+                liveActivitiesOn = on
+                if on { BackgroundDownloads.shared.republish() }
+            }
         }
         .padding(16)
         .modifier(GlassSurface(shape: RoundedRectangle(cornerRadius: 24, style: .continuous)))

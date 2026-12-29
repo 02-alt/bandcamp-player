@@ -1029,7 +1029,8 @@ struct AlbumDetailView: View {
                     }
                 }
                 Button(role: .destructive) {
-                    state.deleteAlbums([live.id]); state.openedAlbumID = nil
+                    // Confirmed by the root view's "Remove from Library?" alert (names the download too).
+                    state.removeFromLibraryAlbumID = live.id
                 } label: { Label("Remove from library", systemImage: "trash") }
             } label: {
                 Image(systemName: "ellipsis").scaledFont(17, weight: .semibold)

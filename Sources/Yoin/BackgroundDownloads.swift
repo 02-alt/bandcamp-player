@@ -183,7 +183,8 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
             .init(phase: phase, done: done, total: total, failed: failed,
                   currentTitle: currentTitle, currentArtist: currentArtist,
                   bytesLeft: bytesLeft, progress: progress,
-                  estimateStart: estimateStart, estimateEnd: estimateEnd)
+                  estimateStart: estimateStart, estimateEnd: estimateEnd,
+                  spaceShortBy: spaceShortBy)
         }
     }
 
@@ -266,6 +267,10 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
                            estimateStart: start, estimateEnd: end,
                            spaceShortBy: phase == .noSpace ? b.spaceShortBy : nil)
     }
+
+    /// Push the current state to the card and the Live Activity again (e.g. Live Activities were
+    /// just turned on, or the app came to the foreground).
+    func republish() { publishStatus() }
 
     /// Tell the app and the Live Activity (fire and forget).
     private func publishStatus() {
@@ -430,7 +435,7 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
                     b = x
                 }
             }
-            self.log("activate: \(live.count) live task(s), \(l.queued.count) queued, \(l.staged.count) staged")
+            self.log("activate: \(live.count) live task(s), \(l.queued.count) queued, \(l.staged.count) staged; Live Activities \(DownloadActivityController.enabled ? "on" : "OFF"), \(DownloadActivityController.liveCount) showing")
             self.publishStatus()
             self.kick()
         }
@@ -809,6 +814,9 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
     }()
 
     private typealias LA = Activity<DownloadActivityAttributes>
+    private var loggedDisabled = false
+    /// Live Activities allowed for this app (Settings ▸ Cabin ▸ Live Activities).
+    nonisolated static var enabled: Bool { ActivityAuthorizationInfo().areActivitiesEnabled }
 
     func apply(_ status: BackgroundDownloads.BatchStatus?) async {
         lastStatus = status
@@ -833,11 +841,19 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
             } else {
                 await Self.updateAll(content)
             }
-        } else if !status.phase.isFinal, ActivityAuthorizationInfo().areActivitiesEnabled {
+        } else if !status.phase.isFinal {
+            guard Self.enabled else {
+                // Turned off in Settings ▸ Cabin (or "Don't Allow" on the Lock Screen prompt): the
+                // card says so and offers Settings; log once per batch state.
+                if !loggedDisabled { loggedDisabled = true; BackgroundDownloads.shared.log("Live Activity skipped: Live Activities are off for this app") }
+                return
+            }
+            loggedDisabled = false
             do {
-                _ = try LA.request(attributes: DownloadActivityAttributes(title: status.isTrip ? "Trip" : "Downloads"),
-                                   content: content, pushType: nil)
+                let a = try LA.request(attributes: DownloadActivityAttributes(title: status.isTrip ? "Trip" : "Downloads"),
+                                       content: content, pushType: nil)
                 last = state
+                BackgroundDownloads.shared.log("Live Activity started (\(status.phase.rawValue), \(status.done)/\(status.total)) \(a.id.prefix(8))")
             } catch {
                 // Not allowed from the background; the next foreground update starts it.
                 BackgroundDownloads.shared.log("Live Activity not started: \(error.localizedDescription)")
@@ -885,6 +901,8 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
         a.activityState != .ended && a.activityState != .dismissed
     }
     nonisolated private static var hasLive: Bool { LA.activities.contains(where: isLive) }
+    /// For the log: Live Activities still showing (re-attached after a relaunch).
+    nonisolated static var liveCount: Int { LA.activities.filter(isLive).count }
     nonisolated private static func updateAll(_ content: ActivityContent<DownloadActivityAttributes.ContentState>) async {
         for a in LA.activities where isLive(a) { await a.update(content) }
     }

@@ -60,11 +60,16 @@ struct DownloadActivityAttributes: ActivityAttributes {
         /// The current album's cover, a ~60 px JPEG (kept under ~2 KB: the whole state must stay
         /// under ActivityKit's 4 KB).
         var cover: Data?
+        /// Held for space: how much more the next album needs.
+        var spaceShortBy: Int64?
 
         var fraction: Double { max(0, min(1, progress)) }
         var countText: String { "\(done) of \(total) album\(total == 1 ? "" : "s")" }
         /// "1 of 3 albums · 240 MB left".
         var detailText: String {
+            if phase == .noSpace, let short = spaceShortBy, short > 0 {
+                return "\(countText) · needs \(ByteCountFormatter.string(fromByteCount: short, countStyle: .file)) more"
+            }
             guard bytesLeft > 0, !phase.isFinal else { return countText }
             return "\(countText) · \(ByteCountFormatter.string(fromByteCount: bytesLeft, countStyle: .file)) left"
         }
