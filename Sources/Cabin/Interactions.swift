@@ -15,6 +15,9 @@ enum Motion {
     /// Apple's "move / reposition" morph — critically damped (no overshoot), response ~0.4.
     /// For tap-driven selections that slide *and* resize, where bounce would feel wrong.
     static let fluid = Animation.spring(response: 0.4, dampingFraction: 1.0)
+    /// The floating player shrinking on scroll and coming back: SwiftUI's system spring (`.smooth`,
+    /// 0.5 s, no bounce) — the one the system's own Liquid Glass placement changes use.
+    static let minimize = Animation.smooth
     /// Crate cover flip / swipe — the one spring every flip path uses.
     static let flip = Animation.spring(response: 0.35, dampingFraction: 0.86)
     /// Soft lift for cards raising toward the cursor.

@@ -26,12 +26,13 @@ struct AirPlayButton: NSViewRepresentable {
 
 /// The floating player: one Liquid Glass capsule over the albums, detached from the window edges.
 ///
-/// Three states, the size changes driven by a `Motion.fluid` spring so a change can turn round mid-way:
+/// Three states, the size changes driven by one `Motion.minimize` spring so a change can turn round mid-way:
 ///   • idle — nothing loaded yet (on launch): one fixed state, like Apple Music's logo bar — a quiet
 ///     Cabin mark where the disc goes, no song text, ◀ ▶ dimmed. Play picks up where you left off.
 ///   • full — disc + song + album line · ◀ ▶︎ ▶ on the window's centre line · favourite, volume, AirPlay, Up Next
-///   • small — shrinks when you scroll down a page (Apple's minimise-on-scroll, never on a timer);
-///     grows back on scroll up or a click. Always small in a window too narrow for the full one.
+///   • small — shrinks once a page has scrolled down a little (Apple's minimise-on-scroll, never on a
+///     timer); full again on a scroll up, at the page's top, on a new page or a click on it. Always
+///     small in a window too narrow for the full one. See `FloatState` (when) and `FloatStage` (how).
 /// Seeking: point at the playing song on the album line and it widens in place (`AlbumLine`).
 /// Spacing and motion rules: Cabin Design Guidelines ▸ Organisms ▸ Floating player.
 struct PlayerBar: View {
@@ -64,20 +65,21 @@ struct PlayerBar: View {
     private var idling: Bool { (player.current == nil && !player.isLoading) || FloatState.forceIdle }
     /// Only pages that scroll vertically shrink the player — not the crate, whose covers move sideways.
     private var scrollPage: Bool { state.screen != .crate || state.anyDetailOpen }
+    private struct PageKey: Equatable { let screen: AppState.Screen; let detail: UUID? }
 
     var body: some View {
         let g = FloatGeometry(width: width)
         let m: CGFloat = small ? 1 : 0
         let h: CGFloat = float.hovering && small ? 1 : 0
         FloatStage(m: m, h: h, g: g, canExpand: !forcedSmall,
-                   disc: AnyView(disc), title: AnyView(titleView), artist: AnyView(artistView),
+                   disc: AnyView(disc), title: AnyView(titleView), smallTitle: AnyView(titleView), artist: AnyView(artistView),
                    time: AnyView(PlayerTime()), line: AnyView(AlbumLine(width: g.columnWidth, float: float)),
                    ring: AnyView(ProgressRing()), prev: AnyView(prevButton), play: AnyView(playButton),
-                   next: AnyView(nextButton), utilities: AnyView(utilities), expand: AnyView(expandButton),
+                   next: AnyView(nextButton), utilities: AnyView(utilities),
                    onExpand: { expand() }, onHover: { float.hovering = $0 })
             .id(reduceMotion ? "\(m)" : "stage")          // Reduce Motion: nothing travels; the states cross-fade
             .transition(.opacity)
-            .animation(reduceMotion ? .easeOut(duration: 0.2) : Motion.fluid, value: m)
+            .animation(reduceMotion ? .easeOut(duration: 0.2) : Motion.minimize, value: m)
             .animation(Motion.hover, value: h)
             .frame(width: g.width, height: FloatGeometry.fullHeight)
             .frame(maxWidth: .infinity)
@@ -88,7 +90,11 @@ struct PlayerBar: View {
             .onDisappear { float.uninstall() }
             .onChange(of: scrollPage, initial: true) { _, on in
                 float.shrinksOnScroll = on
-                if !on { float.small = false }
+                if !on { float.expand() }
+            }
+            // A new page opens at its top, so the player is full again (as a pushed view on iOS).
+            .onChange(of: PageKey(screen: state.screen, detail: state.detail.entries.last?.id)) { _, _ in
+                float.pageChanged()
             }
             .background(GeometryReader { geo in
                 Color.clear
@@ -210,14 +216,7 @@ struct PlayerBar: View {
         .fixedSize()
     }
 
-    private var expandButton: some View {
-        Button { expand() } label: {
-            Image(systemName: "chevron.up").font(.system(size: 12, weight: .semibold)).foregroundStyle(p.text)
-                .frame(width: 32, height: 32).contentShape(Circle())
-        }.buttonStyle(.well).tip("Show full player")
-    }
-
-    private func expand() { float.small = false; float.scrollRun = 0 }
+    private func expand() { float.expand() }
 
     private func openNowPlayingAlbum() {
         withAnimation(.easeInOut(duration: 0.2)) {
@@ -303,6 +302,11 @@ struct CabinMark: View {
 }
 
 /// What the floating player is doing, and the scroll watcher that shrinks it.
+///
+/// Apple's minimise-on-scroll (iOS 26 `tabBarMinimizeBehavior(.onScrollDown)`, which macOS doesn't
+/// have) follows the *page*, not the input: it reads how far the page itself moved. So a page that
+/// can't scroll, the rubber band past either end, a side panel and the crate never shrink it; it
+/// comes back on a scroll up or as soon as the page is at its top, and a new page starts full.
 @MainActor final class FloatState: ObservableObject {
     @Published var small = false
     @Published var hovering = false
@@ -311,8 +315,22 @@ struct CabinMark: View {
     var dragging = false
     /// Off on screens that don't scroll vertically (the crate).
     var shrinksOnScroll = true
-    var scrollRun: CGFloat = 0
+
+    /// Page travel (pt) that shrinks the player going down / brings it back going up, and the
+    /// band at the top where it's always full. Down needs a deliberate scroll; up answers quickly.
+    static let shrinkAfter: CGFloat = 40, growAfter: CGFloat = 20, topBand: CGFloat = 8
+
+    /// The page being watched (the vertical scroll view the pointer last scrolled).
+    private weak var page: NSScrollView?
+    private var lastY: CGFloat = 0
+    /// Travel in the current direction: + down, − up. Turning round starts it again.
+    private var run: CGFloat = 0
+    /// Last wheel event or live-scroll step: only the user's own scrolling shrinks the player
+    /// (a page that scrolls itself — restoring a position, following the playing song — doesn't).
+    private var userScrolledAt = Date.distantPast
     private var monitor: Any?
+    private var liveObserver: NSObjectProtocol?
+    private var boundsObserver: NSObjectProtocol?
 
     func install() {
         guard monitor == nil else { return }
@@ -322,32 +340,94 @@ struct CabinMark: View {
         case "hover": small = true; hovering = true
         default: break
         }
-        // Scrolling a page down shrinks the player, scrolling up brings it back (Apple's
-        // minimise-on-scroll). Not while the pointer is on the player or mid-drag.
+        // The wheel says which page is being scrolled (the one under the pointer)…
         monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] e in
-            self?.scrolled(e); return e
+            self?.wheel(e); return e
+        }
+        // …and live scrolling (trackpad + momentum, scroller drags) keeps it marked as the user's.
+        liveObserver = NotificationCenter.default.addObserver(forName: NSScrollView.didLiveScrollNotification,
+                                                              object: nil, queue: .main) { [weak self] n in
+            let sv = n.object as? NSScrollView
+            MainActor.assumeIsolated {
+                guard let self, let sv, Self.isPage(sv) else { return }
+                self.track(sv); self.userScrolledAt = Date()
+            }
         }
     }
-    func uninstall() { monitor.map(NSEvent.removeMonitor); monitor = nil }
 
-    private func scrolled(_ e: NSEvent) {
-        guard shrinksOnScroll, !hovering, !dragging, !(e.window is NSPanel),
-              abs(e.scrollingDeltaY) > abs(e.scrollingDeltaX) else { return }
-        let dy = e.scrollingDeltaY * (e.hasPreciseScrollingDeltas ? 1 : 8)
-        if dy < 0 {                         // moving down the page
-            scrollRun = max(0, scrollRun) - dy
-            if scrollRun > 24, !small { small = true }
-        } else if dy > 0 {
-            scrollRun = min(0, scrollRun) - dy
-            if scrollRun < -8, small { small = false }
+    func uninstall() {
+        monitor.map(NSEvent.removeMonitor); monitor = nil
+        liveObserver.map(NotificationCenter.default.removeObserver); liveObserver = nil
+        track(nil)
+    }
+
+    /// Full again, with a fresh count (a click on the small player, a new page).
+    func expand() { small = false; run = 0 }
+
+    /// A different page is showing: it starts at its top, so the player starts full.
+    func pageChanged() { track(nil); expand() }
+
+    private func wheel(_ e: NSEvent) {
+        guard let w = e.window, !(w is NSPanel), abs(e.scrollingDeltaY) >= abs(e.scrollingDeltaX),
+              let hit = w.contentView?.hitTest(w.contentView!.convert(e.locationInWindow, from: nil)) else { return }
+        var sv = hit.enclosingScrollView
+        while let s = sv, !Self.isPage(s) { sv = s.superview?.enclosingScrollView }
+        guard let sv else { return }
+        track(sv)
+        userScrolledAt = Date()
+    }
+
+    /// A page: scrolls vertically and spans at least half the window (not the Up Next panel or a
+    /// horizontal shelf inside a page).
+    private static func isPage(_ sv: NSScrollView) -> Bool {
+        guard let w = sv.window, !(w is NSPanel), let doc = sv.documentView,
+              let content = w.contentView else { return false }
+        return doc.frame.height > sv.contentView.bounds.height + 1 && sv.frame.width >= content.bounds.width / 2
+    }
+
+    private func track(_ sv: NSScrollView?) {
+        guard sv !== page || (sv == nil && boundsObserver != nil) else { return }
+        boundsObserver.map(NotificationCenter.default.removeObserver); boundsObserver = nil
+        page = sv; run = 0
+        guard let sv else { return }
+        lastY = Self.offset(sv)
+        sv.contentView.postsBoundsChangedNotifications = true
+        boundsObserver = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification,
+                                                                object: sv.contentView, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.pageMoved() }
         }
+    }
+
+    /// How far down the page is, clamped to its real range so the rubber band at either end
+    /// (which moves the page and springs back) never counts as scrolling.
+    private static func offset(_ sv: NSScrollView) -> CGFloat {
+        let clip = sv.contentView, inset = sv.contentInsets
+        let docH = sv.documentView?.frame.height ?? 0
+        let maxY = max(0, docH - clip.bounds.height + inset.top + inset.bottom)
+        return min(maxY, max(0, clip.bounds.minY + inset.top))
+    }
+
+    private func pageMoved() {
+        guard let sv = page else { return }
+        let y = Self.offset(sv), dy = y - lastY
+        lastY = y
+        if y <= Self.topBand { if small { small = false }; run = 0; return }   // at the top: always full
+        guard dy != 0 else { return }
+        run = dy > 0 ? max(0, run) + dy : min(0, run) + dy
+        if run <= -Self.growAfter, small { small = false }
+        guard run >= Self.shrinkAfter, !small, shrinksOnScroll, !hovering, !dragging,
+              Date().timeIntervalSince(userScrolledAt) < 0.5 else { return }
+        small = true
     }
 }
 
 /// Fixed geometry of the capsule, in points (Cabin Design Guidelines ▸ Floating player).
 struct FloatGeometry {
     static let fullHeight: CGFloat = 56, smallHeight: CGFloat = 44, smallWidth: CGFloat = 288
+    static let smallTitleWidth: CGFloat = 152
     static let minFull: CGFloat = 620
+    /// The spring that drives the shrink (`Motion.minimize`), for the frame renders.
+    static let spring = Spring.smooth
     static let utilitiesWidth: CGFloat = 224
     let width: CGFloat
 
@@ -361,15 +441,17 @@ struct FloatGeometry {
 
 @inline(__always) private func mix(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat { a + (b - a) * t }
 /// 0 → 1 between `e0` and `e1` (either order), eased at both ends.
-@inline(__always) private func smoothstep(_ e0: CGFloat, _ e1: CGFloat, _ x: CGFloat) -> CGFloat {
-    let t = min(1, max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t)
+/// 0 → 1 between `e0` and `e1`, straight — the spring already eases the value it's given.
+@inline(__always) private func ramp(_ e0: CGFloat, _ e1: CGFloat, _ x: CGFloat) -> CGFloat {
+    min(1, max(0, (x - e0) / (e1 - e0)))
 }
 
-/// Fading *into* the glass, not just fading: opacity, a little blur and scale together.
+/// A part that only one of the two forms has: it rides along with the glass and cross-fades —
+/// opacity only, as the system's own placement changes do (no blur or scale of its own).
 private struct Materialize: ViewModifier {
     let v: CGFloat
     func body(content: Content) -> some View {
-        content.opacity(v).blur(radius: (1 - v) * 5).scaleEffect(0.9 + 0.1 * v)
+        content.opacity(v)
             .allowsHitTesting(v > 0.5)
             .accessibilityHidden(v < 0.5)
     }
@@ -377,12 +459,18 @@ private struct Materialize: ViewModifier {
 
 /// Places every part of the player from two spring values: `m` small, `h` pointer on the small
 /// player. SwiftUI interpolates them, so the whole capsule morphs as one.
-private struct FloatStage: View, Animatable {
+///
+/// Built like iOS 26's tab-bar accessory changing placement: one spring, and every position is a
+/// straight mix of the two layouts on that one value — the glass shrinks evenly from both ends
+/// (its centre stays put) and the shared parts (disc, title, play, next) travel with it. Parts only
+/// one form has stay pinned to the glass and cross-fade, overlapping a little.
+/// The title is laid out at both widths and cross-faded, so it never re-truncates mid-morph.
+struct FloatStage: View, Animatable {
     var m: CGFloat, h: CGFloat
     let g: FloatGeometry
     let canExpand: Bool
-    let disc, title, artist, time, line: AnyView
-    let ring, prev, play, next, utilities, expand: AnyView
+    let disc, title, smallTitle, artist, time, line: AnyView
+    let ring, prev, play, next, utilities: AnyView
     let onExpand: () -> Void
     let onHover: (Bool) -> Void
     @Environment(\.palette) private var p
@@ -395,51 +483,51 @@ private struct FloatStage: View, Animatable {
 
     var body: some View {
         let W = g.width, sx = g.smallX, sy = g.smallY
-        let lift = -2 * h
-        let fullOnly = smoothstep(0.45, 0.05, m), column = smoothstep(0.4, 0.05, m)
-        let smallOnly = smoothstep(0.55, 0.9, m)
-        // Shared parts travel.
-        let disc = mix(40, 28, m), discX = mix(8, sx + 8, m), discY = mix(8, sy + 8, m) + lift
-        let play = mix(36, 32, m), playX = mix(W / 2 - 18, sx + 214, m), playY = mix(10, sy + 6, m) + lift
-        let nextX = mix(W / 2 + 26, sx + 250, m), nextY = mix(12, sy + 6, m) + lift, nextR = nextX + 32
-        let titleX = discX + disc + mix(12, 14, m), titleY = mix(8, sy + 14, m) + lift
-        // The glass hugs what's inside: 8 pt before the disc, just past the last visible button.
+        // Cross-fade: the full form's own parts are gone by 35 % (before the shrinking glass crowds
+        // them), the small form's arrive from 30 %. The title hands over across the middle.
+        let fullOnly = 1 - ramp(0, 0.35, m), smallOnly = ramp(0.3, 0.8, m)
+        let titleOut = 1 - ramp(0.2, 0.6, m), titleIn = ramp(0.2, 0.6, m)
+        // The glass: both ends and the height move on `m` alike, toward the centred small capsule.
+        let gx = mix(0, sx, m), right = mix(W, sx + FloatGeometry.smallWidth, m)
         let gh = mix(FloatGeometry.fullHeight, FloatGeometry.smallHeight, m)
-        let gx = discX - 8, gy = FloatGeometry.fullHeight - gh + lift
-        let right = mix(W, nextR + 6, smoothstep(0, 0.6, m)) + 36 * h * (canExpand ? 1 : 0)
-        let gw = right - gx
+        let gy = FloatGeometry.fullHeight - gh, gw = right - gx
+        // Shared parts travel.
+        let disc = mix(40, 28, m), discX = gx + 8, discY = mix(8, sy + 8, m)
+        let play = mix(36, 32, m), playX = mix(W / 2 - 18, sx + 214, m), playY = mix(10, sy + 6, m)
+        let nextX = mix(W / 2 + 26, sx + 250, m), nextY = mix(12, sy + 6, m)
+        let titleX = discX + disc + mix(12, 14, m), titleY = mix(8, sy + 14, m)
+        let titleW = max(0, mix(g.columnWidth, FloatGeometry.smallTitleWidth, m))
         let morphing = m > 0.002 && m < 0.998
 
         ZStack(alignment: .topLeading) {
             glass
                 .frame(width: gw, height: gh).offset(x: gx, y: gy)
-                .onTapGesture { if m > 0.5 { onExpand() } }
+                .onTapGesture { if m > 0.5 && canExpand { onExpand() } }
             Group {
                 ring.modifier(Materialize(v: smallOnly)).frame(width: 36, height: 36)
                     .offset(x: discX + disc / 2 - 18, y: discY + disc / 2 - 18)
                 self.disc.scaleEffect(disc / 48).frame(width: disc, height: disc).offset(x: discX, y: discY)
                     .allowsHitTesting(m < 0.5)
-                title.frame(width: max(0, mix(g.columnWidth, 152, m)), height: 16, alignment: .leading)
+                titleLayer(title, laidOut: g.columnWidth, visible: titleW, opacity: titleOut)
                     .offset(x: titleX, y: titleY)
-                    .allowsHitTesting(m < 0.5)
+                titleLayer(smallTitle, laidOut: FloatGeometry.smallTitleWidth, visible: titleW, opacity: titleIn)
+                    .allowsHitTesting(false)
+                    .offset(x: titleX, y: titleY)
                 // Leaves room for the time on its right (up to "88:88 / 88:88").
                 artist.frame(width: max(0, g.columnWidth - 80), height: 13, alignment: .leading)
-                    .modifier(Materialize(v: column)).offset(x: titleX, y: 26)
-                time.frame(width: 120, height: 13, alignment: .trailing).modifier(Materialize(v: column))
-                    .offset(x: titleX + g.columnWidth - 120, y: 26)
-                line.frame(width: g.columnWidth, height: 13, alignment: .leading).modifier(Materialize(v: column))
-                    .offset(x: titleX, y: 39)
+                    .modifier(Materialize(v: fullOnly)).offset(x: titleX, y: titleY + 18)
+                time.frame(width: 120, height: 13, alignment: .trailing).modifier(Materialize(v: fullOnly))
+                    .offset(x: titleX + g.columnWidth - 120, y: titleY + 18)
+                line.frame(width: g.columnWidth, height: 13, alignment: .leading).modifier(Materialize(v: fullOnly))
+                    .offset(x: titleX, y: titleY + 31)
                 prev.modifier(Materialize(v: fullOnly)).frame(width: 32, height: 32)
                     .offset(x: playX - 8 - 32, y: playY + (play - 32) / 2)
                 self.play.frame(width: play, height: play).offset(x: playX, y: playY)
                 next.frame(width: 32, height: 32).offset(x: nextX, y: nextY)
+                // Pinned to the glass's right end, so they leave with it instead of sliding across.
                 utilities.frame(width: FloatGeometry.utilitiesWidth, height: 32, alignment: .trailing)
                     .modifier(Materialize(v: fullOnly))
-                    .offset(x: mix(W - 12 - FloatGeometry.utilitiesWidth, nextR + 20, m), y: mix(12, sy + 6, m) + lift)
-                if canExpand {
-                    expand.modifier(Materialize(v: h * smallOnly)).frame(width: 32, height: 32)
-                        .offset(x: nextR + 4 + 18 * (1 - h), y: nextY)
-                }
+                    .offset(x: right - 12 - FloatGeometry.utilitiesWidth, y: mix(12, sy + 6, m))
             }
             // Mid-morph nothing may poke outside the glass.
             .mask(alignment: .topLeading) {
@@ -456,18 +544,35 @@ private struct FloatStage: View, Animatable {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(m > 0.5 ? "Player, small" : "Player")
-        // The expand button only shows under the pointer; VoiceOver and keyboard users get it here.
+        // Clicking the small capsule brings the full one back; VoiceOver and keyboard users get it here.
         .accessibilityActions {
             if m > 0.5 && canExpand { Button("Show full player", action: onExpand) }
         }
     }
 
+    /// The title laid out at one form's width and shown through the travelling width, its end
+    /// softened rather than cut while the two cross-fade.
+    private func titleLayer(_ v: AnyView, laidOut: CGFloat, visible: CGFloat, opacity: CGFloat) -> some View {
+        v.frame(width: laidOut, height: 16, alignment: .leading)
+            .frame(width: visible, height: 16, alignment: .leading)
+            .mask(LinearGradient(stops: [.init(color: .black, location: 0),
+                                         .init(color: .black, location: max(0, 1 - 12 / max(visible, 12))),
+                                         .init(color: .black.opacity(ramp(laidOut - 12, laidOut, visible)), location: 1)],
+                                 startPoint: .leading, endPoint: .trailing))
+            .opacity(opacity)
+            .allowsHitTesting(opacity > 0.5)
+            .accessibilityHidden(opacity < 0.5)
+    }
+
     /// Regular glass alone let busy covers show straight through the controls. A frosted,
     /// page-tinted layer under it keeps them legible over anything (HIG: legibility first) while
     /// the glass keeps its edge light and press response. Reduce Transparency: a solid capsule.
+    /// Offscreen renders (FloatMorphFrames) can't draw materials: they get the solid capsule.
+    static var solidForRenders = false
+
     @ViewBuilder private var glass: some View {
         let lit = Capsule().fill(.white.opacity(0.07 * h))
-        if reduceTransparency {
+        if reduceTransparency || Self.solidForRenders {
             Capsule().fill(p.page).overlay(Capsule().strokeBorder(p.edgeSoft, lineWidth: 1)).overlay(lit)
         } else if #available(macOS 26.0, *) {
             Color.clear.glassEffect(.regular.interactive(), in: Capsule())
