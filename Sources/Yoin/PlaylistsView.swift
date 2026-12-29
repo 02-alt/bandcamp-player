@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 import CabinCore
 #if os(iOS)
 import PhotosUI
+import TipKit
 #endif
 
 /// The Playlists screen: a rail of playlists on the left, the selected playlist's
@@ -24,6 +25,10 @@ struct PlaylistsView: View {
     @State private var newPlaylistShown = false
     @State private var newPlaylistName = ""
     @State private var newKind: PlaylistKind = .playlist
+    /// Trip Mix: its first-time intro, and its page.
+    @State private var tripIntroShown = false
+    @State private var tripMixShown = false
+    private let tripTip = TripMixTip()
     #endif
 
     var body: some View {
@@ -81,6 +86,8 @@ struct PlaylistsView: View {
                         Button { newKind = .set; newPlaylistName = ""; newPlaylistShown = true } label: {
                             Label("New set", systemImage: "square.grid.2x2")
                         }
+                        // Trip Mix: the intro the first time, then the lengths (hidden once one exists).
+                        AddTripMixMenuItem(showIntro: { tripIntroShown = true }, onCreate: { tripMixShown = true })
                         Divider()
                         // Smart playlists — auto-generated, kept fresh as you listen.
                         Menu {
@@ -93,6 +100,18 @@ struct PlaylistsView: View {
                         } label: { Label("Best of…", systemImage: "trophy") }
                     } label: { Image(systemName: "plus") }
                 }
+            }
+            .sheet(isPresented: $tripIntroShown) {
+                TripMixIntro { tripMixShown = true }
+                    .environment(\.palette, p)
+            }
+            .navigationDestination(isPresented: $tripMixShown) {
+                TripMixPage(store: state.downloadProgressStore)
+                    .albumDetailDestination(p, ns: albumNS)
+            }
+            .task(id: state.albums.count) {
+                TripMixTip.libraryCount = state.albums.count
+                if state.hasTripMix { TripMixTip.created = true }
             }
             .alert(newKind == .set ? "New Set" : "New Playlist", isPresented: $newPlaylistShown) {
                 TextField(newKind == .set ? "Set name" : "Playlist name", text: $newPlaylistName)
@@ -128,6 +147,16 @@ struct PlaylistsView: View {
             ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.s6) {
+                    // Trip Mix: the small row once it exists; until then, a one-time tip pointing at +.
+                    if state.hasTripMix {
+                        TripMixRow { tripMixShown = true }
+                    } else {
+                        TipView(tripTip) { action in
+                            if action.id == "add" { tripIntroShown = true }
+                        }
+                        .tipCornerRadius(24)
+                        .tint(p.text)
+                    }
                     if !made.isEmpty {
                         VStack(alignment: .leading, spacing: Space.s3) {
                             railHeader("Made for you")

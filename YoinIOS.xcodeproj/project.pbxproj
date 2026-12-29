@@ -45,6 +45,7 @@
 		897b7adca12a7db91cb1b88b /* CloudDownloader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 916777c6e37d1ffe38dd2cff /* CloudDownloader.swift */; };
 		BGDOWNLD00000000000000BF /* BackgroundDownloads.swift in Sources */ = {isa = PBXBuildFile; fileRef = BGDOWNLD00000000000000FR /* BackgroundDownloads.swift */; };
 		DLPROG000000000000000020 /* DownloadProgressCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = DLPROG000000000000000021 /* DownloadProgressCard.swift */; };
+		TRIPMX000000000000000001 /* TripMixiOS.swift in Sources */ = {isa = PBXBuildFile; fileRef = TRIPMX000000000000000002 /* TripMixiOS.swift */; };
 		7CE42732BD89A9EE6ED4DCF1 /* MiniPlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA23B7C5C16907D2E85CA6AF /* MiniPlayerView.swift */; };
 		7E54F187C2F2CC20C9CAEB0C /* CreditsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B183E588DFA970C7399C0810 /* CreditsView.swift */; };
 		8207B72DBAF71C59049FFA7B /* ProfileCropSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91A003E2A5969AB795E999E0 /* ProfileCropSheet.swift */; };
@@ -225,6 +226,7 @@
 		916777c6e37d1ffe38dd2cff /* CloudDownloader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudDownloader.swift; sourceTree = "<group>"; };
 		BGDOWNLD00000000000000FR /* BackgroundDownloads.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundDownloads.swift; sourceTree = "<group>"; };
 		DLPROG000000000000000021 /* DownloadProgressCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadProgressCard.swift; sourceTree = "<group>"; };
+		TRIPMX000000000000000002 /* TripMixiOS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripMixiOS.swift; sourceTree = "<group>"; };
 		F81924FA1B32660FB7E237F8 /* YoinApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YoinApp.swift; sourceTree = "<group>"; };
 		FE9EDBCF3387CB3E8B3E5922 /* VarispeedPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VarispeedPlayer.swift; sourceTree = "<group>"; };
 		FF755E1B528505DF2CEFA88C /* NowPlayingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NowPlayingView.swift; sourceTree = "<group>"; };
@@ -305,6 +307,7 @@
 				916777c6e37d1ffe38dd2cff /* CloudDownloader.swift */,
 				BGDOWNLD00000000000000FR /* BackgroundDownloads.swift */,
 				DLPROG000000000000000021 /* DownloadProgressCard.swift */,
+				TRIPMX000000000000000002 /* TripMixiOS.swift */,
 				C698EC985B009CF31E734391 /* NowPlayingCenter.swift */,
 				FF755E1B528505DF2CEFA88C /* NowPlayingView.swift */,
 				3AB33A5E0F1B9D62E11C81A6 /* Orb.swift */,
@@ -557,6 +560,7 @@
 				897b7adca12a7db91cb1b88b /* CloudDownloader.swift in Sources */,
 				BGDOWNLD00000000000000BF /* BackgroundDownloads.swift in Sources */,
 				DLPROG000000000000000020 /* DownloadProgressCard.swift in Sources */,
+				TRIPMX000000000000000001 /* TripMixiOS.swift in Sources */,
 				DLPROG000000000000000005 /* DownloadActivityAttributes.swift in Sources */,
 				60D91064977AB22A4E22864D /* NowPlayingCenter.swift in Sources */,
 				9594B92DB11E7F1B98FAD388 /* NowPlayingView.swift in Sources */,

@@ -41,9 +41,6 @@ struct SettingsView: View {
     @AppStorage("cabin.shareIncludesName") private var shareWithName = false
     @AppStorage("cabin.creditsOnCellular") private var creditsOnCellular = false
     private static var recapHookFired = false
-    /// Prep for trip is hidden from Settings until it gets its own place in the app; its page,
-    /// `AppState.prepForTrip` and its storage stay so the redesign can bring it back.
-    @State private var tripBudget = 15
     @AppStorage("cloudSyncImports") private var cloudSyncImports = false
     @AppStorage("cabin.statsSync") private var statsSync = true
 
@@ -506,48 +503,6 @@ struct SettingsView: View {
             }
         }
         .settingsPage("Sharing & iCloud", tint: p.accent)
-    }
-
-    /// Hidden from Settings (see `tripBudget`); kept for the redesign that gives it its own place.
-    @ViewBuilder private var tripPrepScreen: some View {
-        let candidates = state.tripPrepCandidates(count: tripBudget)
-        let bytes = candidates.reduce(Int64(0)) { $0 + state.estimatedSizeBytes($1) }
-        let sizeText = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
-        Form {
-            Section {
-                Stepper(value: $tripBudget, in: 5...60, step: 5) {
-                    Text("Album budget: \(tripBudget)")
-                }
-                LabeledContent("Ready to download", value: "\(candidates.count) album\(candidates.count == 1 ? "" : "s")")
-                LabeledContent("Estimated size", value: sizeText)
-            } footer: {
-                Text("A mix of your most-played, recently-played, and a few never-heard records — downloaded as FLAC for offline listening.")
-            }
-            if let status = state.batchStatus, status.isTrip {
-                // The trip batch's progress card (same as Settings ▸ Downloads).
-                Section {
-                    DownloadProgressCard(status: status, store: state.downloadProgressStore)
-                        .environment(\.palette, p)
-                }
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
-            }
-            Section {
-                if let tp = state.tripPrep {
-                    HStack { Text("Downloading… \(tp.done)/\(tp.total)"); Spacer(); ProgressView() }
-                        .accessibilityElement(children: .combine)
-                } else {
-                    Button {
-                        state.prepForTrip(count: tripBudget)
-                    } label: { Label("Download \(candidates.count) album\(candidates.count == 1 ? "" : "s")", systemImage: "airplane.departure") }
-                    .disabled(candidates.isEmpty)
-                }
-            } footer: {
-                Text("\(state.offlineAlbums.count) album\(state.offlineAlbums.count == 1 ? "" : "s") already offline.")
-            }
-        }
-        .settingsPage("Prep for trip", tint: p.accent)
-        .batchDownloadPrompts()
     }
 
     @ViewBuilder private var libraryHealthScreen: some View {
