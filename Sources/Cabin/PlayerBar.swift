@@ -71,7 +71,7 @@ struct PlayerBar: View {
         let h: CGFloat = float.hovering && small ? 1 : 0
         FloatStage(m: m, h: h, g: g, canExpand: !forcedSmall,
                    disc: AnyView(disc), title: AnyView(titleView), artist: AnyView(artistView),
-                   time: AnyView(PlayerTime()), line: AnyView(AlbumLine(width: g.columnWidth, float: float)),
+                   time: AnyView(PlayerTime()), line: AnyView(PlayerAlbumLine(width: g.columnWidth, float: float)),
                    ring: AnyView(ProgressRing()), prev: AnyView(prevButton), play: AnyView(playButton),
                    next: AnyView(nextButton), utilities: AnyView(utilities), expand: AnyView(expandButton),
                    onExpand: { expand() }, onHover: { float.hovering = $0 })
@@ -491,7 +491,7 @@ struct FloatStage: View, Animatable {
 }
 
 /// A song's name and length (or just a time), floating just above the capsule.
-private struct SongTip: View {
+struct SongTip: View {
     let text: String, time: String?
     @Environment(\.palette) private var p
     var body: some View {
