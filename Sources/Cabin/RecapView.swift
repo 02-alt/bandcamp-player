@@ -255,6 +255,7 @@ struct RecapView: View {
             Text("Month").tag(1)
         }
         .pickerStyle(.segmented)
+        .controlSize(.large)   // the macOS 26 Liquid Glass capsule (regular size is the flat control)
         .labelsHidden()
         .fixedSize()
         .disabled(allMonths.isEmpty)
@@ -508,6 +509,7 @@ struct RecapView: View {
                 Text("Bandcamp").tag(true)
             }
             .pickerStyle(.segmented)
+            .controlSize(.large)   // the macOS 26 Liquid Glass capsule (regular size is the flat control)
             .labelsHidden()
             .fixedSize()
             .controlSize(.small)

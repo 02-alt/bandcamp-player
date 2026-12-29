@@ -27,6 +27,7 @@ struct SlowedReverbPanel: View {
                 Text("Equalizer").tag(FXPanelPage.equalizer)
             }
             .pickerStyle(.segmented)
+            .controlSize(.large)   // the macOS 26 Liquid Glass capsule (regular size is the flat control)
             .labelsHidden()
             .fixedSize()
                 .padding(.top, 16)

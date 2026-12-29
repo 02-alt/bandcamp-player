@@ -91,6 +91,7 @@ struct EqualizerPage: View {
                     Text("Classic Sounds").tag(Tab.classic)
                 }
                 .pickerStyle(.segmented)
+                .controlSize(.large)   // the macOS 26 Liquid Glass capsule (regular size is the flat control)
                 .labelsHidden()
                 .fixedSize()
                 .frame(maxWidth: .infinity)
