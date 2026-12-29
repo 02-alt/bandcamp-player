@@ -10,7 +10,7 @@ struct NowPlayingView: View {
 
 /// Now Playing's one effects surface, opened from the effects icon under the cover (or the cover's
 /// touch-and-hold menu): a native grouped Form on the sheet's Liquid Glass. Each effect is a
-/// Section with its switch, presets or rooms as a segmented Picker, and system Sliders for the
+/// Section with its switch, presets or rooms on Cabin's GlassSegmented, and system Sliders for the
 /// amounts. The last row holds Compare (hold to hear the song dry) and Mix. Every control acts live.
 struct EffectsSheet: View {
     @EnvironmentObject var player: PlayerEngine
@@ -89,7 +89,8 @@ struct EffectsSheet: View {
         Section {
             FXHeader(title: "Slowed + Reverb", isOn: Binding(get: { player.djMode }, set: { setSlowed($0) }))
             // No segment is lit while the speed sits between presets (or the effect is off).
-            Picker("Preset", selection: Binding<Int?>(
+            // Cabin's glass segmented switch (it ticks on its own).
+            GlassSegmented(options: speedPresets.indices.map { Optional($0) }, selection: Binding<Int?>(
                 get: { player.djMode ? speedPresets.firstIndex { abs($0.value - player.speed) < 0.005 } : nil },
                 set: { i in
                     guard let i else { return }
@@ -98,12 +99,8 @@ struct EffectsSheet: View {
                         if player.reverbMix == 0 { player.reverbMix = 40 }
                     }
                     player.speed = speedPresets[i].value
-                    Haptics.selection()
-                })) {
-                ForEach(speedPresets.indices, id: \.self) { i in Text(speedPresets[i].name).tag(Optional(i)) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+                }), fill: true) { i in i.map { speedPresets[$0].name } ?? "" }
+                .accessibilityLabel("Speed preset")
             FXSlider(title: "Speed", value: $player.speed, range: 0.5...1.5, step: 0.01, neutral: 1,
                      readout: { String(format: "%.2f×", $0) },
                      spoken: { String(format: "%.2f times", $0) })
@@ -130,18 +127,14 @@ struct EffectsSheet: View {
                 player.roomEnabled = on
                 Haptics.selection()
             }))
-            Picker("Room", selection: Binding<Int?>(
+            GlassSegmented(options: Room.presets.indices.map { Optional($0) }, selection: Binding<Int?>(
                 get: { roomActive ? Room.presets.firstIndex { $0.name == player.roomPresetName } : nil },
                 set: { i in
                     guard let i else { return }
                     player.roomPresetName = Room.presets[i].name
                     player.roomEnabled = true
-                    Haptics.selection()
-                })) {
-                ForEach(Room.presets.indices, id: \.self) { i in Text(Room.presets[i].name).tag(Optional(i)) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+                }), fill: true) { i in i.map { Room.presets[$0].name } ?? "" }
+                .accessibilityLabel("Room")
             FXSlider(title: "Amount", value: $player.roomAmount, range: 0...1, step: 0.01, neutral: 0,
                      readout: { "\(Int(($0 * 100).rounded())) %" },
                      spoken: { "\(Int(($0 * 100).rounded())) percent" })
