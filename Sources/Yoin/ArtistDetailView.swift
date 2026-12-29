@@ -78,6 +78,16 @@ struct ArtistDetailView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .cabinPage()
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            // The artist's share card (Bandcamp photo, releases in your library, plays).
+            if !albums.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { ShareCardPresenter.present(.artist(artist), state: state, palette: p) } label: {
+                        Label("Share", systemImage: "square.and.arrow.up")
+                    }
+                }
+            }
+        }
         // A tapped discography album pushes the external album page on the same stack.
         .navigationDestination(item: $route) { r in
             ExternalAlbumDetailView(album: r.album, note: "On Bandcamp").environment(\.palette, p)

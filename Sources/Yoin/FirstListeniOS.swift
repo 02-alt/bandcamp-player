@@ -428,7 +428,7 @@ struct FirstListenView: View {
         }
         if let track = current {
             Divider()
-            Button { state.shareNowPlaying(track, album: album) } label: {
+            Button { state.shareNowPlaying(track, album: album, palette: basePalette) } label: {
                 Label("Share Now Playing", systemImage: "square.and.arrow.up")
             }
         }
