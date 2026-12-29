@@ -2264,6 +2264,8 @@ final class AppState: ObservableObject {
         /// Free space (noSpace) and how many of `albums`, from the front, fit in it.
         var freeBytes: Int64 = 0
         var fitting: Int = 0
+        /// Nothing fits: how much more space the first album needs.
+        var shortForOne: Int64 = 0
     }
     @Published var batchAsk: BatchDownloadAsk?
 
@@ -2285,9 +2287,15 @@ final class AppState: ObservableObject {
         guard !list.isEmpty else { return }
         let sizes = batchSizes(list)
         let bytes = sizes.reduce(0, +)
-        if !spaceChecked, let free = Self.freeBytes(), DownloadBudget.bytesNeeded(sizes) > free {
+        // The same budget the batch itself uses: sizes + one album's unzip overhead + a small
+        // reserve for iOS. Whatever fits from the front can start.
+        let reserve = BackgroundDownloads.batchReserve
+        if !spaceChecked, let free = Self.freeBytes(), DownloadBudget.bytesNeeded(sizes, reserve: reserve) > free {
+            let one = DownloadBudget.bytesNeeded([sizes[0]], reserve: reserve)
             batchAsk = BatchDownloadAsk(kind: .noSpace, albums: list, trip: isTrip, ends: ends, bytes: bytes,
-                                        freeBytes: free, fitting: DownloadBudget.fittingCount(sizes, free: free))
+                                        freeBytes: free,
+                                        fitting: DownloadBudget.fittingCount(sizes, free: free, reserve: reserve),
+                                        shortForOne: max(0, one - free))
             return
         }
         if isCellular {
@@ -2367,6 +2375,12 @@ final class AppState: ObservableObject {
 
     func pauseBatch() { BackgroundDownloads.shared.pause() }
     func resumeBatch() { BackgroundDownloads.shared.resume() }
+    /// Held for space: check again. Returns how much more is still needed (nil once it's going).
+    func retryBatchSpace() async -> Int64? {
+        let short = await BackgroundDownloads.shared.retrySpace()
+        refreshBatchStatus()
+        return short
+    }
     func dismissBatch() { BackgroundDownloads.shared.dismissFinished(); refreshBatchStatus() }
     /// Stop the rest of the batch; albums already saved stay.
     func cancelBatch() {

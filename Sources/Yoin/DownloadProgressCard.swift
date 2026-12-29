@@ -61,6 +61,9 @@ struct DownloadProgressCard: View {
     @Environment(\.palette) private var p
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var confirmCancel = false
+    /// Try Again (held for space): checking now / still short after the last check.
+    @State private var checkingSpace = false
+    @State private var stillShort = 0
 
     var body: some View {
         let progress = store.progress
@@ -86,6 +89,11 @@ struct DownloadProgressCard: View {
             .foregroundStyle(p.text)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.updatesFrequently)
+
+            if status.phase == .noSpace {
+                spaceNote
+                    .transition(.opacity)
+            }
 
             // Overall progress
             VStack(alignment: .leading, spacing: 6) {
@@ -144,12 +152,20 @@ struct DownloadProgressCard: View {
                     }
                     .buttonStyle(.glassProminent).tint(p.text).foregroundStyle(p.accentInk)
                 } else {
-                    let paused = status.phase == .paused || status.phase == .noSpace
-                    Button { paused ? state.resumeBatch() : state.pauseBatch() } label: {
-                        Label(paused ? "Resume" : "Pause", systemImage: paused ? "play.fill" : "pause.fill")
-                            .frame(maxWidth: .infinity)
+                    if status.phase == .noSpace {
+                        // Held for space: Resume wouldn't change anything — check again instead.
+                        Button { tryAgain() } label: {
+                            inkLabel(checkingSpace ? "Checking…" : "Try Again", symbol: "arrow.clockwise")
+                        }
+                        .buttonStyle(.glassProminent).tint(p.text).foregroundStyle(p.accentInk)
+                        .disabled(checkingSpace)
+                    } else {
+                        let paused = status.phase == .paused
+                        Button { paused ? state.resumeBatch() : state.pauseBatch() } label: {
+                            inkLabel(paused ? "Resume" : "Pause", symbol: paused ? "play.fill" : "pause.fill")
+                        }
+                        .buttonStyle(.glassProminent).tint(p.text).foregroundStyle(p.accentInk)
                     }
-                    .buttonStyle(.glassProminent).tint(p.text).foregroundStyle(p.accentInk)
                     Button { confirmCancel = true } label: {
                         Text("Cancel").frame(maxWidth: .infinity)
                     }
@@ -162,11 +178,46 @@ struct DownloadProgressCard: View {
         .padding(16)
         .modifier(GlassSurface(shape: RoundedRectangle(cornerRadius: 24, style: .continuous)))
         .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: status)
+        .sensoryFeedback(.warning, trigger: stillShort)
+        .onChange(of: status.phase) { _, phase in if phase != .noSpace { stillShort = 0 } }
         .confirmationDialog("Cancel the remaining downloads?", isPresented: $confirmCancel, titleVisibility: .visible) {
             Button("Cancel Downloads", role: .destructive) { state.cancelBatch() }
             Button("Keep Downloading", role: .cancel) {}
         } message: {
             Text("Albums already saved stay on your iPhone.")
+        }
+    }
+
+    /// Label for the prominent button: the icon gets the ink explicitly — `.glassProminent`
+    /// otherwise draws the symbol in the tint, which vanished on the light capsule.
+    private func inkLabel(_ title: String, symbol: String) -> some View {
+        Label {
+            Text(title)
+        } icon: {
+            Image(systemName: symbol).foregroundStyle(p.accentInk)
+        }
+        .foregroundStyle(p.accentInk)
+        .frame(maxWidth: .infinity)
+    }
+
+    /// Under "Not enough space": how much more the next album needs, and where to free it.
+    private var spaceNote: some View {
+        let more = status.spaceShortBy.map { ByteCountFormatter.string(fromByteCount: max($0, 1), countStyle: .file) }
+        let head = more.map { stillShort > 0 ? "Still needs about \($0) more." : "Needs about \($0) more." }
+            ?? (stillShort > 0 ? "Still not enough space." : "Your iPhone is full.")
+        return Text("\(head) Free up space in Settings › General › iPhone Storage, then try again.")
+            .font(.subheadline)
+            .foregroundStyle(p.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            .contentTransition(.opacity)
+    }
+
+    private func tryAgain() {
+        checkingSpace = true
+        Task {
+            let short = await state.retryBatchSpace()
+            checkingSpace = false
+            if short != nil { stillShort += 1 }
         }
     }
 }

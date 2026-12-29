@@ -131,6 +131,8 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
         var failedIDs: [UUID] = []
         var paused = false
         var blockedNoSpace = false
+        /// While held for space: how much more the next album needs (nil if unknown).
+        var spaceShortBy: Int64?
         var isTrip = false
         /// Each album's listed or estimated size (bytes left, overall progress, space check).
         var sizes: [UUID: Int64] = [:]
@@ -147,6 +149,7 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
             failedIDs = try c.decodeIfPresent([UUID].self, forKey: .failedIDs) ?? []
             paused = try c.decodeIfPresent(Bool.self, forKey: .paused) ?? false
             blockedNoSpace = try c.decodeIfPresent(Bool.self, forKey: .blockedNoSpace) ?? false
+            spaceShortBy = try c.decodeIfPresent(Int64.self, forKey: .spaceShortBy)
             isTrip = try c.decodeIfPresent(Bool.self, forKey: .isTrip) ?? false
             sizes = try c.decodeIfPresent([UUID: Int64].self, forKey: .sizes) ?? [:]
             artwork = try c.decodeIfPresent([UUID: URL].self, forKey: .artwork) ?? [:]
@@ -172,6 +175,8 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
         var progress: Double = 0
         var estimateStart: Date?
         var estimateEnd: Date?
+        /// Held for space: how much more the next album needs.
+        var spaceShortBy: Int64?
 
         var fraction: Double { total > 0 ? min(1, Double(done) / Double(total)) : 0 }
         var activityState: DownloadActivityAttributes.ContentState {
@@ -258,7 +263,8 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
                            currentTitle: cur?.title, currentArtist: cur?.artist,
                            currentArtwork: cur.flatMap { b.artwork[$0.id] },
                            bytesLeft: bytesLeft, progress: progress,
-                           estimateStart: start, estimateEnd: end)
+                           estimateStart: start, estimateEnd: end,
+                           spaceShortBy: phase == .noSpace ? b.spaceShortBy : nil)
     }
 
     /// Tell the app and the Live Activity (fire and forget).
@@ -307,9 +313,19 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
     }
 
     func resume() {
-        withBatch { $0?.paused = false; $0?.blockedNoSpace = false }
+        withBatch { $0?.paused = false }
         publishStatus()
         kick()
+    }
+
+    /// Held for space: check again now (the next pass starts whatever fits). Returns how much
+    /// more is still needed, or nil once it's going again.
+    func retrySpace() async -> Int64? {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            withBatch { $0?.paused = false }
+            kick { c.resume() }
+        }
+        return lock.withLock { batch?.blockedNoSpace == true ? (batch?.spaceShortBy ?? 0) : nil }
     }
 
     /// Cancel the rest of the batch: queued and transferring albums are dropped (what's already
@@ -352,8 +368,10 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
         publishStatus()
     }
 
-    /// Free space kept on top of each small batch.
-    static let batchReserve: Int64 = 300_000_000
+    /// Free space left untouched for iOS itself. Each album's zip and its unzipped files are
+    /// on disk together only while that album installs, so the check adds that overhead once
+    /// (`DownloadBudget.bytesNeeded`: sizes + the biggest + this).
+    static let batchReserve: Int64 = 400_000_000
 
     private static func resumeFile(_ id: UUID, in folder: URL) -> URL {
         folder.appendingPathComponent("\(id.uuidString).resume")
@@ -398,7 +416,19 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
             if !lost.isEmpty { self.log("\(lost.count) download(s) put back after relaunch") }
             let l = self.snapshot
             self.withBatch { b in
-                if b == nil && !l.transferringAlbumIDs.isEmpty { b = Self.session(adopting: l) }
+                if b == nil {
+                    if !l.transferringAlbumIDs.isEmpty { b = Self.session(adopting: l) }
+                } else if var x = b {
+                    // Jobs queued outside the session (earlier builds): count them in, so the
+                    // card's totals match what's really waiting.
+                    let missing = (Array(l.running.values) + l.queued).filter { !x.albumIDs.contains($0.id) }
+                    guard !missing.isEmpty else { return }
+                    for j in missing where !x.albumIDs.contains(j.id) {
+                        x.albumIDs.append(j.id); x.sizes[j.id] = j.expectedBytes
+                        x.failedIDs.removeAll { $0 == j.id }
+                    }
+                    b = x
+                }
             }
             self.log("activate: \(live.count) live task(s), \(l.queued.count) queued, \(l.staged.count) staged")
             self.publishStatus()
@@ -473,6 +503,7 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
                 x.isTrip = x.isTrip || added.contains(where: \.isTrip)
                 x.paused = false
                 x.blockedNoSpace = false
+                x.spaceShortBy = nil
                 for j in added { x.sizes[j.id] = j.expectedBytes; x.artwork[j.id] = artwork[j.id] }
                 b = x
             } else {
@@ -509,20 +540,29 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
 
     private func startNextBatchIfIdle() async {
         guard snapshot.runningTaskIDs.isEmpty, !(lock.withLock { self.batch?.paused ?? false }) else { return }
-        let batch = withLedger { $0.nextBatch(size: Self.batchSize) }
+        var batch = withLedger { $0.nextBatch(size: Self.batchSize) }
         guard !batch.isEmpty else { await notifyChanged(); return }
-        // Room for this batch (zip + unzip)? If not, hold it: the card says Not enough space and
-        // the next pass (Resume, foreground, network change) checks again.
-        // Just this batch: the up-front check already kept a 1 GB reserve for the whole run.
+        // Room for this batch? Start the albums that fit (from the front); hold only when not even
+        // one does — the card says how much more is needed and Try Again checks again (so do
+        // foreground, network changes and finished albums).
         let sizes = batch.map { $0.expectedBytes ?? Self.fallbackAlbumBytes }
-        let need = DownloadBudget.bytesNeeded(sizes, reserve: Self.batchReserve)
-        if let free = AppState.freeBytes(), need > free {
-            withLedger { l in for j in batch.reversed() { l.requeue(j) } }
-            withBatch { $0?.blockedNoSpace = true }
-            log("held: not enough space (need \(need / 1_000_000) MB, free \(free / 1_000_000) MB)")
-            return
+        if let free = AppState.freeBytes() {
+            let fit = DownloadBudget.fittingCount(sizes, free: free, reserve: Self.batchReserve)
+            if fit == 0 {
+                let short = DownloadBudget.bytesNeeded([sizes[0]], reserve: Self.batchReserve) - free
+                withLedger { l in for j in batch.reversed() { l.requeue(j) } }
+                withBatch { $0?.blockedNoSpace = true; $0?.spaceShortBy = max(short, 1) }
+                log("held: not enough space for the next album (\(sizes[0] / 1_000_000) MB; free \(free / 1_000_000) MB, short \(short / 1_000_000) MB)")
+                return
+            }
+            if fit < batch.count {
+                let later = batch[fit...]
+                withLedger { l in for j in later.reversed() { l.requeue(j) } }
+                batch = Array(batch.prefix(fit))
+                log("space for \(fit) of \(sizes.count) (free \(free / 1_000_000) MB)")
+            }
         }
-        withBatch { if $0?.blockedNoSpace == true { $0?.blockedNoSpace = false } }
+        withBatch { if $0?.blockedNoSpace == true { $0?.blockedNoSpace = false; $0?.spaceShortBy = nil } }
         guard let identity = Keychain.get(account: "identity") else {
             log("held: no Bandcamp session in the keychain (signed out, or locked before first unlock)")
             // Not signed in (or the keychain is locked): keep the queue for later.
@@ -645,7 +685,8 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
                 if Self.isOutOfSpace(error) {
                     // The phone filled up mid-install: hold the batch until there's room again.
                     withLedger { l in l.unstage(albumID: job.id, installed: nil); l.requeue(job) }
-                    withBatch { $0?.blockedNoSpace = true }
+                    withBatch { $0?.blockedNoSpace = true; $0?.spaceShortBy = job.expectedBytes }
+                    log("held: ran out of space installing \(job.title)")
                     continue
                 }
                 job.attempts += 1
@@ -897,8 +938,11 @@ struct BatchDownloadPrompts: ViewModifier {
         let n = ask.albums.count
         switch ask.kind {
         case .noSpace:
-            let need = "\(n) album\(n == 1 ? "" : "s") need about \(size(ask.bytes)); \(size(ask.freeBytes)) is free."
-            return ask.fitting > 0 ? need + " \(ask.fitting) of them fit." : need + " Free up some space and try again."
+            let need = "\(n) album\(n == 1 ? "" : "s") need about \(size(ask.bytes)), and \(size(ask.freeBytes)) is free."
+            if ask.fitting > 0 {
+                return need + " \(ask.fitting == 1 ? "One fits" : "\(ask.fitting) of them fit") now; download more after freeing up space."
+            }
+            return need + " To download even one, free up about \(size(ask.shortForOne)) more in Settings › General › iPhone Storage."
         case .cellular:
             return "\(n) album\(n == 1 ? "" : "s"). They keep downloading in the background."
         }
