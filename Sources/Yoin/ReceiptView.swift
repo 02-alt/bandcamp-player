@@ -183,7 +183,7 @@ struct ReceiptView: View {
             state.showNotice("Couldn't create the receipt image."); return
         }
         let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("yoin-receipt-\(month.id).png")
+            .appendingPathComponent("cabin-receipt-\(month.id).png")
         do { try data.write(to: url, options: .atomic) } catch { return }
         PlatformShare.present([url])
     }

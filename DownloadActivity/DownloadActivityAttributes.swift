@@ -62,9 +62,11 @@ struct DownloadActivityAttributes: ActivityAttributes {
         var cover: Data?
         /// Held for space: how much more the next album needs.
         var spaceShortBy: Int64?
+        /// A Trip Mix: "3.2 of 7 hours saved" instead of the album count.
+        var hoursText: String? = nil
 
         var fraction: Double { max(0, min(1, progress)) }
-        var countText: String { "\(done) of \(total) album\(total == 1 ? "" : "s")" }
+        var countText: String { hoursText ?? "\(done) of \(total) album\(total == 1 ? "" : "s")" }
         /// "1 of 3 albums · 240 MB left".
         var detailText: String {
             if phase == .noSpace, let short = spaceShortBy, short > 0 {

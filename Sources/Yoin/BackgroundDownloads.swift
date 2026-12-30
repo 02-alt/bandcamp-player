@@ -138,6 +138,8 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
         var sizes: [UUID: Int64] = [:]
         /// Covers, for the Live Activity thumbnail.
         var artwork: [UUID: URL] = [:]
+        /// Trip Mix albums' runtimes: the card and the Live Activity count hours saved.
+        var runtimes: [UUID: TimeInterval] = [:]
 
         init(albumIDs: [UUID], isTrip: Bool = false, sizes: [UUID: Int64] = [:], artwork: [UUID: URL] = [:]) {
             self.albumIDs = albumIDs; self.isTrip = isTrip; self.sizes = sizes; self.artwork = artwork
@@ -153,6 +155,7 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
             isTrip = try c.decodeIfPresent(Bool.self, forKey: .isTrip) ?? false
             sizes = try c.decodeIfPresent([UUID: Int64].self, forKey: .sizes) ?? [:]
             artwork = try c.decodeIfPresent([UUID: URL].self, forKey: .artwork) ?? [:]
+            runtimes = try c.decodeIfPresent([UUID: TimeInterval].self, forKey: .runtimes) ?? [:]
         }
     }
 
@@ -177,6 +180,8 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
         var estimateEnd: Date?
         /// Held for space: how much more the next album needs.
         var spaceShortBy: Int64?
+        /// A Trip Mix batch: "3.2 of 7 hours saved" (nil = count albums).
+        var hoursText: String?
 
         var fraction: Double { total > 0 ? min(1, Double(done) / Double(total)) : 0 }
         var activityState: DownloadActivityAttributes.ContentState {
@@ -184,7 +189,7 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
                   currentTitle: currentTitle, currentArtist: currentArtist,
                   bytesLeft: bytesLeft, progress: progress,
                   estimateStart: estimateStart, estimateEnd: estimateEnd,
-                  spaceShortBy: spaceShortBy)
+                  spaceShortBy: spaceShortBy, hoursText: hoursText)
         }
     }
 
@@ -259,13 +264,29 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
             start = now.addingTimeInterval(-secondsLeft * progress / max(0.001, 1 - progress))
         }
         let cur = rest.isEmpty ? nil : current
+        // Trip Mix: hours of music saved, of the batch's whole runtime.
+        var hoursText: String?
+        let timed = b.albumIDs.filter { b.runtimes[$0] != nil && (!failedSet.contains($0) || rest.contains($0)) }
+        if b.isTrip, !timed.isEmpty {
+            let all = timed.reduce(0) { $0 + (b.runtimes[$1] ?? 0) } / 3600
+            let saved = timed.filter { !rest.contains($0) }.reduce(0) { $0 + (b.runtimes[$1] ?? 0) } / 3600
+            hoursText = Self.hoursText(saved: saved, of: all)
+        }
         return BatchStatus(phase: phase, done: done, total: total, failed: failed, isTrip: b.isTrip,
                            remainingIDs: rest, currentID: cur?.id,
                            currentTitle: cur?.title, currentArtist: cur?.artist,
                            currentArtwork: cur.flatMap { b.artwork[$0.id] },
                            bytesLeft: bytesLeft, progress: progress,
                            estimateStart: start, estimateEnd: end,
-                           spaceShortBy: phase == .noSpace ? b.spaceShortBy : nil)
+                           spaceShortBy: phase == .noSpace ? b.spaceShortBy : nil,
+                           hoursText: hoursText)
+    }
+
+    /// "3.2 of 7 hours saved": the total rounds to a whole hour when it's within 15 minutes.
+    static func hoursText(saved: Double, of all: Double) -> String {
+        func f(_ h: Double) -> String { h.formatted(.number.precision(.fractionLength(0...1))) }
+        let total = abs(all - all.rounded()) <= 0.25 ? f(all.rounded()) : f(all)
+        return "\(f(saved)) of \(total) hours saved"
     }
 
     /// Push the current state to the card and the Live Activity again (e.g. Live Activities were
@@ -346,12 +367,12 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
 
     /// A session for everything the ledger still has on the network side, plus `added`.
     private static func session(adopting l: DownloadLedger, plus added: [BatchDownloadJob] = [],
-                                artwork: [UUID: URL] = [:]) -> BatchSession {
+                                artwork: [UUID: URL] = [:], runtimes: [UUID: TimeInterval] = [:]) -> BatchSession {
         let orphans = Array(l.running.sorted { $0.key < $1.key }.map(\.value)) + l.queued
         var seen = Set<UUID>()
         let jobs = (orphans + added).filter { seen.insert($0.id).inserted }
         var x = BatchSession(albumIDs: jobs.map(\.id), isTrip: jobs.contains(where: \.isTrip))
-        for j in jobs { x.sizes[j.id] = j.expectedBytes; x.artwork[j.id] = artwork[j.id] }
+        for j in jobs { x.sizes[j.id] = j.expectedBytes; x.artwork[j.id] = artwork[j.id]; x.runtimes[j.id] = runtimes[j.id] }
         return x
     }
 
@@ -526,7 +547,8 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
 
     /// Queue albums; returns the ones that weren't already queued.
     @discardableResult
-    func enqueue(_ jobs: [BatchDownloadJob], artwork: [UUID: URL] = [:]) -> [BatchDownloadJob] {
+    func enqueue(_ jobs: [BatchDownloadJob], artwork: [UUID: URL] = [:],
+                 runtimes: [UUID: TimeInterval] = [:]) -> [BatchDownloadJob] {
         let added = withLedger { $0.enqueue(jobs) }
         guard !added.isEmpty else { return added }
         let l = snapshot
@@ -540,12 +562,12 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
                 x.paused = false
                 x.blockedNoSpace = false
                 x.spaceShortBy = nil
-                for j in added { x.sizes[j.id] = j.expectedBytes; x.artwork[j.id] = artwork[j.id] }
+                for j in added { x.sizes[j.id] = j.expectedBytes; x.artwork[j.id] = artwork[j.id]; x.runtimes[j.id] = runtimes[j.id] }
                 b = x
             } else {
                 // A new batch — taking in anything still queued from before, so nothing waits
                 // invisibly ahead of it.
-                b = Self.session(adopting: l, plus: added, artwork: artwork)
+                b = Self.session(adopting: l, plus: added, artwork: artwork, runtimes: runtimes)
             }
         }
         log("enqueued \(added.count) album(s); batch has \(lock.withLock { batch?.albumIDs.count ?? 0 })")
