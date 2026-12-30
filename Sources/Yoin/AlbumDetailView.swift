@@ -824,7 +824,9 @@ struct AlbumDetailView: View {
         #if os(iOS)
         return AlbumTrackRow(number: number ?? i + 1, track: track, playing: playing,
                              isPlaying: player.isPlaying, duration: duration(of: track), p: p,
-                             shareURL: shareURL, menuItems: { trackMenuItems(i, track) }) {
+                             shareURL: shareURL,
+                             onShare: { ShareCardPresenter.present(.track(track, live), state: state, palette: basePalette) },
+                             menuItems: { trackMenuItems(i, track) }) {
             state.nowPlayingAlbumID = album.id; player.play(tracks, startAt: i)
         }
         #else
@@ -999,12 +1001,18 @@ struct AlbumDetailView: View {
             }
             Menu {
                 Button { creditsShown = true } label: { Label("Credits", systemImage: "person.2.fill") }
+                #if os(iOS)
+                Button { ShareCardPresenter.present(.album(live), state: state, palette: basePalette) } label: {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                }
+                #else
                 if let url = shareURL {
                     ShareLink(item: url, subject: Text(live.title),
                               message: Text("\(live.title) — \(live.artist)")) {
                         Label("Share", systemImage: "square.and.arrow.up")
                     }
                 }
+                #endif
                 Menu {
                     Button { state.createPlaylistAndAdd(live) } label: { Label("New playlist…", systemImage: "plus") }
                     ForEach(state.playlists.filter { $0.kind == .playlist }) { pl in
@@ -1246,7 +1254,11 @@ struct AlbumDetailView: View {
                                 }
                             }
                             .buttonStyle(.soft(press: Press.large))
+                            #if os(iOS)
+                            .albumContextMenu(state: state, player: player) { a }
+                            #else
                             .nativeContextMenu { albumMenuItems(for: a, state: state, player: player) }
+                            #endif
                         }
                     }
                     .padding(.vertical, Space.s3)   // room for the covers' shadows
@@ -1585,6 +1597,8 @@ struct AlbumTrackRow: View {
     let duration: TimeInterval?
     let p: Palette
     var shareURL: URL? = nil
+    /// Share the song's card (library albums); without it, Share sends `shareURL`.
+    var onShare: (() -> Void)? = nil
     let menuItems: () -> [AppMenuItem]
     let play: () -> Void
 
@@ -1644,7 +1658,10 @@ struct AlbumTrackRow: View {
                         Button(action: item.action) { Label(item.title, systemImage: item.systemImage) }
                     }
                 }
-                if let url = shareURL {
+                if let onShare {
+                    Divider()
+                    Button(action: onShare) { Label("Share", systemImage: "square.and.arrow.up") }
+                } else if let url = shareURL {
                     Divider()
                     ShareLink(item: url, subject: Text(track.title),
                               message: Text("\(track.title) — \(track.artist)")) {
