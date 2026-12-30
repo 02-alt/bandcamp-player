@@ -77,7 +77,7 @@ struct PlaylistsView: View {
             try? await Task.sleep(for: .milliseconds(900))
             if q == "intro" { state.tripMixIntroOpen = true }
             if q == "page" {
-                if !state.hasTripMix { state.createTripMix(.week) }
+                if !state.hasTripMix { state.createTripMix(hours: 7) }
                 state.tripMixOpen = true
             }
         }

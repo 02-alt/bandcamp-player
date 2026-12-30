@@ -1,9 +1,10 @@
 import SwiftUI
 import TipKit
 
-// Trip Mix on the Mac (v4 design, same rules as iPhone): a one-time tip on Playlists, "Add Trip
-// Mix" in the header + menu, a 3-step intro the first time, a small row once it exists, and its
-// page — length menu, download rings, Swap / Remove, Back? Clear X GB (`clearTrip`).
+// Trip Mix on the Mac (same rules as iPhone): a one-time tip on Playlists, "Add Trip Mix" in the
+// header + menu, a short intro sheet whose last step asks the hours with the Pile, a small row
+// once it exists, and its page — the compact Pile, download rings, Swap / Remove, Back? Clear.
+// Never clears on its own.
 
 // MARK: - Discovery
 
@@ -56,58 +57,47 @@ struct TripTipStyle: TipViewStyle {
     }
 }
 
-/// The + menu's entries on Playlists: the intro the first time, then the lengths straight away.
-/// Hidden while a Trip Mix exists.
+/// The + menu's entry on Playlists: opens the intro sheet (straight to the hours question once
+/// the intro was seen). Hidden while a Trip Mix exists.
 struct AddTripMixMenuItems: View {
     @EnvironmentObject private var state: AppState
 
     var body: some View {
         if !state.hasTripMix {
-            if state.tripMixIntroSeen {
-                Menu("Add Trip Mix", systemImage: "airplane") {
-                    ForEach(AppState.TripMixLength.allCases) { length in
-                        Button(length.title) {
-                            state.createTripMix(length)
-                            withAnimation(Motion.glide) { state.tripMixOpen = true }
-                        }
-                    }
-                }
-            } else {
-                Button("Add Trip Mix…", systemImage: "airplane") { state.tripMixIntroOpen = true }
-            }
+            Button("Add Trip Mix…", systemImage: "airplane") { state.tripMixIntroOpen = true }
         }
     }
 }
 
 // MARK: - Progress
 
+/// Where the mix is, in hours.
 struct TripMixSummary {
+    var hours: Int
     var total: Int
     var saved: Int
-    var length: AppState.TripMixLength
-    var ends: Date?
-    var isOver: Bool
+    var savedHours: Double
+    var totalHours: Double
 
-    var fraction: Double { total > 0 ? Double(saved) / Double(total) : 0 }
+    var fraction: Double { totalHours > 0 ? min(1, savedHours / totalHours) : 0 }
     var packing: Bool { saved < total }
 
+    /// "3.2 of 7 hours saved" / "Ready offline · 7 hours".
     var line: String {
-        if isOver { return "Trip's over · clear the space?" }
-        if total == 0 { return "\(length.phrase) · nothing to pack" }
-        if packing { return "\(length.phrase) · packing \(saved) of \(total)" }
-        if length == .always { return "Always ready · \(total) albums" }
-        if let ends { return "Ready offline · clears \(ends.formatted(.dateTime.month(.abbreviated).day()))" }
-        return "Ready offline"
+        if total == 0 { return "\(hours) hours · nothing to pack" }
+        if packing { return AppState.tripHoursText(saved: savedHours, of: totalHours) }
+        let h = abs(totalHours - totalHours.rounded()) <= 0.25 ? totalHours.rounded() : totalHours
+        return "Ready offline · \(h.formatted(.number.precision(.fractionLength(0...1)))) hours"
     }
 
     @MainActor init?(state: AppState) {
-        guard let length = state.tripMixLength else { return nil }
+        guard let hours = state.tripMixHours else { return nil }
         let mix = state.tripMixAlbums
-        self.length = length
+        self.hours = hours
         total = mix.count
         saved = mix.filter(\.isDownloaded).count
-        ends = length == .always ? nil : state.trip.ends
-        isOver = state.trip.isOver()
+        totalHours = mix.reduce(0) { $0 + state.tripRuntime($1) } / 3600
+        savedHours = mix.filter(\.isDownloaded).reduce(0) { $0 + state.tripRuntime($1) } / 3600
     }
 }
 
@@ -170,42 +160,172 @@ extension AppState {
     }
 }
 
+// MARK: - The Pile (the hours control)
+
+/// Sleeves of real covers stacked bottom-up, one per album in the pick; new ones drop onto the
+/// pile (Reduce Motion: they fade in place).
+struct TripPile: View {
+    let albums: [Album]
+    var side: CGFloat = 118
+    var step: CGFloat = 7
+    var maxShown = 16
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let shown = Array(albums.prefix(maxShown))
+        ZStack(alignment: .bottom) {
+            ForEach(Array(shown.enumerated()), id: \.element.id) { i, album in
+                AlbumArt(album: album, corner: side * 0.08)
+                    .frame(width: side, height: side)
+                    .shadow(color: .black.opacity(0.35), radius: 6, y: 4)
+                    .rotationEffect(.degrees(Double((i * 53) % 7 - 3) * 0.8))
+                    .offset(x: CGFloat((i * 37) % 9 - 4), y: -CGFloat(i) * step)
+                    .zIndex(Double(i))
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .frame(height: side + CGFloat(maxShown - 1) * step, alignment: .bottom)
+        .frame(maxWidth: .infinity)
+        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.38, dampingFraction: 0.72),
+                   value: shown.map(\.id))
+        .accessibilityHidden(true)
+    }
+}
+
+/// How much music: drag the glass bar (or use ← →) and the pile grows. One adjustable element
+/// for VoiceOver. `preview(hours)` is the pick at that size.
+struct TripPileControl: View {
+    @Binding var hours: Int
+    let preview: (Int) -> [Album]
+    var compact = false
+    /// Called when a change settles (drag ends, a key, VoiceOver adjust).
+    var onCommit: (Int) -> Void = { _ in }
+    @EnvironmentObject private var state: AppState
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        let pick = preview(hours)
+        VStack(alignment: compact ? .leading : .center, spacing: compact ? Space.s3 : Space.s4) {
+            if !compact {
+                TripPile(albums: pick)
+            }
+            bar
+            Text(state.tripMixLine(pick))
+                .font(.uiBody.weight(.medium).monospacedDigit())
+                .foregroundStyle(p.muted)
+                .contentTransition(.numericText())
+                .animation(.snappy, value: pick.count)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Hours of music")
+        .accessibilityValue("\(hours) hours, \(pick.count) albums")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: step(+1)
+            case .decrement: step(-1)
+            @unknown default: break
+            }
+        }
+    }
+
+    private func set(_ h: Int) {
+        hours = min(AppState.tripMixHourRange.upperBound, max(AppState.tripMixHourRange.lowerBound, h))
+    }
+    private func step(_ d: Int) {
+        withAnimation(.snappy) { set(hours + d) }
+        onCommit(hours)
+    }
+
+    private var bar: some View {
+        let height: CGFloat = compact ? 40 : 50
+        let range = AppState.tripMixHourRange
+        let frac = Double(hours) / Double(range.upperBound)
+        return GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(p.text.opacity(0.92))
+                    .frame(width: max(height, geo.size.width * frac))
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Spacer()
+                    Text("\(hours)")
+                        .font(.system(size: compact ? 20 : 26, weight: .bold).monospacedDigit())
+                        .contentTransition(.numericText(value: Double(hours)))
+                    Text(hours == 1 ? "hour" : "hours").font(.uiTitle3.weight(.semibold))
+                }
+                .foregroundStyle(frac > 0.72 ? p.accentInk : p.text)
+                .padding(.horizontal, Space.s4)
+            }
+            .frame(height: height)
+            .glass(in: Capsule())
+            .contentShape(Capsule())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { v in
+                        let f = max(0, min(1, v.location.x / max(1, geo.size.width)))
+                        let h = Int((f * Double(range.upperBound)).rounded())
+                        withAnimation(.snappy) { set(h) }
+                    }
+                    .onEnded { _ in onCommit(hours) }
+            )
+        }
+        .frame(height: height)
+        .focusable()
+        .onKeyPress(.rightArrow) { step(+1); return .handled }
+        .onKeyPress(.upArrow) { step(+1); return .handled }
+        .onKeyPress(.leftArrow) { step(-1); return .handled }
+        .onKeyPress(.downArrow) { step(-1); return .handled }
+    }
+}
+
 // MARK: - The row on Playlists
 
 struct TripMixRow: View {
     @EnvironmentObject private var state: AppState
     @Environment(\.palette) private var p
     @State private var confirmRemove = false
+    @State private var confirmClear = false
+    @State private var bytes: Int64 = 0
+    /// Checked off the render path (it reads the listening history).
+    @State private var reminderDue = false
 
     var body: some View {
         if let summary = TripMixSummary(state: state) {
-            Button { withAnimation(Motion.glide) { state.tripMixOpen = true } } label: {
-                HStack(spacing: Space.s3) {
-                    Image(systemName: "airplane")
-                        .font(.uiBody.weight(.semibold)).foregroundStyle(p.text)
-                        .frame(width: 34, height: 34)
-                        .glass(in: Circle())
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Trip Mix").font(.uiTitle3.weight(.semibold)).foregroundStyle(p.text)
-                        Text(summary.line).font(.uiBody).foregroundStyle(p.muted)
+            VStack(spacing: 0) {
+                Button { withAnimation(Motion.glide) { state.tripMixOpen = true } } label: {
+                    HStack(spacing: Space.s3) {
+                        TripPile(albums: state.tripMixAlbums, side: 30, step: 3, maxShown: 4)
+                            .frame(width: 40)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Trip Mix").font(.uiTitle3.weight(.semibold)).foregroundStyle(p.text)
+                            Text(summary.line).font(.uiBody.monospacedDigit()).foregroundStyle(p.muted)
+                        }
+                        Spacer(minLength: Space.s2)
+                        if summary.total > 0 {
+                            TripRing(phase: summary.packing ? .progress(summary.fraction) : .saved, size: 20)
+                        }
+                        Image(systemName: "chevron.right").font(.uiCallout.weight(.bold)).foregroundStyle(p.muted2)
                     }
-                    Spacer(minLength: Space.s2)
-                    if summary.total > 0 {
-                        TripRing(phase: summary.packing ? .progress(summary.fraction) : .saved, size: 20)
-                    }
-                    Image(systemName: "chevron.right").font(.uiCallout.weight(.bold)).foregroundStyle(p.muted2)
+                    .padding(.horizontal, Space.s4)
+                    .padding(.vertical, Space.s3)
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, Space.s4)
-                .padding(.vertical, Space.s3)
-                .frame(maxWidth: 560, alignment: .leading)
-                .contentShape(Rectangle())
+                .buttonStyle(.soft(hover: 1.0, press: Press.small, brighten: 0.04))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Trip Mix, \(summary.line)")
+                .accessibilityAddTraits(.isButton)
+
+                if reminderDue {
+                    TripMixReminder(bytes: bytes, clear: { confirmClear = true },
+                                    keep: { state.snoozeTripMixReminder(); withAnimation { reminderDue = false } })
+                        .padding([.horizontal, .bottom], Space.s4)
+                }
             }
-            .buttonStyle(.soft(hover: 1.0, press: Press.small, brighten: 0.04))
+            .frame(maxWidth: 560, alignment: .leading)
             .glass(radius: 18)
             .frame(maxWidth: 560, alignment: .leading)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Trip Mix, \(summary.line)")
-            .accessibilityAddTraits(.isButton)
+            .task(id: summary.saved) {
+                bytes = state.tripMixBytes()
+                reminderDue = state.tripMixReminderDue()
+            }
             .contextMenu {
                 Button("Open Trip Mix") { withAnimation(Motion.glide) { state.tripMixOpen = true } }
                 Divider()
@@ -217,11 +337,38 @@ struct TripMixRow: View {
             } message: {
                 Text("Clears what Cabin saved for the trip. Albums you downloaded yourself stay.")
             }
+            .confirmationDialog(bytes > 0 ? "Clear \(TripMixPage.size(bytes))?" : "Clear Trip Mix?", isPresented: $confirmClear) {
+                Button(bytes > 0 ? "Clear \(TripMixPage.size(bytes))" : "Clear", role: .destructive) { state.clearTripMix() }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Clears what Cabin saved for the trip. Albums you downloaded yourself stay.")
+            }
         }
     }
 }
 
-// MARK: - The 3-step intro
+/// "Back from the trip? Clear 3.9 GB · Keep" — the gentle reminder (row and page).
+struct TripMixReminder: View {
+    let bytes: Int64
+    let clear: () -> Void
+    let keep: () -> Void
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        HStack(spacing: Space.s3) {
+            Text("Back from the trip?").font(.uiTitle3.weight(.semibold)).foregroundStyle(p.text)
+            Spacer(minLength: Space.s3)
+            Button("Keep", action: keep)
+                .modifier(GlassButton())
+                .help("Hides this reminder for two weeks")
+            Button(bytes > 0 ? "Clear \(TripMixPage.size(bytes))" : "Clear", action: clear)
+                .modifier(GlassButton(prominent: true))
+        }
+        .controlSize(.large)
+    }
+}
+
+// MARK: - The intro (a sheet sized to its content; first Add Trip Mix)
 
 struct TripMixIntro: View {
     @EnvironmentObject private var state: AppState
@@ -229,125 +376,134 @@ struct TripMixIntro: View {
     @Environment(\.palette) private var p
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var page = 0
+    @State private var hours = 7
+    @State private var picks: [Int: [Album]] = [:]
     @State private var loved: [Album] = []
     @State private var fresh: [Album] = []
 
-    private let steps = [
-        ("Music for the road", "A Trip Mix is a playlist Cabin saves offline, for flights, trains and dead zones."),
-        ("Cabin picks for you", "Mostly what you love, plus a few albums you haven't played. Swap any you don't want."),
-        ("Tidies up after", "When the trip's over, Cabin asks before clearing the space. Choose how long next."),
-    ]
-
     var body: some View {
         VStack(spacing: Space.s5) {
-            HStack {
-                Spacer()
-                if page < 2 {
-                    Button("Skip") { withAnimation(reduceMotion ? nil : .smooth) { page = 2 } }
-                        .buttonStyle(.plain).foregroundStyle(p.muted)
-                }
-            }
             Group {
                 switch page {
-                case 0: fanArt
-                case 1: picksArt
-                default: tidyArt
+                case 0:
+                    step(title: "Music for the trip",
+                         text: "A playlist Cabin saves offline, for flights, trains and dead zones.") { fanArt }
+                case 1:
+                    step(title: "Picked from your shelves",
+                         text: "Mostly what you love, plus a few you haven't heard. Swap any.") { picksArt }
+                default:
+                    question
                 }
             }
-            .frame(height: 220)
-            .transition(.opacity)
             .id(page)
+            .transition(reduceMotion ? .opacity : .asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity),
+                                                              removal: .move(edge: .leading).combined(with: .opacity)))
 
-            VStack(spacing: Space.s2) {
-                Text(steps[page].0).font(.system(size: 24, weight: .bold)).foregroundStyle(p.text)
-                Text(steps[page].1).font(.uiTitle3).foregroundStyle(p.muted)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: 380)
-            }
-            .accessibilityElement(children: .combine)
-
-            HStack(spacing: 6) {
-                ForEach(0..<3) { i in
-                    Capsule().fill(i == page ? p.text : p.muted2)
-                        .frame(width: i == page ? 18 : 6, height: 6)
+            if page < 2 {
+                HStack(spacing: 6) {
+                    ForEach(0..<3) { i in
+                        Circle().fill(i == page ? p.text : p.text.opacity(0.3)).frame(width: 6, height: 6)
+                    }
                 }
+                .accessibilityElement()
+                .accessibilityLabel("Step \(page + 1) of 3")
             }
-            .accessibilityElement()
-            .accessibilityLabel("Step \(page + 1) of 3")
 
             HStack(spacing: Space.s3) {
                 Button("Not Now") { dismiss() }
                     .modifier(GlassButton())
                     .keyboardShortcut(.cancelAction)
-                if page < 2 {
-                    Button("Continue") { withAnimation(reduceMotion ? nil : .smooth) { page += 1 } }
-                        .modifier(GlassButton(prominent: true))
-                        .keyboardShortcut(.defaultAction)
-                } else {
-                    Menu("Choose Length") {
-                        ForEach(AppState.TripMixLength.allCases) { length in
-                            Button(length.title) {
-                                state.createTripMix(length)
-                                dismiss()
-                                withAnimation(Motion.glide) { state.tripMixOpen = true }
-                            }
-                        }
+                Button(page < 2 ? "Continue" : "Make Trip Mix") {
+                    if page < 2 { withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .smooth) { page += 1 } }
+                    else {
+                        state.createTripMix(hours: hours)
+                        dismiss()
+                        withAnimation(Motion.glide) { state.tripMixOpen = true }
                     }
-                    .menuStyle(.button)
-                    .modifier(GlassButton(prominent: true))
-                    .fixedSize()
                 }
+                .modifier(GlassButton(prominent: true))
+                .keyboardShortcut(.defaultAction)
             }
             .controlSize(.large)
         }
         .padding(Space.s6)
-        .frame(width: 520)
+        .frame(width: 460)
+        .clipped()
         .onAppear {
+            let env = ProcessInfo.processInfo.environment
+            if state.tripMixIntroSeen { page = 2 }
             state.tripMixIntroSeen = true
-            let picks = state.tripPrepCandidates(count: 16)
+            let candidates = state.tripMixCandidates()
+            var table: [Int: [Album]] = [:]
+            for h in AppState.tripMixHourRange { table[h] = state.tripMixFill(candidates, seconds: TimeInterval(h) * 3600) }
+            picks = table
             let plays = state.albumPlayCounts()
-            loved = Array(picks.filter { (plays[$0.id] ?? 0) > 0 }.prefix(4))
-            fresh = Array(picks.filter { (plays[$0.id] ?? 0) == 0 }.prefix(4))
+            loved = Array(candidates.filter { (plays[$0.id] ?? 0) > 0 }.prefix(4))
+            fresh = Array(candidates.filter { (plays[$0.id] ?? 0) == 0 }.prefix(4))
             if loved.isEmpty { loved = Array(state.albums.prefix(4)) }
             if fresh.isEmpty { fresh = Array(state.albums.dropFirst(4).prefix(4)) }
-            if let s = ProcessInfo.processInfo.environment["CABIN_TRIPMIX_STEP"], let n = Int(s) { page = max(0, min(2, n)) }
+            // QA: CABIN_TRIPMIX_STEP=0…2 picks the step, CABIN_TRIPMIX_HOURS the Pile's hours.
+            if let s = env["CABIN_TRIPMIX_STEP"], let n = Int(s) { page = max(0, min(2, n)) }
+            if let s = env["CABIN_TRIPMIX_HOURS"], let n = Int(s) { hours = n }
+        }
+    }
+
+    private func step<Art: View>(title: String, text: String, @ViewBuilder art: () -> Art) -> some View {
+        VStack(spacing: Space.s5) {
+            art()
+            VStack(spacing: Space.s2) {
+                Text(title).font(.system(size: 24, weight: .bold)).foregroundStyle(p.text)
+                Text(text).font(.uiTitle3).foregroundStyle(p.muted)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 360)
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private var question: some View {
+        VStack(spacing: Space.s4) {
+            TripPileControl(hours: $hours, preview: { picks[$0] ?? [] })
+            VStack(spacing: Space.s2) {
+                Text("How much music?").font(.system(size: 24, weight: .bold)).foregroundStyle(p.text)
+                Text("A 7-hour flight? Pick 7 hours. Cabin keeps it until you clear it.")
+                    .font(.uiTitle3).foregroundStyle(p.muted)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 360)
+            }
+            .accessibilityElement(children: .combine)
         }
     }
 
     private var fanArt: some View {
         let covers = Array((loved + fresh).prefix(7))
-        // Badge above, then the fan filling the art area (46 + 12 + 160 = the 220 pt slot), so the
-        // covers sit one standard gap above the title.
-        return VStack(spacing: Space.s3) {
-            Image(systemName: "airplane").font(.uiTitle2.weight(.semibold)).foregroundStyle(p.text)
-                .frame(width: 46, height: 46).glass(in: Circle())
-            ZStack {
-                ForEach(Array(covers.enumerated()), id: \.element.id) { i, a in
-                    let off = Double(i) - Double(covers.count - 1) / 2
-                    AlbumArt(album: a, corner: 12)
-                        .frame(width: 160, height: 160)
-                        .tileShadow()
-                        .offset(x: off * 50)
-                        .zIndex(-abs(off))
-                        .scaleEffect(1 - abs(off) * 0.06)
-                }
+        return ZStack {
+            ForEach(Array(covers.enumerated()), id: \.element.id) { i, a in
+                let off = Double(i) - Double(covers.count - 1) / 2
+                AlbumArt(album: a, corner: 12)
+                    .frame(width: 150, height: 150)
+                    .tileShadow()
+                    .offset(x: off * 44)
+                    .zIndex(-abs(off))
+                    .scaleEffect(1 - abs(off) * 0.06)
             }
-            .frame(height: 160)
         }
+        .frame(height: 160)
         .accessibilityHidden(true)
     }
 
     private var picksArt: some View {
         HStack(alignment: .top, spacing: Space.s6) {
-            mosaic(loved, title: "You love", detail: "most-played & recent", filled: true)
-            mosaic(fresh, title: "New to you", detail: "never played yet", filled: false)
+            mosaic(loved, title: "You love", detail: "most played, recent")
+            mosaic(fresh, title: "New to you", detail: "never played yet")
         }
         .accessibilityHidden(true)
     }
 
-    private func mosaic(_ albums: [Album], title: String, detail: String, filled: Bool) -> some View {
-        VStack(spacing: Space.s2) {
+    private func mosaic(_ albums: [Album], title: String, detail: String) -> some View {
+        VStack(spacing: Space.s1) {
             let side: CGFloat = 130
             let cols = [GridItem(.fixed(side / 2), spacing: 0), GridItem(.fixed(side / 2), spacing: 0)]
             LazyVGrid(columns: cols, spacing: 0) {
@@ -356,40 +512,10 @@ struct TripMixIntro: View {
             .frame(width: side, height: side)
             .background(p.glassFill)
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            HStack(spacing: 5) {
-                Image(systemName: filled ? "circle.fill" : "circle").font(.system(size: 6))
-                Text(title).font(.uiBody.weight(.semibold))
-            }
-            .foregroundStyle(p.text)
+            .padding(.bottom, Space.s1)
+            Text(title).font(.uiBody.weight(.semibold)).foregroundStyle(p.text)
             Text(detail).font(.uiCallout).foregroundStyle(p.muted)
         }
-    }
-
-    private var tidyArt: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Image(systemName: "calendar").frame(width: 20)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("For a week").font(.uiTitle3.weight(.semibold))
-                    Text("Clears \(Date().addingTimeInterval(7 * 86_400).formatted(.dateTime.month(.abbreviated).day()))")
-                        .font(.uiBody).foregroundStyle(p.muted)
-                }
-            }
-            .padding(Space.s4)
-            Divider().padding(.horizontal, Space.s4)
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Image(systemName: "trash").frame(width: 20)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Frees the space").font(.uiTitle3.weight(.semibold))
-                    Text("Your own downloads stay").font(.uiBody).foregroundStyle(p.muted)
-                }
-            }
-            .padding(Space.s4)
-        }
-        .foregroundStyle(p.text)
-        .frame(width: 300, alignment: .leading)
-        .glass(radius: 18)
-        .accessibilityHidden(true)
     }
 }
 
@@ -403,6 +529,9 @@ struct TripMixPage: View {
     @State private var plays: [UUID: Int] = [:]
     @State private var hovered: UUID?
     @State private var confirmClear = false
+    @State private var draftHours = 7
+    @State private var topUp: [Album] = []
+    @State private var reminderDue = false
 
     var body: some View {
         let mix = state.tripMixAlbums
@@ -410,7 +539,12 @@ struct TripMixPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Space.s6) {
                 header(mix, summary: summary)
-                if summary?.isOver == true { welcomeBack }
+                if reminderDue {
+                    TripMixReminder(bytes: bytes, clear: { confirmClear = true },
+                                    keep: { state.snoozeTripMixReminder(); withAnimation { reminderDue = false } })
+                        .padding(Space.s4)
+                        .glass(radius: 18)
+                }
                 VStack(alignment: .leading, spacing: Space.s2) {
                     HStack(alignment: .firstTextBaseline) {
                         Text("Albums").font(.uiTitle2.weight(.bold)).foregroundStyle(p.text)
@@ -435,70 +569,51 @@ struct TripMixPage: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollIndicators(.never)
+        .onAppear {
+            draftHours = state.tripMixHours ?? 7
+            topUp = state.tripMixCandidates(excluding: Set(state.tripMixOrder))
+        }
+        .onChange(of: state.tripMixHours) { _, h in if let h { draftHours = h } }
         .task(id: mix.filter(\.isDownloaded).map(\.id)) {
             plays = state.albumPlayCounts()
             bytes = state.tripMixBytes()
+            reminderDue = state.tripMixReminderDue()
         }
-        .confirmationDialog(bytes > 0 ? "Clear \(size(bytes))?" : "Clear Trip Mix?", isPresented: $confirmClear) {
-            Button(bytes > 0 ? "Clear \(size(bytes))" : "Clear", role: .destructive) { state.clearTripMix() }
+        .confirmationDialog(bytes > 0 ? "Clear \(Self.size(bytes))?" : "Clear Trip Mix?", isPresented: $confirmClear) {
+            Button(bytes > 0 ? "Clear \(Self.size(bytes))" : "Clear", role: .destructive) { state.clearTripMix() }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Clears what Cabin saved for the trip. Albums you downloaded yourself stay. Next time, Cabin picks fresh.")
         }
     }
 
-    private func size(_ b: Int64) -> String { ByteCountFormatter.string(fromByteCount: b, countStyle: .file) }
+    static func size(_ b: Int64) -> String { ByteCountFormatter.string(fromByteCount: b, countStyle: .file) }
 
-    /// The album-page header: mosaic + airplane badge on the left; title, facts, length menu,
-    /// Play / Shuffle and ••• on the right.
+    /// The album-page header: the mix's pile on the left; the line, title, the compact Pile
+    /// (drag or ← → to top up or trim), Play / Shuffle and ••• on the right.
     private func header(_ mix: [Album], summary: TripMixSummary?) -> some View {
-        HStack(alignment: .bottom, spacing: Space.s5) {
-            ZStack(alignment: .bottomTrailing) {
-                let side: CGFloat = 200
-                let cols = [GridItem(.fixed(side / 2), spacing: 0), GridItem(.fixed(side / 2), spacing: 0)]
-                Group {
-                    if mix.count >= 4 {
-                        LazyVGrid(columns: cols, spacing: 0) {
-                            ForEach(mix.prefix(4)) { AlbumArt(album: $0, corner: 0).frame(width: side / 2, height: side / 2) }
-                        }
-                    } else if let first = mix.first {
-                        AlbumArt(album: first, corner: 0)
-                    } else {
-                        Image(systemName: "airplane").font(.system(size: 50, weight: .semibold)).foregroundStyle(p.muted2)
-                    }
-                }
-                .frame(width: side, height: side)
-                .background(p.glassFill)
-                .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
-                .heroShadow()
-                Image(systemName: "airplane").font(.uiBody.weight(.semibold)).foregroundStyle(p.text)
-                    .frame(width: 30, height: 30).glass(in: Circle()).padding(8)
-            }
-            .accessibilityHidden(true)
+        let preview: (Int) -> [Album] = { h in h == state.tripMixHours ? mix : state.tripMixPreview(hours: h, candidates: topUp) }
+        return HStack(alignment: .bottom, spacing: Space.s6) {
+            TripPile(albums: preview(draftHours), side: 150, step: 5, maxShown: 12)
+                .frame(width: 190)
 
             VStack(alignment: .leading, spacing: Space.s3) {
                 Text(summary?.line ?? "Trip Mix").font(.uiBody.weight(.semibold)).foregroundStyle(p.muted)
+                    .contentTransition(.numericText())
                 Text("Trip Mix").font(.system(size: 34, weight: .bold)).foregroundStyle(p.text)
-                Text(facts(mix)).font(.uiTitle3).foregroundStyle(p.muted)
+                TripPileControl(hours: $draftHours, preview: preview, compact: true,
+                                onCommit: { h in
+                                    state.setTripMixHours(h)
+                                    topUp = state.tripMixCandidates(excluding: Set(state.tripMixOrder))
+                                })
+                    .frame(maxWidth: 420)
                 HStack(spacing: Space.s3) {
                     Button { play(mix, shuffled: false) } label: { Label("Play", systemImage: "play.fill").frame(minWidth: 90) }
                         .modifier(GlassButton(prominent: true))
                     Button { play(mix, shuffled: true) } label: { Label("Shuffle", systemImage: "shuffle") }
                         .modifier(GlassButton())
-                    if let length = state.tripMixLength {
-                        Menu {
-                            Picker("Length", selection: Binding(get: { length }, set: { state.setTripMixLength($0) })) {
-                                ForEach(AppState.TripMixLength.allCases) { Text($0.title).tag($0) }
-                            }
-                            .pickerStyle(.inline)
-                        } label: { Label(length.title, systemImage: "calendar") }
-                        .menuStyle(.button)
-                        .modifier(GlassButton())
-                        .fixedSize()
-                        .accessibilityLabel("Length, \(length.title)")
-                    }
                     Menu {
-                        Button(bytes > 0 ? "Back? Clear \(size(bytes))…" : "Back? Clear Trip Mix…", systemImage: "trash") { confirmClear = true }
+                        Button(bytes > 0 ? "Back? Clear \(Self.size(bytes))…" : "Back? Clear Trip Mix…", systemImage: "trash") { confirmClear = true }
                         Divider()
                         Button("Remove Trip Mix…", systemImage: "xmark.circle", role: .destructive) { confirmClear = true }
                     } label: {
@@ -512,18 +627,10 @@ struct TripMixPage: View {
                     .accessibilityLabel("More actions")
                 }
                 .controlSize(.large)
-                .disabled(mix.isEmpty && state.tripMixLength == nil)
+                .disabled(mix.isEmpty)
             }
             Spacer(minLength: 0)
         }
-    }
-
-    private func facts(_ mix: [Album]) -> String {
-        var parts = ["Cabin's pick", "\(mix.count) album\(mix.count == 1 ? "" : "s")"]
-        let tracks = mix.reduce(0) { $0 + state.estimatedTrackCount($1) }
-        if tracks > 0 { parts.append("\(tracks) songs") }
-        if bytes > 0 { parts.append(size(bytes)) }
-        return parts.joined(separator: " · ")
     }
 
     private func play(_ mix: [Album], shuffled: Bool) {
@@ -565,28 +672,5 @@ struct TripMixPage: View {
         .accessibilityElement(children: .combine)
         .accessibilityAction(named: "Swap") { state.swapTripMixAlbum(album.id) }
         .accessibilityAction(named: "Remove") { state.removeTripMixAlbum(album.id) }
-    }
-
-    private var welcomeBack: some View {
-        HStack(alignment: .center, spacing: Space.s4) {
-            Image(systemName: "airplane").font(.uiTitle2.weight(.semibold)).foregroundStyle(p.text)
-                .frame(width: 44, height: 44).glass(in: Circle())
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Welcome back").font(.uiTitle2.weight(.semibold)).foregroundStyle(p.text)
-                Text("\(bytes > 0 ? "Clearing frees \(size(bytes)). " : "")Albums you downloaded yourself stay. Next time, Cabin picks fresh.")
-                    .font(.uiBody).foregroundStyle(p.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: Space.s3)
-            Button(state.tripMixLength == .weekend ? "Keep Another Weekend" : state.tripMixLength == .twoWeeks ? "Keep 2 More Weeks" : "Keep Another Week") {
-                state.extendTripMix()
-            }
-            .modifier(GlassButton())
-            Button { state.clearTripMix() } label: { Label(bytes > 0 ? "Clear \(size(bytes))" : "Clear", systemImage: "trash") }
-                .modifier(GlassButton(prominent: true))
-        }
-        .controlSize(.large)
-        .padding(Space.s4)
-        .glass(radius: 18)
     }
 }

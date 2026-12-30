@@ -3811,69 +3811,62 @@ final class AppState: ObservableObject {
         return n
     }
 
-    // MARK: Trip Mix — a smart playlist that downloads itself, then clears itself
+    // MARK: Trip Mix — a smart playlist that downloads itself, sized in hours of music
 
-    /// How long a Trip Mix lasts, and roughly how many albums Cabin packs for it (as on iPhone).
-    enum TripMixLength: String, CaseIterable, Identifiable, Codable {
-        case weekend, week, twoWeeks, always
-        var id: String { rawValue }
-        var title: String {
-            switch self {
-            case .weekend: "For a Weekend"
-            case .week: "For a Week"
-            case .twoWeeks: "For 2 Weeks"
-            case .always: "Always"
-            }
-        }
-        var phrase: String {
-            switch self {
-            case .weekend: "For a weekend"
-            case .week: "For a week"
-            case .twoWeeks: "For 2 weeks"
-            case .always: "Always"
-            }
-        }
-        var albumCount: Int {
-            switch self {
-            case .weekend: 10
-            case .week: 24
-            case .twoWeeks: 40
-            case .always: 24
-            }
-        }
-        var duration: TimeInterval? {
-            switch self {
-            case .weekend: 3 * 86_400
-            case .week: 7 * 86_400
-            case .twoWeeks: 14 * 86_400
-            case .always: nil
-            }
-        }
-        var ends: Date { duration.map { Date().addingTimeInterval($0) } ?? .distantFuture }
-    }
+    /// Hours a Trip Mix can hold (the Pile control's range).
+    static let tripMixHourRange = 1...24
+    /// Fill rules (as on iPhone): whole albums up to this far over the target…
+    static let tripMixOvershoot: TimeInterval = 15 * 60
+    /// …skipping an album that would go further over than this.
+    static let tripMixSkipOver: TimeInterval = 30 * 60
+    /// One song's runtime when an album's tracklist isn't cached (library average).
+    static let tripMixSongSeconds: TimeInterval = 224
+    /// The gentle "Back from the trip?" reminder (never an automatic clear). Not confirmed by the
+    /// user yet: keep them here, easy to change.
+    static let tripMixRemindAfterLastPlay: TimeInterval = 3 * 86_400
+    static let tripMixRemindAfterCreated: TimeInterval = 14 * 86_400
+    static let tripMixSnooze: TimeInterval = 14 * 86_400
 
-    private static let tripMixLengthKey = "cabin.tripMix.length"
+    private static let tripMixHoursKey = "cabin.tripMix.hours"
+    private static let tripMixLegacyLengthKey = "cabin.tripMix.length"
     private static let tripMixOrderKey = "cabin.tripMix.order"
     private static let tripMixIntroKey = "cabin.tripMix.introSeen"
+    private static let tripMixCreatedKey = "cabin.tripMix.created"
+    private static let tripMixSnoozeKey = "cabin.tripMix.snoozedUntil"
 
-    /// The Trip Mix's length; nil = no Trip Mix (it exists only after someone adds it).
-    @Published private(set) var tripMixLength: TripMixLength? =
-        UserDefaults.standard.string(forKey: AppState.tripMixLengthKey).flatMap(TripMixLength.init(rawValue:))
+    /// The Trip Mix's size in hours; nil = no Trip Mix. Old lengths carry over: Weekend 6,
+    /// Week 12, 2 Weeks 20, Always 12.
+    @Published private(set) var tripMixHours: Int? = AppState.loadTripMixHours()
     /// The mix's albums in Cabin's order.
     @Published private(set) var tripMixOrder: [UUID] =
         (UserDefaults.standard.stringArray(forKey: AppState.tripMixOrderKey) ?? []).compactMap(UUID.init(uuidString:))
+
+    private static func loadTripMixHours() -> Int? {
+        let d = UserDefaults.standard
+        if d.object(forKey: tripMixHoursKey) != nil { return d.integer(forKey: tripMixHoursKey) }
+        guard let legacy = d.string(forKey: tripMixLegacyLengthKey) else { return nil }
+        let hours = ["weekend": 6, "week": 12, "twoWeeks": 20, "always": 12][legacy] ?? 12
+        d.set(hours, forKey: tripMixHoursKey)
+        d.removeObject(forKey: tripMixLegacyLengthKey)
+        if d.object(forKey: tripMixCreatedKey) == nil { d.set(Date(), forKey: tripMixCreatedKey) }
+        return hours
+    }
 
     var tripMixIntroSeen: Bool {
         get { UserDefaults.standard.bool(forKey: Self.tripMixIntroKey) }
         set { UserDefaults.standard.set(newValue, forKey: Self.tripMixIntroKey); objectWillChange.send() }
     }
-    var hasTripMix: Bool { tripMixLength != nil }
+    var hasTripMix: Bool { tripMixHours != nil }
 
-    private func saveTripMix(length: TripMixLength?, order: [UUID]) {
-        tripMixLength = length
+    private func saveTripMix(hours: Int?, order: [UUID]) {
+        tripMixHours = hours
         tripMixOrder = order
         let d = UserDefaults.standard
-        if let length { d.set(length.rawValue, forKey: Self.tripMixLengthKey) } else { d.removeObject(forKey: Self.tripMixLengthKey) }
+        if let hours { d.set(hours, forKey: Self.tripMixHoursKey) } else {
+            d.removeObject(forKey: Self.tripMixHoursKey)
+            d.removeObject(forKey: Self.tripMixCreatedKey)
+            d.removeObject(forKey: Self.tripMixSnoozeKey)
+        }
         if order.isEmpty { d.removeObject(forKey: Self.tripMixOrderKey) } else { d.set(order.map(\.uuidString), forKey: Self.tripMixOrderKey) }
     }
 
@@ -3887,21 +3880,86 @@ final class AppState: ObservableObject {
         return plays
     }
 
-    /// Add the Trip Mix: Cabin's picks join the trip and download one at a time.
-    func createTripMix(_ length: TripMixLength) {
-        let picks = tripPrepCandidates(count: length.albumCount)
+    /// An album's runtime: its cached tracklist, else its track count × the average song.
+    func tripRuntime(_ album: Album) -> TimeInterval {
+        if let tracks = TracklistCache.shared.displayTracks(for: album) {
+            let total = tracks.reduce(0) { $0 + ($1.duration ?? 0) }
+            if total > 0 { return total }
+        }
+        return Double(estimatedTrackCount(album)) * Self.tripMixSongSeconds
+    }
+
+    /// Whole albums from `pool`, in order, until their runtime reaches `seconds` (≤15 min over;
+    /// an album >30 min over is skipped; one in between only if it lands closer than stopping).
+    func tripMixFill(_ pool: [Album], seconds: TimeInterval) -> [Album] {
+        var out: [Album] = []
+        var total: TimeInterval = 0
+        for a in pool {
+            if total >= seconds - 5 * 60 { break }
+            let rt = tripRuntime(a)
+            let after = total + rt
+            if after <= seconds + Self.tripMixOvershoot {
+                out.append(a); total = after
+            } else if after <= seconds + Self.tripMixSkipOver, after - seconds < seconds - total {
+                out.append(a); total = after
+                break
+            }
+        }
+        return out
+    }
+
+    /// Cabin's candidate order for a new or topped-up mix (mostly loved, a few new).
+    func tripMixCandidates(excluding excluded: Set<UUID> = []) -> [Album] {
+        tripPrepCandidates(count: 120 + excluded.count).filter { !excluded.contains($0.id) }
+    }
+
+    /// What the mix would hold at `hours`: trimmed from the end, or topped up from `candidates`.
+    func tripMixPreview(hours: Int, candidates: [Album]) -> [Album] {
+        let target = TimeInterval(hours) * 3600
+        var mix = tripMixAlbums
+        var total = mix.reduce(0) { $0 + tripRuntime($1) }
+        if total > target {
+            while let last = mix.last, total - tripRuntime(last) >= target - Self.tripMixOvershoot, mix.count > 1 {
+                total -= tripRuntime(last); mix.removeLast()
+            }
+            return mix
+        }
+        let taken = Set(mix.map(\.id))
+        return mix + tripMixFill(candidates.filter { !taken.contains($0.id) }, seconds: target - total)
+    }
+
+    /// "12 albums · 112 songs · 3.9 GB" for a pick.
+    func tripMixLine(_ albums: [Album]) -> String {
+        let songs = albums.reduce(0) { $0 + estimatedTrackCount($1) }
+        let bytes = albums.reduce(Int64(0)) { $0 + estimatedSizeBytes($1) }
+        let gb = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        return "\(albums.count) album\(albums.count == 1 ? "" : "s") · \(songs) songs · \(gb)"
+    }
+
+    /// "3.2 of 7 hours saved": the total rounds to a whole hour within 15 minutes.
+    nonisolated static func tripHoursText(saved: Double, of all: Double) -> String {
+        func f(_ h: Double) -> String { h.formatted(.number.precision(.fractionLength(0...1))) }
+        let total = abs(all - all.rounded()) <= 0.25 ? f(all.rounded()) : f(all)
+        return "\(f(saved)) of \(total) hours saved"
+    }
+
+    /// Add the Trip Mix: `hours` of Cabin's picks join the trip (no end date) and download one
+    /// at a time.
+    func createTripMix(hours: Int) {
+        let picks = tripMixFill(tripMixCandidates(), seconds: TimeInterval(hours) * 3600)
         tripMixIntroSeen = true
         TripMixTip.created = true
-        saveTripMix(length: length, order: picks.map(\.id))
+        saveTripMix(hours: hours, order: picks.map(\.id))
+        UserDefaults.standard.set(Date(), forKey: Self.tripMixCreatedKey)
         guard !picks.isEmpty else { showNotice("Everything's already downloaded — you're trip-ready."); return }
         var t = trip
-        t.add(picks.map(\.id), alreadyDownloaded: Set(offlineAlbums.map(\.id)), ends: length.ends)
+        t.add(picks.map(\.id), alreadyDownloaded: Set(offlineAlbums.map(\.id)), ends: .distantFuture)
         saveTrip(t)
         packTripMix()
     }
 
     private var tripMixPackGeneration = 0
-    /// Download what the mix still needs, one album at a time; a later call (length change, swap)
+    /// Download what the mix still needs, one album at a time; a later call (hours change, swap)
     /// takes over, and removed albums are skipped.
     func packTripMix() {
         // QA screenshot runs (CABIN_TRIPMIX) never download: the page shows its rings as queued.
@@ -3938,26 +3996,21 @@ final class AppState: ObservableObject {
         if changed { persist() }
     }
 
-    /// A new length: a new end date, and the pick topped up or trimmed (Cabin's picks only).
-    func setTripMixLength(_ length: TripMixLength) {
-        guard let current = tripMixLength, current != length else { return }
-        var t = trip; t.extend(to: length.ends); saveTrip(t)
-        let mix = tripMixAlbums.map(\.id)
-        var order = tripMixOrder.filter(trip.contains)
-        if length.albumCount < mix.count {
-            let drop = Set(mix.suffix(mix.count - length.albumCount))
-            dropFromTrip(drop)
-            order.removeAll { drop.contains($0) }
-            saveTripMix(length: length, order: order)
-        } else {
-            let more = tripPrepCandidates(count: length.albumCount + order.count + 10)
-                .filter { !order.contains($0.id) }.prefix(length.albumCount - mix.count)
-            var t2 = trip
-            t2.add(more.map(\.id), alreadyDownloaded: Set(offlineAlbums.map(\.id)))
-            saveTrip(t2)
-            saveTripMix(length: length, order: order + more.map(\.id))
-            packTripMix()
+    /// New hours: top up (new picks download) or trim from the end (Cabin's picks only).
+    func setTripMixHours(_ hours: Int) {
+        guard let current = tripMixHours, current != hours else { return }
+        let before = Set(tripMixAlbums.map(\.id))
+        let next = tripMixPreview(hours: hours, candidates: tripMixCandidates(excluding: Set(tripMixOrder)))
+        let dropped = before.subtracting(next.map(\.id))
+        if !dropped.isEmpty { dropFromTrip(dropped) }
+        let added = next.filter { !before.contains($0.id) }
+        if !added.isEmpty {
+            var t = trip
+            t.add(added.map(\.id), alreadyDownloaded: Set(offlineAlbums.map(\.id)), ends: .distantFuture)
+            saveTrip(t)
         }
+        saveTripMix(hours: hours, order: next.map(\.id))
+        if !added.isEmpty { packTripMix() }
     }
 
     /// Swap one pick for the next from the same group (loved stays loved, new stays new).
@@ -3974,15 +4027,15 @@ final class AppState: ObservableObject {
         var order = tripMixOrder
         order[i] = next.id
         var t = trip
-        t.add([next.id], alreadyDownloaded: Set(offlineAlbums.map(\.id)))
+        t.add([next.id], alreadyDownloaded: Set(offlineAlbums.map(\.id)), ends: .distantFuture)
         saveTrip(t)
-        saveTripMix(length: tripMixLength, order: order)
+        saveTripMix(hours: tripMixHours, order: order)
         packTripMix()
     }
 
     func removeTripMixAlbum(_ id: UUID) {
         dropFromTrip([id])
-        saveTripMix(length: tripMixLength, order: tripMixOrder.filter { $0 != id })
+        saveTripMix(hours: tripMixHours, order: tripMixOrder.filter { $0 != id })
     }
 
     /// Bytes the mix's saved albums take (what Clear frees).
@@ -4001,21 +4054,36 @@ final class AppState: ObservableObject {
         return total
     }
 
-    /// Back from the trip: clear what Cabin saved (`clearTrip`) and retire the mix.
+    /// Back from the trip: clear what Cabin saved (`clearTrip`) and retire the mix. Never runs
+    /// on its own.
     func clearTripMix() {
         tripMixPackGeneration += 1
         let freed = tripMixBytes()
         let n = clearTrip(notice: false)
-        saveTripMix(length: nil, order: [])
+        saveTripMix(hours: nil, order: [])
         withAnimation(Motion.glide) { tripMixOpen = false }
         if n > 0 { showNotice("Trip Mix cleared — \(ByteCountFormatter.string(fromByteCount: freed, countStyle: .file)) freed.") }
     }
 
-    func extendTripMix() {
-        guard let length = tripMixLength else { return }
-        var t = trip
-        t.extend(to: Date().addingTimeInterval(length.duration ?? 7 * 86_400))
-        saveTrip(t)
+    /// "Back from the trip?" is due: 3 days after the last Trip Mix play (once played), or 14
+    /// days after it was made — unless Keep snoozed it.
+    func tripMixReminderDue(now: Date = Date()) -> Bool {
+        if ProcessInfo.processInfo.environment["CABIN_TRIPMIX_REMIND"] == "1" { return hasTripMix }
+        guard hasTripMix, !tripMixAlbums.isEmpty else { return false }
+        let d = UserDefaults.standard
+        if let until = d.object(forKey: Self.tripMixSnoozeKey) as? Date, now < until { return false }
+        let ids = Set(tripMixOrder)
+        let lastPlay = HistoryStore.load().lazy.filter { $0.albumID.map(ids.contains) ?? false }.map(\.date).max()
+        if let lastPlay, now.timeIntervalSince(lastPlay) >= Self.tripMixRemindAfterLastPlay { return true }
+        if let made = d.object(forKey: Self.tripMixCreatedKey) as? Date,
+           now.timeIntervalSince(made) >= Self.tripMixRemindAfterCreated { return true }
+        return false
+    }
+
+    /// Keep: hide the reminder for a while.
+    func snoozeTripMixReminder() {
+        UserDefaults.standard.set(Date().addingTimeInterval(Self.tripMixSnooze), forKey: Self.tripMixSnoozeKey)
+        objectWillChange.send()
     }
 
     private func downloadOne(_ album: Album) async {
