@@ -67,7 +67,7 @@ struct AlbumDetailView: View {
     }
 
     /// Identifies a track for the per-track credits sheet.
-    private struct TrackRef: Identifiable { let id = UUID(); let title: String; let index: Int }
+    private struct TrackRef: Identifiable { let id = UUID(); let title: String; let index: Int; var count: Int? = nil }
 
     private static var initialWidth: CGFloat {
         #if os(iOS)
@@ -164,7 +164,7 @@ struct AlbumDetailView: View {
                 .environment(\.palette, basePalette).environmentObject(state)
         }
         .sheet(item: $trackRef) { ref in
-            TrackCreditsSheet(albumID: album.id, title: ref.title, index: ref.index)
+            TrackCreditsSheet(albumID: album.id, title: ref.title, index: ref.index, trackCount: ref.count)
                 .environment(\.palette, basePalette).environmentObject(state)
         }
         .sheet(isPresented: $editShown) {
@@ -793,7 +793,7 @@ struct AlbumDetailView: View {
             },
             .divider(),
             AppMenuItem(title: "View credits", systemImage: "person.2.fill") {
-                trackRef = TrackRef(title: track.title, index: i)
+                trackRef = TrackRef(title: track.title, index: i, count: tracks.count)
             },
         ]
     }
@@ -858,7 +858,7 @@ struct AlbumDetailView: View {
                     state.nowPlayingAlbumID = album.id; player.play(tracks, startAt: i)
                 },
                 AppMenuItem(title: "View credits", systemImage: "person.2.fill") {
-                    trackRef = TrackRef(title: track.title, index: i)
+                    trackRef = TrackRef(title: track.title, index: i, count: tracks.count)
                 }
             ]
         }
@@ -1023,8 +1023,14 @@ struct AlbumDetailView: View {
                     }
                 } label: { Label("Manage", systemImage: "slider.horizontal.3") }
                 Divider()
+                if live.isDownloaded {
+                    Button { state.removeDownloadAlbumID = live.id } label: {
+                        Label("Remove Download", systemImage: "arrow.down.circle.badge.xmark")
+                    }
+                }
+                // Confirmed by the root view's "Remove from Library?" alert (names the download too).
                 Button(role: .destructive) {
-                    state.deleteAlbums([live.id]); state.openedAlbumID = nil
+                    state.removeFromLibraryAlbumID = live.id
                 } label: { Label("Remove from library", systemImage: "trash") }
             } label: {
                 Image(systemName: "ellipsis").scaledFont(17, weight: .semibold)

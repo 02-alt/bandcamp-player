@@ -58,6 +58,8 @@ enum Library {
         // Collapse any duplicates left by earlier re-syncs (keep the first occurrence).
         var seen = Set<String>()
         albums = albums.filter { seen.insert($0.dedupeKey).inserted }
+        // Older imports have no dateAdded → recover it so they sort among the Bandcamp albums.
+        Album.backfillImportDates(&albums)
         return albums
     }
 }

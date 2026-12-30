@@ -67,6 +67,14 @@ func albumMenuItems(for album: Album, state: AppState, player: PlayerEngine) -> 
     if album.canDownload {
         items.append(AppMenuItem(title: "Download in FLAC", systemImage: "arrow.down") { state.download(album) })
     }
+    #if os(iOS)
+    // Confirmed by the root view's "Remove Download?" alert (it shows the space freed).
+    if album.isDownloaded {
+        items.append(AppMenuItem(title: "Remove Download", systemImage: "arrow.down.circle.badge.xmark") {
+            state.removeDownloadAlbumID = album.id
+        })
+    }
+    #endif
     if album.canResetToOriginal {
         items.append(AppMenuItem(title: "Reset to original", systemImage: "arrow.uturn.backward") { state.resetToOriginal(albumID: album.id) })
     }
@@ -75,9 +83,16 @@ func albumMenuItems(for album: Album, state: AppState, player: PlayerEngine) -> 
         state.screen = .grid
         state.enterSelection(true); state.selection.insert(album.id)
     })
+    #if os(iOS)
+    // Confirmed by the root view's "Remove from Library?" alert (it names the download it removes).
+    items.append(AppMenuItem(title: "Remove from Library", systemImage: "trash", role: .destructive) {
+        state.removeFromLibraryAlbumID = album.id
+    })
+    #else
     items.append(AppMenuItem(title: "Delete", systemImage: "trash", role: .destructive, holdToConfirm: true) {
         state.deleteAlbums([album.id])
     })
+    #endif
     return items
 }
 

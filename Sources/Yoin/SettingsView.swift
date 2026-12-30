@@ -201,9 +201,9 @@ struct SettingsView: View {
             }
             tile("Import", "square.and.arrow.down") { importingMusic = true }
                 .accessibilityHint("Add audio files or album folders from Files")
-            tile(shareCopied ? "Copied" : "Share Top 10",
-                 shareCopied ? "checkmark" : "square.and.arrow.up") { shareTopTen() }
-                .accessibilityHint("Copies a private link to your top 10")
+            tile(shareCopied ? "Copied" : "Share top 5",
+                 shareCopied ? "checkmark" : "square.and.arrow.up") { shareTopFive() }
+                .accessibilityHint("Copies a private link to your top 5")
         }
     }
 
@@ -489,22 +489,8 @@ struct SettingsView: View {
     }
 
     @ViewBuilder private var downloadsScreen: some View {
-        Form {
-            Section {
-                LabeledContent("Saved offline", value: downloadedCount.formatted())
-                LabeledContent("Not downloaded", value: downloadableCount.formatted())
-            } footer: {
-                Text("Downloads are saved to the Files app, in the highest quality available. Streaming is 128 kbps.")
-            }
-            Section {
-                wideButton("Download All in FLAC", "arrow.down.circle") { state.downloadAll() }
-                    .disabled(downloadableCount == 0)
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
-            }
-        }
-        .settingsPage("Downloads", tint: p.accent)
-        .batchDownloadPrompts()
+        DownloadsSettingsScreen()
+            .batchDownloadPrompts()
     }
 
     @ViewBuilder private var privacyScreen: some View {
@@ -518,7 +504,7 @@ struct SettingsView: View {
             Section {
                 Toggle("Include my name", isOn: $shareWithName)
             } header: { Text("Sharing") } footer: {
-                Text("Share Top 10 copies a private link — your listening data rides inside the URL, so nothing is uploaded. Your name is only added if this is on.")
+                Text("Share top 5 copies a private link — your listening data rides inside the URL, so nothing is uploaded. Your name is only added if this is on.")
             }
         }
         .settingsPage("Sharing & iCloud", tint: p.accent)
@@ -651,11 +637,13 @@ struct SettingsView: View {
 
     // MARK: Sharing
 
-    private func shareTopTen() {
+    private func shareTopFive() {
         let recap = RecapBuilder.build(year: year, albums: state.albums)
         // Your name rides in the link only if you opt in (it may be a real name, and the link is
         // copied to a clipboard that syncs across devices).
-        guard let url = RecapShare.url(for: recap, name: shareWithName ? state.profile.name : "") else { return }
+        // The self-contained link (data in the URL, nothing uploaded — as the footer promises),
+        // on the same web page the recap's Share button and the Mac link to.
+        guard let url = RecapShare.offlineLink(for: recap, name: shareWithName ? state.profile.name : "") else { return }
         PlatformPasteboard.copy(url.absoluteString)
         withAnimation(.easeOut(duration: 0.15)) { shareCopied = true }
         Task {
@@ -742,5 +730,147 @@ private struct FXObserving<Content: View>: View {
     @EnvironmentObject private var fx: FXLevels
     @ViewBuilder let content: () -> Content
     var body: some View { content() }
+}
+#endif
+
+#if os(iOS)
+/// Settings ▸ Downloads: download everything, and free space Apple-Music-style — the downloaded
+/// albums with their size (swipe one to remove its download) and Remove All Downloads. Removing
+/// deletes only the files; the albums stay in the library and stream.
+private struct DownloadsSettingsScreen: View {
+    private struct MeasureKey: Equatable { var ids: [UUID]; var pass: Int }
+    @EnvironmentObject private var state: AppState
+    @Environment(\.palette) private var p
+    /// Bytes each downloaded album takes on disk, measured off the main thread.
+    @State private var sizes: [UUID: Int64] = [:]
+    @State private var pendingRemove: Album?
+    @State private var confirmRemoveAll = false
+    /// Leftover downloads of albums no longer in the library, and the bytes they take.
+    @State private var orphans: [URL] = []
+    @State private var orphanBytes: Int64 = 0
+    @State private var confirmOrphans = false
+    /// Bumped after leftovers are deleted, to measure again.
+    @State private var remeasure = 0
+
+    private var downloaded: [Album] {
+        state.offlineAlbums.sorted { l, r in
+            let byArtist = l.artist.localizedStandardCompare(r.artist)
+            return byArtist == .orderedSame
+                ? l.title.localizedStandardCompare(r.title) == .orderedAscending
+                : byArtist == .orderedAscending
+        }
+    }
+    private var downloadableCount: Int { state.albums.filter { $0.canDownload }.count }
+    private var totalBytes: Int64 { state.offlineAlbums.reduce(0) { $0 + (sizes[$1.id] ?? 0) } + orphanBytes }
+    private func size(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
+
+    var body: some View {
+        let albums = downloaded
+        Form {
+            Section {
+                Button("Download all in FLAC") { state.downloadAll() }
+                    .disabled(downloadableCount == 0)
+            } footer: {
+                Text("\(albums.count) downloaded · \(downloadableCount) remaining. Highest quality available, saved to Files. Streaming is 128 kbps.")
+            }
+            if !albums.isEmpty {
+                Section {
+                    ForEach(albums) { album in
+                        row(album)
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                // No `.destructive` role: that animates the row away before the
+                                // confirmation has been answered.
+                                Button { pendingRemove = album } label: {
+                                    Label("Remove Download", systemImage: "arrow.down.circle.badge.xmark")
+                                }
+                                .tint(.red)
+                            }
+                    }
+                } header: { Text("Downloaded") }
+            }
+            if !orphans.isEmpty {
+                Section {
+                    Button(role: .destructive) { confirmOrphans = true } label: {
+                        LabeledContent("Removed albums still on iPhone") {
+                            if orphanBytes > 0 { Text(size(orphanBytes)).monospacedDigit() }
+                        }
+                    }
+                } footer: {
+                    Text("Downloads of albums you removed from your library. Cabin can't play them anymore.")
+                }
+            }
+            if !albums.isEmpty || !orphans.isEmpty {
+                Section {
+                    Button("Remove All Downloads", role: .destructive) { confirmRemoveAll = true }
+                } footer: {
+                    if totalBytes > 0 { Text("Downloads use \(size(totalBytes)) on this iPhone.") }
+                }
+            }
+        }
+        .settingsForm()
+        .navigationTitle("Downloads")
+        .navigationBarTitleDisplayMode(.inline)
+        .tint(p.accent)
+        .task(id: MeasureKey(ids: albums.map(\.id), pass: remeasure)) { await measure(albums) }
+        .alert("Remove Download?", isPresented: Binding(get: { pendingRemove != nil },
+                                                       set: { if !$0 { pendingRemove = nil } }),
+               presenting: pendingRemove) { album in
+            Button("Remove Download", role: .destructive) { state.removeDownloads([album.id]) }
+            Button("Cancel", role: .cancel) {}
+        } message: { album in
+            let bytes = sizes[album.id] ?? 0
+            Text(bytes > 0
+                 ? "Frees \(size(bytes)). “\(album.title)” stays in your library and streams."
+                 : "“\(album.title)” stays in your library and streams.")
+        }
+        .confirmationDialog("Remove All Downloads?", isPresented: $confirmRemoveAll, titleVisibility: .visible) {
+            Button("Remove All Downloads", role: .destructive) { state.removeAllDownloads(); remeasure += 1 }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            let n = albums.count
+            let freed = totalBytes > 0 ? "Frees \(size(totalBytes)). " : ""
+            Text(n == 0 ? "\(freed)Deletes the downloads of albums you removed."
+                        : "\(freed)The \(n) album\(n == 1 ? "" : "s") stay in your library and stream.")
+        }
+        .confirmationDialog("Delete Removed Albums' Downloads?", isPresented: $confirmOrphans, titleVisibility: .visible) {
+            Button("Delete \(orphanBytes > 0 ? size(orphanBytes) : "Downloads")", role: .destructive) {
+                state.removeOrphanedDownloads(); remeasure += 1
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            let n = orphans.count
+            Text("\(n) album\(n == 1 ? "" : "s") you removed from your library \(n == 1 ? "is" : "are") still on this iPhone. Your library doesn't change.")
+        }
+    }
+
+    private func row(_ album: Album) -> some View {
+        HStack(spacing: Space.s3) {
+            AlbumArt(album: album, corner: 6)
+                .frame(width: 44, height: 44)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(album.title).lineLimit(1)
+                Text(album.artist).font(.subheadline).foregroundStyle(p.muted).lineLimit(1)
+            }
+            Spacer(minLength: Space.s2)
+            if let bytes = sizes[album.id], bytes > 0 {
+                Text(size(bytes)).font(.subheadline).foregroundStyle(p.muted).monospacedDigit()
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAction(named: "Remove Download") { pendingRemove = album }
+    }
+
+    /// Sizes from the files on disk, read off the main thread.
+    private func measure(_ albums: [Album]) async {
+        let footprints = state.downloadFootprints(albums)
+        let leftovers = state.orphanedDownloadFolders()
+        let (measured, extra) = await Task.detached(priority: .utility) {
+            (footprints.mapValues { AppState.bytesOnDisk($0) }, AppState.bytesOnDisk(leftovers))
+        }.value
+        sizes = measured
+        orphans = leftovers
+        orphanBytes = extra
+    }
 }
 #endif
