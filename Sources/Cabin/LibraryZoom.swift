@@ -876,29 +876,20 @@ struct ZoomControls: ViewModifier {
 }
 
 /// The Library's zoom button: one button, showing the level it takes you to. Always in the same
-/// place (leading, like Photos' zoom control), whichever level you're on.
+/// place (the toolbar's leading edge, like Photos' zoom control), whichever level you're on.
+/// (⌘= — ⌘+ without Shift — is MainPanel's.)
 struct LibraryZoomButton: View {
     @EnvironmentObject var state: AppState
 
     var body: some View {
         let out = state.zoomedOut
         Button { state.zoomLibrary(toGrid: !out) } label: {
-            Image(systemName: out ? "square.stack" : "square.grid.2x2")
-                .font(.uiTitle2.weight(.regular))
+            Label(out ? "Zoom In" : "Zoom Out", systemImage: out ? "square.stack" : "square.grid.2x2")
                 .contentTransition(.symbolEffect(.replace))
-                .frame(width: HeaderMetrics.height, height: HeaderMetrics.height)
-                .modifier(HeaderHoverWash())
         }
-        .buttonStyle(.plain)
-        .modifier(HeaderGlass(shape: Circle()))
         .help(out ? "Zoom In to the Crate (⌘+)" : "Zoom Out to the Grid (⌘−)")
         .accessibilityLabel(out ? "Zoom in to the Crate" : "Zoom out to the Grid")
-        .modifier(LinkCursor())
         .animation(.easeOut(duration: 0.2), value: out)
-        // ⌘= is ⌘+ without reaching for Shift (the menu shows ⌘+).
-        .background {
-            if out && !state.libraryCovered { Button("") { state.zoomLibrary(toGrid: false) }.keyboardShortcut("=", modifiers: .command).hidden() }
-        }
     }
 }
 

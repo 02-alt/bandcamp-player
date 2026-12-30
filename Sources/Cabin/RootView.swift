@@ -90,7 +90,7 @@ struct RootView: View {
         } else {
             ToolbarItem(placement: .automatic) { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
         }
-        // The view tabs + library buttons live in the page, just below the title bar (MainPanel).
+        // The view tabs, library buttons and search are MainPanel's toolbar items (`libraryToolbar`).
         // Detail pages (album / artist / unowned album): a native Back right of the traffic lights.
         // A real toolbar item — the title strip belongs to the toolbar, so a SwiftUI button merely
         // floated there never gets the click.
