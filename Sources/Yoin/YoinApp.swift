@@ -131,7 +131,11 @@ struct YoinApp: App {
                 .environmentObject(player.fx)
                 .preferredColorScheme(state.scheme)
                 // A .cabinalbum sent from the Mac (AirDrop, Files, Share sheet).
-                .onOpenURL { url in state.openIncomingAlbum(url) }
+                .onOpenURL { url in
+                    // The downloads Live Activity → Settings ▸ Downloads.
+                    if url.scheme == "cabin", url.host == "downloads" { state.downloadsOpen = true; return }
+                    state.openIncomingAlbum(url)
+                }
                 .onAppear {
                     // System Now Playing panel + remote controls (lock screen / Control Center).
                     NowPlayingCenter.shared.configure(player: player, state: state)
@@ -2342,6 +2346,8 @@ final class AppState: ObservableObject {
         /// Free space (noSpace) and how many of `albums`, from the front, fit in it.
         var freeBytes: Int64 = 0
         var fitting: Int = 0
+        /// Nothing fits: how much more space the first album needs.
+        var shortForOne: Int64 = 0
     }
     @Published var batchAsk: BatchDownloadAsk?
 
@@ -2363,9 +2369,15 @@ final class AppState: ObservableObject {
         guard !list.isEmpty else { return }
         let sizes = batchSizes(list)
         let bytes = sizes.reduce(0, +)
-        if !spaceChecked, let free = Self.freeBytes(), DownloadBudget.bytesNeeded(sizes) > free {
+        // The same budget the batch itself uses: sizes + one album's unzip overhead + a small
+        // reserve for iOS. Whatever fits from the front can start.
+        let reserve = BackgroundDownloads.batchReserve
+        if !spaceChecked, let free = Self.freeBytes(), DownloadBudget.bytesNeeded(sizes, reserve: reserve) > free {
+            let one = DownloadBudget.bytesNeeded([sizes[0]], reserve: reserve)
             batchAsk = BatchDownloadAsk(kind: .noSpace, albums: list, trip: isTrip, ends: ends, bytes: bytes,
-                                        freeBytes: free, fitting: DownloadBudget.fittingCount(sizes, free: free))
+                                        freeBytes: free,
+                                        fitting: DownloadBudget.fittingCount(sizes, free: free, reserve: reserve),
+                                        shortForOne: max(0, one - free))
             return
         }
         if isCellular {
@@ -2403,12 +2415,16 @@ final class AppState: ObservableObject {
         } else {
             claimFromTrip(list.map(\.id))
         }
+        // Listed size, else the same estimate the space check used (so the batch's own space
+        // checks and "MB left" agree with it).
         let jobs = list.compactMap { a -> BatchDownloadJob? in
             guard let page = a.bandcampDownloadURL else { return nil }
             return BatchDownloadJob(id: a.id, pageURL: page, artist: a.artist, title: a.title,
-                                    allowsCellular: allowCellular, isTrip: isTrip, expectedBytes: downloadSizes[a.id])
+                                    allowsCellular: allowCellular, isTrip: isTrip,
+                                    expectedBytes: downloadSizes[a.id] ?? estimatedSizeBytes(a))
         }
-        for j in BackgroundDownloads.shared.enqueue(jobs) {
+        let artwork = Dictionary(list.compactMap { a in a.artworkURL.map { (a.id, $0) } }, uniquingKeysWith: { a, _ in a })
+        for j in BackgroundDownloads.shared.enqueue(jobs, artwork: artwork) {
             downloads[j.id] = .downloading
             downloadProgressStore.set(j.id, DownloadProgress(received: 0, total: downloadSizes[j.id] ?? 0))
         }
@@ -2417,6 +2433,45 @@ final class AppState: ObservableObject {
         if !allowCellular && isCellular {
             showNotice("Downloads will start on Wi-Fi.")
         }
+    }
+
+    /// The batch the Downloads progress card shows (nil = nothing running or left to dismiss).
+    /// Album-level only; byte progress for the current album lives in `downloadProgressStore`.
+    @Published private(set) var batchStatus: BackgroundDownloads.BatchStatus?
+    /// Settings ▸ Downloads opened from the Live Activity.
+    @Published var downloadsOpen = false
+
+    func refreshBatchStatus() {
+        let s = BackgroundDownloads.shared.status
+        if s != batchStatus { batchStatus = s }
+    }
+
+    /// Bytes still to fetch for the batch: listed (or estimated) sizes of the albums left, minus
+    /// what the running ones already have.
+    func batchBytesLeft(_ status: BackgroundDownloads.BatchStatus, progress: [UUID: DownloadProgress]) -> Int64 {
+        status.remainingIDs.reduce(Int64(0)) { sum, id in
+            let size = downloadSizes[id] ?? album(id: id).map(estimatedSizeBytes) ?? BackgroundDownloads.fallbackAlbumBytes
+            return sum + max(0, size - (progress[id]?.received ?? 0))
+        }
+    }
+
+    func pauseBatch() { BackgroundDownloads.shared.pause() }
+    func resumeBatch() { BackgroundDownloads.shared.resume() }
+    /// Held for space: check again. Returns how much more is still needed (nil once it's going).
+    func retryBatchSpace() async -> Int64? {
+        let short = await BackgroundDownloads.shared.retrySpace()
+        refreshBatchStatus()
+        return short
+    }
+    func dismissBatch() { BackgroundDownloads.shared.dismissFinished(); refreshBatchStatus() }
+    /// Stop the rest of the batch; albums already saved stay.
+    func cancelBatch() {
+        for id in BackgroundDownloads.shared.cancelAll() {
+            if downloads[id] == .downloading { downloads[id] = nil }
+            downloadProgressStore.set(id, nil)
+        }
+        refreshTripProgress()
+        refreshBatchStatus()
     }
 
     /// A trip batch is (or was, at launch) in flight — so its end gets a "trip-ready" notice.
@@ -2449,9 +2504,11 @@ final class AppState: ObservableObject {
         // Albums deleted from the library meanwhile: stop downloading them.
         let known = Set(albums.map(\.id))
         bg.cancel(bg.pendingAlbumIDs.subtracting(known))
+        bg.fillArtwork { [albumIndex] id in albumIndex[id]?.artworkURL }
         pickUpInstalledDownloads()
         if !trip.isEmpty && !trip.albumIDs.intersection(bg.pendingAlbumIDs).isEmpty { tripBatchActive = true }
         refreshTripProgress()
+        refreshBatchStatus()
         bg.kick()
     }
 
@@ -3836,7 +3893,10 @@ extension AppState: BackgroundDownloadsDelegate {
         sessionExpired()
     }
 
-    func batchDownloadsChanged() { refreshTripProgress() }
+    func batchDownloadsChanged() {
+        refreshTripProgress()
+        refreshBatchStatus()
+    }
 }
 #endif
 

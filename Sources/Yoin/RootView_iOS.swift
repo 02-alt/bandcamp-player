@@ -83,6 +83,24 @@ struct RootView_iOS: View {
         // present from beneath a cover, so the 30s cap used to stop silently).
         .previewWallHost(state, active: !player.expanded && !mapShown && !recapShown
                                         && !peopleShown && !state.recapOpen)
+        // Settings ▸ Downloads, from the downloads Live Activity.
+        .sheet(isPresented: $state.downloadsOpen) {
+            NavigationStack {
+                DownloadsPage()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { state.downloadsOpen = false }
+                        }
+                    }
+            }
+            .environmentObject(state)
+        }
+        .onChange(of: state.downloadsOpen) { _, open in
+            guard open, peopleShown || recapShown || mapShown else { return }
+            state.downloadsOpen = false
+            closeCoveringScreens()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { state.downloadsOpen = true }
+        }
         .sheet(isPresented: $state.cloudSyncOpen) {
             CloudSyncView().environmentObject(state).environment(\.palette, p)
         }

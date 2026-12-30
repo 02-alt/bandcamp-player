@@ -7,6 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		DLPROG000000000000000005 /* DownloadActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = DLPROG000000000000000001 /* DownloadActivityAttributes.swift */; };
+		DLPROG000000000000000006 /* DownloadActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = DLPROG000000000000000001 /* DownloadActivityAttributes.swift */; };
+		DLPROG000000000000000007 /* DownloadActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = DLPROG000000000000000002 /* DownloadActivityWidget.swift */; };
+		DLPROG000000000000000008 /* DownloadActivity.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = DLPROG000000000000000004 /* DownloadActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		5A4ED0DE5A4ED0DE00000001 /* SharedModules.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A4ED0DE5A4ED0DE00000002 /* SharedModules.swift */; };
 		5A4ED0DE5A4ED0DE00000003 /* CabinCore in Frameworks */ = {isa = PBXBuildFile; productRef = 5A4ED0DE5A4ED0DE00000005 /* CabinCore */; };
 		5A4ED0DE5A4ED0DE00000004 /* CabinUI in Frameworks */ = {isa = PBXBuildFile; productRef = 5A4ED0DE5A4ED0DE00000006 /* CabinUI */; };
@@ -40,6 +44,7 @@
 		4962688d164b61988858a75e /* CloudUploader.swift in Sources */ = {isa = PBXBuildFile; fileRef = f25f0d2b350c83cc221e469d /* CloudUploader.swift */; };
 		897b7adca12a7db91cb1b88b /* CloudDownloader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 916777c6e37d1ffe38dd2cff /* CloudDownloader.swift */; };
 		BGDOWNLD00000000000000BF /* BackgroundDownloads.swift in Sources */ = {isa = PBXBuildFile; fileRef = BGDOWNLD00000000000000FR /* BackgroundDownloads.swift */; };
+		DLPROG000000000000000020 /* DownloadProgressCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = DLPROG000000000000000021 /* DownloadProgressCard.swift */; };
 		7CE42732BD89A9EE6ED4DCF1 /* MiniPlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA23B7C5C16907D2E85CA6AF /* MiniPlayerView.swift */; };
 		7E54F187C2F2CC20C9CAEB0C /* CreditsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B183E588DFA970C7399C0810 /* CreditsView.swift */; };
 		8207B72DBAF71C59049FFA7B /* ProfileCropSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91A003E2A5969AB795E999E0 /* ProfileCropSheet.swift */; };
@@ -103,7 +108,35 @@
 		A55E7CA7A100000000000B03 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A55E7CA7A100000000000C03 /* PrivacyInfo.xcprivacy */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		DLPROG000000000000000015 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 98F54143AB4E86B28C3AFEE0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = DLPROG000000000000000010;
+			remoteInfo = DownloadActivity;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		DLPROG000000000000000014 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				DLPROG000000000000000008 /* DownloadActivity.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
+		DLPROG000000000000000001 /* DownloadActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadActivityAttributes.swift; sourceTree = "<group>"; };
+		DLPROG000000000000000002 /* DownloadActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadActivityWidget.swift; sourceTree = "<group>"; };
+		DLPROG000000000000000003 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		DLPROG000000000000000004 /* DownloadActivity.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = DownloadActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		5A4ED0DE5A4ED0DE00000002 /* SharedModules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedModules.swift; sourceTree = "<group>"; };
 		05F2C2865668B8664C2ECD8B /* GridView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GridView.swift; sourceTree = "<group>"; };
 		E8D408372A78EAD95D2608BC /* StackDeck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StackDeck.swift; sourceTree = "<group>"; };
@@ -191,6 +224,7 @@
 		f25f0d2b350c83cc221e469d /* CloudUploader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudUploader.swift; sourceTree = "<group>"; };
 		916777c6e37d1ffe38dd2cff /* CloudDownloader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudDownloader.swift; sourceTree = "<group>"; };
 		BGDOWNLD00000000000000FR /* BackgroundDownloads.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundDownloads.swift; sourceTree = "<group>"; };
+		DLPROG000000000000000021 /* DownloadProgressCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadProgressCard.swift; sourceTree = "<group>"; };
 		F81924FA1B32660FB7E237F8 /* YoinApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YoinApp.swift; sourceTree = "<group>"; };
 		FE9EDBCF3387CB3E8B3E5922 /* VarispeedPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VarispeedPlayer.swift; sourceTree = "<group>"; };
 		FF755E1B528505DF2CEFA88C /* NowPlayingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NowPlayingView.swift; sourceTree = "<group>"; };
@@ -200,6 +234,13 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		DLPROG000000000000000012 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		F01580CCB5F725E4E879D491 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -213,10 +254,21 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		DLPROG000000000000000009 /* DownloadActivity */ = {
+			isa = PBXGroup;
+			children = (
+				DLPROG000000000000000001 /* DownloadActivityAttributes.swift */,
+				DLPROG000000000000000002 /* DownloadActivityWidget.swift */,
+				DLPROG000000000000000003 /* Info.plist */,
+			);
+			path = DownloadActivity;
+			sourceTree = "<group>";
+		};
 		4FCFB17C3E55E8A168D5907F /* Products */ = {
 			isa = PBXGroup;
 			children = (
 				38A007151ABE87CC01A5B6E9 /* Cabin.app */,
+				DLPROG000000000000000004 /* DownloadActivity.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -252,6 +304,7 @@
 				f25f0d2b350c83cc221e469d /* CloudUploader.swift */,
 				916777c6e37d1ffe38dd2cff /* CloudDownloader.swift */,
 				BGDOWNLD00000000000000FR /* BackgroundDownloads.swift */,
+				DLPROG000000000000000021 /* DownloadProgressCard.swift */,
 				C698EC985B009CF31E734391 /* NowPlayingCenter.swift */,
 				FF755E1B528505DF2CEFA88C /* NowPlayingView.swift */,
 				3AB33A5E0F1B9D62E11C81A6 /* Orb.swift */,
@@ -325,6 +378,7 @@
 				A55E7CA7A100000000000C02 /* AppIcon.icon */,
 				A55E7CA7A100000000000C03 /* PrivacyInfo.xcprivacy */,
 				E54ED815E4F7D7A7177E9F81 /* Sources */,
+				DLPROG000000000000000009 /* DownloadActivity */,
 				4FCFB17C3E55E8A168D5907F /* Products */,
 			);
 			sourceTree = "<group>";
@@ -332,6 +386,23 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		DLPROG000000000000000010 /* DownloadActivity */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = DLPROG000000000000000017 /* Build configuration list for PBXNativeTarget "DownloadActivity" */;
+			buildPhases = (
+				DLPROG000000000000000011 /* Sources */,
+				DLPROG000000000000000012 /* Frameworks */,
+				DLPROG000000000000000013 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = DownloadActivity;
+			productName = DownloadActivity;
+			productReference = DLPROG000000000000000004 /* DownloadActivity.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 		0E8A3AD980EC179856012B7E /* Yoin */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = D84E7DE8661A59154109AC1C /* Build configuration list for PBXNativeTarget "Yoin" */;
@@ -339,10 +410,12 @@
 				72A8017E75795FC05F78F54C /* Sources */,
 				A55E7CA7A100000000000R01 /* Resources */,
 				F01580CCB5F725E4E879D491 /* Frameworks */,
+				DLPROG000000000000000014 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				DLPROG000000000000000016 /* PBXTargetDependency */,
 			);
 			name = Yoin;
 			packageProductDependencies = (
@@ -383,11 +456,19 @@
 			projectRoot = "";
 			targets = (
 				0E8A3AD980EC179856012B7E /* Yoin */,
+				DLPROG000000000000000010 /* DownloadActivity */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		DLPROG000000000000000013 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		A55E7CA7A100000000000R01 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -402,6 +483,15 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		DLPROG000000000000000011 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DLPROG000000000000000006 /* DownloadActivityAttributes.swift in Sources */,
+				DLPROG000000000000000007 /* DownloadActivityWidget.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		72A8017E75795FC05F78F54C /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -466,6 +556,8 @@
 				4962688d164b61988858a75e /* CloudUploader.swift in Sources */,
 				897b7adca12a7db91cb1b88b /* CloudDownloader.swift in Sources */,
 				BGDOWNLD00000000000000BF /* BackgroundDownloads.swift in Sources */,
+				DLPROG000000000000000020 /* DownloadProgressCard.swift in Sources */,
+				DLPROG000000000000000005 /* DownloadActivityAttributes.swift in Sources */,
 				60D91064977AB22A4E22864D /* NowPlayingCenter.swift in Sources */,
 				9594B92DB11E7F1B98FAD388 /* NowPlayingView.swift in Sources */,
 				C5DC9D74FBFAF84E85E27A42 /* Orb.swift in Sources */,
@@ -498,7 +590,61 @@
 		};
 /* End PBXSourcesBuildPhase section */
 
+/* Begin PBXTargetDependency section */
+		DLPROG000000000000000016 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = DLPROG000000000000000010 /* DownloadActivity */;
+			targetProxy = DLPROG000000000000000015 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
 /* Begin XCBuildConfiguration section */
+		DLPROG000000000000000018 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 11;
+				DEVELOPMENT_TEAM = JLR4F273N8;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = DownloadActivity/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.12.26;
+				PRODUCT_BUNDLE_IDENTIFIER = com.yoin.player.ios.DownloadActivity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		DLPROG000000000000000019 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 11;
+				DEVELOPMENT_TEAM = JLR4F273N8;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = DownloadActivity/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.12.26;
+				PRODUCT_BUNDLE_IDENTIFIER = com.yoin.player.ios.DownloadActivity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 		811CB99F7A296F7846C18A7F /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -582,6 +728,15 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		DLPROG000000000000000017 /* Build configuration list for PBXNativeTarget "DownloadActivity" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				DLPROG000000000000000018 /* Debug */,
+				DLPROG000000000000000019 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		C9CD07147447CB59951F3443 /* Build configuration list for PBXProject "YoinIOS" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
