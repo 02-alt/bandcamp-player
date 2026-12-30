@@ -529,8 +529,8 @@ struct TripMixPage: View {
     @State private var plays: [UUID: Int] = [:]
     @State private var hovered: UUID?
     @State private var confirmClear = false
-    @State private var draftHours = 7
-    @State private var topUp: [Album] = []
+    /// ••• ▸ Change Hours… opens the Pile in a sheet.
+    @State private var changeHours = false
     @State private var reminderDue = false
 
     var body: some View {
@@ -569,11 +569,11 @@ struct TripMixPage: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollIndicators(.never)
+        .sheet(isPresented: $changeHours) { TripMixHoursSheet() }
         .onAppear {
-            draftHours = state.tripMixHours ?? 7
-            topUp = state.tripMixCandidates(excluding: Set(state.tripMixOrder))
+            // QA: CABIN_TRIPMIX=hours opens Change Hours on the page.
+            if ProcessInfo.processInfo.environment["CABIN_TRIPMIX"] == "hours" { changeHours = true }
         }
-        .onChange(of: state.tripMixHours) { _, h in if let h { draftHours = h } }
         .task(id: mix.filter(\.isDownloaded).map(\.id)) {
             plays = state.albumPlayCounts()
             bytes = state.tripMixBytes()
@@ -589,30 +589,26 @@ struct TripMixPage: View {
 
     static func size(_ b: Int64) -> String { ByteCountFormatter.string(fromByteCount: b, countStyle: .file) }
 
-    /// The album-page header: the mix's pile on the left; the line, title, the compact Pile
-    /// (drag or ← → to top up or trim), Play / Shuffle and ••• on the right.
+    /// The album-page header: the mix's pile on the left; one quiet line, the title, Play /
+    /// Shuffle and ••• on the right. Hours change in ••• ▸ Change Hours….
     private func header(_ mix: [Album], summary: TripMixSummary?) -> some View {
-        let preview: (Int) -> [Album] = { h in h == state.tripMixHours ? mix : state.tripMixPreview(hours: h, candidates: topUp) }
-        return HStack(alignment: .bottom, spacing: Space.s6) {
-            TripPile(albums: preview(draftHours), side: 150, step: 5, maxShown: 12)
+        HStack(alignment: .bottom, spacing: Space.s6) {
+            TripPile(albums: mix, side: 150, step: 5, maxShown: 12)
                 .frame(width: 190)
 
             VStack(alignment: .leading, spacing: Space.s3) {
-                Text(summary?.line ?? "Trip Mix").font(.uiBody.weight(.semibold)).foregroundStyle(p.muted)
-                    .contentTransition(.numericText())
                 Text("Trip Mix").font(.system(size: 34, weight: .bold)).foregroundStyle(p.text)
-                TripPileControl(hours: $draftHours, preview: preview, compact: true,
-                                onCommit: { h in
-                                    state.setTripMixHours(h)
-                                    topUp = state.tripMixCandidates(excluding: Set(state.tripMixOrder))
-                                })
-                    .frame(maxWidth: 420)
+                Text(headerLine(mix))
+                    .font(.uiBody.weight(.medium).monospacedDigit()).foregroundStyle(p.muted)
+                    .contentTransition(.numericText())
                 HStack(spacing: Space.s3) {
                     Button { play(mix, shuffled: false) } label: { Label("Play", systemImage: "play.fill").frame(minWidth: 90) }
                         .modifier(GlassButton(prominent: true))
                     Button { play(mix, shuffled: true) } label: { Label("Shuffle", systemImage: "shuffle") }
                         .modifier(GlassButton())
                     Menu {
+                        Button("Change Hours…", systemImage: "clock") { changeHours = true }
+                        Divider()
                         Button(bytes > 0 ? "Back? Clear \(Self.size(bytes))…" : "Back? Clear Trip Mix…", systemImage: "trash") { confirmClear = true }
                         Divider()
                         Button("Remove Trip Mix…", systemImage: "xmark.circle", role: .destructive) { confirmClear = true }
@@ -631,6 +627,12 @@ struct TripMixPage: View {
             }
             Spacer(minLength: 0)
         }
+    }
+
+    /// "2 hours · 2 albums · 20 songs · 1.47 GB".
+    private func headerLine(_ mix: [Album]) -> String {
+        guard let h = state.tripMixHours else { return state.tripMixLine(mix) }
+        return "\(h) hour\(h == 1 ? "" : "s") · \(state.tripMixLine(mix))"
     }
 
     private func play(_ mix: [Album], shuffled: Bool) {
@@ -672,5 +674,56 @@ struct TripMixPage: View {
         .accessibilityElement(children: .combine)
         .accessibilityAction(named: "Swap") { state.swapTripMixAlbum(album.id) }
         .accessibilityAction(named: "Remove") { state.removeTripMixAlbum(album.id) }
+    }
+}
+
+// MARK: - Change Hours (••• on the Trip Mix page)
+
+/// The intro's hours step on its own: the Pile in a sheet sized to its content. Update tops up
+/// or trims (drag the bar or use ← →).
+struct TripMixHoursSheet: View {
+    @EnvironmentObject private var state: AppState
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.palette) private var p
+    @State private var hours = 7
+    @State private var topUp: [Album] = []
+
+    var body: some View {
+        let current = state.tripMixHours ?? 7
+        VStack(spacing: Space.s5) {
+            TripPileControl(hours: $hours, preview: preview)
+            VStack(spacing: Space.s2) {
+                Text("Change Hours").font(.system(size: 24, weight: .bold)).foregroundStyle(p.text)
+                Text(hours > current ? "Cabin adds albums to fill \(hours) hours."
+                     : hours < current ? "Cabin takes the last albums off and clears what it saved for them."
+                     : "Drag or use the arrow keys to change how much music the trip gets.")
+                    .font(.uiTitle3).foregroundStyle(p.muted)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 360)
+            }
+            .accessibilityElement(children: .combine)
+            HStack(spacing: Space.s3) {
+                Button("Cancel") { dismiss() }
+                    .modifier(GlassButton())
+                    .keyboardShortcut(.cancelAction)
+                Button("Update Trip Mix") { state.setTripMixHours(hours); dismiss() }
+                    .modifier(GlassButton(prominent: true))
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(hours == current)
+            }
+            .controlSize(.large)
+        }
+        .padding(Space.s6)
+        .frame(width: 460)
+        .onAppear {
+            hours = current
+            topUp = state.tripMixCandidates(excluding: Set(state.tripMixOrder))
+            if let s = ProcessInfo.processInfo.environment["CABIN_TRIPMIX_HOURS"], let n = Int(s) { hours = n }
+        }
+    }
+
+    private func preview(_ h: Int) -> [Album] {
+        h == state.tripMixHours ? state.tripMixAlbums : state.tripMixPreview(hours: h, candidates: topUp)
     }
 }

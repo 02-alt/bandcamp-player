@@ -76,7 +76,7 @@ struct PlaylistsView: View {
             guard let q = ProcessInfo.processInfo.environment["CABIN_TRIPMIX"] else { return }
             try? await Task.sleep(for: .milliseconds(900))
             if q == "intro" { state.tripMixIntroOpen = true }
-            if q == "page" {
+            if q == "page" || q == "hours" {
                 if !state.hasTripMix { state.createTripMix(hours: 7) }
                 state.tripMixOpen = true
             }
