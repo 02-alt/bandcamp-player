@@ -83,8 +83,6 @@ struct RootView_iOS: View {
         // present from beneath a cover, so the 30s cap used to stop silently).
         .previewWallHost(state, active: !player.expanded && !mapShown && !recapShown
                                         && !peopleShown && !state.recapOpen)
-        // "Remove Download?" from an album menu or the album page.
-        .removeDownloadPrompt()
         // Settings ▸ Downloads, from the downloads Live Activity.
         .sheet(isPresented: $state.downloadsOpen) {
             NavigationStack {
@@ -123,6 +121,8 @@ struct RootView_iOS: View {
         }
         .overlay(alignment: .top) { noticeBanner(p) }
         .overlay { ContextMenuLayer().environment(\.palette, p) }
+        // "Remove Download?" / "Remove from Library?" for an album's context menu and its page's ••• menu.
+        .removeDownloadPrompt()
         // One hidden album page, built and dropped after launch, so the first cover morph
         // doesn't pay SwiftUI's first-time setup.
         .background { PageWarmup().environment(\.palette, p) }
