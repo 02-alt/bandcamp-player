@@ -6,6 +6,31 @@
     <description>Yoin auto-update feed.</description>
     <language>en</language>
     <item>
+      <title>Cabin 1.12.26.17</title>
+      <pubDate>Wed, 30 Dec 2026 09:06:19 GMT</pubDate>
+      <sparkle:version>71</sparkle:version>
+      <sparkle:shortVersionString>1.12.26.17</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[
+        <h2>Cabin Yukon</h2>
+        <p>New Year update</p>
+        <p><b>Happy 2027.</b> Thank you for listening with Cabin. I hope 2027 will be a great year for you, and for Cabin: a lot is coming.</p>
+        <ul>
+          <li><b>The timeline lands where you click</b> &mdash; clicking the player bar&rsquo;s timeline now seeks to that spot, and never jumps to another song by mistake.</li>
+          <li><b>A smoother player bar</b> &mdash; minimising and expanding it no longer drops frames.</li>
+          <li><b>See which song you&rsquo;re on</b> &mdash; pointing at another song on the timeline lights it, and pressing it shows.</li>
+          <li><b>Search runs on under the player</b> &mdash; results scroll right under the floating player, with no bare strip.</li>
+          <li><b>Prep for Trip is resting</b> &mdash; it&rsquo;s hidden for now and will come back with its own place.</li>
+        </ul>
+      ]]></description>
+      <enclosure url="https://github.com/02-alt/bandcamp-player/releases/download/v1.12.26.17/Cabin.dmg"
+                 sparkle:version="71"
+                 sparkle:shortVersionString="1.12.26.17"
+                 length="15414698"
+                 type="application/octet-stream"
+                 sparkle:edSignature="QHIiwx3wMAs608cF6yMu19wYn4s7VxXhFzz7SG6Hj4RYyb1XslGg6ZH+S0v0ZdAcfjc/BrNWdLBVPk1OzGOkCw==" />
+    </item>
+    <item>
       <title>Cabin 1.12.26.16 — Yukon</title>
       <pubDate>Thu, 24 Dec 2026 20:58:59 GMT</pubDate>
       <sparkle:version>70</sparkle:version>
