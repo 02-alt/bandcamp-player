@@ -251,7 +251,7 @@ struct SettingsView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
         }
-        .modifier(GlassStyle(prominent: prominent))
+        .modifier(GlassStyle(prominent: prominent, p: p))
         .controlSize(.large)
     }
 
@@ -359,7 +359,7 @@ struct SettingsView: View {
                         Button {
                             player.speed = 0.80; player.pitch = 0; player.reverbMix = 40
                         } label: { Text("Slowed + Reverb").frame(maxWidth: .infinity) }
-                            .buttonStyle(.glassProminent)
+                            .prominentInk(p)
                         Button {
                             player.speed = 1.0; player.pitch = 0; player.reverbMix = 0
                         } label: { Text("Reset").frame(maxWidth: .infinity) }
@@ -403,7 +403,7 @@ struct SettingsView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)
                     }
-                    .buttonStyle(.glassProminent)
+                    .prominentInk(p)
                     .controlSize(.large)
                     .disabled(syncing)
                     .listRowInsets(EdgeInsets())
@@ -654,8 +654,19 @@ struct SettingsView: View {
 /// `.glassProminent` or `.glass` — the two button styles are different types.
 private struct GlassStyle: ViewModifier {
     let prominent: Bool
+    let p: Palette
     func body(content: Content) -> some View {
-        if prominent { content.buttonStyle(.glassProminent) } else { content.buttonStyle(.glass) }
+        if prominent { content.prominentInk(p) } else { content.buttonStyle(.glass) }
+    }
+}
+
+extension View {
+    /// Cabin's prominent glass button: a monochrome capsule (the text colour) with the page colour
+    /// as its ink, like every other prominent button in the app. `.glassProminent` alone takes
+    /// the inherited tint — on Settings pages the light accent — and keeps its white label, so the
+    /// text vanished on the light capsule in dark mode.
+    func prominentInk(_ p: Palette) -> some View {
+        buttonStyle(.glassProminent).tint(p.text).foregroundStyle(p.accentInk)
     }
 }
 
