@@ -359,6 +359,12 @@ struct FloatGeometry {
     var smallY: CGFloat { Self.fullHeight - Self.smallHeight }
 }
 
+private extension View {
+    @ViewBuilder func compositingGroup(_ on: Bool) -> some View {
+        if on { compositingGroup() } else { self }
+    }
+}
+
 @inline(__always) private func mix(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat { a + (b - a) * t }
 /// 0 → 1 between `e0` and `e1` (either order), eased at both ends.
 @inline(__always) private func smoothstep(_ e0: CGFloat, _ e1: CGFloat, _ x: CGFloat) -> CGFloat {
@@ -368,8 +374,12 @@ struct FloatGeometry {
 /// Fading *into* the glass, not just fading: opacity, a little blur and scale together.
 private struct Materialize: ViewModifier {
     let v: CGFloat
+    /// Flatten the content first so the fade and blur run on one layer, not on each of its parts.
+    /// The album line needs it: blurring its many pieces one by one cost 10 ms a frame in the
+    /// window server mid-morph (84 of 720 frames late at 144 Hz → 2).
+    var flatten = false
     func body(content: Content) -> some View {
-        content.opacity(v).blur(radius: (1 - v) * 5).scaleEffect(0.9 + 0.1 * v)
+        content.compositingGroup(flatten).opacity(v).blur(radius: (1 - v) * 5).scaleEffect(0.9 + 0.1 * v)
             .allowsHitTesting(v > 0.5)
             .accessibilityHidden(v < 0.5)
     }
@@ -377,7 +387,7 @@ private struct Materialize: ViewModifier {
 
 /// Places every part of the player from two spring values: `m` small, `h` pointer on the small
 /// player. SwiftUI interpolates them, so the whole capsule morphs as one.
-private struct FloatStage: View, Animatable {
+struct FloatStage: View, Animatable {
     var m: CGFloat, h: CGFloat
     let g: FloatGeometry
     let canExpand: Bool
@@ -427,7 +437,7 @@ private struct FloatStage: View, Animatable {
                     .modifier(Materialize(v: column)).offset(x: titleX, y: 26)
                 time.frame(width: 120, height: 13, alignment: .trailing).modifier(Materialize(v: column))
                     .offset(x: titleX + g.columnWidth - 120, y: 26)
-                line.frame(width: g.columnWidth, height: 13, alignment: .leading).modifier(Materialize(v: column))
+                line.frame(width: g.columnWidth, height: 13, alignment: .leading).modifier(Materialize(v: column, flatten: true))
                     .offset(x: titleX, y: 39)
                 prev.modifier(Materialize(v: fullOnly)).frame(width: 32, height: 32)
                     .offset(x: playX - 8 - 32, y: playY + (play - 32) / 2)
@@ -528,16 +538,25 @@ private struct ProgressRing: View {
 /// another song plays it. Pointing at the playing song widens it in place, like the Dock — it takes
 /// 60 % of the line, the others squeeze, the line thickens 3 → 5 pt with a playhead — and a click or
 /// drag on it jumps there, with the time shown above the player.
-private struct AlbumLine: View {
+struct AlbumLine: View {
     let width: CGFloat
     @ObservedObject var float: FloatState
     @EnvironmentObject var player: PlayerEngine
     @EnvironmentObject var clock: PlaybackClock
     @Environment(\.palette) private var p
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The song under the pointer — exactly the one a click there would play (or the playing one).
     @State private var hoverPiece: Int?
     /// The playing song is widened, and `magX` is the pointer along the line while it is.
     @State private var mag = false
     @State private var magX: CGFloat?
+    /// `mag` as it is on screen this frame — mid-spring too — so clicks and hover read the line
+    /// where it's drawn, not where it's heading.
+    @State private var drawn = DrawnMag()
+    /// What the press under way does, decided where it went down (at `pressStart`). A press
+    /// SwiftUI cancels never ends, so a new start point means a new press, never a stale decision.
+    @State private var press: AlbumHit?
+    @State private var pressStart: CGFloat?
 
     /// The run of queued songs from the playing one's album (the whole queue when it has no album).
     private var run: (tracks: [Track], current: Int, offset: Int)? {
@@ -566,7 +585,7 @@ private struct AlbumLine: View {
                 ForEach(Array(run.tracks.enumerated()), id: \.offset) { i, t in
                     let f = pieces[i]
                     Button { if i != run.current { player.jump(to: run.offset + i) } } label: {
-                        piece(i: i, current: run.current, thick: mix(3, 5, mg))
+                        piece(i: i, current: run.current, thick: mix(3, 5, mg), state: pieceState(i, current: run.current))
                             .frame(width: max(0, f.w), height: 13).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -583,20 +602,39 @@ private struct AlbumLine: View {
                         Capsule().fill(p.text.opacity(0.9)).frame(width: 1.5, height: 13)
                             .offset(x: x - 0.75).allowsHitTesting(false)
                     }
-                    // Click or drag anywhere on the widened song to jump there.
-                    Color.clear.contentShape(Rectangle())
-                        .frame(width: cur.w + 16, height: 13)
-                        .offset(x: cur.x - 8)
-                        .gesture(DragGesture(minimumDistance: 0)
-                            .onChanged { v in
-                                float.dragging = true
-                                let x = min(cur.x + cur.w, max(cur.x, v.location.x + cur.x - 8))
-                                magX = x
-                                player.seek(fraction: Double((x - cur.x) / max(1, cur.w)))
-                            }
-                            .onEnded { _ in float.dragging = false })
-                        .accessibilityHidden(true)
                 }
+                // One hit area for the whole line (the song buttons under it stay for VoiceOver).
+                // A press on the playing song — widened or not, and while the spring is still
+                // moving — clicks or drags to a point in it; a press on another song plays it.
+                Color.clear.contentShape(Rectangle())
+                    .frame(width: width, height: 13)
+                    .gesture(DragGesture(minimumDistance: 0)
+                        .onChanged { v in
+                            let now = drawnPieces(lengths, current: run.current)
+                            if press == nil || pressStart != v.startLocation.x {
+                                press = AlbumPieces.hit(v.startLocation.x, pieces: now, current: run.current,
+                                                        slack: mix(1, 8, drawn.mg))
+                                pressStart = v.startLocation.x
+                            }
+                            guard case .seek = press else { return }
+                            float.dragging = true
+                            if !float.small { mag = true }
+                            let c = now[run.current]
+                            let x = min(c.x + c.w, max(c.x, v.location.x))
+                            magX = x
+                            player.seek(fraction: Double((x - c.x) / max(1, c.w)))
+                        }
+                        .onEnded { v in
+                            // Like a button: plays only if released on the same song.
+                            if case .play(let i) = press,
+                               AlbumPieces.hit(v.location.x, pieces: drawnPieces(lengths, current: run.current),
+                                               current: run.current, slack: mix(1, 8, drawn.mg)) == .play(i) {
+                                player.jump(to: run.offset + i)
+                            }
+                            press = nil; pressStart = nil
+                            float.dragging = false
+                        })
+                    .accessibilityHidden(true)
                 // Keyboard and VoiceOver seek here (and in Controls ▸ Skip Ahead / Back).
                 Color.clear.frame(width: 1, height: 1)
                     .accessibilityElement()
@@ -606,6 +644,7 @@ private struct AlbumLine: View {
                         player.skip(by: direction == .increment ? 5 : -5)
                     }
             }
+            .modifier(DrawnMagProbe(mg: mg, box: drawn))
             .frame(width: width, height: 13, alignment: .topLeading)
             .animation(.spring(response: 0.32, dampingFraction: 1), value: mag)
             // Over the player: the time under the pointer on the widened song, else the name of
@@ -626,10 +665,11 @@ private struct AlbumLine: View {
                         .id(i)
                 }
             }
-            .animation(Motion.hover, value: hoverPiece)
+            .animation(reduceMotion ? nil : Motion.hover, value: hoverPiece)
             .onAppear {
                 switch ProcessInfo.processInfo.environment["CABIN_PLAYER"] {
                 case "tip": hoverPiece = min(2, run.tracks.count - 1)
+                case let v? where v.hasPrefix("tip"): hoverPiece = Int(v.dropFirst(3)).map { min($0, run.tracks.count - 1) }
                 case "mag":
                     mag = true
                     let wide = AlbumPieces.layout(lengths, current: run.current, width: width, mg: 1)[run.current]
@@ -640,11 +680,15 @@ private struct AlbumLine: View {
             .onContinuousHover { phase in
                 guard !float.dragging else { return }
                 guard case .active(let pt) = phase else { hoverPiece = nil; mag = false; magX = nil; return }
-                hoverPiece = pieces.firstIndex { pt.x >= $0.x - 1 && pt.x <= $0.x + $0.w + 1 }
+                // Read through the line as drawn: coming back to a song still shrinking from
+                // widened finds it where it's seen, not where it's heading.
+                let now = drawnPieces(lengths, current: run.current), here = now[run.current]
+                // The same map a click reads, so what's lit (and named) is what a click plays.
+                hoverPiece = AlbumPieces.target(pt.x, pieces: now, current: run.current, slack: mix(1, 8, drawn.mg))
                 // Widen on reaching the playing song; stay widened while the pointer is on it
                 // (with a little slack at its ends so the edges don't flicker).
                 let slack: CGFloat = mag ? 8 : 1
-                if pt.x >= cur.x - slack, pt.x <= cur.x + cur.w + slack, !float.small {
+                if pt.x >= here.x - slack, pt.x <= here.x + here.w + slack, !float.small {
                     mag = true
                     magX = min(cur.x + cur.w, max(cur.x, pt.x))
                 } else { mag = false; magX = nil }
@@ -652,20 +696,112 @@ private struct AlbumLine: View {
         }
     }
 
-    private func piece(i: Int, current: Int, thick: CGFloat) -> some View {
-        Capsule().fill(i < current ? p.text : p.text.opacity(0.16))
-            .overlay(alignment: .leading) {
-                if i == current {
-                    GeometryReader { g in Capsule().fill(p.text).frame(width: g.size.width * clock.progress) }
-                }
-            }
-            .frame(height: thick).frame(maxHeight: .infinity)
+    /// The pieces where they are on screen this frame.
+    private func drawnPieces(_ lengths: [CGFloat], current: Int) -> [(x: CGFloat, w: CGFloat)] {
+        AlbumPieces.layout(lengths, current: current, width: width, mg: drawn.mg)
     }
+
+    /// Another song under the pointer is lit; held down, it's pressed. The playing song keeps its
+    /// own magnifier.
+    private func pieceState(_ i: Int, current: Int) -> PieceState {
+        guard i != current else { return .rest }
+        if case .play(let j) = press, j == i { return .pressed }
+        return hoverPiece == i ? .hover : .rest
+    }
+
+    private func piece(i: Int, current: Int, thick: CGFloat, state: PieceState) -> some View {
+        // Hover: the piece brightens and lifts (a 1 pt soft rim each side); pressed: a step back
+        // from that, so a click visibly lands. Only opacities animate, over a quick macOS-like
+        // ease (none with Reduce Motion) — never the geometry, which the magnifier's spring and the
+        // click map own.
+        let ease: Animation? = reduceMotion ? nil : .easeInOut(duration: 0.14)
+        let rim: Double = state == .hover ? 1 : state == .pressed ? 0.55 : 0
+        let lift: Double = state == .hover ? (i < current ? 0 : 0.34) : state == .pressed ? (i < current ? 0 : 0.16) : 0
+        return ZStack {
+            Capsule().fill(p.text.opacity(0.3)).frame(height: thick + 2)
+                .animation(ease) { $0.opacity(rim) }
+            Capsule().fill(i < current ? p.text : p.text.opacity(0.16))
+                .overlay(Capsule().fill(p.text).animation(ease) { $0.opacity(lift) })
+                .overlay(alignment: .leading) {
+                    if i == current {
+                        GeometryReader { g in Capsule().fill(p.text).frame(width: g.size.width * clock.progress) }
+                    }
+                }
+                .frame(height: thick)
+        }
+        .frame(maxHeight: .infinity)
+    }
+}
+
+/// Holds the album line's magnification as last drawn. Not observed: written while drawing, read
+/// on hover and click. Locked, since SwiftUI may evaluate geometry effects off the main thread.
+final class DrawnMag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: CGFloat = 0
+    var mg: CGFloat {
+        get { lock.withLock { value } }
+        set { lock.withLock { value = newValue } }
+    }
+}
+
+/// Reports the in-between values of the magnify spring to `box`, frame by frame. The pieces move
+/// by the same spring and `AlbumPieces.layout` is linear in `mg`, so laying them out at `box.mg`
+/// gives exactly the geometry on screen.
+///
+/// A geometry effect (identity transform), not a plain modifier: SwiftUI never calls the `body` of
+/// a modifier that only returns its content, so the old probe never ran and `box` stayed at 0 —
+/// every click and hover was read through the line at rest while it was drawn widened.
+/// `effectValue` runs for every frame drawn, mid-spring included.
+private struct DrawnMagProbe: GeometryEffect {
+    var mg: CGFloat
+    let box: DrawnMag
+    nonisolated var animatableData: CGFloat {
+        get { mg }
+        set { mg = newValue }
+    }
+    nonisolated func effectValue(size: CGSize) -> ProjectionTransform {
+        box.mg = mg
+        return ProjectionTransform()
+    }
+}
+
+/// How a song's piece on the album line is drawn.
+enum PieceState: Equatable { case rest, hover, pressed }
+
+/// What a press on the album line lands on.
+enum AlbumHit: Equatable {
+    /// A point in the playing song, 0…1.
+    case seek(Double)
+    /// Another song, by its index in the line.
+    case play(Int)
+    case none
 }
 
 /// Where each song's piece sits along the album line (2 pt apart, widths by song length).
 /// Magnified (`mg` 1), the playing song takes 60 % of the line and the others share the rest.
 enum AlbumPieces {
+    /// What `x` lands on, read through `pieces` (the geometry drawn): the playing song, and
+    /// `slack` pt past its ends, seeks in it; another song's piece, or the gap beside it, plays it.
+    static func hit(_ x: CGFloat, pieces: [(x: CGFloat, w: CGFloat)], current: Int, slack: CGFloat) -> AlbumHit {
+        guard pieces.indices.contains(current) else { return .none }
+        let cur = pieces[current]
+        if x >= cur.x - slack, x <= cur.x + cur.w + slack {
+            return .seek(Double(min(1, max(0, (x - cur.x) / max(1, cur.w)))))
+        }
+        if let i = pieces.firstIndex(where: { x >= $0.x - 1 && x <= $0.x + $0.w + 1 }) { return .play(i) }
+        return .none
+    }
+
+    /// The song under the pointer at `x`: the one a click there would play, the playing one where a
+    /// click seeks, nil off the line. Hover reads this, clicks read `hit`, so they never disagree.
+    static func target(_ x: CGFloat, pieces: [(x: CGFloat, w: CGFloat)], current: Int, slack: CGFloat) -> Int? {
+        switch hit(x, pieces: pieces, current: current, slack: slack) {
+        case .seek: return current
+        case .play(let i): return i
+        case .none: return nil
+        }
+    }
+
     static func layout(_ lengths: [CGFloat], current: Int, width: CGFloat, mg: CGFloat) -> [(x: CGFloat, w: CGFloat)] {
         let gap: CGFloat = 2
         let avail = max(1, width - gap * CGFloat(lengths.count - 1))

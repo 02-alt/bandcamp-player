@@ -34,6 +34,16 @@ enum WhatsNew {
     static let releaseName: String? = "Yukon"
     /// "Cabin Yukon", or just "Cabin" when the release has no name.
     static var productTitle: String { "Cabin" + (releaseName.map { " \($0)" } ?? "") }
+    /// A quiet line under "Cabin Yukon" naming this particular update (release notes + About).
+    /// nil for none.
+    static let releaseSubtitle: String? = "New Year update"
+    /// A short note from me above the list of changes: an optional lead, then one paragraph.
+    /// nil for none. Keep it, the subtitle and `items` in step with release-notes/ (the GitHub release
+    /// notes and the Sparkle appcast item, passed to mac-publish.sh).
+    static let note: (lead: String?, body: String)? = (
+        lead: "Happy 2027",
+        body: "Thank you for listening with Cabin. I hope 2027 will be a great year for you, and for Cabin: a lot is coming."
+    )
 
     /// The highlights of the latest update. Keep it short — three or four rows, each detail a
     /// sentence that fits on two lines (Apple's What's New sheets never run longer).
@@ -87,12 +97,30 @@ struct WhatsNewView: View {
                     .multilineTextAlignment(.center)
                     .lineLimit(1).minimumScaleFactor(0.6)
                     .accessibilityAddTraits(.isHeader)
+                if let sub = WhatsNew.releaseSubtitle {
+                    Text(sub).font(.uiTitle3).foregroundStyle(.secondary)
+                }
                 if let v = WhatsNew.version {
                     Text("Version \(v)").font(.uiSubheadline).foregroundStyle(p.muted2)
                 }
             }
             .accessibilityElement(children: .combine)
-            .padding(.bottom, Space.s7)
+            .padding(.bottom, WhatsNew.note == nil ? Space.s7 : Space.s5)
+
+            // The note: a quiet paragraph between the title and the list.
+            if let note = WhatsNew.note {
+                VStack(spacing: Space.s1) {
+                    if let lead = note.lead {
+                        Text(lead).font(.uiBody.weight(.semibold)).foregroundStyle(p.text)
+                    }
+                    Text(note.body).font(.uiBody).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 380)
+                .accessibilityElement(children: .combine)
+                .padding(.bottom, Space.s7)
+            }
 
             VStack(alignment: .leading, spacing: Space.s5) {
                 ForEach(WhatsNew.items) { item in

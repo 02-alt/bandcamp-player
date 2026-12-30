@@ -6,16 +6,20 @@ import CabinCore
 // while the Library fades behind it and the page's text comes up around it. Back plays the same move
 // the other way, and either can be turned round part-way.
 //
+// The Wishlist grid does the same into its (not-owned) album page, `ExternalAlbumDetailView`.
+//
 // Only for a cover that's actually on screen: an album opened from anywhere else (a playlist, the
 // map, Now Playing) keeps the plain page fade, as does everything under Reduce Motion.
 
 /// One album's trip between the Library and its page. Progress (`AppState.albumDriver.t`) is always
 /// 0 = in the Library, 1 = on the page.
 struct AlbumFlight: Equatable {
-    enum Source { case crate, grid, search }
+    enum Source { case crate, grid, search, wishlist }
     let id = UUID()
     let album: Album
     let source: Source
+    /// The page it flies to: a library album's, or (from the Wishlist) an unowned album's.
+    let page: DetailPage
     /// Its cover in the Library: root-space corners, and how that place dresses it.
     let corners: [CGPoint]
     let radius: CGFloat
@@ -82,7 +86,7 @@ extension AppState {
     /// The detail pages to draw: the stack, plus the album page a cover is still flying home from.
     var shownDetails: [DetailStack.Entry] {
         guard detail.isEmpty, let f = albumFlight, !f.opening, !f.landed else { return detail.entries }
-        return [DetailStack.Entry(id: f.entry, page: .album(f.album.id))]
+        return [DetailStack.Entry(id: f.entry, page: f.page)]
     }
 
     /// The entry id to reopen `album` under: the page that's still leaving, if it's that one, so it
@@ -113,9 +117,9 @@ extension AppState {
         }
         dropAlbumFlight()
 
-        guard let entry = opened ?? closed, case .album(let id) = entry.page,
-              canFlyAlbum, let album = album(id: id),
-              var flight = albumSpot(album, entry: entry.id, opening: opened != nil) else { return }
+        guard let entry = opened ?? closed, let album = flyingAlbum(entry.page), canFlyAlbum(entry.page),
+              var flight = albumSpot(album, page: entry.page, entry: entry.id, opening: opened != nil) else { return }
+        let id = album.id
         // Closing: the cover has to be in view on the page (its header may have scrolled away).
         if closed != nil {
             guard let r = AlbumPageCover.shared[id], r.maxY > 60 else { return }
@@ -138,23 +142,42 @@ extension AppState {
         }
     }
 
-    private var canFlyAlbum: Bool {
-        inLibrary && !libraryBuried && coverActivity == nil && launchIntro == nil && !selecting
+    /// The album a page shows, if it's one a cover can fly to: a library album's page, or a wishlist
+    /// album's page opened on the Wishlist.
+    private func flyingAlbum(_ page: DetailPage) -> Album? {
+        switch page {
+        case .album(let id): album(id: id)
+        case .external(let x): screen == .wishlist && wishlist.contains { $0.id == x.album.id } ? x.album : nil
+        default: nil
+        }
+    }
+
+    private func canFlyAlbum(_ page: DetailPage) -> Bool {
+        let onScreen = if case .external = page { screen == .wishlist && !searchOpen } else { inLibrary }
+        return onScreen && !libraryBuried && coverActivity == nil && launchIntro == nil && !selecting
             && zoomFlight.map(\.landed) ?? true
             && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
 
-    /// Where `album`'s cover is in what's on screen now (search results, the crate or the grid).
-    private func albumSpot(_ album: Album, entry: UUID, opening: Bool) -> AlbumFlight? {
+    /// Where `album`'s cover is in what's on screen now (search results, the crate, the grid or the
+    /// Wishlist).
+    private func albumSpot(_ album: Album, page: DetailPage, entry: UUID, opening: Bool) -> AlbumFlight? {
+        if case .external = page {
+            let source = GridCoverSource.wishlist
+            guard let r = source.visible()[album.id] else { return nil }
+            return AlbumFlight(album: album, source: .wishlist, page: page, corners: LibraryZoom.corners(r),
+                               radius: LibraryZoom.radius(LibraryZoom.gridRadius, onScreen: r.width),
+                               clipTop: source.viewport.minY, entry: entry, opening: opening)
+        }
         if !searchOpen && screen == .crate {
             guard let q = CrateCoverSource.shared.snapshot().filter({ $0.album.id == album.id }).min(by: { $0.rank < $1.rank })
             else { return nil }
-            return AlbumFlight(album: album, source: .crate, corners: q.corners, radius: LibraryZoom.side * q.corner,
+            return AlbumFlight(album: album, source: .crate, page: page, corners: q.corners, radius: LibraryZoom.side * q.corner,
                                opacity: q.opacity, sleeve: q, entry: entry, opening: opening)
         }
         let source = searchOpen ? GridCoverSource.search : .shared
         guard let r = source.visible()[album.id] else { return nil }
-        return AlbumFlight(album: album, source: searchOpen ? .search : .grid, corners: LibraryZoom.corners(r),
+        return AlbumFlight(album: album, source: searchOpen ? .search : .grid, page: page, corners: LibraryZoom.corners(r),
                            radius: LibraryZoom.radius(LibraryZoom.gridRadius, onScreen: r.width),
                            cell: searchOpen ? nil : r.width, clipTop: source.viewport.minY, entry: entry, opening: opening)
     }
@@ -206,6 +229,25 @@ extension AppState {
             detail.pop()
             try? await Task.sleep(for: .milliseconds(160))
             openedAlbumID = id
+        }
+    }
+}
+
+extension AppState {
+    /// QA hook: CABIN_ZOOM=wishlist opens the Wishlist, opens its top cover's page and closes it again;
+    /// wishlist:0.5 holds the cover part-way.
+    func runWishlistFlightHook(_ v: String, delay: Double) {
+        Task { @MainActor in
+            screen = .wishlist
+            try? await Task.sleep(for: .seconds(delay))
+            let onScreen = GridCoverSource.wishlist.visible()
+            guard let id = onScreen.min(by: { ($0.value.minY, $0.value.minX) < ($1.value.minY, $1.value.minX) })?.key,
+                  let album = wishlist.first(where: { $0.id == id }) else { return }
+            if let hold = v.split(separator: ":").dropFirst().first.flatMap({ Double($0) }) { albumDriver.held = hold }
+            openExternalAlbum(album)
+            guard albumDriver.held == nil else { return }
+            try? await Task.sleep(for: .seconds(2))
+            detail.pop()
         }
     }
 }
