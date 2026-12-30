@@ -259,6 +259,9 @@ struct DownloadProgressCard: View {
     /// Try Again (held for space): checking now / still short after the last check.
     @State private var checkingSpace = false
     @State private var stillShort = 0
+    /// Low on space: clear the Trip Mix first (asks), and how much that frees.
+    @State private var confirmClearTrip = false
+    @State private var tripBytes: Int64 = 0
     /// Live Activities allowed for Cabin (else the Lock Screen shows nothing: say so).
     @State private var liveActivitiesOn = DownloadActivityController.enabled
     @Environment(\.openURL) private var openURL
@@ -271,7 +274,7 @@ struct DownloadProgressCard: View {
         let overall = status.total > 0
             ? min(1, (Double(status.done) + (status.phase.isFinal ? 0 : currentFraction)) / Double(status.total)) : 0
         let bytesLeft = state.batchBytesLeft(status, progress: progress)
-        let count = "\(status.done) of \(status.total) album\(status.total == 1 ? "" : "s")"
+        let count = status.hoursText ?? "\(status.done) of \(status.total) album\(status.total == 1 ? "" : "s")"
 
         VStack(alignment: .leading, spacing: 14) {
             // State line
@@ -291,6 +294,23 @@ struct DownloadProgressCard: View {
             if status.phase == .noSpace {
                 spaceNote
                     .transition(.opacity)
+                // Low on space while a Trip Mix sits on the phone: offer to clear it first
+                // (never automatic; the user's own downloads aren't part of it).
+                if state.hasTripMix, !status.isTrip {
+                    Button { confirmClearTrip = true } label: {
+                        Label(tripBytes > 0 ? "Clear Trip Mix First · \(ByteCountFormatter.string(fromByteCount: tripBytes, countStyle: .file))"
+                                            : "Clear Trip Mix First", systemImage: "airplane")
+                            .lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.glass).foregroundStyle(p.text)
+                    .task { tripBytes = state.tripMixBytes() }
+                    .confirmationDialog("Clear the Trip Mix?", isPresented: $confirmClearTrip, titleVisibility: .visible) {
+                        Button("Clear Trip Mix", role: .destructive) { state.clearTripMix(); tryAgain() }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("Frees what Cabin saved for the trip so these downloads fit. Albums you downloaded yourself stay.")
+                    }
+                }
             }
 
             // Overall progress

@@ -26,6 +26,16 @@ enum WhatsNew {
     static let releaseName: String? = "Yukon"
     /// "Cabin Yukon" — the app and its release name.
     static var releaseTitle: String { "Cabin" + (releaseName.map { " \($0)" } ?? "") }
+    /// A quiet line under "Cabin Yukon" naming this particular update (release notes + About).
+    /// nil for none.
+    static let releaseSubtitle: String? = "New Year update"
+    /// A short note from me above the list of changes: an optional lead, then one paragraph.
+    /// nil for none. Keep it, the subtitle and `items` in step with release-notes/what-to-test.txt
+    /// (TestFlight's What to Test, passed to release_build.py).
+    static let note: (lead: String?, body: String)? = (
+        lead: "Happy 2027",
+        body: "Thank you for listening with Cabin. I hope 2027 will be a great year for you, and for Cabin: a lot is coming."
+    )
 
     private static let lastSeenKey = "lastSeenWhatsNewVersion"
 
@@ -89,55 +99,14 @@ struct WhatsNewView: View {
     @Environment(\.palette) private var p
     let onClose: () -> Void
 
-    /// The Mac's 28 pt symbol in a 44 pt column, scaled with the body text so rows stay balanced
-    /// at every Dynamic Type size.
-    @ScaledMetric(relativeTo: .body) private var symbolSize: CGFloat = 28
-    @ScaledMetric(relativeTo: .body) private var symbolColumn: CGFloat = 44
-
     var body: some View {
         ScrollView {
-            VStack(spacing: 0) {
-                VStack(spacing: Space.s1) {
-                    Text("What\u{2019}s New").font(.uiTitle3.weight(.semibold)).foregroundStyle(p.muted)
-                    // The release, big, before the version number.
-                    Text(WhatsNew.releaseTitle)
-                        .scaledFont(44, weight: .bold).kerning(-0.8)
-                        .foregroundStyle(p.text)
-                        .lineLimit(1).minimumScaleFactor(0.6)
-                        .accessibilityAddTraits(.isHeader)
-                    if let v = WhatsNew.version {
-                        Text("Version \(v)").font(.uiSubheadline).foregroundStyle(p.muted2)
-                    }
-                }
-                .padding(.bottom, Space.s7)
-
-                VStack(alignment: .leading, spacing: Space.s5) {
-                    ForEach(WhatsNew.items) { item in
-                        HStack(alignment: .top, spacing: Space.s4) {
-                            Image(systemName: item.symbol)
-                                .scaledFont(symbolSize, weight: .regular)
-                                .symbolRenderingMode(.hierarchical)
-                                .foregroundStyle(p.accent)
-                                .frame(width: symbolColumn, alignment: .center)
-                                .accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(item.title).font(.uiBody.weight(.semibold))
-                                    .foregroundStyle(p.text)
-                                Text(item.detail).font(.uiBody)
-                                    .foregroundStyle(p.muted)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .accessibilityElement(children: .combine)
-                    }
-                }
-            }
-            .frame(maxWidth: 500)   // the Mac sheet's width: a comfortable measure in landscape / iPad
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, Space.s6)
-            .padding(.top, Space.s7)
-            .padding(.bottom, Space.s5)
+            WhatsNewNotes()
+                .frame(maxWidth: 500)   // the Mac sheet's width: a comfortable measure in landscape / iPad
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, Space.s6)
+                .padding(.top, Space.s7)
+                .padding(.bottom, Space.s5)
         }
         .scrollBounceBehavior(.basedOnSize)   // only scrolls when the rows don't fit
         .scrollIndicators(.hidden)
@@ -155,5 +124,74 @@ struct WhatsNewView: View {
         }
         .scrollEdgeEffectStyle(.soft, for: .bottom)
         .presentationBackground(p.page)
+    }
+}
+
+/// The title, note and rows of What's New — everything but Continue. Its own view so offscreen
+/// renders can draw it without the ScrollView (which ImageRenderer leaves blank).
+struct WhatsNewNotes: View {
+    @Environment(\.palette) private var p
+
+    /// The Mac's 28 pt symbol in a 44 pt column, scaled with the body text so rows stay balanced
+    /// at every Dynamic Type size.
+    @ScaledMetric(relativeTo: .body) private var symbolSize: CGFloat = 28
+    @ScaledMetric(relativeTo: .body) private var symbolColumn: CGFloat = 44
+
+    var body: some View {
+        VStack(spacing: 0) {
+            VStack(spacing: Space.s1) {
+                Text("What\u{2019}s New").font(.uiTitle3.weight(.semibold)).foregroundStyle(p.muted)
+                // The release, big, before the version number.
+                Text(WhatsNew.releaseTitle)
+                    .scaledFont(44, weight: .bold).kerning(-0.8)
+                    .foregroundStyle(p.text)
+                    .lineLimit(1).minimumScaleFactor(0.6)
+                    .accessibilityAddTraits(.isHeader)
+                if let sub = WhatsNew.releaseSubtitle {
+                    Text(sub).font(.uiTitle3).foregroundStyle(.secondary)
+                }
+                if let v = WhatsNew.version {
+                    Text("Version \(v)").font(.uiSubheadline).foregroundStyle(p.muted2)
+                }
+            }
+            .padding(.bottom, WhatsNew.note == nil ? Space.s7 : Space.s5)
+
+            // The note: a quiet paragraph between the title and the list.
+            if let note = WhatsNew.note {
+                VStack(spacing: Space.s1) {
+                    if let lead = note.lead {
+                        Text(lead).font(.uiBody.weight(.semibold)).foregroundStyle(p.text)
+                    }
+                    Text(note.body).font(.uiBody).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 380)
+                .accessibilityElement(children: .combine)
+                .padding(.bottom, Space.s7)
+            }
+
+            VStack(alignment: .leading, spacing: Space.s5) {
+                ForEach(WhatsNew.items) { item in
+                    HStack(alignment: .top, spacing: Space.s4) {
+                        Image(systemName: item.symbol)
+                            .scaledFont(symbolSize, weight: .regular)
+                            .symbolRenderingMode(.hierarchical)
+                            .foregroundStyle(p.accent)
+                            .frame(width: symbolColumn, alignment: .center)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.title).font(.uiBody.weight(.semibold))
+                                .foregroundStyle(p.text)
+                            Text(item.detail).font(.uiBody)
+                                .foregroundStyle(p.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
     }
 }
