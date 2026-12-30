@@ -183,7 +183,8 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
             .init(phase: phase, done: done, total: total, failed: failed,
                   currentTitle: currentTitle, currentArtist: currentArtist,
                   bytesLeft: bytesLeft, progress: progress,
-                  estimateStart: estimateStart, estimateEnd: estimateEnd)
+                  estimateStart: estimateStart, estimateEnd: estimateEnd,
+                  spaceShortBy: spaceShortBy)
         }
     }
 
@@ -267,6 +268,10 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
                            spaceShortBy: phase == .noSpace ? b.spaceShortBy : nil)
     }
 
+    /// Push the current state to the card and the Live Activity again (e.g. Live Activities were
+    /// just turned on, or the app came to the foreground).
+    func republish() { publishStatus() }
+
     /// Tell the app and the Live Activity (fire and forget).
     private func publishStatus() {
         let s = status
@@ -334,7 +339,6 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
     func cancelAll() -> Set<UUID> {
         let ids = snapshot.transferringAlbumIDs
         cancel(ids)
-        for id in ids { try? FileManager.default.removeItem(at: Self.resumeFile(id, in: stagingFolder)) }
         withBatch { $0 = nil }
         publishStatus()
         return ids
@@ -377,6 +381,37 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
         folder.appendingPathComponent("\(id.uuidString).resume")
     }
 
+    /// Resume data points at a partial file nsurlsessiond keeps on our behalf (counted as System
+    /// Data in iPhone Storage). Deleting the resume data alone strands that file; handing it back
+    /// to the session as a task and cancelling it lets the system delete it.
+    private func discardResumeData(_ data: Data) {
+        let t = session.downloadTask(withResumeData: data)
+        t.taskDescription = Self.discardMarker
+        t.cancel()
+    }
+
+    /// Marks the throwaway tasks above, so their completion is ignored.
+    private static let discardMarker = "cabin.discard"
+
+    private func discardResumeFile(_ id: UUID) {
+        let url = Self.resumeFile(id, in: stagingFolder)
+        guard let data = try? Data(contentsOf: url) else { return }
+        try? FileManager.default.removeItem(at: url)
+        discardResumeData(data)
+        log("discarded the partial download of a cancelled album")
+    }
+
+    /// Resume files whose album is no longer queued or transferring (cancelled by an earlier
+    /// build, which only deleted the file): free their partial bytes.
+    private func discardOrphanedResumeFiles() {
+        let keep = snapshot.transferringAlbumIDs
+        let files = (try? FileManager.default.contentsOfDirectory(at: stagingFolder, includingPropertiesForKeys: nil)) ?? []
+        for f in files where f.pathExtension == "resume" {
+            guard let id = UUID(uuidString: f.deletingPathExtension().lastPathComponent), !keep.contains(id) else { continue }
+            discardResumeFile(id)
+        }
+    }
+
     private static func isOutOfSpace(_ error: Error) -> Bool {
         let ns = error as NSError
         if ns.domain == NSCocoaErrorDomain && ns.code == NSFileWriteOutOfSpaceError { return true }
@@ -414,6 +449,7 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
             let live = Set(tasks.map(\.taskIdentifier))
             let lost = self.withLedger { $0.reconcile(liveTaskIDs: live) }
             if !lost.isEmpty { self.log("\(lost.count) download(s) put back after relaunch") }
+            self.discardOrphanedResumeFiles()
             let l = self.snapshot
             self.withBatch { b in
                 if b == nil {
@@ -430,7 +466,7 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
                     b = x
                 }
             }
-            self.log("activate: \(live.count) live task(s), \(l.queued.count) queued, \(l.staged.count) staged")
+            self.log("activate: \(live.count) live task(s), \(l.queued.count) queued, \(l.staged.count) staged; Live Activities \(DownloadActivityController.enabled ? "on" : "OFF"), \(DownloadActivityController.liveCount) showing")
             self.publishStatus()
             self.kick()
         }
@@ -523,6 +559,8 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
         guard !albumIDs.isEmpty else { return }
         let out = withLedger { $0.cancel(albumIDs) }
         for f in out.stagedFiles { try? FileManager.default.removeItem(at: stagingFolder.appendingPathComponent(f)) }
+        // A paused album holds resume data: let the system free the partial bytes it kept for it.
+        for id in albumIDs { discardResumeFile(id) }
         guard !out.taskIDs.isEmpty else { return }
         let ids = Set(out.taskIDs)
         session.getAllTasks { tasks in
@@ -757,17 +795,29 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         let taskID = task.taskIdentifier
         lock.withLock { _ = receivedByTask.removeValue(forKey: taskID) }
+        if task.taskDescription == Self.discardMarker { return }
         if let error { log("task \(taskID) ended: \((error as NSError).domain) \((error as NSError).code)") }
-        if snapshot.job(forTask: taskID) != nil {
+        // A failed transfer (network drop, force-quit, out of space) can hand back resume data
+        // for the bytes it got; the system keeps them until that data is used or discarded.
+        let resumeData = (error as NSError?)?.userInfo[NSURLSessionDownloadTaskResumeData] as? Data
+        if let job = snapshot.job(forTask: taskID) {
             // Still "running" = no file was staged: an error, or the move above failed.
             let resumed = lock.withLock { resumedTaskIDs.remove(taskID) != nil }
             let transient = (error.map(Self.isTransient) ?? false) || (resumed && error != nil)
-            if let failed = withLedger({ $0.finish(taskID: taskID, transient: transient) }) {
+            let failed = withLedger({ $0.finish(taskID: taskID, transient: transient) })
+            if let resumeData {
+                // Retrying: carry on from those bytes. Given up: let the system free them.
+                if failed == nil { try? resumeData.write(to: Self.resumeFile(job.id, in: stagingFolder)) }
+                else { discardResumeData(resumeData) }
+            }
+            if let failed {
                 recordFailures([failed.id])
                 let err = error ?? URLError(.cannotCreateFile)
                 NSLog("Cabin batch: download failed: \(logSafe(err))")
                 Task { @MainActor in self.delegate?.batchDownloadFailed(failed, error: err) }
             }
+        } else if let resumeData {
+            discardResumeData(resumeData)   // a task we no longer track (cancelled meanwhile)
         }
         // Last of the batch → install it and resolve the next batch's links. While woken in the
         // background, `urlSessionDidFinishEvents` does this instead (and then tells the system).
@@ -809,6 +859,9 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
     }()
 
     private typealias LA = Activity<DownloadActivityAttributes>
+    private var loggedDisabled = false
+    /// Live Activities allowed for this app (Settings ▸ Cabin ▸ Live Activities).
+    nonisolated static var enabled: Bool { ActivityAuthorizationInfo().areActivitiesEnabled }
 
     func apply(_ status: BackgroundDownloads.BatchStatus?) async {
         lastStatus = status
@@ -833,11 +886,19 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
             } else {
                 await Self.updateAll(content)
             }
-        } else if !status.phase.isFinal, ActivityAuthorizationInfo().areActivitiesEnabled {
+        } else if !status.phase.isFinal {
+            guard Self.enabled else {
+                // Turned off in Settings ▸ Cabin (or "Don't Allow" on the Lock Screen prompt): the
+                // card says so and offers Settings; log once per batch state.
+                if !loggedDisabled { loggedDisabled = true; BackgroundDownloads.shared.log("Live Activity skipped: Live Activities are off for this app") }
+                return
+            }
+            loggedDisabled = false
             do {
-                _ = try LA.request(attributes: DownloadActivityAttributes(title: status.isTrip ? "Trip" : "Downloads"),
-                                   content: content, pushType: nil)
+                let a = try LA.request(attributes: DownloadActivityAttributes(title: status.isTrip ? "Trip" : "Downloads"),
+                                       content: content, pushType: nil)
                 last = state
+                BackgroundDownloads.shared.log("Live Activity started (\(status.phase.rawValue), \(status.done)/\(status.total)) \(a.id.prefix(8))")
             } catch {
                 // Not allowed from the background; the next foreground update starts it.
                 BackgroundDownloads.shared.log("Live Activity not started: \(error.localizedDescription)")
@@ -885,6 +946,8 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
         a.activityState != .ended && a.activityState != .dismissed
     }
     nonisolated private static var hasLive: Bool { LA.activities.contains(where: isLive) }
+    /// For the log: Live Activities still showing (re-attached after a relaunch).
+    nonisolated static var liveCount: Int { LA.activities.filter(isLive).count }
     nonisolated private static func updateAll(_ content: ActivityContent<DownloadActivityAttributes.ContentState>) async {
         for a in LA.activities where isLive(a) { await a.update(content) }
     }
