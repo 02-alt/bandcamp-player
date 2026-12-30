@@ -154,6 +154,8 @@ struct YoinApp: App {
                     // Feed the now-playing album's genre to the EQ "Auto" preset.
                     player.currentGenre = { [weak state] in state?.nowPlayingAlbum?.genre }
                     if player.vinylCrackle { player.applyCrackle() }
+                    // Pick up where you left off: last queue, paused at the saved moment.
+                    state.restoreResumePoint(on: player)
                     if WhatsNew.shouldAutoShow() { state.showWhatsNew = true }
                     // Show last month's listening receipt once, at the start of a new month.
                     else if let m = MonthlyReceipt.shouldAutoShow() { state.receiptMonth = m }
@@ -508,7 +510,9 @@ final class AppState: ObservableObject {
     func sortedForDisplay(_ list: [Album]) -> [Album] {
         switch sort {
         case .added:
-            return list   // natural (insertion) order
+            // By date, not insertion order: a Bandcamp sync re-inserts every Bandcamp album at the
+            // front, which used to push all imports to the end.
+            return Album.sortedByDateAdded(list)
         case .artist:
             return list.sorted {
                 let byArtist = $0.artist.localizedCaseInsensitiveCompare($1.artist)
@@ -519,7 +523,11 @@ final class AppState: ObservableObject {
         case .title:
             return list.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
         case .year:
-            return list.sorted { $0.year > $1.year }   // newest first
+            // Newest release first; within a year, newest added first, so imports interleave with
+            // Bandcamp purchases instead of always trailing them (the stored order puts imports last).
+            return Album.sortedByDateAdded(list).enumerated().sorted {
+                $0.element.year != $1.element.year ? $0.element.year > $1.element.year : $0.offset < $1.offset
+            }.map(\.element)
         }
     }
 
@@ -856,7 +864,8 @@ final class AppState: ObservableObject {
         Task { @MainActor in
             defer { self.cloudDownloading.remove(item.id) }
             do {
-                let album = try await CloudDownloader.shared.download(id: item.id, writingFilesTo: dir)
+                var album = try await CloudDownloader.shared.download(id: item.id, writingFilesTo: dir)
+                if album.dateAdded == nil { album.dateAdded = Date() }   // older Mac imports carry none
                 if let idx = self.albums.firstIndex(where: { $0.id == album.id }) {
                     self.albums[idx] = album
                 } else {
@@ -1106,6 +1115,7 @@ final class AppState: ObservableObject {
         merged.artworkData = ordered.first(where: { $0.artworkData != nil })?.artworkData
         merged.artworkURL = ordered.first(where: { $0.artworkURL != nil })?.artworkURL
         merged.isFavourite = ordered.contains { $0.isFavourite }
+        merged.dateAdded = ordered.compactMap(\.dateAdded).min() ?? Date()   // when it first came in
 
         // Replace the first member in place (keeps grid position); drop the rest.
         guard let firstID = ordered.first?.id, let idx = albums.firstIndex(where: { $0.id == firstID }) else { return }
@@ -1143,6 +1153,57 @@ final class AppState: ObservableObject {
             } else {
                 player.play(tracks, startAt: min(max(0, startAt), max(0, tracks.count - 1)))
             }
+        }
+    }
+
+    // MARK: - Resume (pick up where you left off)
+
+    /// An album a saved queue can come back to: the library, or the wishlist (previews).
+    private func resumableAlbum(_ id: UUID) -> Album? {
+        album(id: id) ?? wishlist.first { $0.id == id }
+    }
+
+    /// On launch: put last session's queue back in the player, paused at the saved moment, so
+    /// the mini player shows it and Play picks up there. Never plays on its own. Songs from
+    /// albums that are gone are dropped; if nothing playable is left, the saved point is cleared.
+    func restoreResumePoint(on player: PlayerEngine) {
+        player.resumeContextAlbumID = { [weak self] in self?.nowPlayingAlbumID }
+        player.refreshRestoredQueue = { [weak self] queue in await self?.refreshedLinks(queue) ?? queue }
+        guard let point = ResumePoint.load() else { return }
+        Task {
+            // Saved pages / local files are instant; an album with nothing saved is fetched.
+            var lists: [UUID: [Track]] = [:]
+            var missing: [Album] = []
+            for id in Set(point.queue.map(\.albumID)) {
+                guard let a = resumableAlbum(id) else { continue }
+                if let t = cachedTracks(for: a), !t.isEmpty { lists[id] = t } else { missing.append(a) }
+            }
+            for a in missing { let t = await resolveTracks(for: a); if !t.isEmpty { lists[a.id] = t } }
+            // The user started something meanwhile: theirs wins.
+            guard player.queue.isEmpty, player.loadingAlbumID == nil else { return }
+            guard let r = point.restore(tracks: { lists[$0] }, title: { $0.title }) else {
+                ResumePoint.clear(); return
+            }
+            if let ctx = point.contextAlbumID, resumableAlbum(ctx) != nil { nowPlayingAlbumID = ctx }
+            else if nowPlayingAlbumID == nil { nowPlayingAlbumID = r.queue[r.index].albumID }
+            player.restore(r.queue, at: r.index, time: r.time, stale: true)
+        }
+    }
+
+    /// Fresh stream links for a restored queue: albums whose page came from disk are re-resolved
+    /// (in parallel); everything else is returned as is. Same tracks, same ids.
+    private func refreshedLinks(_ queue: [Track]) async -> [Track] {
+        let stale = Set(queue.compactMap(\.albumID)).compactMap(resumableAlbum).filter(isStalePage)
+        guard !stale.isEmpty else { return queue }
+        var fresh: [UUID: [Track]] = [:]
+        await withTaskGroup(of: (UUID, [Track]).self) { group in
+            for a in stale { group.addTask { (a.id, await self.resolveTracks(for: a)) } }
+            for await (id, tracks) in group { fresh[id] = tracks }
+        }
+        return queue.map { t in
+            guard let a = t.albumID, let i = t.trackIndex, let list = fresh[a],
+                  list.indices.contains(i), list[i].title == t.title else { return t }
+            var n = t; n.streamURL = list[i].streamURL; return n
         }
     }
 
@@ -1619,6 +1680,8 @@ final class AppState: ObservableObject {
         do {
             let client = BandcampClient(identity: identity)
             let fanID = try await client.fanID()
+            // Shared recaps carry it, so the Mac files them under you in Friends.
+            UserDefaults.standard.set(fanID, forKey: RecapShare.ownFanIDKey)
             let items = try await client.collection(fanID: fanID)
 
             // Keep any already-downloaded files across a re-sync (matched by album page URL).
@@ -3713,7 +3776,8 @@ final class AppState: ObservableObject {
                 format: ext,
                 lossless: Self.lossless(ext),
                 g0: 0.28, g1: 0.08,
-                url: local
+                url: local,
+                dateAdded: Date()
             )
             self.albums.insert(album, at: 0)
             self.front = 0
@@ -3748,6 +3812,7 @@ final class AppState: ObservableObject {
             )
             album.source = .local
             album.localTracks = tracks
+            album.dateAdded = Date()
             self.albums.insert(album, at: 0)
             self.front = 0
             self.screen = .grid
@@ -3757,7 +3822,11 @@ final class AppState: ObservableObject {
             if let first = tracks.first {
                 let meta = await Self.loadMetadata(url: first)
                 if let idx = self.albums.firstIndex(where: { $0.id == album.id }) {
-                    if let a = meta.artist { self.albums[idx].artist = a }
+                    // The album and album-artist tags, not the folder name (Apple Music swaps
+                    // ":" for "_" and truncates) or track 1's artist (a "feat." guest, or one
+                    // artist of a compilation). Those stay only as fallbacks.
+                    if let t = meta.album { self.albums[idx].title = t }
+                    if let a = meta.albumArtist ?? meta.artist { self.albums[idx].artist = a }
                     if let art = meta.artwork { self.albums[idx].artworkData = art }
                     self.persist()
                 }
@@ -3766,7 +3835,10 @@ final class AppState: ObservableObject {
         }
     }
 
-    private struct TrackMeta { var title: String?; var artist: String?; var artwork: Data? }
+    private struct TrackMeta {
+        var title: String?; var artist: String?; var artwork: Data?
+        var album: String? = nil; var albumArtist: String? = nil
+    }
 
     private static func loadMetadata(url: URL) async -> TrackMeta {
         let asset = AVURLAsset(url: url)
@@ -3775,7 +3847,19 @@ final class AppState: ObservableObject {
             AVMetadataItem.metadataItems(from: items, withKey: key, keySpace: .common).first?.stringValue
         }
         let artwork = AVMetadataItem.metadataItems(from: items, withKey: AVMetadataKey.commonKeyArtwork, keySpace: .common).first?.dataValue
-        return TrackMeta(title: str(.commonKeyTitle), artist: str(.commonKeyArtist), artwork: artwork)
+        // Album artist: iTunes `aART` (.m4a) or ID3 `TPE2` (.mp3). Not in `.commonMetadata`.
+        var albumArtist: String?
+        if let iTunes = try? await asset.loadMetadata(for: .iTunesMetadata) {
+            albumArtist = AVMetadataItem.metadataItems(from: iTunes, filteredByIdentifier: .iTunesMetadataAlbumArtist).first?.stringValue
+        }
+        if albumArtist == nil, let id3 = try? await asset.loadMetadata(for: .id3Metadata) {
+            albumArtist = AVMetadataItem.metadataItems(from: id3, filteredByIdentifier: .id3MetadataBand).first?.stringValue
+        }
+        func clean(_ s: String?) -> String? {
+            s.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
+        }
+        return TrackMeta(title: str(.commonKeyTitle), artist: str(.commonKeyArtist), artwork: artwork,
+                         album: clean(str(.commonKeyAlbumName)), albumArtist: clean(albumArtist))
     }
 }
 

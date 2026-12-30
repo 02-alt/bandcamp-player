@@ -201,9 +201,9 @@ struct SettingsView: View {
             }
             tile("Import", "square.and.arrow.down") { importingMusic = true }
                 .accessibilityHint("Add audio files or album folders from Files")
-            tile(shareCopied ? "Copied" : "Share Top 10",
-                 shareCopied ? "checkmark" : "square.and.arrow.up") { shareTopTen() }
-                .accessibilityHint("Copies a private link to your top 10")
+            tile(shareCopied ? "Copied" : "Share top 5",
+                 shareCopied ? "checkmark" : "square.and.arrow.up") { shareTopFive() }
+                .accessibilityHint("Copies a private link to your top 5")
         }
     }
 
@@ -502,7 +502,7 @@ struct SettingsView: View {
             Section {
                 Toggle("Include my name", isOn: $shareWithName)
             } header: { Text("Sharing") } footer: {
-                Text("Share Top 10 copies a private link — your listening data rides inside the URL, so nothing is uploaded. Your name is only added if this is on.")
+                Text("Share top 5 copies a private link — your listening data rides inside the URL, so nothing is uploaded. Your name is only added if this is on.")
             }
         }
         .settingsPage("Sharing & iCloud", tint: p.accent)
@@ -645,11 +645,13 @@ struct SettingsView: View {
 
     // MARK: Sharing
 
-    private func shareTopTen() {
+    private func shareTopFive() {
         let recap = RecapBuilder.build(year: year, albums: state.albums)
         // Your name rides in the link only if you opt in (it may be a real name, and the link is
         // copied to a clipboard that syncs across devices).
-        guard let url = RecapShare.url(for: recap, name: shareWithName ? state.profile.name : "") else { return }
+        // The self-contained link (data in the URL, nothing uploaded — as the footer promises),
+        // on the same web page the recap's Share button and the Mac link to.
+        guard let url = RecapShare.offlineLink(for: recap, name: shareWithName ? state.profile.name : "") else { return }
         PlatformPasteboard.copy(url.absoluteString)
         withAnimation(.easeOut(duration: 0.15)) { shareCopied = true }
         Task {
@@ -738,3 +740,4 @@ private struct FXObserving<Content: View>: View {
     var body: some View { content() }
 }
 #endif
+

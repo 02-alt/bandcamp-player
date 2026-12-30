@@ -10,11 +10,14 @@ import PhotosUI
 struct PlaylistsView: View {
     /// Test-hook latch (YOIN_PLAYLIST): fire once per launch, not on every return to the list.
     private static var playlistHookFired = false
+    private static var benchFired = false
+    private static var hubBenchFired = false
     @EnvironmentObject var state: AppState
     @EnvironmentObject var player: PlayerEngine
     @Environment(\.palette) private var p
     @Environment(\.pageMargin) private var pageMargin
     @Namespace private var albumNS
+    @Environment(\.displayScale) private var displayScale
 
     private var selected: Playlist? {
         state.playlists.first { $0.id == state.selectedPlaylistID } ?? state.playlists.first
@@ -175,6 +178,11 @@ struct PlaylistsView: View {
                             if sets.isEmpty { newSetCard(side: cell) }
                         }
                     }
+                    // Draw each set card's pile of spines once, while the home sits idle, so
+                    // scrolling down to the Sets doesn't build ~30 spines per card mid-scroll.
+                    .task(id: pilePrerenderID([state.likedAlbumsSet] + sets, side: cell)) {
+                        await prerenderPiles([state.likedAlbumsSet] + sets, side: cell)
+                    }
                 }
                 .padding(.horizontal, pad)
                 .padding(.top, Space.s2)
@@ -191,6 +199,52 @@ struct PlaylistsView: View {
                 state.selectedPlaylistID = nil   // stay on the home, not a restored playlist
                 try? await Task.sleep(nanoseconds: 800_000_000)
                 proxy.scrollTo(target == "sets" ? "sets" : "top", anchor: .top)
+            }
+            .task {
+                // QA: CABIN_HUB_SCROLLBENCH=<passes> scrolls the Playlists home down to the bottom and
+                // back up, like a steady drag, and logs the frame pacing as "[hubscroll] …".
+                guard let n = ProcessInfo.processInfo.environment["CABIN_HUB_SCROLLBENCH"].flatMap(Int.init),
+                      !Self.hubBenchFired else { return }
+                Self.hubBenchFired = true
+                state.selectedPlaylistID = nil
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(4))
+                    HubScrollBench.shared.run(passes: n)
+                }
+            }
+            .task {
+                // QA: CABIN_SET_BENCH=auto|<name>,<name> opens sets the way a card tap does and logs
+                // the frame pacing of each open as "[setbench] …" (read via devicectl --console).
+                guard let spec = ProcessInfo.processInfo.environment["CABIN_SET_BENCH"], !Self.benchFired else { return }
+                Self.benchFired = true
+                let rounds = ProcessInfo.processInfo.environment["CABIN_SET_BENCH_ROUNDS"].flatMap(Int.init) ?? 2
+                let all = [state.likedAlbumsSet] + state.playlists.filter { $0.kind == .set }
+                var picks: [Playlist] = []
+                if spec == "auto" {
+                    if let big = all.max(by: { $0.albumRefs.count < $1.albumRefs.count }) { picks.append(big) }
+                    if let custom = all.first(where: { $0.coverImageData != nil }) { picks.append(custom) }
+                    if let plain = all.first(where: { s in s.coverImageData == nil && !picks.contains { $0.id == s.id } && !s.isEmpty }) { picks.append(plain) }
+                } else {
+                    picks = spec.split(separator: ",").compactMap { q in all.first { $0.name.localizedCaseInsensitiveContains(q) } }
+                }
+                state.selectedPlaylistID = nil
+                // Unstructured: pushing a set ends this view's .task (it would cancel the sleeps).
+                Task { @MainActor in
+                try? await Task.sleep(for: .seconds(3))
+                proxy.scrollTo("sets", anchor: .top)
+                try? await Task.sleep(for: .seconds(2))
+                for round in 1...rounds {
+                    for pl in picks {
+                        let label = "r\(round) \(pl.name) (\(pl.albumRefs.count) albums\(pl.coverImageData != nil ? ", custom cover" : ""))"
+                        SetOpenBench.shared.start(seconds: 1.5, label: "open " + label)
+                        state.selectedPlaylistID = pl.id
+                        try? await Task.sleep(for: .seconds(2.5))
+                        SetOpenBench.shared.start(seconds: 1.5, label: "back " + label)
+                        state.selectedPlaylistID = nil
+                        try? await Task.sleep(for: .seconds(2.5))
+                    }
+                }
+                }
             }
             }
         }
@@ -407,6 +461,35 @@ struct PlaylistsView: View {
             cardCaption(pl)
         }
         .frame(width: side, alignment: .leading)
+        // Ready the page's first covers while the card is on screen, before it's tapped.
+        .task(id: pl.albumRefs.prefix(SetCover.aboveTheFold).map(\.id)) {
+            await SetCover.prewarm(pl.albumRefs.prefix(SetCover.aboveTheFold))
+        }
+    }
+
+    /// What the set cards' piles show (which records, how many, at what size).
+    private func pilePrerenderID(_ sets: [Playlist], side: CGFloat) -> [String] {
+        let fit = SetSpineCard.lines(side: side, spine: StackDeck.boardShare * side)
+        return sets.filter { $0.coverImageData == nil }.map { pl in
+            "\(side)|\(pl.albumRefs.count)|" + pl.albumRefs.prefix(fit).map(\.id.uuidString).joined(separator: ",")
+        }
+    }
+
+    /// Renders the set cards' piles one at a time, a few frames apart (see `SetSpineCard.prerender`).
+    private func prerenderPiles(_ sets: [Playlist], side: CGFloat) async {
+        let spine = StackDeck.boardShare * side
+        let fit = SetSpineCard.lines(side: side, spine: spine)
+        try? await Task.sleep(for: .milliseconds(300))   // after the home has appeared
+        let t0 = CACurrentMediaTime()
+        for pl in sets where pl.coverImageData == nil {
+            guard !Task.isCancelled else { return }
+            await SetSpineCard.prerender(albums: pl.albumRefs.prefix(fit).map(spineAlbum), count: pl.albumRefs.count,
+                                         side: side, spine: spine, scale: displayScale)
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        if HubScrollBench.enabled {
+            NSLog("[hubscroll] piles ready after %.0f ms", (CACurrentMediaTime() - t0) * 1000)
+        }
     }
 
     /// A set's record as a library album for its spine: the live album, or (if a re-sync orphaned
@@ -660,7 +743,8 @@ private struct PlaylistDetail: View {
                 // The header rides inside the grid's scroll view so the whole page scrolls
                 // (like the album page), not just the covers under a pinned header.
                 SetGrid(playlist: playlist, onAdd: isReadOnly ? nil : { addAlbumsShown = true },
-                        header: AnyView(iosHeader.padding(.bottom, Space.s3)))
+                        header: AnyView(iosHeader.padding(.bottom, Space.s3)),
+                        initialWidth: SetGrid.windowWidth - pageMargin * 2)
             } else {
                 trackList { iosHeader.padding(.bottom, Space.s3) }
             }
@@ -1170,7 +1254,9 @@ private struct SetGrid: View {
                 .padding(.top, Space.s2)
                 .padding(.bottom, Space.s6)
                 #if os(iOS)
-                .measureWidth { gridWidth = $0 }
+                // (Starts at the window's content width, so the first layout already has the
+                // right columns; this only corrects it, e.g. in landscape or an iPad split.)
+                .measureWidth { w in if abs(w - gridWidth) > 0.5 { gridWidth = w } }
                 #endif
             }
             .scrollIndicators(.hidden)
@@ -1250,12 +1336,41 @@ private struct SetGrid: View {
     }
 }
 
+#if os(iOS)
+extension SetGrid {
+    init(playlist: Playlist, onAdd: (() -> Void)?, header: AnyView?, initialWidth: CGFloat) {
+        self.init(playlist: playlist, onAdd: onAdd, header: header)
+        _gridWidth = State(initialValue: max(0, initialWidth))
+    }
+
+    /// The key window's width: the set page's width before it has been laid out.
+    static var windowWidth: CGFloat {
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.keyWindow?.bounds.width ?? 0
+    }
+}
+#endif
+
 /// One album spine in a set: a square cover that fills its grid cell, with title/artist below.
 /// The currently-playing record gets an accent ring + a live equalizer badge.
 private struct SetCover: View {
     let ref: SetAlbum
     var nowPlaying: Bool = false
     @Environment(\.palette) private var p
+
+    /// The size a set's stored cover bytes decode to (the cache key `prewarm` fills).
+    static let decodePixel: CGFloat = 600
+    /// How many records a set page shows before you scroll (header + about two rows), and so
+    /// how many covers the Playlists home decodes ahead of a tap.
+    static let aboveTheFold = 6
+
+    /// Decodes the first covers a set page shows, off the main thread, so opening it doesn't
+    /// decode them while the push starts. Same bytes, same size: the page looks exactly the same.
+    static func prewarm(_ refs: ArraySlice<SetAlbum>) async {
+        for ref in refs {
+            guard !Task.isCancelled else { return }
+            if let data = ref.artworkData { await ArtworkCache.prewarm(data: data, maxPixel: decodePixel) }
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -1265,7 +1380,7 @@ private struct SetCover: View {
                 .fill(gradient)
                 .aspectRatio(1, contentMode: .fit)
                 .overlay {
-                    if let data = ref.artworkData, let img = ArtworkCache.image(data: data, maxPixel: 600) {
+                    if let data = ref.artworkData, let img = ArtworkCache.image(data: data, maxPixel: Self.decodePixel) {
                         Image(platformImage: img).resizable().scaledToFill()
                     } else if let url = ref.artworkURL {
                         CachedRemoteImage(url: url) { Color.clear }
@@ -1705,10 +1820,6 @@ struct SetSpineCard: View {
 
     /// The spines' back corners, in the crate's proportion: its 3 pt radius on a spine 0.035 of a
     /// 312 pt sleeve is about a quarter of the spine's thickness.
-    private var corner: CGFloat { spine * 0.25 }
-    private var spineShape: UnevenRoundedRectangle {
-        UnevenRoundedRectangle(topLeadingRadius: corner, topTrailingRadius: corner, style: .continuous)
-    }
     /// The shortest strip that still carries the set's name; less is shared out between the spines.
     private static let nameMinimum: CGFloat = 10
     /// Height of the "+N more" line.
@@ -1719,38 +1830,47 @@ struct SetSpineCard: View {
         max(1, Int((side + gap) / (spine + gap)))
     }
 
-    var body: some View {
-        let fit = Self.lines(side: side, spine: spine)
+    /// Where everything goes in a card of `count` records.
+    struct Layout {
+        let shown: Int, overflow: Bool, room: CGFloat, named: Bool, gap: CGFloat
+    }
+
+    static func layout(count: Int, side: CGFloat, spine: CGFloat) -> Layout {
+        let fit = lines(side: side, spine: spine)
         let overflow = count > fit
         // The "+N more" line is set in type you can read, so it's taller than a spine.
-        let more = max(spine, Self.moreHeight)
-        let shown = overflow ? max(0, Int((side - more) / (spine + Self.gap))) : min(count, fit)
-        let pile = Array(albums.prefix(shown))
-        let rows = max(1, pile.count + (overflow ? 1 : 0))
-        let used = CGFloat(pile.count) * (spine + Self.gap) + (overflow ? more + Self.gap : 0)
-                 + (count == 0 ? spine + Self.gap : 0)
+        let more = max(spine, moreHeight)
+        let shown = overflow ? max(0, Int((side - more) / (spine + gap))) : min(count, fit)
+        let rows = max(1, shown + (overflow ? 1 : 0))
+        let used = CGFloat(shown) * (spine + gap) + (overflow ? more + gap : 0)
+                 + (count == 0 ? spine + gap : 0)
         let room = side - used
-        let named = room >= Self.nameMinimum
+        let named = room >= nameMinimum
         // Too little room for the name: spread it between the spines so the pile reaches the top.
-        let gap = Self.gap + (named ? 0 : max(0, room) / CGFloat(rows))
+        return Layout(shown: shown, overflow: overflow, room: room, named: named,
+                      gap: gap + (named ? 0 : max(0, room) / CGFloat(rows)))
+    }
+
+    @Environment(\.displayScale) private var displayScale
+
+    var body: some View {
+        let l = Self.layout(count: count, side: side, spine: spine)
+        let pile = Array(albums.prefix(l.shown))
+        let room = l.room
         ZStack(alignment: .bottom) {
             // The sky, down to the top of the pile (the horizon): the records are its ground.
             SetBackdropView(backdrop: backdrop, horizon: max(0, room) / side, tones: tones)
-            if named {
+            if l.named {
                 label(room: room)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-            VStack(spacing: gap) {
-                if overflow { moreLine(count - pile.count) }
-                ForEach(pile.reversed()) { album in
-                    SleeveSpine(album: album, corner: corner)
-                        .frame(width: side, height: spine)
-                }
-                if count == 0 {
-                    spineShape
-                        .strokeBorder(.white.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                        .frame(width: side, height: spine)
-                }
+            // The pile, drawn once as a picture when it's been rendered ahead (SetPileRaster), so
+            // scrolling a card in doesn't build ~30 spines; otherwise the live spines.
+            if let still = SetPileRaster.image(Self.pileKey(pile, count: count, side: side, spine: spine, scale: displayScale)) {
+                Image(uiImage: still)
+                    .frame(width: side, height: side, alignment: .topLeading)
+            } else {
+                Self.pileView(pile, count: count, layout: l, side: side, spine: spine)
             }
         }
         .frame(width: side, height: side)
@@ -1805,15 +1925,91 @@ struct SetSpineCard: View {
         .clipped()
     }
 
+    /// The pile of spines (and the "+N more" line), bottom up.
+    @ViewBuilder
+    static func pileView(_ pile: [Album], count: Int, layout l: Layout, side: CGFloat, spine: CGFloat) -> some View {
+        let corner = spine * 0.25
+        let shape = UnevenRoundedRectangle(topLeadingRadius: corner, topTrailingRadius: corner, style: .continuous)
+        VStack(spacing: l.gap) {
+            if l.overflow { moreLine(count - pile.count, side: side, spine: spine, shape: shape) }
+            ForEach(pile.reversed()) { album in
+                SleeveSpine(album: album, corner: corner)
+                    .frame(width: side, height: spine)
+            }
+            if count == 0 {
+                shape
+                    .strokeBorder(.white.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    .frame(width: side, height: spine)
+            }
+        }
+    }
+
     /// The top line when the set is bigger than the card: how many records aren't showing.
-    private func moreLine(_ n: Int) -> some View {
+    private static func moreLine(_ n: Int, side: CGFloat, spine: CGFloat, shape: UnevenRoundedRectangle) -> some View {
         Text("+\(n) more")
             .font(.system(size: 11, weight: .bold).width(.condensed))
             .foregroundStyle(.white.opacity(0.75))
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 6)
-            .frame(width: side, height: max(spine, Self.moreHeight))
-            .background(spineShape.fill(.white.opacity(0.1)))
+            .frame(width: side, height: max(spine, moreHeight))
+            .background(shape.fill(.white.opacity(0.1)))
+    }
+
+    /// What the pile's picture depends on. Each album's spine colour is fixed once sampled
+    /// (`SleeveTone` caches it per album), so its id, plus whether it's been sampled yet (else
+    /// the spine shows the fallback), stands for it.
+    static func pileKey(_ pile: [Album], count: Int, side: CGFloat, spine: CGFloat, scale: CGFloat) -> String {
+        var k = "\(side)|\(spine)|\(count)|\(scale)"
+        for a in pile {
+            k += "|\(a.id.uuidString)\u{1}\(a.title)\u{1}\(a.artist)\u{1}\(SleeveTone.cached(a) == nil ? "f" : "t")"
+        }
+        return k
+    }
+
+    /// Renders a card's pile into `SetPileRaster` ahead of time, once every spine's colour is
+    /// final (sampled, or an album with no cover that keeps the fallback), so the picture is
+    /// exactly what the live spines draw. The Playlists home calls it for its set cards.
+    static func prerender(albums: [Album], count: Int, side: CGFloat, spine: CGFloat, scale: CGFloat) async {
+        let l = layout(count: count, side: side, spine: spine)
+        let pile = Array(albums.prefix(l.shown))
+        // Sample every spine's colour first (what each live spine does on appear), so the picture
+        // shows the colours the live spines would. One that can't be sampled (no cover, offline)
+        // keeps the fallback, as a live spine does; the key notes it, so once it's sampled later
+        // the card draws live again until it's re-rendered.
+        for album in pile where SleeveTone.cached(album) == nil {
+            _ = await SleeveTone.top(of: album)
+        }
+        let key = pileKey(pile, count: count, side: side, spine: spine, scale: scale)
+        guard SetPileRaster.image(key) == nil, !Task.isCancelled else { return }
+        SetPileRaster.render(pileView(pile, count: count, layout: l, side: side, spine: spine),
+                             side: side, scale: scale, key: key)
+    }
+}
+
+/// Set-card piles rendered once as pictures (see `SetSpineCard.prerender`). Observable: a card
+/// that's already built (the home builds them up front) swaps to its picture when it's ready,
+/// while it's still off screen, so its first draw on screen is one image, not ~30 spines.
+@MainActor @Observable
+final class SetPileRaster {
+    private static let shared = SetPileRaster()
+    private var images: [String: UIImage] = [:]
+
+    static func image(_ key: String) -> UIImage? { shared.images[key] }
+
+    private static func put(_ img: UIImage, _ key: String) {
+        if shared.images.count >= 32 { shared.images.removeAll() }   // ~1 MB each; a few sets × sizes
+        shared.images[key] = img
+    }
+
+    /// The pile at the bottom of a transparent card-sized picture, so it lands exactly where the
+    /// live pile sits (the card's top-left corner is the picture's).
+    static func render<V: View>(_ pile: V, side: CGFloat, scale: CGFloat, key: String) {
+        // (displayScale too, so the layout rounds to the screen's pixels exactly as on screen.)
+        let r = ImageRenderer(content: pile.frame(width: side, height: side, alignment: .bottom)
+            .environment(\.displayScale, scale))
+        r.scale = scale
+        r.isOpaque = false
+        if let img = r.uiImage { put(img, key) }
     }
 }
 #endif
@@ -2033,6 +2229,131 @@ struct SetCoverSheet: View {
         a.artworkURL = ref.artworkURL
         a.artworkData = ref.artworkData
         return a
+    }
+}
+#endif
+
+#if os(iOS)
+/// QA: frame pacing over one set open (CADisplayLink), logged as "[setbench] …": frames, hitches
+/// (a frame later than 1.5 intervals), missed frames, the worst frame and each hitch's offset.
+@MainActor
+final class SetOpenBench: NSObject {
+    static let shared = SetOpenBench()
+    private var link: CADisplayLink?
+    private var start: CFTimeInterval = 0, last: CFTimeInterval = 0, end: CFTimeInterval = 0
+    private var frames = 0, hitches = 0, missed = 0
+    private var worst: CFTimeInterval = 0
+    private var label = ""
+    private var marks: [String] = []
+
+    func start(seconds: Double, label: String) {
+        link?.invalidate()
+        frames = 0; hitches = 0; missed = 0; worst = 0; marks = []
+        self.label = label
+        start = CACurrentMediaTime()
+        // The tap itself counts: a page that holds the main thread delays the very first frame.
+        last = start
+        end = start + seconds
+        let l = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        l.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+        l.add(to: .main, forMode: .common)
+        link = l
+    }
+
+    @objc private func tick(_ l: CADisplayLink) {
+        let expected = l.targetTimestamp - l.timestamp
+        let dt = l.timestamp - last
+        frames += 1
+        worst = max(worst, dt)
+        if dt > expected * 1.5 {
+            hitches += 1; missed += max(1, Int((dt / expected).rounded()) - 1)
+            marks.append(String(format: "%.0f:%.0f", (last - start) * 1000, dt * 1000))
+        }
+        last = l.timestamp
+        if l.timestamp >= end {
+            l.invalidate(); link = nil
+            let line = String(format: "[setbench] %@: %d frames, %d hitches, %d missed, worst %.1f ms, interval %.1f ms [%@]",
+                              label, frames, hitches, missed, worst * 1000, expected * 1000, marks.joined(separator: " "))
+            NSLog("%@", line)
+        }
+    }
+}
+#endif
+
+#if os(iOS)
+/// QA: drives the Playlists home's scroll view at a steady speed (down to the bottom, back to the
+/// top, `passes` times) from a CADisplayLink and logs frames, hitches (a frame later than 1.5
+/// intervals), missed frames, the worst frame and where each hitch happened (content offset).
+@MainActor
+final class HubScrollBench: NSObject {
+    static let shared = HubScrollBench()
+    static let enabled = ProcessInfo.processInfo.environment["CABIN_HUB_SCROLLBENCH"] != nil
+    private weak var scroll: UIScrollView?
+    private var link: CADisplayLink?
+    private var last: CFTimeInterval = 0
+    private var dir: CGFloat = 1
+    private var passesLeft = 0
+    private var frames = 0, hitches = 0, missed = 0
+    private var worst: CFTimeInterval = 0
+    private var marks: [String] = []
+    private let speed: CGFloat = {
+        CGFloat(ProcessInfo.processInfo.environment["CABIN_HUB_SCROLL_SPEED"].flatMap(Double.init) ?? 1400)
+    }()
+
+    func run(passes: Int) {
+        guard let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first?.keyWindow,
+              let sv = Self.biggestVerticalScroll(in: window) else {
+            NSLog("[hubscroll] no scroll view"); return
+        }
+        scroll = sv
+        passesLeft = passes * 2; dir = 1
+        frames = 0; hitches = 0; missed = 0; worst = 0; marks = []; last = 0
+        sv.setContentOffset(CGPoint(x: 0, y: -sv.adjustedContentInset.top), animated: false)
+        let l = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        l.add(to: .main, forMode: .common)
+        link = l
+    }
+
+    private static func biggestVerticalScroll(in view: UIView) -> UIScrollView? {
+        var best: UIScrollView?
+        func walk(_ v: UIView) {
+            guard !v.isHidden, v.alpha > 0.01 else { return }
+            if let s = v as? UIScrollView, s.contentSize.height > s.bounds.height * 1.2,
+               s.bounds.width > 200, s.window != nil,
+               s.convert(s.bounds, to: nil).intersects(UIScreen.main.bounds),
+               s.contentSize.height > (best?.contentSize.height ?? 0) { best = s }
+            v.subviews.forEach(walk)
+        }
+        walk(view)
+        return best
+    }
+
+    @objc private func tick(_ l: CADisplayLink) {
+        guard let sv = scroll else { l.invalidate(); return }
+        let expected = l.targetTimestamp - l.timestamp
+        if last > 0 {
+            let dt = l.timestamp - last
+            frames += 1
+            worst = max(worst, dt)
+            if dt > expected * 1.5 {
+                hitches += 1; missed += max(1, Int((dt / expected).rounded()) - 1)
+                marks.append(String(format: "%.0f@%.0f", dt * 1000, sv.contentOffset.y))
+            }
+        }
+        let step = speed * CGFloat(last > 0 ? min(l.timestamp - last, 0.05) : expected)
+        last = l.timestamp
+        let top = -sv.adjustedContentInset.top
+        let bottom = max(top, sv.contentSize.height + sv.adjustedContentInset.bottom - sv.bounds.height)
+        var y = sv.contentOffset.y + dir * step
+        if y >= bottom { y = bottom; dir = -1; passesLeft -= 1 }
+        if y <= top && dir < 0 { y = top; dir = 1; passesLeft -= 1 }
+        sv.contentOffset.y = y
+        if passesLeft <= 0 {
+            l.invalidate(); link = nil
+            NSLog("%@", String(format: "[hubscroll] %d frames, %d hitches, %d missed, worst %.1f ms, interval %.1f ms, content %.0f pt [%@]",
+                               frames, hitches, missed, worst * 1000, expected * 1000, sv.contentSize.height,
+                               marks.joined(separator: " ")))
+        }
     }
 }
 #endif
