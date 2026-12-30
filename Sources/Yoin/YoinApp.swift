@@ -2781,6 +2781,25 @@ final class AppState: ObservableObject {
     /// The batch the Downloads progress card shows (nil = nothing running or left to dismiss).
     /// Album-level only; byte progress for the current album lives in `downloadProgressStore`.
     @Published private(set) var batchStatus: BackgroundDownloads.BatchStatus?
+
+    /// QA (CABIN_TRIPMIX_CARD): a Trip Mix batch mid-download, for screenshots of the card.
+    func qaSeedTripMix() {
+        // Sample albums get fresh ids each launch: always re-seed (no downloads).
+        let ids = albums.prefix(3).map(\.id)
+        var t = trip
+        t.add(ids, alreadyDownloaded: [], ends: .distantFuture)
+        saveTrip(t)
+        saveTripMix(hours: 2, order: ids)
+    }
+
+    func qaFakeTripBatch() {
+        let mix = tripMixAlbums
+        guard let first = mix.first else { return }
+        batchStatus = .init(phase: .downloading, done: 0, total: mix.count, failed: 0, isTrip: true,
+                            remainingIDs: Set(mix.map(\.id)), currentID: first.id,
+                            currentTitle: first.title, currentArtist: first.artist, currentArtwork: first.artworkURL,
+                            bytesLeft: 900_000_000, progress: 0.62, hoursText: "1.2 of 2 hours saved")
+    }
     /// Settings ▸ Downloads opened from the Live Activity.
     @Published var downloadsOpen = false
 

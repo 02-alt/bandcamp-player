@@ -113,6 +113,17 @@ struct PlaylistsView: View {
                 TripMixTip.libraryCount = state.albums.count
                 if state.hasTripMix { TripMixTip.created = true }
             }
+            .task {
+                // QA hook: CABIN_TRIPMIX=page|hours opens the Trip Mix page (making a 2-hour mix
+                // from the first albums if none, never downloading); =hours also opens Change
+                // Hours. CABIN_TRIPMIX_CARD=1 shows a fake download card on it.
+                guard let q = ProcessInfo.processInfo.environment["CABIN_TRIPMIX"], q == "page" || q == "hours" else { return }
+                for _ in 0..<20 where state.albums.isEmpty { try? await Task.sleep(for: .milliseconds(250)) }
+                try? await Task.sleep(for: .milliseconds(500))
+                state.qaSeedTripMix()
+                if ProcessInfo.processInfo.environment["CABIN_TRIPMIX_CARD"] != nil { state.qaFakeTripBatch() }
+                tripMixShown = true
+            }
             .alert(newKind == .set ? "New Set" : "New Playlist", isPresented: $newPlaylistShown) {
                 TextField(newKind == .set ? "Set name" : "Playlist name", text: $newPlaylistName)
                 Button("Create") {
