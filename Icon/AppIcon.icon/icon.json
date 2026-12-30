@@ -40,7 +40,7 @@
   ],
   "groups": [
     {
-      "name": "Aperture grille (light)",
+      "name": "Aperture grille",
       "layers": [
         {
           "name": "grille field",
@@ -65,25 +65,9 @@
               "appearance": "tinted",
               "value": true
             }
-          ]
-        }
-      ],
-      "blend-mode": "multiply",
-      "opacity": 1,
-      "lighting": "combined",
-      "shadow": {
-        "kind": "none",
-        "opacity": 0.5
-      },
-      "specular": false,
-      "translucency": {
-        "enabled": false,
-        "value": 0.5
-      }
-    },
-    {
-      "name": "Grille on bars",
-      "layers": [
+          ],
+          "blend-mode": "multiply"
+        },
         {
           "name": "grille",
           "image-name": "grille.png",
@@ -117,7 +101,20 @@
       "translucency": {
         "enabled": false,
         "value": 0.5
-      }
+      },
+      "hidden-specializations": [
+        {
+          "value": false
+        },
+        {
+          "appearance": "dark",
+          "value": false
+        },
+        {
+          "appearance": "tinted",
+          "value": true
+        }
+      ]
     },
     {
       "name": "Phosphor glass",
@@ -381,7 +378,20 @@
       "translucency": {
         "enabled": false,
         "value": 0.5
-      }
+      },
+      "hidden-specializations": [
+        {
+          "value": false
+        },
+        {
+          "appearance": "dark",
+          "value": true
+        },
+        {
+          "appearance": "tinted",
+          "value": true
+        }
+      ]
     },
     {
       "name": "Bloom",
@@ -491,7 +501,20 @@
       "translucency": {
         "enabled": false,
         "value": 0.5
-      }
+      },
+      "hidden-specializations": [
+        {
+          "value": true
+        },
+        {
+          "appearance": "dark",
+          "value": false
+        },
+        {
+          "appearance": "tinted",
+          "value": true
+        }
+      ]
     }
   ],
   "supported-platforms": {
