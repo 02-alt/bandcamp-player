@@ -174,11 +174,12 @@ struct ReceivedPresenter: ViewModifier {
     }
 }
 
-/// "Received": the albums that just came over from the Mac. Cabin's Dusk sky blooms from the Dynamic
-/// Island, the hero cover comes out of the light and lands on the heavy tap, the rest follow, and the
-/// hero album's own ambient background (Now Playing's) swells in behind them.
+/// "Received": the albums that just came over from the Mac. A black drop swells out of the Dynamic
+/// Island and pinches off as the hero cover blooms out round it, landing on the heavy tap; the hero
+/// album's own ambient background (Now Playing's) washes in from all four screen edges as a soft wave
+/// (Ambient Wave, AW2); the rest of the batch follows.
 ///
-/// One live view from the first frame to the last: the bloom shader runs only on the backdrop layer
+/// One live view from the first frame to the last: the wave shader runs only on the backdrop layer
 /// (a bitmap), and the covers, text and glass buttons sit above it, moved by `ReceivedArrival`. No
 /// still → live handoff, so nothing can jump when the bloom ends.
 struct ReceivedView: View {
@@ -196,6 +197,8 @@ struct ReceivedView: View {
     /// the covers, the hero's wash and the ambient background rendered once.
     @State private var covers: [UUID: UIImage] = [:]
     @State private var background: UIImage?
+    /// The hero cover's resting frame (layout only; the drop falls toward it).
+    @State private var heroFrame: CGRect?
     private let haptics = BloomHaptics()
 
     private var albums: [Album] {
@@ -232,38 +235,41 @@ struct ReceivedView: View {
     // MARK: The bloom
 
     private func stage(_ t: Double, insets: EdgeInsets, origin: CGPoint) -> some View {
-        let v = (reduceMotion ? BloomValues.reducedTimeline : BloomValues.timeline).value(time: t)
-        let a = ReceivedArrival.at(t, thumbs: thumbCount, reduceMotion: reduceMotion)
+        // The Island makes the cover only where there is one (origin y 0 = no Dynamic Island).
+        let drop = !reduceMotion && origin.y > 0
+        // The wave needs the ambient rendered; without it, the old cross-fade.
+        let wave = !reduceMotion && background != nil
+        let a = ReceivedArrival.at(t, thumbs: thumbCount, reduceMotion: reduceMotion, wave: wave, drop: drop)
         return ZStack {
-            // The layer the light lands on: the app dimmed, then the hero's ambient background
-            // swelling in behind the covers. One bitmap, so the shader samples one texture.
+            // The layer the wave runs on: the app dimmed (so its text never sits under the header),
+            // then the hero's ambient background. The shader reveals the ambient from the edges and
+            // ends on it exactly, so at 1.2 s the layer shows that same image and the shader stops.
             ZStack {
                 Color.black.opacity(a.dim)
                 Group {
                     if let background { Image(uiImage: background).resizable() } else { CabinBackground(album: albums.first).clipped() }
                 }
-                .scaleEffect(1.04 - 0.04 * a.backdrop)
+                .scaleEffect(wave ? 1 : 1.04 - 0.04 * a.backdrop)
                 .opacity(a.backdrop)
-                if reduceMotion {
-                    ProximityBloomReducedGlow(sky: Self.bloom.sky, opacity: v.glowOverlay)
-                }
             }
             .clipped()
-            .proximityBloom(time: v.time, origin: origin, style: Self.bloom,
-                            parameters: .init(amplitude: 14, frequency: 15, decay: 7, speed: 1500, glow: 0.8),
-                            isEnabled: !reduceMotion)
+            .compositingGroup()     // one premultiplied layer, so the dim stays see-through ahead of the wave
+            .ambientWave(time: t, island: origin, ambient: Image(uiImage: background ?? UIImage()), isEnabled: wave)
 
             ReceivedHero(albums: albums, covers: covers, macName: batch.macName, symbol: batch.symbol, facts: batch.facts,
-                         arrival: a, origin: origin, open: open, play: playHero, done: { dismiss() })
+                         arrival: a, heroFrom: drop ? IslandDrop.heroOrigin(island: origin) : origin,
+                         heroScale: drop ? IslandDrop.heroScale : 0.3,
+                         open: open, play: playHero, done: { dismiss() }, coverFrame: { heroFrame = $0 })
                 .padding(.top, insets.top)
                 .padding(.bottom, max(insets.bottom, Space.s3))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            if drop, t < IslandDrop.end, let heroFrame {
+                IslandDrop(time: t, island: origin, cover: heroFrame)
+            }
         }
         .allowsHitTesting(settled)
     }
-
-    /// Sky Grain in Dusk (colours read from CabinCore `SetBackdrop`).
-    static let bloom: ProximityBloomStyle = .skyGrain(.dusk)
 
     #if DEBUG
     /// Debug builds only. CABIN_BLOOM_AT=<seconds> holds the bloom at that moment (screenshots).
@@ -278,10 +284,12 @@ struct ReceivedView: View {
     private func play(size: CGSize) async {
         guard start == nil else { return }
         if FrameLog.enabled { FrameLog.shared.start(seconds: 3) }
-        // Decode, read and render everything first (the shader compiles meanwhile).
-        async let compiled: Void = reduceMotion ? () : ProximityBloom.precompile(size: size, style: Self.bloom)
+        // Decode, read and render everything first, then build the wave shader with the real ambient.
         await preload(size: size)
-        _ = await compiled
+        if !reduceMotion, let background {
+            await AmbientWave.precompile(size: size, island: CGPoint(x: size.width / 2, y: 29.5),
+                                         ambient: Image(uiImage: background))
+        }
         haptics.prepare()
         start = .now
         if Self.freeze != nil { return }
@@ -340,8 +348,9 @@ struct ReceivedView: View {
 /// Where everything on the Received screen is at bloom time `t`. Pure functions of `t`, so a frozen
 /// or slowed clock shows exactly what plays.
 ///
-/// - The hero cover leaves the Island at 0.08 s (critically damped, ω 9.2): ~95% home at 0.6 s,
-///   where the heavy tap lands, and still by 1.2 s.
+/// - The hero cover blooms out of the Island's drop at 0.17 s (critically damped, ω 11, from 12%):
+///   ~95% home at 0.6 s, where the heavy tap lands, and still by 1.2 s. Without a Dynamic Island it
+///   leaves the top edge at 0.08 s (ω 9.2, from 30%), landing on the same tap.
 /// - The thumbnails follow once the hero is home, staggered 0.07 s from 0.5 s, rising into place just under the hero
 ///   (not from the Island, so they never cross it); each lands on a soft tap.
 /// - The header and details fade in as the hero gets close; the glass buttons come last.
@@ -363,7 +372,9 @@ struct ReceivedArrival {
     var backdrop: Double
     var dim: Double
 
-    static func at(_ t: Double, thumbs n: Int, reduceMotion: Bool) -> ReceivedArrival {
+    /// `wave`: the Ambient Wave reveals the backdrop (it shows outright at 1.2 s). `drop`: the hero
+    /// comes out of the Island's drop.
+    static func at(_ t: Double, thumbs n: Int, reduceMotion: Bool, wave: Bool, drop: Bool) -> ReceivedArrival {
         if reduceMotion {
             // Cross-fade at rest: no position, scale or blur.
             let f = BloomArrival.ramp(t, 0, 0.3)
@@ -371,14 +382,16 @@ struct ReceivedArrival {
                          thumbOpacity: Array(repeating: f, count: n), header: f, details: f,
                          buttons: BloomArrival.ramp(t, 0.15, 0.45), backdrop: f, dim: 0.8 * f)
         }
-        let h = BloomArrival.x(t, start: heroStart)
+        let h = drop ? BloomArrival.x(t, start: IslandDrop.heroStart, omega: IslandDrop.heroOmega)
+                     : BloomArrival.x(t, start: heroStart)
         let th = (0..<n).map { BloomArrival.x(t, start: thumbStart($0), omega: thumbOmega) }
-        return .init(hero: h, heroOpacity: min(1, h / 0.4),            // opacity leads
+        return .init(hero: h,
+                     heroOpacity: drop ? BloomArrival.ramp(t, 0.17, 0.28) : min(1, h / 0.4),   // opacity leads
                      thumbs: th, thumbOpacity: th.map { min(1, $0 / 0.4) },
                      header: BloomArrival.ramp(t, 0.3, 0.62),
                      details: BloomArrival.ramp(t, 0.5, 0.85),
                      buttons: BloomArrival.ramp(t, 0.85, 1.15),
-                     backdrop: BloomArrival.ramp(t, 0.3, 0.85),
+                     backdrop: wave ? (t >= BloomValues.duration ? 1 : 0) : BloomArrival.ramp(t, 0.3, 0.85),
                      dim: 0.8 * BloomArrival.ramp(t, 0, 0.35))
     }
 }
@@ -459,10 +472,14 @@ private struct ReceivedHero: View {
     let symbol: String?
     let facts: [UUID: ReceivedFacts]
     var arrival: ReceivedArrival
-    var origin: CGPoint
+    /// Where the hero cover starts, and at what scale.
+    var heroFrom: CGPoint
+    var heroScale: CGFloat
     var open: (Album) -> Void
     var play: () -> Void
     var done: () -> Void
+    /// The hero cover's resting frame, in `ReceivedArrival.space`.
+    var coverFrame: (CGRect) -> Void
     @Environment(\.palette) private var p
 
     var body: some View {
@@ -478,7 +495,8 @@ private struct ReceivedHero: View {
                         .shadow(color: .black.opacity(0.45), radius: 30, y: 18)
                 }
                 .buttonStyle(.plain)
-                .modifier(ArriveFromOrigin(x: arrival.hero, opacity: arrival.heroOpacity, origin: origin, from: 0.3))
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(ReceivedArrival.space)) } action: { coverFrame($0) }
+                .modifier(ArriveFromOrigin(x: arrival.hero, opacity: arrival.heroOpacity, origin: heroFrom, from: heroScale))
                 .padding(.horizontal, Space.s6)
                 .accessibilityLabel("\(hero.title), \(hero.artist)")
                 .accessibilityHint("Opens the album")
