@@ -87,7 +87,7 @@ struct PlaylistsView: View {
                             Label("New set", systemImage: "square.grid.2x2")
                         }
                         // Trip Mix: the intro the first time, then the lengths (hidden once one exists).
-                        AddTripMixMenuItem(showIntro: { tripIntroShown = true }, onCreate: { tripMixShown = true })
+                        AddTripMixMenuItem(showIntro: { tripIntroShown = true })
                         Divider()
                         // Smart playlists — auto-generated, kept fresh as you listen.
                         Menu {
