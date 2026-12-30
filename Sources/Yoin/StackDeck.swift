@@ -56,6 +56,8 @@ struct StackDeck: View {
         GeometryReader { geo in
             let size = geo.size
             let w = Self.cardWidth(for: size, share: widthShare)
+            // At rest the front sleeve is `menuTarget`'s, not the deck's (see there).
+            let frontIsTarget = atRest
             ZStack {
                 TimelineView(.animation(paused: tween == nil && introStart == nil)) { tl in
                     let cards = layout(pos: position(at: tl.date), w: w, size: size, now: tl.date)
@@ -70,8 +72,9 @@ struct StackDeck: View {
                                     .projectionEffect(c.face)
                             }
                             .frame(width: w, height: w)
-                            // Its copy is flying to (or from) the album page.
-                            .opacity(c.album.id == hiddenCoverID ? 0 : c.opacity)
+                            // Its copy is flying to (or from) the album page; or, at rest, the
+                            // front one is drawn by the menu target instead.
+                            .opacity(c.album.id == hiddenCoverID || (frontIsTarget && c.id == state.front) ? 0 : c.opacity)
                             .zIndex(c.z)
                             .allowsHitTesting(false)
                         }
@@ -91,7 +94,7 @@ struct StackDeck: View {
                         .position(x: front.midX, y: front.midY)
                         .allowsHitTesting(false)
                 }
-                if !state.visibleAlbums.isEmpty { menuTarget(w: w, size: size) }
+                if !state.visibleAlbums.isEmpty { menuTarget(w: w, size: size, shown: frontIsTarget) }
             }
             .frame(width: size.width, height: size.height)
             // No clip: the front sleeve leaves down past the bottom of the screen (over the title,
@@ -131,29 +134,34 @@ struct StackDeck: View {
             && hiddenCoverID != state.current.id
     }
 
-    /// The long-press menu's target: the front sleeve at rest, drawn over the deck's own (same
-    /// projections, so pixel for pixel the same), with the menu on it alone. UIKit hides the menu's
-    /// source view while it lifts the preview, so with the menu on the whole deck every sleeve behind
-    /// the front one vanished for as long as the finger was down (a plain tap included). Here only
-    /// this copy hides, the deck's own front sleeve shows through, and the crate stays whole.
+    /// The long-press menu's target, and at rest THE front sleeve: while the crate is still, the
+    /// deck leaves its front card out and this draws it instead (same projections, light, shadow
+    /// and playing dot, so nothing changes on screen when they swap). The menu is on it alone.
+    ///
+    /// UIKit hides a menu's source view for as long as it shows the preview. With the menu on the
+    /// whole deck (build 12), every sleeve behind the front one vanished while the finger was down;
+    /// with a copy over the deck's own front sleeve (build 13), that sleeve stayed behind the lifted
+    /// one, so the cover showed twice. Here the source IS the front sleeve: it lifts out of the
+    /// crate, the sleeves behind stay, and UIKit puts it back in its slot when the menu closes,
+    /// with no callbacks or timing of our own.
+    ///
     /// The deck's gestures still see touches on it (it's inside the view they're attached to).
-    /// Hidden while the crate moves.
-    private func menuTarget(w: CGFloat, size: CGSize) -> some View {
+    /// While the crate moves the deck draws its front card and this one is hidden.
+    private func menuTarget(w: CGFloat, size: CGSize, shown: Bool) -> some View {
         let s = Self.restingSleeve(W: Double(w))
         let outline = Self.frontSleeveOutline(in: size, share: widthShare)
-        let ready = atRest
         return ZStack {
             SleeveSpine(album: state.current)
                 .frame(width: w, height: w * CGFloat(Self.board))
                 .projectionEffect(s.top)
-            // No shadow: the deck's sleeve underneath already casts it.
-            Self.sleeveFace(album: state.current, shade: 0, shadow: false)
+            Self.sleeveFace(album: state.current, shade: 0)
+                .modifier(PlayingCoverMark(active: state.current.id == playingID, side: w))
                 .frame(width: w, height: w)
                 .projectionEffect(s.face)
         }
         .frame(width: w, height: w)
         .frame(width: size.width, height: size.height)
-        .opacity(ready ? 1 : 0)
+        .opacity(shown ? 1 : 0)
         .contentShape(outline)
         // Long-press lifts only the front sleeve (face + spine), not the whole crate.
         .contentShape(.contextMenuPreview, outline)
@@ -181,7 +189,7 @@ struct StackDeck: View {
     /// A sleeve's face. Face and spine are one board folded along the top edge: the face is square
     /// where it meets the spine and rounded only at the bottom, the spine rounded only at its far
     /// edge, so no corner leaves a see-through notch between them. Shared with `SleeveCover`.
-    static func sleeveFace(album: Album, shade: Double, image: UIImage? = nil, shadow: Bool = true) -> some View {
+    static func sleeveFace(album: Album, shade: Double, image: UIImage? = nil) -> some View {
         Group {
             if let image {
                 // Drawn synchronously (flight). Filled into the face's square and cropped there:
@@ -195,7 +203,7 @@ struct StackDeck: View {
             .overlay { SleeveLight(shade: shade) }
             .clipShape(faceShape)
             .overlay { faceShape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75) }
-            .shadow(color: .black.opacity(shadow ? 0.28 : 0), radius: 10, y: 6)
+            .shadow(color: .black.opacity(0.28), radius: 10, y: 6)
     }
 
     /// Spine thickness as a share of the sleeve's width.
