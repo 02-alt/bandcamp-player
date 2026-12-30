@@ -537,15 +537,15 @@ private struct SettingsRoot: View {
                 .buttonStyle(TileStyle())
                 .menuIndicator(.hidden)
                 .accessibilityHint("Add audio files, album folders or your Apple Music purchases")
-                SettingsTile(title: shareCopied ? "Copied" : "Share Top 10",
-                     symbol: shareCopied ? "checkmark" : "square.and.arrow.up") { shareTopTen() }
-                    .accessibilityHint("Copies a link to your top 10")
+                SettingsTile(title: shareCopied ? "Copied" : "Share top 5",
+                     symbol: shareCopied ? "checkmark" : "square.and.arrow.up") { shareTopFive() }
+                    .accessibilityHint("Copies a link to your top 5")
             }
         }
     }
 
     /// Same link as Profile › Share: this year's recap, copied to the clipboard.
-    private func shareTopTen() {
+    private func shareTopFive() {
         let recap = RecapBuilder.build(year: Calendar.current.component(.year, from: Date()), albums: state.albums)
         Task {
             guard let url = await RecapShare.link(for: recap, name: state.profile.name) else { return }
