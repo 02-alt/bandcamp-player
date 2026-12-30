@@ -42,8 +42,6 @@ struct StackDeck: View {
     @State private var didDrag = false
     @State private var appeared = false
     @State private var deckHeight: CGFloat = 600
-    /// The deck's size, for the long-press preview's outline (`frontSleeveOutline`).
-    @State private var deckSize: CGSize = .zero
     @State private var lastPreview: Int?
     /// Pushing on past the first album = pull to re-sync with Bandcamp.
     @EnvironmentObject var pull: CratePull
@@ -93,23 +91,17 @@ struct StackDeck: View {
                         .position(x: front.midX, y: front.midY)
                         .allowsHitTesting(false)
                 }
+                if !state.visibleAlbums.isEmpty { menuTarget(w: w, size: size) }
             }
             .frame(width: size.width, height: size.height)
             // No clip: the front sleeve leaves down past the bottom of the screen (over the title,
             // which crossfades to the next album) and the intro rises in from below it, like
             // flipping records out of a crate's front. A clip here showed as a hard black band.
             // Its height is the pull's rubber-band dimension.
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { deckHeight = $0.height; deckSize = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { deckHeight = $0 }
             .contentShape(Rectangle())
             .gesture(dragGesture(w: w))
             .simultaneousGesture(SpatialTapGesture().onEnded { tap($0.location, w: w, size: size) })
-        }
-        // Long-press lifts only the front sleeve (face + spine), not the whole crate.
-        .contentShape(.contextMenuPreview, Self.frontSleeveOutline(in: deckSize, share: widthShare))
-        // The preview is the same sleeve, drawn by `SleeveCover`, so the lift reads as that sleeve
-        // coming forward (Reduce Motion: the system cross-fades instead).
-        .albumContextMenu(sleeve: true, state: state, player: player) {
-            state.visibleAlbums.isEmpty ? nil : state.current
         }
         .onAppear(perform: appear)
         .onChange(of: state.front) { _, new in follow(front: new) }
@@ -131,6 +123,48 @@ struct StackDeck: View {
         }
     }
 
+    // MARK: Long-press menu
+
+    /// The crate is still, with the current album in front where it rests.
+    private var atRest: Bool {
+        tween == nil && introStart == nil && dragStart == nil && abs(live - Double(state.front)) < 0.001
+            && hiddenCoverID != state.current.id
+    }
+
+    /// The long-press menu's target: the front sleeve at rest, drawn over the deck's own (same
+    /// projections, so pixel for pixel the same), with the menu on it alone. UIKit hides the menu's
+    /// source view while it lifts the preview, so with the menu on the whole deck every sleeve behind
+    /// the front one vanished for as long as the finger was down (a plain tap included). Here only
+    /// this copy hides, the deck's own front sleeve shows through, and the crate stays whole.
+    /// The deck's gestures still see touches on it (it's inside the view they're attached to).
+    /// Hidden while the crate moves.
+    private func menuTarget(w: CGFloat, size: CGSize) -> some View {
+        let s = Self.restingSleeve(W: Double(w))
+        let outline = Self.frontSleeveOutline(in: size, share: widthShare)
+        let ready = atRest
+        return ZStack {
+            SleeveSpine(album: state.current)
+                .frame(width: w, height: w * CGFloat(Self.board))
+                .projectionEffect(s.top)
+            // No shadow: the deck's sleeve underneath already casts it.
+            Self.sleeveFace(album: state.current, shade: 0, shadow: false)
+                .frame(width: w, height: w)
+                .projectionEffect(s.face)
+        }
+        .frame(width: w, height: w)
+        .frame(width: size.width, height: size.height)
+        .opacity(ready ? 1 : 0)
+        .contentShape(outline)
+        // Long-press lifts only the front sleeve (face + spine), not the whole crate.
+        .contentShape(.contextMenuPreview, outline)
+        // Always on: a press that lands while a flip settles still gets the menu (the copy is in
+        // place again by the time UIKit lifts it). The preview is the same sleeve, drawn by
+        // `SleeveCover`, so the lift reads as that sleeve coming forward (Reduce Motion: the
+        // system cross-fades instead).
+        .albumContextMenu(sleeve: true, state: state, player: player) { state.current }
+        .accessibilityHidden(true)
+    }
+
     // MARK: Sleeve
 
     /// One sleeve shape, split at the fold (same as the Mac's StackDeck): a continuous 3 pt radius
@@ -147,7 +181,7 @@ struct StackDeck: View {
     /// A sleeve's face. Face and spine are one board folded along the top edge: the face is square
     /// where it meets the spine and rounded only at the bottom, the spine rounded only at its far
     /// edge, so no corner leaves a see-through notch between them. Shared with `SleeveCover`.
-    static func sleeveFace(album: Album, shade: Double, image: UIImage? = nil) -> some View {
+    static func sleeveFace(album: Album, shade: Double, image: UIImage? = nil, shadow: Bool = true) -> some View {
         Group {
             if let image {
                 // Drawn synchronously (flight). Filled into the face's square and cropped there:
@@ -161,7 +195,7 @@ struct StackDeck: View {
             .overlay { SleeveLight(shade: shade) }
             .clipShape(faceShape)
             .overlay { faceShape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75) }
-            .shadow(color: .black.opacity(0.28), radius: 10, y: 6)
+            .shadow(color: .black.opacity(shadow ? 0.28 : 0), radius: 10, y: 6)
     }
 
     /// Spine thickness as a share of the sleeve's width.
@@ -187,7 +221,7 @@ struct StackDeck: View {
     }
 
     /// The front sleeve at rest (spine + face, outer corners rounded like the sleeve) in a deck
-    /// of `size`: the long-press preview's outline, so the menu lifts that one sleeve.
+    /// of `size`: the long-press menu target's hit area and preview outline, so the menu lifts that one sleeve.
     static func frontSleeveOutline(in size: CGSize, share: CGFloat) -> Path {
         guard size.width > 0, size.height > 0 else { return Path() }
         let w = cardWidth(for: size, share: share)
