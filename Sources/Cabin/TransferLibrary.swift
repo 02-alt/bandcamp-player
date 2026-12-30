@@ -14,14 +14,18 @@ actor AppTransferLibrary: TransferLibrary {
     private let device: TransferDevice
     private let snapshot: @MainActor @Sendable () -> Unchecked<([Album], [Playlist])>
     private let transcoder: TransferTranscoder
+    /// Called as a file request starts, before any converting or hashing.
+    private let preparing: @Sendable () -> Void
     private var files: [UUID: [URL]] = [:]
     private var covers: [UUID: Data] = [:]
 
     init(device: TransferDevice, hashes: FileHashCache, transcoder: TransferTranscoder = .shared,
+         preparing: @escaping @Sendable () -> Void = {},
          snapshot: @escaping @MainActor @Sendable () -> Unchecked<([Album], [Playlist])>) {
         self.device = device
         self.hashes = hashes
         self.transcoder = transcoder
+        self.preparing = preparing
         self.snapshot = snapshot
     }
 
@@ -36,6 +40,7 @@ actor AppTransferLibrary: TransferLibrary {
     /// Originals as they are; conversions only from lossless sources (the rule in
     /// `FileEntry.encoding(for:)`), made and cached by the transcoder.
     func file(album: UUID, index: Int, encoding: TransferEncoding) async throws -> URL? {
+        preparing()
         guard let url = await fileURL(album: album, index: index) else { return nil }
         guard encoding != .original else { return url }
         let format = AudioFormat(fileExtension: url.pathExtension)
