@@ -185,6 +185,14 @@ struct RootView_iOS: View {
             if ProcessInfo.processInfo.environment["YOIN_SEED"] != nil, state.albums.isEmpty {
                 state.albums = Album.sample
             }
+            // QA hook: CABIN_QA_LIKE=1 likes one song from the first album, so Liked Songs shows its ▶.
+            if ProcessInfo.processInfo.environment["CABIN_QA_LIKE"] != nil, let a = state.albums.first,
+               state.likedTracks.isEmpty {
+                var t = Track(title: a.title, artist: a.artist, streamURL: URL(string: "https://example.com/x.mp3")!,
+                              artworkURL: a.artworkURL, albumID: a.id, g0: a.g0, g1: a.g1)
+                t.trackIndex = 0
+                state.toggleLikedSong(t)
+            }
             // One-time seed of the Genius token from a launch env var (avoids typing it on device).
             if let tok = ProcessInfo.processInfo.environment["YOIN_GENIUS_TOKEN"], !tok.isEmpty {
                 MetadataPrefs.geniusToken = tok
@@ -1226,14 +1234,10 @@ private struct MiniProgressLine: View {
 
     var body: some View {
         let f = clock.duration > 0 ? min(1, max(0, clock.time / clock.duration)) : 0
-        GeometryReader { g in
-            Capsule().fill(p.text.opacity(0.18))
-                .overlay(alignment: .leading) {
-                    Capsule().fill(p.text.opacity(0.85)).frame(width: g.size.width * f)
-                }
-        }
-        .frame(height: 3)
-        .accessibilityHidden(true)   // the bar reads as "song, artist"; Now Playing has the seek bar
+        ProgressView(value: f)
+            .progressViewStyle(.linear)
+            .tint(p.text.opacity(0.85))
+            .accessibilityHidden(true)   // the bar reads as "song, artist"; Now Playing has the seek bar
     }
 }
 

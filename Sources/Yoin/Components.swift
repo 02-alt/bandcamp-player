@@ -110,14 +110,19 @@ struct IconButton: View {
                 .scaledFont(14)
                 .foregroundStyle(p.text)
                 .contentTransition(.symbolEffect(.replace))
+                #if os(iOS)
+                .frame(width: 22, height: 22)
+                #else
                 .frame(width: 36, height: 36)
                 .glass(in: Circle(), interactive: true)
                 .contentShape(Rectangle().inset(by: -4))   // 44 pt touch target, same look
+                #endif
         }
-        // iOS: the interactive Liquid Glass IS the press feedback — stacking our shrink on top
-        // made it press twice.
+        // iOS: the system's circular Liquid Glass button (its own press and 44 pt hit area).
         #if os(iOS)
-        .buttonStyle(.plain)
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
+        .controlSize(.large)
         #else
         .buttonStyle(.soft)
         #endif

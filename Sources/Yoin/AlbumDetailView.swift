@@ -609,31 +609,57 @@ struct AlbumDetailView: View {
     }()
     private static let relative = RelativeDateTimeFormatter()
 
-    /// Apple-Music-style action row: Credits · big Play pill · Download.
+    /// Apple-Music-style action row: Credits · big Play pill · ♥, native Liquid Glass buttons in
+    /// one container so the three read as one group (and merge as the page scrolls).
     private var iosActions: some View {
-        HStack(spacing: Space.s4) {
-            circleButton("person.2.fill", size: 52) { creditsShown = true }
+        GlassEffectContainer(spacing: Space.s4) {
+            HStack(spacing: Space.s4) {
+                circleButton("person.2.fill", size: 52) { creditsShown = true }
 
-            // Tap plays; hold shows the standard iOS context menu — the pill lifts in place and
-            // Play / Shuffle / First Listen appear beneath it (system haptic included). A Menu with
-            // a primary action instead morphed the pill into a left-aligned panel.
-            // A pre-order only has its singles so far — say so on the button.
-            let playLabel = live.preorder.map { "Play \($0.releasedCount) available" } ?? "Play"
-            // This album already in the player: the button pauses / resumes it rather than
-            // restarting from track 1; a spinner while it's being fetched or buffered.
-            Button {
-                if isPlayerAlbum && player.loadingAlbumID == nil { player.toggle() } else { state.play(live, on: player) }
-            } label: { playPill(playLoading ? "Loading…" : isPlayerAlbum && player.isPlaying ? "Pause" : playLabel) }
-                .buttonStyle(.soft(press: Press.large))
-                .contentShape(.contextMenuPreview, Capsule())   // lift as a clean pill
-                .contextMenu { playMenuItems(playLabel) }
-                .opacity(live.isPlayable ? 1 : 0.4).disabled(!live.isPlayable)
-                .accessibilityHint("Hold for Shuffle and First Listen")
+                // Tap plays; hold shows the standard iOS context menu — the pill lifts in place and
+                // Play / Shuffle / First Listen appear beneath it (system haptic included). A Menu with
+                // a primary action instead morphed the pill into a left-aligned panel.
+                // A pre-order only has its singles so far — say so on the button.
+                let playLabel = live.preorder.map { "Play \($0.releasedCount) available" } ?? "Play"
+                playButton(playLabel)
 
-            circleButton(live.isFavourite ? "heart.fill" : "heart",
-                         bounce: live.isFavourite, size: 52) { state.toggleFavourite(live.id) }
+                circleButton(live.isFavourite ? "heart.fill" : "heart",
+                             bounce: live.isFavourite, size: 52) { state.toggleFavourite(live.id) }
+            }
         }
         .padding(.top, Space.s2)
+    }
+
+    /// Play: `.glassProminent` in the skin's colour (Cabin's monochrome ink otherwise); plain `.glass`
+    /// over a light-sky skin, where a solid pill would glare. This album already in the player:
+    /// the button pauses / resumes it rather than restarting from track 1; a spinner while it's
+    /// being fetched or buffered. Disabled uses the system's dimming.
+    @ViewBuilder private func playButton(_ playLabel: String) -> some View {
+        let button = Button {
+            if isPlayerAlbum && player.loadingAlbumID == nil { player.toggle() } else { state.play(live, on: player) }
+        } label: { playPill(playLoading ? "Loading…" : isPlayerAlbum && player.isPlaying ? "Pause" : playLabel) }
+        Group {
+            if AlbumTheme.isLightSkin(live) {
+                button.buttonStyle(.glass)
+            } else {
+                button.buttonStyle(.glassProminent).tint(playTint)
+            }
+        }
+        .buttonBorderShape(.capsule)
+        .controlSize(.extraLarge)
+        .contentShape(.contextMenuPreview, Capsule())   // lift as a clean pill
+        .contextMenu { playMenuItems(playLabel) }
+        .disabled(!live.isPlayable)
+        .accessibilityHint("Hold for Shuffle and First Listen")
+    }
+
+    /// The Play button's glass tint: the bespoke skin's metal, else the palette's ink (white in
+    /// dark, black in light) — never the system accent.
+    private var playTint: Color {
+        AlbumTheme.playFill(for: live) != nil ? Color(white: 0.86) : p.text
+    }
+    private var playLabelInk: Color {
+        AlbumTheme.isLightSkin(live) ? controlInk : (AlbumTheme.playInk(for: live) ?? p.accentInk)
     }
 
     @ViewBuilder private func playMenuItems(_ playLabel: String) -> some View {
@@ -649,8 +675,7 @@ struct AlbumDetailView: View {
     private func playPill(_ title: String) -> some View {
         HStack(spacing: Space.s2) {
             if playLoading {
-                ProgressView().controlSize(.small)
-                    .tint(AlbumTheme.isLightSkin(live) ? controlInk : (AlbumTheme.playInk(for: live) ?? p.accentInk))
+                ProgressView().controlSize(.small).tint(playLabelInk)
             } else {
                 Image(systemName: isPlayerAlbum && player.isPlaying ? "pause.fill" : "play.fill")
                     .scaledFont(15, weight: .bold)
@@ -660,13 +685,9 @@ struct AlbumDetailView: View {
                 .scaledFont(17, weight: .bold)
                 .lineLimit(1).minimumScaleFactor(0.8)
         }
-        .foregroundStyle(AlbumTheme.isLightSkin(live) ? controlInk : (AlbumTheme.playInk(for: live) ?? p.accentInk))
-        .padding(.horizontal, Space.s4)   // a long label ("Play 3 available") never meets the edge
+        .foregroundStyle(playLabelInk)
+        .padding(.horizontal, Space.s2)   // a long label ("Play 3 available") never meets the edge
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 15)
-        .modifier(PlayBackground(glass: AlbumTheme.isLightSkin(live),
-                                 fill: AlbumTheme.playFill(for: live) ?? AnyShapeStyle(p.accent),
-                                 tint: controlGlassTint))
     }
 
     /// One-time bottom sheet (first album page opened) explaining tap-vs-hold on Play.
@@ -1105,16 +1126,37 @@ struct AlbumDetailView: View {
 
     /// `bare` skips the per-button glass chip — used when several controls share one merged
     /// Liquid Glass capsule (e.g. the top-right download + ⋯ group), Apple-style.
+    @ViewBuilder
     private func circleButton(_ system: String, bounce: Bool = false, size: CGFloat = 40, top: Bool = false, bare: Bool = false, _ action: @escaping () -> Void) -> some View {
+        let icon = Image(systemName: system).scaledFont(size * 0.36).foregroundStyle(controlInk)
+            .contentTransition(.symbolEffect(.replace))
+            .symbolEffect(.bounce, value: bounce)
+        #if os(iOS)
+        if !top && !bare {
+            // In-page circles (Credits, ♥, download): the system's circular glass button. The
+            // label is inset so the glass lands on the same `size` footprint as before.
+            Button(action: action) { icon.frame(width: size - 28, height: size - 28) }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+                .controlSize(.large)
+                .symbolButtonAccessibility(system)
+        } else {
+            topCircleButton(icon, system: system, size: size, top: top, bare: bare, action)
+        }
+        #else
+        topCircleButton(icon, system: system, size: size, top: top, bare: bare, action)
+        #endif
+    }
+
+    /// The floating top controls (and the bare buttons inside the merged top capsule) keep their
+    /// own glass: they stand in for a navigation bar on the morph overlay.
+    private func topCircleButton(_ icon: some View, system: String, size: CGFloat, top: Bool, bare: Bool, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            let icon = Image(systemName: system).scaledFont(size * 0.36).foregroundStyle(controlInk)
-                .contentTransition(.symbolEffect(.replace))
-                .symbolEffect(.bounce, value: bounce)
-                .frame(width: size, height: size)
             if bare {
-                icon
+                icon.frame(width: size, height: size)
             } else {
-                icon.modifier(SkinControlChip(glass: themedControls, glassFill: p.glassFill, edgeSoft: p.edgeSoft, tint: controlGlassTint, top: top))
+                icon.frame(width: size, height: size)
+                    .modifier(SkinControlChip(glass: themedControls, glassFill: p.glassFill, edgeSoft: p.edgeSoft, tint: controlGlassTint, top: top))
             }
         }.pressStyle(onInteractiveGlass: !bare && (top || themedControls))
         .symbolButtonAccessibility(system)
@@ -1498,21 +1540,6 @@ extension View {
         #else
         self.glass(in: shape, interactive: interactive)
         #endif
-    }
-}
-
-/// The Play button's backdrop: Liquid Glass over a light-sky skin (so it reads on the bright
-/// clouds), else the album's normal accent / bespoke fill capsule.
-private struct PlayBackground: ViewModifier {
-    let glass: Bool
-    let fill: AnyShapeStyle
-    var tint: Color? = nil
-    func body(content: Content) -> some View {
-        if glass {
-            content.glass(in: Capsule(), interactive: true, tint: tint)
-        } else {
-            content.background(Capsule().fill(fill))
-        }
     }
 }
 
