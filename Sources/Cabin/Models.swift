@@ -157,6 +157,43 @@ struct Album: Identifiable, Codable {
     static let placeholder = Album(title: "Nothing here", artist: "", year: "", format: "", lossless: false, g0: 0.2, g1: 0.08)
 }
 
+// MARK: Date-added ordering
+extension Album {
+    /// Newest first, for the "Added" sort: Bandcamp purchases and Mac imports interleave by their
+    /// `dateAdded` (purchase date / import date). Albums with no known date go after the dated ones
+    /// and keep their relative order, as do albums added at the same moment.
+    static func sortedByDateAdded(_ list: [Album]) -> [Album] {
+        list.enumerated().sorted { l, r in
+            switch (l.element.dateAdded, r.element.dateAdded) {
+            case let (a?, b?) where a != b: return a > b
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: return l.offset < r.offset
+            }
+        }.map(\.element)
+    }
+
+    /// Newest release year first; within a year, newest added first, so imports interleave with
+    /// Bandcamp purchases instead of always trailing them (the stored order puts imports last).
+    static func sortedByYear(_ list: [Album]) -> [Album] {
+        sortedByDateAdded(list).enumerated().sorted {
+            $0.element.year != $1.element.year ? $0.element.year > $1.element.year : $0.offset < $1.offset
+        }.map(\.element)
+    }
+
+    /// Imports made before `dateAdded` was set on import have none, so they all sorted to the end.
+    /// Recover the import date from the copied file: when it landed in the library folder (else its
+    /// creation date). Only `.local` albums with no date are touched.
+    static func backfillImportDates(_ albums: inout [Album]) {
+        for i in albums.indices where albums[i].source == .local && albums[i].dateAdded == nil {
+            guard let file = albums[i].url ?? albums[i].localTracks?.first,
+                  let v = try? file.resourceValues(forKeys: [.addedToDirectoryDateKey, .creationDateKey])
+            else { continue }
+            albums[i].dateAdded = v.addedToDirectoryDate ?? v.creationDate
+        }
+    }
+}
+
 /// One personnel credit — e.g. role "Producer", name "Rick Rubin".
 /// A pre-ordered album that isn't out yet: when it lands and every track it will have, with
 /// the ones already released (the singles) marked.
