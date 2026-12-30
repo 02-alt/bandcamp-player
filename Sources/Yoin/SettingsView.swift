@@ -490,6 +490,7 @@ struct SettingsView: View {
 
     @ViewBuilder private var downloadsScreen: some View {
         DownloadsSettingsScreen()
+            .batchDownloadPrompts()
     }
 
     @ViewBuilder private var privacyScreen: some View {
@@ -538,6 +539,7 @@ struct SettingsView: View {
             }
         }
         .settingsPage("Prep for trip", tint: p.accent)
+        .batchDownloadPrompts()
     }
 
     @ViewBuilder private var libraryHealthScreen: some View {

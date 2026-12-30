@@ -147,14 +147,25 @@ extension Notification.Name {
     static let cloudSyncShouldPull = Notification.Name("cloudSyncShouldPull")
 }
 
-/// Minimal app delegate that turns CloudKit silent pushes into a catalog refresh. Registered
-/// via `UIApplicationDelegateAdaptor` on the iOS app. Only registers for push when sync is
-/// enabled; the actual fetch is done by `AppState` off the posted notification.
+/// Minimal app delegate, registered via `UIApplicationDelegateAdaptor` on the iOS app:
+/// - turns CloudKit silent pushes into a catalog refresh (only registers for push when sync is
+///   enabled; the actual fetch is done by `AppState` off the posted notification);
+/// - reconnects the background download session at launch and hands it the system's
+///   background-events wake-ups (`BackgroundDownloads`).
 final class CloudPushDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         if CloudUploader.isEnabled { application.registerForRemoteNotifications() }
+        // Recreate the batch-download session now, so tasks that ran while Cabin was away
+        // report in, and finish installing anything that's staged.
+        BackgroundDownloads.shared.activate()
         return true
+    }
+
+    /// The system woke (or relaunched) Cabin because batch downloads finished in the background.
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+                     completionHandler: @escaping () -> Void) {
+        BackgroundDownloads.shared.handleEvents(forSession: identifier, completion: completionHandler)
     }
 
     func application(_ application: UIApplication,
