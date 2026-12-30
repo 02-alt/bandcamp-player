@@ -503,6 +503,29 @@ struct BandcampClient {
         return Self.extractBandBio(html)
     }
 
+    /// The artist's photo (the "bio pic") on their band page, `https://<host>/music`, as a 1200 px
+    /// CDN URL. `reached` is false when the page couldn't be loaded (offline), so a miss isn't
+    /// remembered then. Public page: no session cookie.
+    static func artistPhoto(host: String) async -> (reached: Bool, url: URL?) {
+        guard let page = URL(string: "https://\(host)/music") else { return (false, nil) }
+        var r = URLRequest(url: page)
+        r.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        r.timeoutInterval = 12
+        guard let (data, resp) = try? await session.data(for: r),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let html = String(data: data, encoding: .utf8) else { return (false, nil) }
+        return (true, extractBioPhoto(html))
+    }
+
+    /// `<div class="artists-bio-pic"><a class="popupImage" href="…_10.jpg"><img class="band-photo" src="…">`
+    static func extractBioPhoto(_ html: String) -> URL? {
+        let found = firstGroup(#"artists-bio-pic[\s\S]{0,600}?href="(https://f4\.bcbits\.com/img/[^"]+)""#, html)
+            ?? firstGroup(#"<img src="(https://f4\.bcbits\.com/img/[^"]+)"[^>]*class="band-photo""#, html)
+            ?? firstGroup(#"class="band-photo"[^>]*src="(https://f4\.bcbits\.com/img/[^"]+)""#, html)
+        guard let raw = found else { return nil }
+        return URL(string: raw.replacingOccurrences(of: #"_\d+\.jpg$"#, with: "_10.jpg", options: .regularExpression))
+    }
+
     /// One release in an artist's Bandcamp discography (from their band page music grid).
     struct BandRelease: Sendable { let title: String; let url: String; let artURL: String? }
 
