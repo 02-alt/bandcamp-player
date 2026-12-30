@@ -106,7 +106,11 @@ struct StackDeck: View {
         }
         // Long-press lifts only the front sleeve (face + spine), not the whole crate.
         .contentShape(.contextMenuPreview, Self.frontSleeveOutline(in: deckSize, share: widthShare))
-        .nativeContextMenu { state.visibleAlbums.isEmpty ? [] : albumMenuItems(for: state.current, state: state, player: player) }
+        // The preview is the same sleeve, drawn by `SleeveCover`, so the lift reads as that sleeve
+        // coming forward (Reduce Motion: the system cross-fades instead).
+        .albumContextMenu(sleeve: true, state: state, player: player) {
+            state.visibleAlbums.isEmpty ? nil : state.current
+        }
         .onAppear(perform: appear)
         .onChange(of: state.front) { _, new in follow(front: new) }
         .onChange(of: ListKey(state.visibleAlbums)) { _, _ in jump() }

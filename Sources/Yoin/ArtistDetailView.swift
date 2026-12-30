@@ -192,7 +192,7 @@ struct ArtistDetailView: View {
                 Button { owned ? openOwned(album) : (route = ExternalRoute(album: album)) } label: {
                     GridCover(album: album, subtitle: album.year)
                 }.buttonStyle(.soft(hover: 1.0, press: Press.large, brighten: 0))
-                .nativeContextMenu { albumMenuItems(for: album, state: state, player: player) }
+                .albumContextMenu(state: state, player: player) { album }
             }
         }
     }

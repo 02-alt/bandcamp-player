@@ -463,7 +463,7 @@ struct LibraryWheel: View {
         }
         .buttonStyle(.plain)
         // Native long-press menu, only on the focused (centred) cover.
-        .nativeContextMenu { focused ? albumMenuItems(for: album, state: state, player: player) : [] }
+        .albumContextMenu(state: state, player: player) { focused ? album : nil }
     }
 }
 #endif

@@ -81,7 +81,7 @@ struct SearchGrid: View {
         .buttonStyle(.soft(press: Press.large))
         .albumMorphSource(album.id, scope: .search, morph: state.albumMorph, corner: CoverGrid.corner,
                            shadowOpacity: AlbumMorph.opacity(0.3, p), radius: 14, y: 10, square: true)
-        .nativeContextMenu { albumMenuItems(for: album, state: state, player: player) }
+        .albumContextMenu(state: state, player: player) { album }
     }
 
     /// Albums already sorted by artist, split into consecutive per-artist groups.
@@ -198,7 +198,7 @@ struct LibrarySearchResults: View {
                             .buttonStyle(.soft(press: Press.large))
                             .albumMorphSource(album.id, scope: .search, morph: state.albumMorph, corner: CoverGrid.corner,
                                                shadowOpacity: AlbumMorph.opacity(0.3, p), radius: 14, y: 10, square: true)
-                            .nativeContextMenu { albumMenuItems(for: album, state: state, player: player) }
+                            .albumContextMenu(state: state, player: player) { album }
                         }
                     }
                 }

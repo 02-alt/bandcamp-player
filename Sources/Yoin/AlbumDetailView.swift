@@ -1254,7 +1254,11 @@ struct AlbumDetailView: View {
                                 }
                             }
                             .buttonStyle(.soft(press: Press.large))
+                            #if os(iOS)
+                            .albumContextMenu(state: state, player: player) { a }
+                            #else
                             .nativeContextMenu { albumMenuItems(for: a, state: state, player: player) }
+                            #endif
                         }
                     }
                     .padding(.vertical, Space.s3)   // room for the covers' shadows
