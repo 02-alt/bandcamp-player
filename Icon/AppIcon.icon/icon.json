@@ -3,8 +3,8 @@
     {
       "value": {
         "linear-gradient": [
-          "srgb:0.06275,0.07843,0.07843,1.00000",
-          "srgb:0.01569,0.01961,0.02353,1.00000"
+          "srgb:1.00000,1.00000,1.00000,1.00000",
+          "srgb:0.95686,0.95686,0.94902,1.00000"
         ],
         "orientation": {
           "start": {
@@ -39,6 +39,48 @@
     }
   ],
   "groups": [
+    {
+      "name": "Aperture grille (light)",
+      "layers": [
+        {
+          "name": "grille field",
+          "image-name": "grille_field.png",
+          "glass": false,
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          },
+          "hidden-specializations": [
+            {
+              "value": false
+            },
+            {
+              "appearance": "dark",
+              "value": true
+            },
+            {
+              "appearance": "tinted",
+              "value": true
+            }
+          ]
+        }
+      ],
+      "blend-mode": "multiply",
+      "opacity": 1,
+      "lighting": "combined",
+      "shadow": {
+        "kind": "none",
+        "opacity": 0.5
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
     {
       "name": "Grille on bars",
       "layers": [
@@ -82,7 +124,6 @@
       "layers": [
         {
           "name": "bar red",
-          "image-name": "bar_red.png",
           "glass": true,
           "hidden": false,
           "position": {
@@ -107,11 +148,19 @@
                 "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
               }
             }
+          ],
+          "image-name-specializations": [
+            {
+              "value": "bar_red.png"
+            },
+            {
+              "appearance": "tinted",
+              "value": "bar_red_mono.png"
+            }
           ]
         },
         {
           "name": "bar amber",
-          "image-name": "bar_amber.png",
           "glass": true,
           "hidden": false,
           "position": {
@@ -136,11 +185,19 @@
                 "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
               }
             }
+          ],
+          "image-name-specializations": [
+            {
+              "value": "bar_amber.png"
+            },
+            {
+              "appearance": "tinted",
+              "value": "bar_amber_mono.png"
+            }
           ]
         },
         {
           "name": "bar green",
-          "image-name": "bar_green.png",
           "glass": true,
           "hidden": false,
           "position": {
@@ -165,11 +222,19 @@
                 "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
               }
             }
+          ],
+          "image-name-specializations": [
+            {
+              "value": "bar_green.png"
+            },
+            {
+              "appearance": "tinted",
+              "value": "bar_green_mono.png"
+            }
           ]
         },
         {
           "name": "bar teal",
-          "image-name": "bar_teal.png",
           "glass": true,
           "hidden": false,
           "position": {
@@ -194,11 +259,19 @@
                 "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
               }
             }
+          ],
+          "image-name-specializations": [
+            {
+              "value": "bar_teal.png"
+            },
+            {
+              "appearance": "tinted",
+              "value": "bar_teal_mono.png"
+            }
           ]
         },
         {
           "name": "bar indigo",
-          "image-name": "bar_indigo.png",
           "glass": true,
           "hidden": false,
           "position": {
@@ -223,6 +296,15 @@
                 "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
               }
             }
+          ],
+          "image-name-specializations": [
+            {
+              "value": "bar_indigo.png"
+            },
+            {
+              "appearance": "tinted",
+              "value": "bar_indigo_mono.png"
+            }
           ]
         }
       ],
@@ -234,18 +316,78 @@
         "opacity": 0.5
       },
       "specular": true,
-      "translucency": {
-        "enabled": true,
-        "value": 0.25
+      "blur-material": 0.1,
+      "translucency-specializations": [
+        {
+          "value": {
+            "enabled": false,
+            "value": 0.25
+          }
+        },
+        {
+          "appearance": "dark",
+          "value": {
+            "enabled": true,
+            "value": 0.25
+          }
+        },
+        {
+          "appearance": "tinted",
+          "value": {
+            "enabled": true,
+            "value": 0.25
+          }
+        }
+      ]
+    },
+    {
+      "name": "Halo (light)",
+      "layers": [
+        {
+          "name": "halo",
+          "image-name": "halo_light.png",
+          "glass": false,
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          },
+          "opacity": 0.5,
+          "hidden-specializations": [
+            {
+              "value": false
+            },
+            {
+              "appearance": "dark",
+              "value": true
+            },
+            {
+              "appearance": "tinted",
+              "value": true
+            }
+          ]
+        }
+      ],
+      "blend-mode": "normal",
+      "opacity": 1,
+      "lighting": "combined",
+      "shadow": {
+        "kind": "none",
+        "opacity": 0.5
       },
-      "blur-material": 0.1
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
     },
     {
       "name": "Bloom",
       "layers": [
         {
           "name": "bloom",
-          "image-name": "glow.png",
           "glass": false,
           "hidden": false,
           "position": {
@@ -255,13 +397,43 @@
               0
             ]
           },
+          "hidden-specializations": [
+            {
+              "value": true
+            },
+            {
+              "appearance": "dark",
+              "value": false
+            },
+            {
+              "appearance": "tinted",
+              "value": false
+            }
+          ],
+          "image-name-specializations": [
+            {
+              "value": "glow.png"
+            },
+            {
+              "appearance": "dark",
+              "value": "glow.png"
+            },
+            {
+              "appearance": "tinted",
+              "value": "glow_mono.png"
+            }
+          ],
           "opacity-specializations": [
             {
               "value": 1
             },
             {
+              "appearance": "dark",
+              "value": 1
+            },
+            {
               "appearance": "tinted",
-              "value": 0.5
+              "value": 1
             }
           ]
         }
@@ -295,6 +467,10 @@
           },
           "hidden-specializations": [
             {
+              "value": true
+            },
+            {
+              "appearance": "dark",
               "value": false
             },
             {
